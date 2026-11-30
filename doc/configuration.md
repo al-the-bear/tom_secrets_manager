@@ -417,6 +417,7 @@ and the start at login.
 | --- | --- | --- |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
+| `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
 | `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST` | tests | writing transcripts and vectors, and the live checks against GitHub and a wormhole server |
 
@@ -560,7 +561,9 @@ While `TSM_TEAM_ID` is empty the groups start with `.` and count as none.
 signed with the debug key and `ci.sh :mobile` refuses to run.
 `TSM_WINDOWS_SIGNING` names a properties file with `certificateFile` (a
 PKCS#12 file), `certificatePassword` and `publisher`;
-`tom_secrets_build/windows/new_signing_certificate.ps1` makes one. On Windows
+`tom_secrets_build/windows/new_signing_certificate.ps1` makes one. The
+release writes that certificate's public half beside the MSIX package, as
+`tom_secrets_manager-<version>-signing.cer`. On Windows
 the tools are `tsm.exe` and `tom_secrets_service.exe`.
 
 ## The apps' own settings
