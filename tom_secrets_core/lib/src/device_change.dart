@@ -1,0 +1,177 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// **[C]** Device changes (tsm_d15, protocol.md 9.4): revoking a device,
+/// setting a device's slot key by hand and forgetting a pairing are
+/// prepared on one device and carried out only once another trusted device
+/// approved them over the approval link. The approval is a signed object
+/// (`tsm-devicechange-v1`, Ed25519 + ML-DSA-65 of the approver key), so
+/// someone holding one device cannot lock the others out. Without another
+/// trusted device the preparing device itself signs it after the master
+/// password was typed (`by: masterPassword`).
+///
+/// Every writer of a format-2 vault file checks it: a device whose record
+/// is revoked loses its slot only when the record carries an accepted
+/// revocation ([tomSecretsSlotDevices]).
+library;
+
+import 'dart:convert';
+import 'dart:math';
+
+import 'device_records.dart';
+import 'outer.dart';
+import 'signed_objects.dart';
+
+/// **[C]** What a device change does.
+enum TomSecretsDeviceChangeAction {
+  /// The device is revoked: no approvals to or from it, and format-2 files
+  /// written afterwards carry no slot for it.
+  revoke,
+
+  /// The device's slot key is set by hand (its record's `outerKey`).
+  slot,
+
+  /// The device's record and pairing are forgotten.
+  forget;
+
+  /// The action named [text], or null.
+  static TomSecretsDeviceChangeAction? of(String? text) =>
+      values.where((v) => v.name == text).firstOrNull;
+}
+
+/// **[C]** Who approved a device change: another trusted device, or the
+/// master password on the preparing device when it has no other.
+enum TomSecretsDeviceChangeBy {
+  /// Another trusted device, over the approval link.
+  device,
+
+  /// The master password, typed on the preparing device.
+  masterPassword;
+
+  /// The kind named [text], or null.
+  static TomSecretsDeviceChangeBy? of(String? text) =>
+      values.where((v) => v.name == text).firstOrNull;
+}
+
+/// **[C]** A device change prepared on [preparedBy] at [created] (not yet
+/// approved): `{id, action, device, outerKey?, preparedBy, created}`.
+Map<String, Object?> tomSecretsDeviceChange({
+  required TomSecretsDeviceChangeAction action,
+  required String device,
+  required String preparedBy,
+  required DateTime created,
+  String? outerKey,
+  String? id,
+}) {
+  if (action == TomSecretsDeviceChangeAction.slot && outerKey == null) {
+    throw ArgumentError('a slot change names the slot key');
+  }
+  return {
+    'id': id ?? _newId(),
+    'action': action.name,
+    'device': device,
+    'outerKey': ?outerKey,
+    'preparedBy': preparedBy,
+    'created': created.toUtc().toIso8601String(),
+  };
+}
+
+String _newId() {
+  final r = Random.secure();
+  return 'dc-${base64Url.encode(List.generate(12, (_) => r.nextInt(256))).replaceAll('=', '')}';
+}
+
+/// **[C]** [change] approved by [approver] (a device name) with its
+/// approver [key], as [by]: the object with `approver`, `by` and its
+/// `signatures`.
+Future<Map<String, Object?>> tomSecretsApproveDeviceChange(
+  Map<String, Object?> change, {
+  required String approver,
+  required TomSecretsApproverKey key,
+  required TomSecretsDeviceChangeBy by,
+}) => key.signObject(TomSecretsSignedLabels.deviceChange, {
+  for (final f in tomSecretsSignedFields[TomSecretsSignedLabels.deviceChange]!)
+    if (change[f] != null) f: change[f],
+  'approver': approver,
+  'by': by.name,
+});
+
+/// **[C]** Why [change] (approved) is not accepted, or null when it is:
+/// the signer [signerKey] (the approver key the checking side holds for
+/// `approver`) signed it with both algorithms, and an approval by another
+/// device comes from neither the device it changes nor the one that
+/// prepared it, while an approval by the master password comes from the
+/// preparing device itself.
+Future<String?> tomSecretsDeviceChangeProblem(
+  Map<String, Object?> change, {
+  required TomSecretsApproverPublicKey? signerKey,
+}) async {
+  final action = TomSecretsDeviceChangeAction.of(change['action'] as String?);
+  final by = TomSecretsDeviceChangeBy.of(change['by'] as String?);
+  final device = change['device'];
+  final preparedBy = change['preparedBy'];
+  final approver = change['approver'];
+  if (action == null || by == null) return 'not a device change';
+  if (device is! String || preparedBy is! String || approver is! String) {
+    return 'not a device change';
+  }
+  switch (by) {
+    case TomSecretsDeviceChangeBy.device:
+      if (approver == device) return 'approved by the device it changes';
+      if (approver == preparedBy) return 'approved by the device that asked';
+    case TomSecretsDeviceChangeBy.masterPassword:
+      if (approver != preparedBy) {
+        return 'a master-password approval comes from the device that asked';
+      }
+  }
+  if (signerKey == null) return 'no approver key of $approver';
+  final accepted = await tomSecretsAcceptedBy(
+    TomSecretsSignedLabels.deviceChange,
+    change,
+    [signerKey],
+  );
+  return accepted == null ? 'the signatures do not verify' : null;
+}
+
+/// **[C]** The slot public keys a format-2 write carries, from the device
+/// [records] of the primary: every device with a slot key whose record is
+/// not revoked, and every revoked one whose revocation is not accepted
+/// ([tomSecretsDeviceChangeProblem], the signer's approver key read from
+/// its own record): a revocation nobody approved does not take a device's
+/// slot away. [unapproved] names those devices.
+Future<List<TomSecretsSlotPublicKey>> tomSecretsSlotDevices(
+  List<TomSecretsDeviceRecord> records, {
+  List<String>? unapproved,
+}) async {
+  final byDevice = {for (final r in records) r.device: r};
+  final out = <TomSecretsSlotPublicKey>[];
+  for (final r in records) {
+    final key = r.outerKey;
+    if (key == null) continue;
+    final TomSecretsSlotPublicKey public;
+    try {
+      public = TomSecretsSlotPublicKey.fromBase64(key);
+    } on Object {
+      continue;
+    }
+    if (r.isRevoked) {
+      final revocation = r.revocation;
+      final signer = byDevice[revocation?['approver']]?.approverKey;
+      final problem = revocation == null
+          ? 'no approval'
+          : revocation['device'] != r.device ||
+                revocation['action'] != TomSecretsDeviceChangeAction.revoke.name
+          ? 'the approval is for another change'
+          : await tomSecretsDeviceChangeProblem(
+              revocation,
+              signerKey: signer == null
+                  ? null
+                  : TomSecretsApproverPublicKey.fromJson(signer),
+            );
+      if (problem == null) continue;
+      unapproved?.add(r.device);
+    }
+    out.add(public);
+  }
+  return out;
+}

@@ -60,6 +60,7 @@ final class TomSecretsGitHubOpener
     DateTime Function()? clock,
     TomSecretsGitRemoteFor? remoteFor,
     TomSecretsCommitReaderFor? readerFor,
+    this.slots,
   }) : _useCache = useCache ?? _always,
        _httpClient = httpClient,
        _clock = clock ?? DateTime.now,
@@ -68,6 +69,11 @@ final class TomSecretsGitHubOpener
 
   final TomSecretsGitRemoteFor? _remoteFor;
   final TomSecretsCommitReaderFor? _readerFor;
+
+  /// **[C]** The service's slot directory (tsm_d15): this device's slot
+  /// secret and the devices of the moment, for every codec of a `.tsmx`
+  /// file (format 2).
+  final TomSecretsSlotDirectory? slots;
 
   static bool _always() => true;
 
@@ -113,7 +119,7 @@ final class TomSecretsGitHubOpener
     TomSecretsGitHubLocator vault,
     String? outerKey,
   ) =>
-      tomSecretsOuterCodecFor(vault.fileName, outerKey) ??
+      tomSecretsOuterCodecFor(vault.fileName, outerKey, slots: slots) ??
       const TomSecretsPlainCodec();
 
   @override
@@ -438,14 +444,11 @@ final class TomSecretsGitHubOpener
   }) async {
     final vault = _parse(locator);
     final repository = _repository(vault);
-    final codec = outerKey == null
-        ? _codec(vault, null)
-        : tomSecretsOuterCodecFor(
-                vault.fileName,
-                outerKey,
-                cipher: tomSecretsOuterCipherOf(stored),
-              ) ??
-              const TomSecretsPlainCodec();
+    final outer = outerKey == null
+        ? null
+        : tomSecretsOuterCodecFor(vault.fileName, outerKey, slots: slots);
+    outer?._likeStored(stored);
+    final TomSecretsVaultCodec codec = outer ?? _codec(vault, null);
     final TomSecretsVaultUnit unit;
     try {
       unit = await TomSecretsVaultUnit.create(
@@ -1036,5 +1039,16 @@ final class _ExpiryRecorder extends http.BaseClient {
   @override
   void close() {
     if (_owned) _inner.close();
+  }
+}
+
+extension on TomSecretsOuterCodec {
+  /// Takes the cipher and the format of [stored] when it is a `.tsmx` file.
+  void _likeStored(Uint8List stored) {
+    try {
+      like(stored);
+    } on TomSecretsOuterException {
+      // A plain file becoming `.tsmx`: the codec's own cipher and format.
+    }
   }
 }

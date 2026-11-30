@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'approval_link.dart';
+import 'outer.dart';
 import 'relay_link.dart';
 import 'signed_objects.dart';
 
@@ -208,7 +209,10 @@ final class TomSecretsTrust {
     this.previousLinkUntil,
     Map<String, String>? pins,
     Map<String, TomSecretsClientTokenRecord>? clientTokens,
+    Uint8List? slotSecret,
+    this.slotKeySince,
   }) : pins = pins ?? {},
+       _slotSecret = slotSecret,
        clientTokens = clientTokens ?? {},
        _approverSeeds = approverSeeds,
        _linkSeeds = linkSeeds,
@@ -229,6 +233,8 @@ final class TomSecretsTrust {
       cliApprovals: false,
       approverKeySince: created,
       linkKeySince: created,
+      slotSecret: _random(32),
+      slotKeySince: created,
     );
   }
 
@@ -262,6 +268,10 @@ final class TomSecretsTrust {
               (value as Map).cast(),
             ),
         },
+        slotSecret: json['slotSecret'] == null
+            ? null
+            : _b64(json['slotSecret']),
+        slotKeySince: _time(json['slotKeySince']),
       );
 
   /// This device's id (its approver identity at pairing).
@@ -401,6 +411,62 @@ final class TomSecretsTrust {
       if (value.hash == hash) return key;
     }
     return null;
+  }
+
+  /// **[C]** This device's slot secret (tsm_d15): the 32-byte secret of
+  /// its MLKEM768-X25519 slot key pair, which opens the format-2 vault files
+  /// written with its slot. Null in trust material written before it was
+  /// made ([ensureSlotKey]).
+  Uint8List? _slotSecret;
+
+  /// **[C]** When this device's slot key pair was made.
+  DateTime? slotKeySince;
+
+  /// **[C]** Makes this device's slot key pair when it has none (trust
+  /// material written before it existed), dated [now]; whether it did (the
+  /// caller writes the trust back).
+  bool ensureSlotKey(DateTime now) {
+    if (_slotSecret != null) return false;
+    _slotSecret = _random(32);
+    slotKeySince = now.toUtc();
+    return true;
+  }
+
+  /// **[C]** Takes [secret] (32 bytes, the copy the keychain keeps) as this
+  /// device's slot secret, dated [now] when it is new; whether it changed.
+  bool setSlotSecret(Uint8List secret, DateTime now) {
+    if (secret.length != 32) {
+      throw ArgumentError.value(secret.length, 'secret', '32 bytes');
+    }
+    final current = _slotSecret;
+    if (current != null && _same(current, secret)) return false;
+    _slotSecret = Uint8List.fromList(secret);
+    slotKeySince = now.toUtc();
+    return true;
+  }
+
+  static bool _same(Uint8List a, Uint8List b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
+  /// **[C]** This device's slot secret as base64 ([ensureSlotKey] first):
+  /// what the keychain keeps beside the trust material.
+  String get slotSecretBase64 {
+    final secret = _slotSecret;
+    if (secret == null) throw StateError('no slot key: ensureSlotKey first');
+    return base64.encode(secret);
+  }
+
+  /// **[C]** This device's slot key pair ([ensureSlotKey] first).
+  Future<TomSecretsSlotKeyPair> slotKey() {
+    final secret = _slotSecret;
+    if (secret == null) throw StateError('no slot key: ensureSlotKey first');
+    return TomSecretsSlotKeyPair.fromSecret(secret);
   }
 
   /// This device's approver key pair.
@@ -595,6 +661,8 @@ final class TomSecretsTrust {
     'clientTokens': {
       for (final e in clientTokens.entries) e.key: e.value.toJson(),
     },
+    'slotSecret': ?(_slotSecret == null ? null : base64.encode(_slotSecret!)),
+    'slotKeySince': ?_iso(slotKeySince),
   };
 
   @override

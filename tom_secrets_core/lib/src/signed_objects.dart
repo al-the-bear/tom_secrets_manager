@@ -52,6 +52,10 @@ abstract final class TomSecretsSignedLabels {
 
   /// An approver key's id.
   static const approverKey = 'tsm-approver-key-v1';
+
+  /// **[C]** An approved device change (tsm_d15): a revocation, a slot key
+  /// set by hand, a pairing forgotten.
+  static const deviceChange = 'tsm-devicechange-v1';
 }
 
 /// The members of each signed object, in the order they are signed (9.4).
@@ -81,6 +85,16 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'newEd25519',
     'newMlDsa65',
     'time',
+  ],
+  TomSecretsSignedLabels.deviceChange: [
+    'id',
+    'action',
+    'device',
+    'outerKey',
+    'preparedBy',
+    'approver',
+    'by',
+    'created',
   ],
 };
 

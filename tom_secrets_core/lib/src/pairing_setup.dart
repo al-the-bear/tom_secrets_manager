@@ -167,6 +167,8 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
       // its data directory before the pairing: the giving machine records
       // it with the device.
       serviceKey: serviceKey,
+      // Format-2 vault files get a slot for this machine (tsm_d15).
+      slotKey: (await trust.slotKey()).publicKey.toBase64(),
     );
   }
 

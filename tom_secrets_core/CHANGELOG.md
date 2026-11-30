@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.42
+
+- Per-device key slots (tsm_d15): the outer format 2
+  (`tomSecretsOuterEncryptDevices`, `tomSecretsOuterVersionDevices`), one
+  MLKEM768-X25519 slot per device and one for the vault's recovery key,
+  whose public key is in the header; `tomSecretsOuterDecrypt` opens it with
+  this device's slot secret (`slotSecrets`) or the recovery secret given as
+  a 32-byte key; format 1 is read and written as before.
+  `TomSecretsSlotKeyPair`, `TomSecretsSlotPublicKey`,
+  `TomSecretsSlotDirectory` (a service's live slot secret and devices for
+  every codec), `tomSecretsOuterFormatOf`, `tomSecretsOuterRecoveryOf`.
+- The outer key text names the format-2 items (`TomSecretsOuterKeyText`:
+  `rec:`, `dev:`, `self:`, `fmt:1`); `tomSecretsOuterCodecFor`,
+  `tomSecretsDecodeStored` and `tomSecretsEncodeStored` take `slots`;
+  `tomSecretsOuterKeyList` answers the repository keys only and
+  `tomSecretsJoinOuterKeys` keeps the items; `TomSecretsOuterCodec.like`.
+- Device changes (`tsm-devicechange-v1`): `tomSecretsDeviceChange`,
+  `tomSecretsApproveDeviceChange`, `tomSecretsDeviceChangeProblem`,
+  `tomSecretsSlotDevices` (a revoked device loses its slot only for an
+  accepted revocation).
+- Device records carry the slot key, the approver key and the revocation
+  (`TomSecretsDeviceRecord.outerKey`, `approverKey`, `revocation`, `copy`,
+  `fromJson`; `TomSecretsDeviceRecords.setDeviceKeys`, `remove`,
+  `revoke(approval:)`).
+- The trust material makes and keeps the device's slot key
+  (`TomSecretsTrust.slotKey`, `ensureSlotKey`, `setSlotSecret`,
+  `slotSecretBase64`); the pairing sends its public key
+  (`TomSecretsPairingPeerKeys.slotKey`), the First run keeps the secret in
+  the keychain (`tomSecretsSlotKeyHandle`).
+
 ## 0.2.41
 
 - The keys of a vault removed from the primary's list kept for adding it

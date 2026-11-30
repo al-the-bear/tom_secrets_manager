@@ -560,7 +560,7 @@ void main() {
     expect((await a.request('pair.list'))['devices'], isA<List>());
     await expectLater(a.request('pair.identity'), refused('wrong_executable'));
     await expectLater(
-      a.request('pair.revoke', {'device': 'x'}),
+      a.request('device.change', {'action': 'revoke', 'device': 'x'}),
       refused('wrong_executable'),
     );
     await expectLater(

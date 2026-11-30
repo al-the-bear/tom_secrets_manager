@@ -168,6 +168,9 @@ final class TomSecretsApproverLinks {
     if (link == null || event == null) {
       throw StateError('no prompt $qualified');
     }
+    if (event['op'] == 'devicechange_needed') {
+      throw ArgumentError('a device change is answered with devicechange');
+    }
     final pick = event['pick'];
     if (pick is List) {
       // A helper's pick prompt (protocol.md 5.5): the login picked goes
@@ -296,6 +299,38 @@ final class TomSecretsApproverLinks {
         'pin': ?answer.pin,
       });
     }
+  }
+
+  /// **[C]** Answers the paired host's device change [qualified]
+  /// (`devicechange_needed`, tsm_d15): approved, the change is signed with
+  /// this device's approver key (`tsm-devicechange-v1`, `by: device`) and
+  /// sent over the link (`devicechange.answer`); refused, the host drops it.
+  /// Throws [StateError] for a change no host waits on and
+  /// [TomSecretsLinkDeliveryException] when the host does not take it.
+  Future<void> answerDeviceChange(
+    String qualified, {
+    required bool approve,
+  }) async {
+    final (host, approvalId) = _split(qualified) ?? ('', '');
+    final link = _links[host];
+    final event = link?.waiting[approvalId];
+    if (link == null || event == null || event['op'] != 'devicechange_needed') {
+      throw StateError('no device change $qualified');
+    }
+    final change = (event['change']! as Map).cast<String, Object?>();
+    final trust = service.trust;
+    await link.request({
+      'op': 'devicechange.answer',
+      'approvalId': approvalId,
+      'decision': approve ? 'approve' : 'never',
+      if (approve)
+        'change': await tomSecretsApproveDeviceChange(
+          change,
+          approver: trust.device,
+          key: await trust.approverKey(),
+          by: TomSecretsDeviceChangeBy.device,
+        ),
+    });
   }
 
   /// The device settings of the paired [host], read over its approval link
@@ -458,6 +493,16 @@ final class _HostLink {
         waiting[id] = m;
         _service.emitToApprovers(forApps(id, m));
       case 'approval_closed':
+        final id = m['approvalId'];
+        if (id is! String || waiting.remove(id) == null) return;
+        _service.emitToApprovers({...forApps(id, m), 'host': host});
+      // [C] A device change the host asks this device to approve (tsm_d15).
+      case 'devicechange_needed':
+        final id = m['approvalId'];
+        if (id is! String || m['host'] != host || m['change'] is! Map) return;
+        waiting[id] = m;
+        _service.emitToApprovers(forApps(id, m));
+      case 'devicechange_closed':
         final id = m['approvalId'];
         if (id is! String || waiting.remove(id) == null) return;
         _service.emitToApprovers({...forApps(id, m), 'host': host});

@@ -139,6 +139,7 @@ Manager).
 | `tsm.repository-key.<id>` | a repository key (a vault's outer encryption) | the First run, the service |
 | `tsm.key-file.<id>.next`, `tsm.repository-key.<id>.next` | the next keys of a rotation | the service |
 | `tsm.device-settings.<host>` | the device settings container's key (keychain mode) | the service |
+| `tsm.slot-key.<device>` | the device's slot secret (base64), which opens a format-2 vault file | the First run, the pairing (phone), the service |
 | `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app, `tsm` |
 | `tsm.github-token.<owner>:<repo>`, `tsm.github-token-expiry.<owner>:<repo>` | a pasted GitHub token and its expiry (ISO 8601) | the First run, the service |
 | `tsm.github-app.session` | the GitHub App's access and refresh tokens | the service |
@@ -308,10 +309,10 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | The file's custom data | `tsm.format` (`1.0`) | the product's format version |
 | An entry's custom data | `tsm.conflict` | an unsettled merge conflict |
 | An imported entry | `tsm.import.<source>.id` (also `.updated`, `.imported`, `.category`) | matching on a later import |
-| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys |
+| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
 | `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
-| `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64) | the device records |
+| `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON) | the device records |
 | `.tom-secrets/rotations` | `tsm.rotation.kind`, `tsm.rotation.target`, `tsm.rotation.old-key-id`, `tsm.rotation.new-key-id`, `tsm.rotation.started`, `tsm.rotation.switched`, `tsm.rotation.ends`, `tsm.rotation.by`, `tsm.rotation.pending` | the rotation records (kinds `member-key`, `shared-vault`, `vault-keys`, `repository-key`) |
 | `tsm.grants/<host>` (primary) | `tsm.kind`, the signatures, `lastUsed` | the grants of each host |
 | `tsm.sharing` (primary) | the `member-key` entry; `member` entries with `tsm.recipient`, `tsm.fingerprint`, `tsm.checked` | the member key and the members |

@@ -1416,7 +1416,8 @@ One paired device.
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsDeviceRecord({device, paired, platform, pairedBy, keyIds, approverKeyId, approverKeySince, linkKeySince, revoked, githubAuth, githubTokenExpires, serviceKey})` | const | A record of `device`. |
+| `TomSecretsDeviceRecord({device, paired, platform, pairedBy, keyIds, approverKeyId, approverKeySince, linkKeySince, revoked, githubAuth, githubTokenExpires, serviceKey, outerKey, approverKey, revocation})` | const | A record of `device`. |
+| `TomSecretsDeviceRecord.fromJson(json)` | static | **[C]** The record of `toJson`'s JSON. |
 
 #### Properties
 
@@ -1435,6 +1436,9 @@ One paired device.
 | `githubAuth` | `TomSecretsGitHubAuth?` | How it reaches GitHub: `app` (signed in with the GitHub App) or `token` (a pasted fine-grained token), when it said so. |
 | `githubTokenExpires` | `DateTime?` | When its GitHub token expires (a signed-in device: its refresh token). |
 | `serviceKey` | `String?` | The public identity key of its secrets service (base64), when it runs one and said so: what the other devices show as words. |
+| `outerKey` | `String?` | **[C]** Its slot public key (base64): format-2 vault files get a slot for it while it is not revoked. |
+| `approverKey` | `Map<String, Object?>?` | **[C]** Its approver public key, which checks the device changes it approves. |
+| `revocation` | `Map<String, Object?>?` | **[C]** The approved device change (`tsm-devicechange-v1`) that revoked it. |
 
 #### Methods
 
@@ -1442,6 +1446,7 @@ One paired device.
 | --- | --- | --- |
 | `toJson()` | `Map<String, Object?>` | The record as the wire carries it (`pair.list`). |
 | `withGitHub(auth, expires)` | `TomSecretsDeviceRecord` | This record with `githubAuth` and `githubTokenExpires` replaced. |
+| `copy({...})` | `TomSecretsDeviceRecord` | **[C]** This record with the fields given replaced (null clears one). |
 
 ---
 
@@ -1474,7 +1479,15 @@ The device records of the primary vault `file`.
 | `setServiceKey(device, key, {required now})` | `bool` | Records the public identity key of `device`'s secrets service; a device without a record gets one, paired at `now`. Whether the record changed. |
 | `takeKeyIds(device, ids, {required now})` | `bool` | **[C]** Records that `device` holds the keys `ids` (a guided rotation's next keys it took); a device without a record gets one, paired at `now`. Whether the record changed. |
 | `missingKey(keyId)` | `List<TomSecretsDeviceRecord>` | **[C]** The devices not revoked that do not hold the key `keyId`: those a guided rotation still waits for. |
-| `revoke(device, at)` | `bool` | Marks `device` revoked at `at`; whether it had a record. |
+| `revoke(device, at, {approval})` | `bool` | Marks `device` revoked at `at`, **[C]** with the approved device change; whether it had a record. |
+| `setDeviceKeys(device, {outerKey, approverKey, required now})` | `bool` | **[C]** Records `device`'s slot public key and approver public key; whether the record changed. |
+| `remove(device)` | `bool` | **[C]** Removes `device`'s record (a revoked device forgotten). |
+
+---
+
+### Device changes (`device_change.dart`)
+
+**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDevices(records, {unapproved})` (the slot keys a format-2 write carries: a revoked device left out only for an accepted revocation).
 
 ---
 

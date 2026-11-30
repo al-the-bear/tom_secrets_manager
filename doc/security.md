@@ -72,6 +72,22 @@ flowchart TB
 A file has one slot normally, and two while a repository key is rotated
 (below): a device holding either key opens it.
 
+**Format 2: per-device slots.** A vault moved to per-device keys (the Keys
+screen, "Use per-device keys") is written in format 2: one slot for each
+device that is not revoked, and one for the vault's recovery key. Each is
+a hybrid key pair, MLKEM768-X25519 (X-Wing), and a slot holds the file key
+wrapped under the KEM's shared secret (about 1.2 KB per slot). A device's
+secret is 32 bytes in its keychain and trust material, its public key in its
+device record; the recovery key's secret is only on the emergency sheet,
+its public key in the file's header. A writer needs only public keys, so any
+device writes a new device's slot, and every device that opens the file
+writes it again with the same recovery key and the devices of the moment.
+After a revocation the file is written without the revoked device's slot,
+under a new file key: the revoked device holds no key that opens it, and the
+others keep theirs. The move back ("Back to the shared key") writes format 1
+under the repository key again and cuts the history. (`core/outer.dart`,
+`core/device_change.dart`, protocol.md 6.6.)
+
 **What GitHub sees.** The repository holds the outer files (or plain KDBX
 files when no repository key is set), the recipients files of shared vaults, the
 inbox folders and the compaction workflow. GitHub, and anyone who can read
@@ -164,6 +180,20 @@ emergency sheet). A rotation writes `tsm.next-outer-key`; at the switch the
 files get two slots and the old key moves to `tsm.previous-outer-key` until
 the finish removes it and the history is cut. (`core/outer.dart`,
 `core/primary.dart`.)
+
+### The slot key and the recovery key
+
+Per-device slots (format 2) use two kinds of MLKEM768-X25519 key pair, each
+a 32-byte secret and a 1,216-byte public key. A device's **slot key** is
+made with its trust material (at the pairing, the First run, or the first
+unlock after the update); its secret is in the trust material and, so the
+primary opens before the device settings container, in the keychain
+(`tsm.slot-key.<device>`); its public key is in the device record
+(`outerKey`). A vault's **recovery key** is made when the vault moves to
+format 2; its secret is printed on the emergency sheet and kept nowhere
+else, its public key is in the file's header and the vault's keys
+(`rec:<public key>`). Given where a repository key is asked for, the
+recovery secret opens the vault. (`core/outer.dart`, `core/trust.dart`.)
 
 ### The composite key and the OS unlock
 
@@ -500,7 +530,10 @@ service.
 The app prints, or saves as a PDF, an emergency sheet: the vaults and
 their repositories, a blank line to write the master password on by hand,
 each key file and repository key as a QR code with its key id, and the
-format and cipher of each outer file. The sheet and the master password
+format and cipher of each outer file. The sheet offered when a vault moves
+to per-device keys also holds that vault's recovery key, which exists
+nowhere else: lost with the sheet, the vault opens only through the
+devices. The sheet and the master password
 are everything needed to open the vaults without any device: a plain KDBX
 vault opens in KeePass with its key file, and an outer file is decrypted
 by the format the sheet names. (`ui/state/emergency_sheet.dart`.)
@@ -731,19 +764,44 @@ handshake runs over two relay channels named by a random 128-bit link id.
 ### Device records and revocation
 
 The primary keeps a record per device (`.tom-secrets/devices`): its platform,
-when and by whom it was paired, the key ids it holds, its approver key, and
-how it reaches GitHub. `pair.revoke`, from the app only, removes the device
-from this machine's approvers and hosts and marks its record revoked. What it
-received stays with it, so after losing a device the user rotates the keys it
-held and withdraws its GitHub access on GitHub (the record says whether it
-used a pasted token or the App). (`core/device_records.dart`,
-`service/service.dart`.)
+when and by whom it was paired, the key ids it holds, its approver key and
+its slot key, and how it reaches GitHub.
+
+**A revocation needs a second device.** Revoking a device, setting its slot
+key by hand and forgetting a revoked device are device changes: prepared on
+one device (`device.change`, from the app only) and carried out only after
+another trusted device approved them over the approval link. The approval
+is a signed object (`tsm-devicechange-v1`, Ed25519 and ML-DSA-65 of the
+approver key), from neither the device it changes nor the one that asked;
+the preparing host checks it against the approver key it recorded at
+pairing. So whoever holds one unlocked device cannot lock the others out. A
+host with no other approver (a single device, or one whose only approver is
+the device revoked) takes the master password instead, no weaker than the
+master password itself.
+
+Carried out, a revocation removes the device from this machine's approvers
+and hosts, marks its record revoked with the signed approval, and writes
+every format-2 vault this machine holds again without its slot. Every other
+writer reads the records and leaves the slot out only for an accepted
+revocation: a revocation nobody approved does not take a slot away. A
+format-2 vault the revoking machine does not serve loses the slot at its
+next write by another device.
+
+What the revoked device already read, the key files and repository keys it
+received, and its offline copies stay with it (the master password still
+protects those copies), so after losing a device the user rotates the keys
+it held and withdraws its GitHub access on GitHub (the record says whether
+it used a pasted token or the App). The approvals guard the program: a
+device whose own code is changed holds the keys it holds.
+(`core/device_records.dart`, `core/device_change.dart`,
+`service/service.dart`, `service/approvals.dart`.)
 
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are
 encoded with length-prefixed fields (no JSON is signed) under a label each
-(`tsm-grant-v1`, `tsm-revoke-v1`, `tsm-approval-v1`, `tsm-keychange-v1`).
+(`tsm-grant-v1`, `tsm-revoke-v1`, `tsm-approval-v1`, `tsm-keychange-v1`,
+**[C]** `tsm-devicechange-v1`).
 Each carries a signature list with one Ed25519 and one ML-DSA-65
 signature. An object is accepted only when one recorded approver key
 verified **both**; unknown keys and algorithms are ignored. A key change is

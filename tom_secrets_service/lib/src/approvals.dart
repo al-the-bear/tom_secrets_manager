@@ -1552,11 +1552,135 @@ final class TomSecretsApprovals
     for (final event in waitingEvents) {
       unawaited(session.send(event));
     }
+    for (final w in _changes.values) {
+      if (w.approvers.contains(session.peerDevice)) {
+        unawaited(session.send(w.event(service.host)));
+      }
+    }
     session.messages.listen(
       (m) => unawaited(_onLinkMessage(peer, m)),
       onDone: () => _links.remove(peer),
     );
     service.log.info('link_connected', {'device': session.peerDevice});
+  }
+
+  // ── Device changes (tsm_d15, protocol.md 9.4, 9.7) ──────────────────────
+
+  final Map<String, _DeviceChangeWait> _changes = {};
+
+  /// **[C]** The devices that may approve a change of [target]: the
+  /// approvers this host recorded at pairing, the device the change is
+  /// about left out. None: the change takes the master password instead.
+  List<String> deviceChangeApprovers(String target) => [
+    for (final a in service.trust.approvers)
+      if (a.device != target && a.device != service.host) a.device,
+  ];
+
+  /// **[C]** The device changes waiting for an approval, as
+  /// `devicechange_needed` events.
+  List<Map<String, Object?>> get waitingChanges => [
+    for (final w in _changes.values) w.event(service.host),
+  ];
+
+  /// **[C]** Asks the approvers of [change] (a device change this host
+  /// prepared, `tomSecretsDeviceChange`) over the approval link
+  /// (`devicechange_needed`); completes with the change approved and signed
+  /// by one of them (checked against the approver key recorded at pairing),
+  /// or with a [TomSecretsDeviceChangeRefused] when one refuses or
+  /// [cancelDeviceChange] ends it. It waits until then: an approver that is
+  /// not connected gets it when it connects.
+  Future<Map<String, Object?>> requestDeviceChange(
+    Map<String, Object?> change,
+  ) {
+    final target = change['device']! as String;
+    final approvers = deviceChangeApprovers(target);
+    if (approvers.isEmpty) {
+      throw StateError('no approver for a change of $target');
+    }
+    final wait = _DeviceChangeWait(change, approvers);
+    _changes[change['id']! as String] = wait;
+    final event = wait.event(service.host);
+    for (final link in _links) {
+      if (approvers.contains(link.session.peerDevice)) {
+        unawaited(link.session.send(event));
+      }
+    }
+    service.log.info('devicechange_needed', {
+      'action': change['action'],
+      'approvers': approvers.length,
+    });
+    return wait.done.future;
+  }
+
+  /// **[C]** Ends the waiting device change [id] without carrying it out;
+  /// whether one waited.
+  bool cancelDeviceChange(String id) {
+    final wait = _changes.remove(id);
+    if (wait == null) return false;
+    wait.done.completeError(const TomSecretsDeviceChangeRefused('cancelled'));
+    _closeChange(id, 'cancelled');
+    return true;
+  }
+
+  void _closeChange(String id, String outcome) {
+    final event = {
+      'op': 'devicechange_closed',
+      'approvalId': id,
+      'host': service.host,
+      'outcome': outcome,
+    };
+    for (final link in _links) {
+      unawaited(link.session.send(event));
+    }
+  }
+
+  /// An approver's answer to a device change (`devicechange.answer`): its refusal,
+  /// or the change signed by it, accepted when it is the change asked, from
+  /// an approver it may come from, signed by the key recorded for it.
+  Future<String?> _deviceChangeAnswer(
+    String peer,
+    Map<String, Object?> m,
+  ) async {
+    final id = m['approvalId'];
+    if (id is! String) return 'no approvalId';
+    final wait = _changes[id];
+    if (wait == null) return 'no device change $id waits';
+    if (!wait.approvers.contains(peer)) return 'not an approver of this change';
+    if (m['decision'] == 'never') {
+      _changes.remove(id);
+      wait.done.completeError(
+        TomSecretsDeviceChangeRefused('refused by $peer'),
+      );
+      _closeChange(id, 'refused');
+      service.log.info('devicechange_refused', {});
+      return null;
+    }
+    final signed = (m['change'] as Map?)?.cast<String, Object?>();
+    if (signed == null) return 'no change';
+    for (final f in const [
+      'id',
+      'action',
+      'device',
+      'outerKey',
+      'preparedBy',
+      'created',
+    ]) {
+      if (signed[f] != wait.change[f]) return 'not the change asked ($f)';
+    }
+    if (signed['approver'] != peer ||
+        signed['by'] != TomSecretsDeviceChangeBy.device.name) {
+      return 'not approved by $peer';
+    }
+    final problem = await tomSecretsDeviceChangeProblem(
+      signed,
+      signerKey: service.trust.approver(peer)?.approverKey,
+    );
+    if (problem != null) return problem;
+    _changes.remove(id);
+    wait.done.complete(signed);
+    _closeChange(id, 'approved');
+    service.log.info('devicechange_approved', {});
+    return null;
   }
 
   /// Closes every approval link.
@@ -1720,6 +1844,14 @@ final class TomSecretsApprovals
           await service.writeTrust();
           await reload();
           await ok();
+        // [C] An approver's answer to a device change (tsm_d15).
+        case 'devicechange.answer':
+          final problem = await _deviceChangeAnswer(session.peerDevice, m);
+          if (problem != null) {
+            await fail('denied', problem, 'refused');
+            return;
+          }
+          await ok();
         // A trusted approver reads and changes this host's device settings
         // (protocol.md 9.7, tsm_d14); a change is audited.
         case 'settings.get':
@@ -1800,10 +1932,51 @@ final class _LinkPeer {
   final TomSecretsLinkSession session;
 }
 
+/// **[C]** A device change that waits for an approval.
+final class _DeviceChangeWait {
+  _DeviceChangeWait(this.change, this.approvers);
+
+  final Map<String, Object?> change;
+  final List<String> approvers;
+  final Completer<Map<String, Object?>> done = Completer();
+
+  Map<String, Object?> event(String host) => {
+    'op': 'devicechange_needed',
+    'approvalId': change['id'],
+    'host': host,
+    'change': change,
+  };
+}
+
+/// **[C]** A device change that was not approved: refused by an approver,
+/// or cancelled.
+final class TomSecretsDeviceChangeRefused implements Exception {
+  /// A refusal for [reason].
+  const TomSecretsDeviceChangeRefused(this.reason);
+
+  /// Why.
+  final String reason;
+
+  @override
+  String toString() => 'TomSecretsDeviceChangeRefused: $reason';
+}
+
 bool _sameList(List<Object?> a, List<Object?> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// **[C]** A device change on a device with no other trusted device to
+/// approve it: it takes the master password (tsm_d15).
+final class TomSecretsDeviceChangeNeedsPassword implements Exception {
+  /// The refusal.
+  const TomSecretsDeviceChangeNeedsPassword();
+
+  @override
+  String toString() =>
+      'TomSecretsDeviceChangeNeedsPassword: no other trusted device approves '
+      'it; the master password does';
 }

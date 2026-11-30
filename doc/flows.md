@@ -586,7 +586,11 @@ sequenceDiagram
 ```
 -->
 
-`pair.revoke`, from the app only, ends a pairing.
+A revocation (`device.change`, from the app only) ends a pairing once
+another trusted device approved it over the approval link
+(`tsm-devicechange-v1`), or, where there is none, the master password did;
+every vault with per-device keys is then written again without the revoked
+device's slot.
 
 ## The approval link
 

@@ -6,7 +6,8 @@
 /// public keys come from `pair.identity`, and `pair.record` keeps what the
 /// pairing gave. Then mbp's signed pre-approval is accepted on bigbeast,
 /// mbp's link reaches bigbeast under the pinned keys, mbp's primary holds
-/// bigbeast's device record, and `pair.revoke` ends it. Demo data only.
+/// bigbeast's device record, and a revocation (`device.change`, by the
+/// master password where no other device approves) ends it. Demo data only.
 @TestOn('vm')
 @Timeout(Duration(minutes: 2))
 library;
@@ -186,7 +187,19 @@ void main() {
     ], containsAll(['approver-key:bigbeast', 'link-key:bigbeast']));
   });
 
-  test('pair.revoke: the device approves no longer and its record says so; '
+  /// Revokes [device] on [admin]'s service, approved by the master password
+  /// (no other trusted device there).
+  Future<Map<String, Object?>> revoke(
+    TomSecretsAdminClient admin,
+    String device,
+  ) => admin.requestSealed(
+    'device.change',
+    fields: {'action': 'revoke', 'device': device},
+    sealed: {'password': utf8.encode(primaryPassword)},
+  );
+
+  test('a revocation: the device approves no longer and its record says '
+      'so; without another trusted device it takes the master password; '
       'paired again, it is recorded anew', () async {
     final (given, received) = await pair();
     final giver = received.bundle.giverKeys;
@@ -215,7 +228,19 @@ void main() {
     await adminB.request('reload');
 
     // On bigbeast: mbp revoked as approver; its grant is no longer accepted.
-    await adminB.request('pair.revoke', {'device': 'mbp'});
+    // No other device approves for bigbeast: the master password does.
+    await expectLater(
+      adminB.request('device.change', {'action': 'revoke', 'device': 'mbp'}),
+      throwsA(
+        isA<TomSecretsAdminException>().having(
+          (e) => e.details['reason'],
+          'reason',
+          'password_needed',
+        ),
+      ),
+    );
+    final done = await revoke(adminB, 'mbp');
+    expect(done['state'], 'done');
     expect(bigbeast.trust.approver('mbp'), isNull);
     final list = await adminB.request('grants.list', {'host': 'bigbeast'});
     expect(
@@ -223,7 +248,7 @@ void main() {
       [false],
     );
     // On mbp: bigbeast's host record goes, its device record is revoked.
-    await adminA.request('pair.revoke', {'device': 'bigbeast'});
+    await revoke(adminA, 'bigbeast');
     expect(mbp.trust.host('bigbeast'), isNull);
     final devices = await adminA.request('pair.list');
     expect(
@@ -233,9 +258,10 @@ void main() {
           .containsKey('revoked'),
       isTrue,
     );
-    final unknown = await adminA
-        .request('pair.revoke', {'device': 'nobody'})
-        .then<Object?>((v) => v, onError: (Object e) => e);
+    final unknown = await revoke(
+      adminA,
+      'nobody',
+    ).then<Object?>((v) => v, onError: (Object e) => e);
     expect((unknown! as TomSecretsAdminException).kind, 'not_found');
 
     // Paired again: recorded anew, not revoked any more.

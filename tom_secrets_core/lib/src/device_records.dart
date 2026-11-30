@@ -30,6 +30,12 @@ const _revoked = KdbxKey('tsm.revoked');
 const _githubAuth = KdbxKey('tsm.github-auth');
 const _githubTokenExpires = KdbxKey('tsm.github-token-expires');
 const _serviceKey = KdbxKey('tsm.service-key');
+const _outerKey = KdbxKey('tsm.slot-key');
+const _approverKey = KdbxKey('tsm.approver-key');
+const _revocation = KdbxKey('tsm.revocation');
+
+/// What [TomSecretsDeviceRecord.copy] leaves as it is.
+const Object _keep = Object();
 
 /// How a device reaches the vault repositories on GitHub (part-key-rotation
 /// §3, DP-83): signed in through the user's GitHub App (`app`), or with a
@@ -64,6 +70,9 @@ final class TomSecretsDeviceRecord {
     this.githubAuth,
     this.githubTokenExpires,
     this.serviceKey,
+    this.outerKey,
+    this.approverKey,
+    this.revocation,
   });
 
   /// The device's name.
@@ -106,40 +115,65 @@ final class TomSecretsDeviceRecord {
   /// words, to compare with what that machine's `tsm status` shows.
   final String? serviceKey;
 
+  /// **[C]** Its slot public key (base64, 1,216 bytes; tsm_d15): format-2
+  /// vault files get a slot for it while it is not revoked.
+  final String? outerKey;
+
+  /// **[C]** Its approver public key (`TomSecretsPublicKey` JSON), which
+  /// checks the device-change approvals it signs (`tsm-devicechange-v1`).
+  final Map<String, Object?>? approverKey;
+
+  /// **[C]** The approved device change that revoked it (the signed
+  /// `tsm-devicechange-v1` object), or null.
+  final Map<String, Object?>? revocation;
+
+  /// **[C]** This record with the fields given replaced (a field left out
+  /// stays; null clears it).
+  TomSecretsDeviceRecord copy({
+    Object? platform = _keep,
+    Object? pairedBy = _keep,
+    Object? keyIds = _keep,
+    Object? approverKeyId = _keep,
+    Object? approverKeySince = _keep,
+    Object? linkKeySince = _keep,
+    Object? revoked = _keep,
+    Object? githubAuth = _keep,
+    Object? githubTokenExpires = _keep,
+    Object? serviceKey = _keep,
+    Object? outerKey = _keep,
+    Object? approverKey = _keep,
+    Object? revocation = _keep,
+    DateTime? paired,
+  }) {
+    T pick<T>(Object? given, T current) =>
+        identical(given, _keep) ? current : given as T;
+    return TomSecretsDeviceRecord(
+      device: device,
+      paired: paired ?? this.paired,
+      platform: pick(platform, this.platform),
+      pairedBy: pick(pairedBy, this.pairedBy),
+      keyIds: pick(keyIds, this.keyIds),
+      approverKeyId: pick(approverKeyId, this.approverKeyId),
+      approverKeySince: pick(approverKeySince, this.approverKeySince),
+      linkKeySince: pick(linkKeySince, this.linkKeySince),
+      revoked: pick(revoked, this.revoked),
+      githubAuth: pick(githubAuth, this.githubAuth),
+      githubTokenExpires: pick(githubTokenExpires, this.githubTokenExpires),
+      serviceKey: pick(serviceKey, this.serviceKey),
+      outerKey: pick(outerKey, this.outerKey),
+      approverKey: pick(approverKey, this.approverKey),
+      revocation: pick(revocation, this.revocation),
+    );
+  }
+
   /// This record with [serviceKey] replaced.
-  TomSecretsDeviceRecord withServiceKey(String? key) => TomSecretsDeviceRecord(
-    device: device,
-    platform: platform,
-    paired: paired,
-    pairedBy: pairedBy,
-    keyIds: keyIds,
-    approverKeyId: approverKeyId,
-    approverKeySince: approverKeySince,
-    linkKeySince: linkKeySince,
-    revoked: revoked,
-    githubAuth: githubAuth,
-    githubTokenExpires: githubTokenExpires,
-    serviceKey: key,
-  );
+  TomSecretsDeviceRecord withServiceKey(String? key) => copy(serviceKey: key);
 
   /// This record with [githubAuth] and [githubTokenExpires] replaced.
   TomSecretsDeviceRecord withGitHub(
     TomSecretsGitHubAuth? auth,
     DateTime? expires,
-  ) => TomSecretsDeviceRecord(
-    device: device,
-    platform: platform,
-    paired: paired,
-    pairedBy: pairedBy,
-    keyIds: keyIds,
-    approverKeyId: approverKeyId,
-    approverKeySince: approverKeySince,
-    linkKeySince: linkKeySince,
-    revoked: revoked,
-    githubAuth: auth,
-    githubTokenExpires: expires,
-    serviceKey: serviceKey,
-  );
+  ) => copy(githubAuth: auth, githubTokenExpires: expires);
 
   /// Whether it was revoked.
   bool get isRevoked => revoked != null;
@@ -161,7 +195,36 @@ final class TomSecretsDeviceRecord {
     'githubAuth': ?githubAuth?.name,
     if (githubTokenExpires != null)
       'githubTokenExpires': githubTokenExpires!.toUtc().toIso8601String(),
+    'outerKey': ?outerKey,
+    'approverKey': ?approverKey,
+    'revocation': ?revocation,
   };
+
+  /// **[C]** The record of [json] as [toJson] writes it.
+  static TomSecretsDeviceRecord fromJson(Map<String, Object?> json) {
+    DateTime? time(String key) => json[key] is String
+        ? DateTime.tryParse(json[key]! as String)?.toUtc()
+        : null;
+    Map<String, Object?>? map(String key) =>
+        (json[key] as Map?)?.cast<String, Object?>();
+    return TomSecretsDeviceRecord(
+      device: json['device']! as String,
+      platform: json['platform'] as String?,
+      paired: time('paired') ?? DateTime.utc(1970),
+      pairedBy: json['pairedBy'] as String?,
+      keyIds: [for (final k in (json['keyIds'] as List? ?? const [])) '$k'],
+      approverKeyId: json['approverKeyId'] as String?,
+      approverKeySince: time('approverKeySince'),
+      linkKeySince: time('linkKeySince'),
+      revoked: time('revoked'),
+      githubAuth: TomSecretsGitHubAuth.of(json['githubAuth'] as String?),
+      githubTokenExpires: time('githubTokenExpires'),
+      serviceKey: json['serviceKey'] as String?,
+      outerKey: json['outerKey'] as String?,
+      approverKey: map('approverKey'),
+      revocation: map('revocation'),
+    );
+  }
 }
 
 /// The device records of the primary vault [file].
@@ -231,6 +294,9 @@ final class TomSecretsDeviceRecords {
         githubAuth: r.githubAuth ?? joined.githubAuth,
         githubTokenExpires: r.githubTokenExpires ?? joined.githubTokenExpires,
         serviceKey: r.serviceKey ?? joined.serviceKey,
+        outerKey: r.outerKey ?? joined.outerKey,
+        approverKey: r.approverKey ?? joined.approverKey,
+        revocation: r.revocation ?? joined.revocation,
       );
     }
     return joined;
@@ -274,6 +340,15 @@ final class TomSecretsDeviceRecords {
       set(_githubAuth, record.githubAuth?.name);
       set(_serviceKey, record.serviceKey);
       set(_githubTokenExpires, time(record.githubTokenExpires));
+      set(_outerKey, record.outerKey);
+      set(
+        _approverKey,
+        record.approverKey == null ? null : jsonEncode(record.approverKey),
+      );
+      set(
+        _revocation,
+        record.revocation == null ? null : jsonEncode(record.revocation),
+      );
     });
   }
 
@@ -308,19 +383,8 @@ final class TomSecretsDeviceRecords {
     ];
     if (add.isEmpty && record != null) return false;
     put(
-      TomSecretsDeviceRecord(
-        device: device,
-        platform: record?.platform,
-        paired: record?.paired ?? now,
-        pairedBy: record?.pairedBy,
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
         keyIds: [...have, ...add],
-        approverKeyId: record?.approverKeyId,
-        approverKeySince: record?.approverKeySince,
-        linkKeySince: record?.linkKeySince,
-        revoked: record?.revoked,
-        githubAuth: record?.githubAuth,
-        githubTokenExpires: record?.githubTokenExpires,
-        serviceKey: record?.serviceKey,
       ),
     );
     return true;
@@ -346,27 +410,54 @@ final class TomSecretsDeviceRecords {
       if (!r.isRevoked && !r.keyIds.contains(keyId)) r,
   ];
 
-  /// Marks [device] revoked at [at]; whether it had a record.
-  bool revoke(String device, DateTime at) {
+  /// Marks [device] revoked at [at], with the approved device change
+  /// [approval] that revoked it (**[C]**); whether it had a record.
+  bool revoke(String device, DateTime at, {Map<String, Object?>? approval}) {
     final record = byDevice(device);
     if (record == null) return false;
+    put(record.copy(revoked: at, revocation: approval));
+    return true;
+  }
+
+  /// **[C]** Records [device]'s slot public key [outerKey] (base64) and its
+  /// approver public key [approverKey]; a device without a record yet (the
+  /// first one, never paired) gets one, paired at [now]. Whether the record
+  /// changed.
+  bool setDeviceKeys(
+    String device, {
+    String? outerKey,
+    Map<String, Object?>? approverKey,
+    required DateTime now,
+  }) {
+    final record = byDevice(device);
+    final changed =
+        record == null ||
+        (outerKey != null && record.outerKey != outerKey) ||
+        (approverKey != null &&
+            jsonEncode(record.approverKey) != jsonEncode(approverKey));
+    if (!changed) return false;
     put(
-      TomSecretsDeviceRecord(
-        device: record.device,
-        platform: record.platform,
-        paired: record.paired,
-        pairedBy: record.pairedBy,
-        keyIds: record.keyIds,
-        approverKeyId: record.approverKeyId,
-        approverKeySince: record.approverKeySince,
-        linkKeySince: record.linkKeySince,
-        revoked: at,
-        githubAuth: record.githubAuth,
-        githubTokenExpires: record.githubTokenExpires,
-        serviceKey: record.serviceKey,
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        outerKey: outerKey ?? record?.outerKey,
+        approverKey: approverKey ?? record?.approverKey,
       ),
     );
     return true;
+  }
+
+  /// **[C]** Removes [device]'s record (a pairing forgotten); whether it
+  /// had one.
+  bool remove(String device) {
+    final group = _group();
+    if (group == null) return false;
+    final same = [
+      for (final e in group.entries)
+        if (e.label == device) e,
+    ];
+    for (final e in same) {
+      file.deletePermanently(e);
+    }
+    return same.isNotEmpty;
   }
 
   static TomSecretsDeviceRecord? _read(KdbxEntry e) {
@@ -400,6 +491,18 @@ final class TomSecretsDeviceRecords {
       githubAuth: TomSecretsGitHubAuth.of(text(_githubAuth)),
       githubTokenExpires: time(_githubTokenExpires),
       serviceKey: text(_serviceKey),
+      outerKey: text(_outerKey),
+      approverKey: _json(text(_approverKey)),
+      revocation: _json(text(_revocation)),
     );
+  }
+
+  static Map<String, Object?>? _json(String? text) {
+    if (text == null || text.isEmpty) return null;
+    try {
+      return (jsonDecode(text) as Map).cast<String, Object?>();
+    } on Object {
+      return null;
+    }
   }
 }

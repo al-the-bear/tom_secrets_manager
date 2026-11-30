@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.31.0
+
+- Per-device key slots (tsm_d15): the service keeps its slot key (trust
+  material and keychain `tsm.slot-key.<device>`, read before the primary
+  opens), records it and its approver key in its device record, and every
+  codec writes format-2 files with a slot for each device of the moment
+  (`TomSecretsSlotDirectory`, shared by the vault set and the openers);
+  `vaultKeySet.slots` hands the app what opens and writes them;
+  `pair.record`'s `record.slotKey` records a new device and writes the
+  format-2 vaults again with its slot (`rewriteSlotVaults`).
+- Device changes approved by another trusted device: `device.change`
+  (revoke, slot, forget), `device.change.cancel`, `device.changes`;
+  `devicechange_needed` / `devicechange.answer` / `devicechange_closed` on
+  the approval link, `devicechange.approve` for the approving app, the
+  `device_change` event; the master password where no other approver
+  exists. A revocation writes every format-2 vault again without the
+  device's slot and audits it. `pair.revoke` is gone (a revocation is a
+  device change). `TomSecretsApprovals.requestDeviceChange`,
+  `TomSecretsApproverLinks.answerDeviceChange`,
+  `TomSecretsService.changeDevice`, `TomSecretsDeviceChangeRefused`,
+  `TomSecretsDeviceChangeNeedsPassword`, `TomSecretsVaultSet.slots`,
+  `heldStored`, `TomSecretsFileOpener(slots:)`,
+  `TomSecretsGitHubOpener(slots:)`.
+- A format-2 file is never taken for a key change (`keyChanged`).
+
 ## 0.30.0
 
 - `settings.set` from an admin other than the app (`tsm settings set`,

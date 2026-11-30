@@ -576,7 +576,15 @@ final class TomSecretsFirstRun {
         containerKey,
       );
       await container.write(setup.settings);
-      if (trust != null) await container.writeTrust(trust);
+      if (trust != null) {
+        await container.writeTrust(trust);
+        // The slot secret also in the keychain: it opens a format-2 primary
+        // before the container is read (tsm_d15).
+        await store?.write(
+          tomSecretsSlotKeyHandle(trust.device),
+          trust.slotSecretBase64,
+        );
+      }
 
       await _writeBootstrap(
         primary: locator.text,

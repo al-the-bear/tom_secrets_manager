@@ -71,7 +71,12 @@ final class FakeIdle implements TomSecretsIdleSource {
   Future<Duration?> idleTime() async => idle;
 }
 
-KdbxEntry _add(KdbxFile file, List<String> path, String title, String pw) {
+KdbxEntry addDemoEntry(
+  KdbxFile file,
+  List<String> path,
+  String title,
+  String pw,
+) {
   var group = file.body.rootGroup;
   for (final name in path) {
     group =
@@ -141,7 +146,7 @@ final class Demo {
       'team',
       argon2: testArgon2,
     );
-    _add(team, ['Api'], 'Token', 'demo-api-token');
+    addDemoEntry(team, ['Api'], 'Token', 'demo-api-token');
     await File(demo.teamPath).writeAsBytes(await team.save());
 
     final primary = tomSecretsNewVault(
@@ -149,7 +154,7 @@ final class Demo {
       'primary',
       argon2: testArgon2,
     );
-    _add(primary, ['Db'], 'Main', 'demo-db-pw');
+    addDemoEntry(primary, ['Db'], 'Main', 'demo-db-pw');
     TomSecretsPrimaryVaults(primary).put(
       TomSecretsVaultKeys(
         name: 'team',

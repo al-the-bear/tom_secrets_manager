@@ -30,6 +30,7 @@ import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityKeyLength;
 import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 
 import 'approval_link.dart';
+import 'outer.dart' show TomSecretsSlotPublicKey;
 import 'pairing_words.dart';
 import 'relay.dart';
 import 'signed_objects.dart';
@@ -415,6 +416,7 @@ final class TomSecretsPairingPeerKeys {
     this.linkRelay,
     this.linkId,
     this.serviceKey,
+    this.slotKey,
   });
 
   /// From [toJson].
@@ -434,7 +436,20 @@ final class TomSecretsPairingPeerKeys {
             ? null
             : json['linkId'] as String,
         serviceKey: _serviceKey(json['serviceKey']),
+        slotKey: _slotKey(json['slotKey']),
       );
+
+  /// **[C]** A peer's slot public key when it is one that can be read
+  /// (base64 of 1,216 bytes); anything else is none (an older peer).
+  static String? _slotKey(Object? key) {
+    if (key is! String) return null;
+    try {
+      TomSecretsSlotPublicKey.fromBase64(key);
+      return key;
+    } on Object {
+      return null;
+    }
+  }
 
   /// A peer's service key when it is one that can be read (base64 of the
   /// right length); anything else is none (an older peer, or a phone).
@@ -487,10 +502,15 @@ final class TomSecretsPairingPeerKeys {
   /// paired device knows every other service's key.
   final String? serviceKey;
 
+  /// **[C]** The device's slot public key (base64, tsm_d15): format-2 vault
+  /// files get a slot for it. The giving side records it with the device.
+  final String? slotKey;
+
   /// The JSON.
   Map<String, Object?> toJson() => {
     'linkKey': linkKey.toJson(),
     'serviceKey': ?serviceKey,
+    'slotKey': ?slotKey,
     if (approverKey != null) 'approverKey': approverKey!.toJson(),
     'linkAddress': ?linkAddress,
     'linkRelay': ?linkRelay,

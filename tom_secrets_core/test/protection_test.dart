@@ -318,10 +318,10 @@ void main() {
         tomSecretsOuterDecrypt(content, path: path, keys: [key]),
         outerFails('not a .tsmx file'),
       );
-      final v2 = Uint8List.fromList(file)..[4] = 2;
+      final v3 = Uint8List.fromList(file)..[4] = 3;
       await expectLater(
-        tomSecretsOuterDecrypt(v2, path: path, keys: [key]),
-        outerFails('format version 2'),
+        tomSecretsOuterDecrypt(v3, path: path, keys: [key]),
+        outerFails('format version 3'),
       );
     });
 

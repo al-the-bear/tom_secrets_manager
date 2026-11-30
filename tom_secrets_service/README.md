@@ -390,8 +390,15 @@ a host this device approves for, with the approval-token key both derived
 and **[C]** the relay link both sides agreed on, and on the giving side the
 device record in the primary. A machine set up by `tsm pair --relay
 tsm:<url>` offers that relay server for the link, and keeps the relay's
-instance token (`--token-env`) in the keychain. `pair.revoke` ends a
-pairing, `pair.list` lists the device records.
+instance token (`--token-env`) in the keychain. `pair.list` lists the
+device records. **[C]** A revocation, a slot key set by hand and a revoked
+device forgotten are device changes (`device.change`): carried out once
+another trusted device approved them over the approval link
+(`devicechange.approve` there), or, where there is none, with the master
+password; a revocation writes every format-2 vault again without the
+device's slot. The service keeps its slot key in its trust material and
+the keychain (`tsm.slot-key.<device>`), and writes format-2 files with a
+slot for every device of the moment.
 
 ### The audit log
 
@@ -435,7 +442,8 @@ a claim in the clear is refused (`malformed`, reason `unsealed`).
 | `subscribe` | the events `unlocked`, `locked`, `unlock_needed`, `store_changed`, `store_state`, `key_expiry`, `approval_needed`, `approval_closed`, `rate_limited`, `github_sign_in` |
 | `approve`, `approvals.list`, `approval.issue`, `approval.redeem`, `approvers.cliSwitch` | answering approvals, and command-line approvals on or off |
 | `grants.list`, `grants.add`, `grants.revoke` | the allow list |
-| `pair.identity`, `pair.record`, `pair.revoke`, `pair.list` | pairing records; **[C]** `pair.identity` with a relay server names it for the approval link with a fresh link id, `pair.record`'s `link` keeps the relay link agreed |
+| `pair.identity`, `pair.record`, `pair.list` | pairing records; **[C]** `pair.identity` with a relay server names it for the approval link with a fresh link id, `pair.record`'s `link` keeps the relay link agreed, its `record.slotKey` the new device's slot key |
+| **[C]** `device.change`, `device.change.cancel`, `device.changes`, `devicechange.approve` | device changes (tsm_d15): prepared here and approved by another trusted device, or answered for a paired host |
 | `relay.token.set`, `relay.token.list` | **[C]** a relay server's instance token kept in the keychain for the approval link and the mailbox puts through it (manager app only); never answered |
 | `relay.put` | **[C]** a share put into members' mailboxes on a relay server with the kept instance token (manager app only; a shared vault whose mailbox relay is a relay server) |
 | `audit.query` | the audit log |

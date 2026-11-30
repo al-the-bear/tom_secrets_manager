@@ -49,7 +49,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.30.0';
+const String tomSecretsServiceVersion = '0.31.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -487,6 +487,114 @@ final class TomSecretsService
     return identityKey;
   }
 
+  /// **[C]** This device's slot secret as the keychain keeps it, or null.
+  Future<Uint8List?> _keychainSlotSecret() async {
+    final keychain = config.keychain;
+    if (keychain == null) return null;
+    try {
+      if (keychain is TomSecretStoreAvailability &&
+          !await (keychain as TomSecretStoreAvailability).isAvailable()) {
+        return null;
+      }
+      final text = await keychain.read(tomSecretsSlotKeyHandle(config.host));
+      if (text == null || text.isEmpty) return null;
+      final bytes = base64.decode(text);
+      return bytes.length == 32 ? bytes : null;
+    } on Object catch (e) {
+      log.error('keychain_failed', e);
+      return null;
+    }
+  }
+
+  /// **[C]** This device's slot key (tsm_d15): the keychain's copy when
+  /// there is one (it opened the primary), else the trust material's, made
+  /// now when it has none, copied into the keychain. The directory holds it
+  /// from then on.
+  Future<void> _takeSlotKey(TomSecretsTrust trust) async {
+    final kept = _slots.selfSecret;
+    final changed = kept != null
+        ? trust.setSlotSecret(kept, now)
+        : trust.ensureSlotKey(now);
+    if (changed) await _device!.writeTrust(trust);
+    if (kept == null) {
+      try {
+        await config.keychain?.write(
+          tomSecretsSlotKeyHandle(config.host),
+          trust.slotSecretBase64,
+        );
+      } on Object catch (e) {
+        log.error('keychain_failed', e);
+      }
+    }
+    _slots.selfSecret = base64.decode(trust.slotSecretBase64);
+  }
+
+  /// **[C]** This device's record names its slot public key and its approver
+  /// public key (tsm_d15), unless it is revoked; whether it changed.
+  Future<bool> _recordDeviceKeys(KdbxFile primary) async {
+    final trust = _trust;
+    if (trust == null) return false;
+    final records = TomSecretsDeviceRecords(primary);
+    if (records.byDevice(trust.device)?.isRevoked ?? false) return false;
+    return records.setDeviceKeys(
+      trust.device,
+      outerKey: (await trust.slotKey()).publicKey.toBase64(),
+      approverKey: (await trust.approverKey()).publicKey.toJson(),
+      now: now,
+    );
+  }
+
+  /// **[C]** The devices a format-2 write carries, from the primary's device
+  /// records ([tomSecretsSlotDevices]): at every unlock, refresh and save of
+  /// the primary. A revocation nobody approved is logged, and that
+  /// device keeps its slot.
+  Future<void> _syncSlotDevices() async {
+    final primary = _vaults.primary;
+    if (primary == null) return;
+    final unapproved = <String>[];
+    _slots.devices = await tomSecretsSlotDevices(
+      TomSecretsDeviceRecords(primary.file).list(),
+      unapproved: unapproved,
+    );
+    if (unapproved.isNotEmpty) {
+      log.info('revocation_unapproved', {'devices': unapproved.length});
+    }
+  }
+
+  /// **[C]** Writes every format-2 vault this machine holds again (the
+  /// primary first), with a slot for each device of the moment and under a
+  /// new file key: after a pairing (the new device's slot) and a revocation
+  /// (without the revoked device's slot). Answers the stores written; one
+  /// that cannot be written is logged and left to its next write.
+  Future<List<String>> rewriteSlotVaults() async {
+    await _syncSlotDevices();
+    final written = <String>[];
+    final names = [
+      ?_vaults.primaryName,
+      for (final s in _vaults.status)
+        if (s.name != _vaults.primaryName) s.name,
+    ];
+    for (final name in names) {
+      final held = _vaults.heldStored(name);
+      if (held == null) continue;
+      try {
+        if (tomSecretsOuterFormatOf(held) != tomSecretsOuterVersionDevices) {
+          continue;
+        }
+      } on TomSecretsOuterException {
+        continue; // A plain `.kdbx`.
+      }
+      try {
+        await _vaults.edit(name, (_) {});
+        written.add(name);
+      } on Object catch (e) {
+        log.error('slot_rewrite_failed', e);
+      }
+    }
+    log.info('slot_rewrite', {'stores': written.length});
+    return written;
+  }
+
   /// This device's record names its service's identity key; whether the
   /// record changed.
   bool _recordServiceKey(KdbxFile primary) =>
@@ -510,11 +618,23 @@ final class TomSecretsService
           clock: config.clock,
           remoteFor: config.githubRemoteFor,
           readerFor: config.githubReaderFor,
+          slots: _slots,
         )
       : null;
+
+  /// **[C]** This device's slot secret and the devices a format-2 write
+  /// carries (tsm_d15), shared by the vault set and the openers.
+  final TomSecretsSlotDirectory _slots = TomSecretsSlotDirectory();
+
   late final TomSecretsVaultSet _vaults = TomSecretsVaultSet(
-    opener: config.opener ?? TomSecretsLocatorOpener(github: _github),
+    opener:
+        config.opener ??
+        TomSecretsLocatorOpener(
+          file: TomSecretsFileOpener(slots: _slots),
+          github: _github,
+        ),
     clock: config.clock,
+    slots: _slots,
   )..onPrimaryKeysChanged = _primaryKeysTaken;
 
   /// The set took up the primary's next keys (part-key-rotation): they are
@@ -1001,6 +1121,9 @@ final class TomSecretsService
     final primaryLocator = _primaryLocator;
     final TomSecretsOpenedVault primary;
     var keys = await _withKeychainKeys(primaryLocator, given);
+    // This device's slot secret from the keychain: it opens a format-2
+    // primary (tsm_d15) before the device settings container is read.
+    _slots.selfSecret = await _keychainSlotSecret();
     TomSecretsOpenedVault? opened;
     Object? refused;
     StackTrace? refusedTrace;
@@ -1055,11 +1178,14 @@ final class TomSecretsService
       _vaults.refreshInterval = Duration(
         minutes: refreshMinutes > 0 ? refreshMinutes : 5,
       );
-      await _vaults.openStores(machine: machine, served: settings.servedStores);
       final trust = _trust = await _device!.trust(config.host, now: now);
       // Trust material written before the key dates were kept counts its
       // keys' rotation age from this unlock.
       if (trust.stampKeyDates(now)) await _device!.writeTrust(trust);
+      // The slot key opens the format-2 vaults (tsm_d15): taken before
+      // they are opened.
+      await _takeSlotKey(trust);
+      await _vaults.openStores(machine: machine, served: settings.servedStores);
       _audit = TomSecretsAuditLog(
         '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit',
         _trust!.auditKey,
@@ -1128,7 +1254,9 @@ final class TomSecretsService
     // next save is no merge.
     try {
       final primary = _vaults.primary;
-      if (primary != null && _recordServiceKey(primary.file)) {
+      if (primary != null &&
+          (_recordServiceKey(primary.file) |
+              await _recordDeviceKeys(primary.file))) {
         await savePrimary();
       }
     } on Object catch (e) {
@@ -1149,6 +1277,7 @@ final class TomSecretsService
   /// app lists the devices still missing. A finished rotation's next keys
   /// leave the keychain.
   Future<void> _takeNextKeys() async {
+    await _syncSlotDevices();
     final primary = _vaults.primary;
     final trust = _trust;
     if (primary == null || trust == null) return;
@@ -1923,6 +2052,7 @@ final class TomSecretsService
     _linkServer = null;
     _audit = null;
     _trust = null;
+    _slots.clear();
     _pendingStatement = null;
     _statementDelivered.clear();
     _lastDelivery = null;
@@ -2810,6 +2940,7 @@ final class TomSecretsService
       linkRelay: relay == null ? null : TomSecretsRelayId.parse(relay).text,
       linkId: relay == null ? null : tomSecretsNewLinkId(),
       serviceKey: base64.encode(identityKey),
+      slotKey: (await trust.slotKey()).publicKey.toBase64(),
     );
   }
 
@@ -2829,10 +2960,12 @@ final class TomSecretsService
     ({String relay, String linkId})? link,
     ({String? platform, List<String> keyIds})? record,
     String? serviceKey,
+    String? slotKey,
   }) async {
     final trust = _trust;
     final primary = _vaults.primary;
     if (trust == null || primary == null) throw StateError('locked');
+    if (slotKey != null) TomSecretsSlotPublicKey.fromBase64(slotKey);
     final at = now;
     trust.recordPeer(
       device: device,
@@ -2860,9 +2993,15 @@ final class TomSecretsService
               : at,
           // The identity key of the service that device runs.
           serviceKey: serviceKey,
+          // [C] Its slot key and approver key (tsm_d15).
+          outerKey: slotKey,
+          approverKey: approverKey?.toJson(),
         ),
       );
       await savePrimary();
+      // The new device's slot in every format-2 vault this machine holds,
+      // so it opens them at its first unlock.
+      if (slotKey != null) await rewriteSlotVaults();
     }
     await _approvals?.reload();
     _approverLinks?.refresh();
@@ -2875,26 +3014,189 @@ final class TomSecretsService
     _remindKeys();
   }
 
-  /// Revokes the paired [device] (`pair.revoke`): what this device recorded
-  /// of it goes (it approves here no longer, this device approves for it no
-  /// longer), and its device record in the primary is marked revoked.
-  /// Whether anything was recorded of it.
-  Future<bool> revokePairing(String device) async {
+  /// **[C]** The device changes this device prepared that wait for an
+  /// approval (tsm_d15), by change id.
+  final Map<String, Map<String, Object?>> _preparedChanges = {};
+
+  /// **[C]** The device changes waiting for another device's approval.
+  List<Map<String, Object?>> get preparedChanges => [
+    for (final c in _preparedChanges.values)
+      {
+        ...c,
+        'approvers': _approvals?.deviceChangeApprovers(c['device']! as String),
+      },
+  ];
+
+  /// **[C]** Prepares the device change [action] of [device] (tsm_d15,
+  /// `device.change`): a revocation, a slot key set by hand ([outerKey]), a
+  /// revoked device's record forgotten. With an approver recorded at pairing
+  /// other than [device] itself the change waits for one of them to approve
+  /// it over the approval link, and is carried out then (answered `pending`
+  /// with the approvers; the outcome comes as a `device_change` event).
+  /// Without one, [passwordProven] (the master password typed now) lets this
+  /// device approve it itself; otherwise it is refused
+  /// ([TomSecretsDeviceChangeNeedsPassword]). Throws [ArgumentError] for a
+  /// change that cannot be made (an unknown device, this device itself, a
+  /// device not revoked forgotten, a slot key that cannot be read).
+  Future<({String changeId, bool done, List<String> approvers})> changeDevice({
+    required TomSecretsDeviceChangeAction action,
+    required String device,
+    String? outerKey,
+    bool passwordProven = false,
+  }) async {
     final trust = _trust;
     final primary = _vaults.primary;
-    if (trust == null || primary == null) throw StateError('locked');
-    final before = trust.approvers.length + trust.hosts.length;
-    trust.approvers.removeWhere((a) => a.device == device);
-    trust.hosts.removeWhere((h) => h.host == device);
-    final trusted = trust.approvers.length + trust.hosts.length != before;
-    if (trusted) await writeTrust();
-    final recorded = TomSecretsDeviceRecords(primary.file).revoke(device, now);
-    if (recorded) await savePrimary();
+    final approvals = _approvals;
+    if (trust == null || primary == null || approvals == null) {
+      throw StateError('locked');
+    }
+    if (device == trust.device) {
+      throw ArgumentError.value(device, 'device', 'this device itself');
+    }
+    final record = TomSecretsDeviceRecords(primary.file).byDevice(device);
+    final trusted =
+        trust.approver(device) != null || trust.host(device) != null;
+    if (record == null && !trusted) {
+      throw ArgumentError.value(device, 'device', 'no paired device');
+    }
+    switch (action) {
+      case TomSecretsDeviceChangeAction.slot:
+        if (outerKey == null) throw ArgumentError('a slot key');
+        TomSecretsSlotPublicKey.fromBase64(outerKey);
+        if (record == null) {
+          throw ArgumentError.value(device, 'device', 'no device record');
+        }
+      case TomSecretsDeviceChangeAction.forget:
+        if (record != null && !record.isRevoked) {
+          throw ArgumentError.value(device, 'device', 'revoke it first');
+        }
+      case TomSecretsDeviceChangeAction.revoke:
+        break;
+    }
+    final change = tomSecretsDeviceChange(
+      action: action,
+      device: device,
+      preparedBy: trust.device,
+      created: now,
+      outerKey: action == TomSecretsDeviceChangeAction.slot ? outerKey : null,
+    );
+    final changeId = change['id']! as String;
+    final approvers = approvals.deviceChangeApprovers(device);
+    if (approvers.isEmpty) {
+      if (!passwordProven) throw const TomSecretsDeviceChangeNeedsPassword();
+      final signed = await tomSecretsApproveDeviceChange(
+        change,
+        approver: trust.device,
+        key: await trust.approverKey(),
+        by: TomSecretsDeviceChangeBy.masterPassword,
+      );
+      await _applyDeviceChange(signed);
+      return (changeId: changeId, done: true, approvers: const <String>[]);
+    }
+    _preparedChanges[changeId] = change;
+    unawaited(
+      approvals
+          .requestDeviceChange(change)
+          .then(_applyDeviceChange)
+          .catchError((Object e) {
+            _emit({
+              'op': 'device_change',
+              'changeId': changeId,
+              'action': action.name,
+              'device': device,
+              'state': 'refused',
+              'reason': e is TomSecretsDeviceChangeRefused ? e.reason : '$e',
+            });
+          })
+          .whenComplete(() => _preparedChanges.remove(changeId)),
+    );
+    _emit({
+      'op': 'device_change',
+      'changeId': changeId,
+      'action': action.name,
+      'device': device,
+      'state': 'pending',
+      'approvers': approvers,
+    });
+    return (changeId: changeId, done: false, approvers: approvers);
+  }
+
+  /// **[C]** Ends the device change [changeId] this device prepared without
+  /// carrying it out; whether one waited.
+  bool cancelDeviceChange(String changeId) =>
+      _approvals?.cancelDeviceChange(changeId) ?? false;
+
+  /// Carries out the approved device change [signed]: what it changes in
+  /// the trust material and the primary's device records, then every
+  /// format-2 vault written again with the devices of the moment.
+  Future<void> _applyDeviceChange(Map<String, Object?> signed) async {
+    final trust = _trust;
+    final primary = _vaults.primary;
+    final changeId = signed['id']! as String;
+    final device = signed['device']! as String;
+    final action = TomSecretsDeviceChangeAction.of(
+      signed['action'] as String?,
+    )!;
+    void emit(String state, [Map<String, Object?> more = const {}]) => _emit({
+      'op': 'device_change',
+      'changeId': changeId,
+      'action': action.name,
+      'device': device,
+      'state': state,
+      ...more,
+    });
+    if (trust == null || primary == null) {
+      emit('failed', {'reason': 'locked'});
+      return;
+    }
+    final records = TomSecretsDeviceRecords(primary.file);
+    switch (action) {
+      case TomSecretsDeviceChangeAction.revoke:
+        trust.approvers.removeWhere((a) => a.device == device);
+        trust.hosts.removeWhere((h) => h.host == device);
+        await writeTrust();
+        records.revoke(device, now, approval: signed);
+      case TomSecretsDeviceChangeAction.slot:
+        final record = records.byDevice(device);
+        if (record != null) {
+          records.put(record.copy(outerKey: signed['outerKey']));
+        }
+      case TomSecretsDeviceChangeAction.forget:
+        trust.approvers.removeWhere((a) => a.device == device);
+        trust.hosts.removeWhere((h) => h.host == device);
+        await writeTrust();
+        records.remove(device);
+    }
+    try {
+      await savePrimary();
+    } on Object catch (e) {
+      log.error('device_change_failed', e);
+      emit('failed', {'reason': 'save'});
+      return;
+    }
     await _approvals?.reload();
     _approverLinks?.refresh();
     _relayLinkHost?.refresh();
-    log.info('pairing_revoked', {'device': device});
-    return trusted || recorded;
+    _audit?.add(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: {
+          'kind': 'device-change',
+          'exe': 'device change approved by ${signed['approver']}',
+        },
+        refs: ['${action.name}: $device'],
+        outcome: 'device_change',
+        approver: signed['approver'] as String?,
+      ),
+    );
+    final rewritten = await rewriteSlotVaults();
+    log.info('device_changed', {
+      'action': action.name,
+      'by': signed['by'],
+      'rewritten': rewritten.length,
+    });
+    emit('done', {'approver': signed['approver'], 'rewritten': rewritten});
   }
 
   /// The device records of the primary (`pair.list`).
@@ -5584,15 +5886,8 @@ final class _AdminSession {
                     ],
                   ),
             serviceKey: r?['serviceKey'] as String?,
+            slotKey: r?['slotKey'] as String?,
           );
-          connection.send({'op': 'ok', 'id': id});
-        case 'pair.revoke':
-          final device = m['device'];
-          if (device is! String) malformed('pair.revoke names a device');
-          if (!await service.revokePairing(device)) {
-            connection.sendError(id, 'not_found', 'no paired device $device');
-            return;
-          }
           connection.send({'op': 'ok', 'id': id});
         case 'pair.list':
           connection.send({
@@ -5609,6 +5904,130 @@ final class _AdminSession {
       connection.sendError(id, 'malformed', 'a key cannot be read', {
         'reason': 'pair',
       });
+    }
+  }
+
+  /// The device-change requests (protocol.md 6.3, tsm_d15).
+  Future<void> _deviceChange(int id, String op, Map<String, Object?> m) async {
+    void malformed(String message, [String reason = 'device_change']) =>
+        connection.sendError(id, 'malformed', message, {'reason': reason});
+    switch (op) {
+      case 'device.change':
+        final action = TomSecretsDeviceChangeAction.of(m['action'] as String?);
+        final device = m['device'];
+        final outerKey = m['outerKey'];
+        if (action == null ||
+            device is! String ||
+            (outerKey != null && outerKey is! String)) {
+          return malformed('device.change names an action and a device');
+        }
+        var proven = false;
+        if (m['password'] != null) {
+          // Taken only where no other device approves (the service checks).
+          final key = _bundleKey;
+          if (key == null) {
+            connection.sendError(
+              id,
+              'unsupported',
+              'a connection that claimed the service sends no sealed fields',
+            );
+            return;
+          }
+          final delay = service.config.authDelay(service._authFailures);
+          if (delay > Duration.zero) await Future<void>.delayed(delay);
+          final sealed = await _sealedField(id, key, op, 'password', m);
+          if (sealed == null) return;
+          try {
+            proven = service.vaults.primaryPasswordMatches(utf8.decode(sealed));
+          } on FormatException {
+            proven = false;
+          } finally {
+            sealed.fillRange(0, sealed.length, 0);
+          }
+          if (!proven) {
+            service._authFailures++;
+            connection.sendError(id, 'denied', 'the master password is wrong', {
+              'reason': 'bad_password',
+            });
+            return;
+          }
+          service._authFailures = 0;
+        }
+        try {
+          final started = await service.changeDevice(
+            action: action,
+            device: device,
+            outerKey: outerKey as String?,
+            passwordProven: proven,
+          );
+          connection.send({
+            'op': 'deviceChange',
+            'id': id,
+            'changeId': started.changeId,
+            'state': started.done ? 'done' : 'pending',
+            'approvers': started.approvers,
+          });
+        } on TomSecretsDeviceChangeNeedsPassword {
+          connection.sendError(
+            id,
+            'denied',
+            'no other trusted device can approve it: the master password does',
+            {'reason': 'password_needed'},
+          );
+        } on ArgumentError catch (e) {
+          if (e.message == 'no paired device') {
+            connection.sendError(id, 'not_found', 'no paired device $device');
+            return;
+          }
+          malformed('${e.message}');
+        } on FormatException catch (e) {
+          malformed(e.message);
+        }
+      case 'device.change.cancel':
+        final changeId = m['changeId'];
+        if (changeId is! String) return malformed('device.change.cancel');
+        if (!service.cancelDeviceChange(changeId)) {
+          connection.sendError(id, 'not_found', 'no change $changeId waits');
+          return;
+        }
+        connection.send({'op': 'ok', 'id': id});
+      case 'device.changes':
+        connection.send({
+          'op': 'deviceChanges',
+          'id': id,
+          'changes': service.preparedChanges,
+        });
+      case 'devicechange.approve':
+        final approvalId = m['approvalId'];
+        final decision = m['decision'];
+        final links = service.approverLinks;
+        if (approvalId is! String ||
+            (decision != 'approve' && decision != 'never')) {
+          return malformed(
+            'devicechange.approve names an approvalId and a '
+            'decision (approve or never)',
+          );
+        }
+        if (links == null) {
+          connection.sendError(id, 'not_found', 'no change $approvalId waits');
+          return;
+        }
+        try {
+          await links.answerDeviceChange(
+            approvalId,
+            approve: decision == 'approve',
+          );
+          connection.send({'op': 'ok', 'id': id});
+        } on StateError {
+          connection.sendError(id, 'not_found', 'no change $approvalId waits');
+        } on TomSecretsLinkDeliveryException catch (e) {
+          connection.sendError(
+            id,
+            e.kind ?? 'unavailable',
+            e.hostMessage ?? e.message,
+            {'reason': e.reason ?? 'link'},
+          );
+        }
     }
   }
 
@@ -6042,6 +6461,17 @@ final class _AdminSession {
               for (final v in service.vaults.unserved)
                 {'store': v.name, 'location': v.locator},
             ],
+            // [C] What opens and writes a format-2 file (tsm_d15): this
+            // device's slot secret and the devices a write carries.
+            if (service.vaults.slots.selfSecret case final secret?)
+              'slots': {
+                'self': TomSecretsSecretSlot.ofBytes(
+                  TomProtectedValue.fromBytes(Uint8List.fromList(secret)),
+                ),
+                'devices': [
+                  for (final d in service.vaults.slots.devices) d.toBase64(),
+                ],
+              },
           });
           service.log.info('vault_keys', {'stores': keys.length});
         } on StateError catch (e) {
@@ -6852,7 +7282,24 @@ final class _AdminSession {
           return;
         }
         await _relayTokens(id, op, m);
-      case 'pair.identity' || 'pair.record' || 'pair.revoke' || 'pair.list':
+      // [C] Device changes (tsm_d15): prepared here, approved by another
+      // trusted device over the approval link, or by the master password.
+      case 'device.change' ||
+          'device.change.cancel' ||
+          'device.changes' ||
+          'devicechange.approve':
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        await _deviceChange(id, op, m);
+      case 'pair.identity' || 'pair.record' || 'pair.list':
         // The device records hold no secret, and tsm reads them for the
         // other devices' service keys (protocol.md 6.1); everything that
         // changes a pairing is the app's.

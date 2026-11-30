@@ -12,6 +12,7 @@ export 'src/auto_type.dart';
 export 'src/bcrypt_pbkdf.dart';
 export 'src/compaction.dart';
 export 'src/config.dart';
+export 'src/device_change.dart';
 export 'src/device_records.dart';
 export 'src/device_settings.dart';
 export 'src/export.dart';

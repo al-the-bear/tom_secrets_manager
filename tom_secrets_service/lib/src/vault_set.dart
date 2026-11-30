@@ -489,7 +489,11 @@ final class TomSecretsLocatorOpener
 /// through the outer layer).
 final class TomSecretsFileOpener implements TomSecretsVaultOpener {
   /// The opener.
-  const TomSecretsFileOpener();
+  const TomSecretsFileOpener({this.slots});
+
+  /// **[C]** The service's slot directory (tsm_d15), for every codec of a
+  /// `.tsmx` file.
+  final TomSecretsSlotDirectory? slots;
 
   static String _path(String locator) {
     final parsed = TomSecretsVaultLocator.parse(locator);
@@ -534,13 +538,19 @@ final class TomSecretsFileOpener implements TomSecretsVaultOpener {
       stored,
       credentials,
       outerKey: outerKey,
+      slots: slots,
     );
   }
 
   @override
   Future<Uint8List> encode(String locator, KdbxFile file, {String? outerKey}) {
     _path(locator);
-    return tomSecretsEncodeStored(locator, file, outerKey: outerKey);
+    return tomSecretsEncodeStored(
+      locator,
+      file,
+      outerKey: outerKey,
+      slots: slots,
+    );
   }
 
   /// Whether [a] and [b] are the same file: compared as they are, which
@@ -657,6 +667,7 @@ final class TomSecretsFileOpener implements TomSecretsVaultOpener {
             file,
             outerKey: outerKey,
             like: current,
+            slots: slots,
           )
         : stored;
     await _write(locator, written);
@@ -1142,11 +1153,20 @@ final RegExp _storeNamePattern = RegExp(r'^[a-z0-9][a-z0-9_-]*$');
 /// The unlocked vaults.
 final class TomSecretsVaultSet {
   /// A set opening vaults through [opener]; [clock] is the refresh's time.
-  TomSecretsVaultSet({required this.opener, DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+  TomSecretsVaultSet({
+    required this.opener,
+    DateTime Function()? clock,
+    TomSecretsSlotDirectory? slots,
+  }) : _clock = clock ?? DateTime.now,
+       slots = slots ?? TomSecretsSlotDirectory();
 
   /// The opener.
   final TomSecretsVaultOpener opener;
+
+  /// **[C]** The slot directory (tsm_d15): this device's slot secret and the
+  /// devices a format-2 write carries; the openers the service builds share
+  /// it.
+  final TomSecretsSlotDirectory slots;
 
   /// How long after a fetch a store is fetched again (the device settings'
   /// `refreshMinutes`).
@@ -1356,6 +1376,9 @@ final class TomSecretsVaultSet {
     if (opened == null || revision == null) return null;
     return (stored: opened.stored, revision: revision);
   }
+
+  /// **[C]** The file of store [name] as held (the store's bytes), or null.
+  Uint8List? heldStored(String name) => _opened[name]?.stored;
 
   /// Whether store [name] has a change not written.
   bool hasUnwritten(String name) => _unwritten.containsKey(name);
@@ -1795,6 +1818,7 @@ final class TomSecretsVaultSet {
       copy,
       outerKey: keys.outerKeyText,
       like: opened.stored,
+      slots: slots,
     );
     return save(name, stored, baseRevision: _revisionOf(opened));
   }
@@ -1933,6 +1957,7 @@ final class TomSecretsVaultSet {
         ours,
         outerKey: keys.outerKeyText,
         like: held.stored,
+        slots: slots,
       ),
       _revisionOf(held),
       held.stored,
@@ -3338,6 +3363,11 @@ final class TomSecretsVaultSet {
     if (!opened.locator.endsWith(tomSecretsOuterSuffix)) return false;
     final List<String> slots;
     try {
+      // A format-2 file is opened by this device's slot (tsm_d15): no
+      // repository key of its slots is held.
+      if (tomSecretsOuterFormatOf(opened.stored) != tomSecretsOuterVersion) {
+        return false;
+      }
       slots = tomSecretsOuterKeyIds(opened.stored);
     } on Object {
       return false;
