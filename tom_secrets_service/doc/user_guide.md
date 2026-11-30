@@ -310,7 +310,8 @@ keychain or, on a server without one, in the primary vault or a key file).
   changes them. `tsm` asks for the master password on the terminal (never
   as an argument) and the service checks it before it writes; an unknown
   key or a wrong value is refused before anything is sent, with the keys
-  listed. See the [`tsm` user guide](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-settings).
+  listed. See the `tsm` user guide:
+  [`tsm settings`](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-settings)
 - **A paired desktop** that approves for this machine: its app's Pairing
   screen › Paired devices › "Settings…" reads them over the approval link
   and writes what is changed. This machine accepts the change from an
