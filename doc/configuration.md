@@ -507,6 +507,7 @@ relay's own keys are under `relay:`.
 | `link.perToken` | int | 10 | links per instance token |
 | `link.frameBytes` | int | 65536 | the link's frame limit |
 | `link.aloneHours` | int | 24 | how long one side waits alone |
+| `link.pingSeconds` | int | 30 | how often the relay sends a keepalive frame (the text `ping`, which clients ignore) on every pairing channel and approval link, so a reverse proxy's idle timeout does not close it; 0: never |
 | `mailbox.putsPerHour` | int | 30 | puts per instance token (in open mode per address) |
 | `mailbox.itemBytes` | int | 1048576 | an item's size limit |
 | `mailbox.itemsPerRecipient`, `mailbox.bytesPerRecipient` | int | 200, 52428800 | a recipient's limits |
