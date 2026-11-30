@@ -302,6 +302,7 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | An entry's custom data | `tsm.conflict` | an unsettled merge conflict |
 | An imported entry | `tsm.import.<source>.id` (also `.updated`, `.imported`, `.category`) | matching on a later import |
 | `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys |
+| `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
 | `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64) | the device records |
 | `.tom-secrets/rotations` | `tsm.rotation.kind`, `tsm.rotation.target`, `tsm.rotation.old-key-id`, `tsm.rotation.new-key-id`, `tsm.rotation.started`, `tsm.rotation.switched`, `tsm.rotation.ends`, `tsm.rotation.by`, `tsm.rotation.pending` | the rotation records (kinds `member-key`, `shared-vault`, `vault-keys`, `repository-key`) |

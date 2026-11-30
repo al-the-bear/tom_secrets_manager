@@ -1395,6 +1395,10 @@ A primary vault's further vaults.
 | `byName(name)` | `TomSecretsVaultKeys?` | The vault `name`, or null. |
 | `put(keys)` | `void` | Writes `keys` (a new entry, or the entry of the same name): adding a vault, or changing its password in the same save as the vault itself. |
 | `remove(name)` | `bool` | Removes the vault `name`; answers whether it was there. |
+| `retire(name, {required keepKeys})` | `bool` | Takes the vault `name` off the list: with `keepKeys` its entry moves to `.tom-secrets/removed-vaults`, else it is deleted for good. Answers whether it was listed. |
+| `removed()` | `List<TomSecretsVaultKeys>` | The vaults removed with their keys kept. |
+| `removedAt(locator)` | `TomSecretsVaultKeys?` | The keys kept for the vault removed from `locator`, or null. |
+| `forgetRemoved(locator)` | `bool` | Deletes the keys kept for `locator` for good. |
 
 ---
 

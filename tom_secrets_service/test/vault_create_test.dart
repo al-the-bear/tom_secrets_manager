@@ -313,4 +313,40 @@ void main() {
     );
     expect(e.kind, 'locked');
   });
+
+  test('file: vaults: the candidates of the listed vaults\' folders; '
+      'vault.remove deletes the file from the disk and has no history to '
+      'cut; the keys forgotten, nothing is kept', () async {
+    final service = await start();
+    final stray = 'file:${demo.dir}/ops.kdbx';
+    File(
+      '${demo.dir}/ops.kdbx',
+    ).writeAsBytesSync(await _newVault(stray, 'ops'));
+    final candidates = await admin.request('vault.candidates');
+    expect((candidates['vaults']! as List).map((v) => (v as Map)['location']), [
+      stray,
+    ]);
+    await admin.request('vault.add', {
+      'store': 'ops',
+      'location': stray,
+      'keys': {'password': _opsPassword},
+    });
+    expect(await get('ops/Svc/Key'), 'demo-ops-key');
+    expect((await listed()).byName('ops')?.locator, stray);
+
+    final answer = await admin.request('vault.remove', {
+      'store': 'ops',
+      'deleteFile': true,
+      'cutHistory': true,
+    });
+    expect(answer['historyCut'], isFalse);
+    expect(answer['historyError'], contains('no history'));
+    expect(File('${demo.dir}/ops.kdbx').existsSync(), isFalse);
+    expect((await listed()).byName('ops'), isNull);
+    expect((await listed()).removed(), isEmpty);
+    expect(
+      service.statusReport()['stores'],
+      isNot(contains(predicate((s) => (s as Map)['name'] == 'ops'))),
+    );
+  });
 }

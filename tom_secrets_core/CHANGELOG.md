@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.41
+
+- The keys of a vault removed from the primary's list kept for adding it
+  again: `TomSecretsPrimaryVaults.retire` (its entry into
+  `.tom-secrets/removed-vaults`, or deleted for good), `removed`,
+  `removedAt`, `forgetRemoved`.
+
 ## 0.2.40
 
 - The device settings' switch of the quick unlock, `quickUnlockPin`

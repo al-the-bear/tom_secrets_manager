@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.29.0
+
+- Removing a vault and adding an existing one (protocol.md 6.4):
+  `vault.remove` (its file deleted on request, a `github:` repository's
+  history cut with `cutHistory`, its keys kept for adding it again or
+  forgotten), `vault.add` (an existing file, with keys given or kept) and
+  `vault.candidates` (the vaults removed with their keys, the vault files
+  beside the listed vaults).
+
 ## 0.28.0
 
 - The quick unlock (protocol.md 6.4, part-app Unlocking): after an unlock

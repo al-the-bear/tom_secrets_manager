@@ -810,6 +810,35 @@ final class TomSecretsGitHubOpener
     );
   }
 
+  /// Drops the unit of [locator] (a vault removed from the list, or whose
+  /// file was deleted): nothing of it follows the branch any more.
+  void release(String locator) {
+    final unit = _units.remove(locator);
+    if (unit != null) unawaited(unit.dispose());
+  }
+
+  /// The vault files at the branch head of the repository [inRepository]
+  /// names (`*.kdbx`, `*.kdbx.tsmx`; any vault locator of that repository
+  /// and branch), as `github:` locators of the same repository and branch.
+  /// Throws the storage's failure when GitHub cannot be reached or refuses
+  /// the token.
+  Future<List<String>> vaultFiles(String inRepository) async {
+    final vault = _parse(inRepository);
+    final tree = await _headTree(vault);
+    return [
+      for (final e in tree.entries)
+        if (e.type == 'blob' &&
+            (e.path.endsWith('.kdbx') ||
+                e.path.endsWith('.kdbx$tomSecretsOuterSuffix')))
+          TomSecretsGitHubLocator(
+            owner: vault.owner,
+            repository: vault.repository,
+            branch: vault.branch,
+            path: e.path,
+          ).text,
+    ];
+  }
+
   /// The repositories (`owner/repository`) of the vaults open.
   Set<String> get repositories => {
     for (final locator in _units.keys) _parse(locator).repositorySlug,
@@ -825,18 +854,22 @@ final class TomSecretsGitHubOpener
   /// no open vault is in [repositorySlug], the storage's failure when GitHub
   /// cannot be reached or refuses the token, and
   /// [TomSecretsCompactionException] when the cut is refused.
+  ///
+  /// [via] names a vault locator of the repository when none of its vaults
+  /// is open (a vault just removed whose history is cut).
   Future<TomSecretsCompactionResult> compact(
     String repositorySlug, {
     int? retentionDays,
+    String? via,
   }) async {
     final locators = [
       for (final locator in _units.keys)
         if (_parse(locator).repositorySlug == repositorySlug) locator,
     ];
-    if (locators.isEmpty) {
+    if (locators.isEmpty && via == null) {
       throw StateError('no open vault in $repositorySlug');
     }
-    final vault = _parse(locators.first);
+    final vault = _parse(via ?? locators.first);
     final repository = _repository(vault);
     final branch = vault.branch ?? await repository.defaultBranch();
     final settings = tomSecretsCompactionSettingsOf(

@@ -56,7 +56,7 @@ void main() {
     test('KeePass\'s own 2.0 key file (the KDBX corpus) parses, its hash '
         'checked', () {
       final corpus = File(
-        '../../kdbx_store/test/corpus/keys/corpus_v2.keyx',
+        '../../core_extension/tom_kdbx_store/test/corpus/keys/corpus_v2.keyx',
       ).readAsBytesSync();
       final file = TomSecretsKeyFile.parse(corpus);
       expect(
@@ -72,7 +72,7 @@ void main() {
 
     test('KeePass\'s vaults under a key file open with the core\'s '
         'credentials (the key derived once)', () async {
-      const corpus = '../../kdbx_store/test/corpus';
+      const corpus = '../../core_extension/tom_kdbx_store/test/corpus';
       final keyFile = File('$corpus/keys/corpus_v2.keyx').readAsBytesSync();
       final alone = await KdbxFormat().read(
         File('$corpus/keepass2_41_argon2d_aes_keyfile.kdbx').readAsBytesSync(),

@@ -2765,6 +2765,273 @@ final class TomSecretsVaultSet {
     return _revisionOf(created);
   }
 
+  /// The locator of the further vault [name] the primary lists. Throws
+  /// [TomSecretsSaveException] (`not_found`, or `malformed` for the
+  /// primary).
+  String listedLocatorOf(String name) {
+    final primary = _primary;
+    if (primary == null || _primaryName == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    if (name == _primaryName) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'the primary vault is not removed from its own list',
+        reason: 'store',
+      );
+    }
+    final listed = TomSecretsPrimaryVaults(primary.file).byName(name);
+    if (listed == null) {
+      throw TomSecretsSaveException('not_found', 'the primary lists no $name');
+    }
+    return listed.locator;
+  }
+
+  /// Deletes the file of the further vault [name] (and a shared vault's
+  /// recipients file beside it), a `github:` vault in one commit; the vault
+  /// stays listed until [retire]. Answers its locator. Throws
+  /// [TomSecretsSaveException] as [listedLocatorOf] does, and `offline` /
+  /// `token_expired` when the file cannot be deleted.
+  Future<String> deleteVaultFile(String name) async {
+    final location = listedLocatorOf(name);
+    try {
+      await opener.deleteBeside(location, [
+        TomSecretsVaultLocator.parse(location).fileName,
+        _recipientsName(location),
+      ]);
+    } on TomSecretsSaveException {
+      rethrow;
+    } on Object catch (e) {
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure == null) rethrow;
+      final now = TomSecretsStoreState.offlineFor(failure);
+      throw TomSecretsSaveException(
+        now.wireName,
+        now == TomSecretsStoreState.offline
+            ? 'the store cannot be reached'
+            : 'the store\'s token was refused',
+      );
+    }
+    return location;
+  }
+
+  /// Takes the further vault [name] off the primary's list (`vault.remove`,
+  /// protocol.md 6.4): with [deleteFile] its file (and a shared vault's
+  /// recipients file beside it) is deleted first, a `github:` vault in one
+  /// commit; with [keepKeys] its keys stay in the primary's
+  /// `.tom-secrets/removed-vaults` for adding it again ([addExisting]),
+  /// otherwise they are deleted for good. The vault is no longer served and
+  /// the primary is written. Answers the vault's locator. Throws
+  /// [TomSecretsSaveException] (`not_found` for no such vault, `malformed`
+  /// for the primary, `offline` / `token_expired` when the file cannot be
+  /// deleted: nothing is changed then).
+  Future<String> retire(
+    String name, {
+    required bool keepKeys,
+    required bool deleteFile,
+  }) async {
+    final primary = _primary;
+    final machine = _machine;
+    if (primary == null || machine == null || _primaryName == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    if (name == _primaryName) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'the primary vault is not removed from its own list',
+        reason: 'store',
+      );
+    }
+    final list = TomSecretsPrimaryVaults(primary.file);
+    final listed = list.byName(name);
+    if (listed == null) {
+      throw TomSecretsSaveException('not_found', 'the primary lists no $name');
+    }
+    final location = listed.locator;
+    if (deleteFile) {
+      try {
+        await opener.deleteBeside(location, [
+          TomSecretsVaultLocator.parse(location).fileName,
+          _recipientsName(location),
+        ]);
+      } on TomSecretsSaveException {
+        rethrow;
+      } on Object catch (e) {
+        final failure = tomSecretsFetchFailureOf(e);
+        if (failure == null) rethrow;
+        final now = TomSecretsStoreState.offlineFor(failure);
+        throw TomSecretsSaveException(
+          now.wireName,
+          now == TomSecretsStoreState.offline
+              ? 'the store cannot be reached'
+              : 'the store\'s token was refused',
+        );
+      }
+    }
+    list.retire(name, keepKeys: keepKeys);
+    _status.remove(name);
+    _next.remove(name);
+    _keys.remove(name);
+    _held.remove(name)?.dispose();
+    _dropEditOnly(name);
+    if (_opened.remove(name) != null) _rebuildOpened(machine);
+    try {
+      await writePrimary();
+    } on Object catch (e) {
+      // Not delivered: the change waits in the held copy and the next
+      // refresh writes it (primaryWritePending).
+      if (tomSecretsFetchFailureOf(e) == null) rethrow;
+    }
+    return location;
+  }
+
+  /// Lists the existing vault file at [location] as the further vault
+  /// [name] (`vault.add`, protocol.md 6.4): opened with [keys], or with the
+  /// keys the primary kept when the vault was removed from there
+  /// ([TomSecretsPrimaryVaults.removedAt]) when [keys] is null. The rules
+  /// of [create] for [name], [location] and [githubToken] hold; the file
+  /// must be there (`not_found`) and open with the keys (`denied`,
+  /// `bad_password`; `malformed`, `keys` without keys given or kept). Then
+  /// it is listed, the kept keys are dropped, the primary is written and
+  /// the vault is served. Answers its revision.
+  Future<String> addExisting(
+    String name,
+    String location, {
+    TomSecretsHeldKeys? keys,
+    String? githubToken,
+  }) async {
+    final primary = _primary;
+    final machine = _machine;
+    Never refuse(String kind, String message, [String? reason]) {
+      keys?.dispose();
+      throw TomSecretsSaveException(kind, message, reason: reason);
+    }
+
+    if (primary == null || machine == null || _primaryName == null) {
+      refuse('locked', 'unlock the service first');
+    }
+    final list = TomSecretsPrimaryVaults(primary.file);
+    if (!_storeNamePattern.hasMatch(name) || name.length > 64) {
+      refuse('malformed', '$name is not a store name', 'store');
+    }
+    if (name == _primaryName || list.byName(name) != null) {
+      refuse('malformed', 'the primary names a store $name already', 'store');
+    }
+    final TomSecretsVaultLocator parsed;
+    try {
+      parsed = TomSecretsVaultLocator.parse(location);
+    } on Object {
+      refuse('malformed', '$location is not a vault locator', 'location');
+    }
+    if (parsed is! TomSecretsFileLocator &&
+        parsed is! TomSecretsGitHubLocator) {
+      refuse('malformed', 'a vault is a file: or a github: vault', 'location');
+    }
+    if (location == primary.locator ||
+        list.list().any((k) => k.locator == location)) {
+      refuse('malformed', 'a listed vault is at $location already', 'location');
+    }
+    final kept = list.removedAt(location);
+    final held =
+        keys ??
+        (kept == null
+            ? refuse(
+                'malformed',
+                'no keys given, and none were kept for $location',
+                'keys',
+              )
+            : TomSecretsHeldKeys.fromVaultKeys(kept));
+    if (githubToken != null) {
+      final own = TomSecretsVaultLocator.parse(primary.locator);
+      final inPrimaryRepository =
+          parsed is TomSecretsGitHubLocator &&
+          own is TomSecretsGitHubLocator &&
+          own.repositorySlug == parsed.repositorySlug;
+      if (parsed is! TomSecretsGitHubLocator || inPrimaryRepository) {
+        held.dispose();
+        refuse(
+          'malformed',
+          'a GitHub token is kept only for a github: vault outside the '
+              'primary\'s repository',
+          'githubToken',
+        );
+      }
+    }
+    // Listed before the file is read, so the token source finds a token for
+    // another repository (the one given, or the one kept); taken out again
+    // when the file does not open.
+    list.put(
+      TomSecretsVaultKeys(
+        name: name,
+        locator: location,
+        password: held.password?.reveal(),
+        keyFile: held.keyFile?.withRevealed(Uint8List.fromList),
+        outerKey: held.outerKeyText,
+        githubToken: githubToken ?? kept?.githubToken,
+        githubTokenExpires: githubToken == null
+            ? kept?.githubTokenExpires
+            : null,
+        expires: kept?.expires,
+      ),
+    );
+    final TomSecretsOpenedVault opened;
+    try {
+      opened = await opener.open(
+        location,
+        held.credentials,
+        outerKey: held.outerKeyText,
+      );
+      TomSecretsMetadata.read(opened.file);
+    } on Object catch (e) {
+      list.retire(name, keepKeys: false);
+      held.dispose();
+      if (e is KdbxInvalidKeyException || e is TomKeyRequiredException) {
+        throw TomSecretsSaveException(
+          'denied',
+          'the keys do not open the file',
+          reason: 'bad_password',
+        );
+      }
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure != null) {
+        final now = TomSecretsStoreState.offlineFor(failure);
+        throw TomSecretsSaveException(
+          now.wireName,
+          now == TomSecretsStoreState.offline
+              ? 'the store cannot be reached'
+              : 'the store\'s token was refused',
+        );
+      }
+      throw TomSecretsSaveException(
+        'not_found',
+        'no vault file opens at $location',
+        reason: 'file',
+      );
+    }
+    list.forgetRemoved(location);
+    try {
+      await writePrimary();
+    } on Object catch (e) {
+      if (tomSecretsFetchFailureOf(e) == null) rethrow;
+    }
+    _serveCreated(name, location, opened, held, machine);
+    return _revisionOf(opened);
+  }
+
+  /// The vaults kept after they were removed (their keys in the primary),
+  /// as `{name, location}`.
+  List<({String name, String location})> get removedVaults => [
+    for (final k in TomSecretsPrimaryVaults(_primary!.file).removed())
+      (name: k.name, location: k.locator),
+  ];
+
+  /// The locators of every vault the primary lists, its own included.
+  Set<String> get listedLocators => {
+    ?_primary?.locator,
+    if (_primary != null)
+      for (final k in TomSecretsPrimaryVaults(_primary!.file).list()) k.locator,
+  };
+
   /// Serves the vault [name] just created at [location] with [keys], unless
   /// this machine does not serve it (then [keys] are dropped: it stays
   /// editable through vaultKeys / vaultFile as a vault not served).

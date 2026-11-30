@@ -492,6 +492,15 @@ open with the store's keys.
   key) go the same way; one that cannot be delivered stays in the held copy
   and the next refresh writes it first.
 
+**Removing and adding vaults** (protocol.md 6.4): `vault.remove` takes a
+further vault off the primary's list, its file deleted first on request
+(with `cutHistory` the repository's history is then cut to its current
+state, as `compact` with a retention of 0 does), its keys kept in the
+primary's `.tom-secrets/removed-vaults` or forgotten. `vault.add` lists an
+existing file as a vault, opened with the keys given or kept;
+`vault.candidates` lists what could be added: the vaults removed with their
+keys and the vault files beside the listed vaults.
+
 ### `github:` vaults, the offline cache and the refresh
 
 - **`github:` vaults** (`TomSecretsGitHubOpener`) are opened through

@@ -48,7 +48,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.28.0';
+const String tomSecretsServiceVersion = '0.29.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -2546,6 +2546,196 @@ final class TomSecretsService
     }
     _emit({'op': 'store_changed', 'store': store, 'revision': revision});
     return revision;
+  }
+
+  /// Removes the further vault [store] (`vault.remove`, protocol.md 6.4):
+  /// with [deleteFile] its file is deleted, with [keepKeys] its keys stay in
+  /// the primary for adding it again, with [cutHistory] (a `github:` vault
+  /// whose file was deleted) the repository's history is cut to its current
+  /// state, as `compact` with a retention of 0 does, so no commit keeps the
+  /// file. Answers the location and whether the history was cut, with the
+  /// reason when the cut failed (the vault is removed all the same).
+  Future<({String location, bool historyCut, String? historyError})>
+  removeVault(
+    String store, {
+    required bool keepKeys,
+    required bool deleteFile,
+    required bool cutHistory,
+  }) async {
+    if (cutHistory && !deleteFile) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'the history is cut only when the file is deleted',
+        reason: 'cutHistory',
+      );
+    }
+    return _serial(() async {
+      // The file first, then the cut while the vault is still listed (its
+      // repository's token is found through its entry), then the list.
+      final location = deleteFile
+          ? await _tellingStates(() => _vaults.deleteVaultFile(store))
+          : _vaults.listedLocatorOf(store);
+      final parsed = TomSecretsVaultLocator.parse(location);
+      final github = _github;
+      if (parsed is TomSecretsGitHubLocator) github?.release(location);
+      var historyCut = false;
+      String? historyError;
+      if (cutHistory) {
+        if (parsed is! TomSecretsGitHubLocator || github == null) {
+          historyError = 'a file: vault has no history to cut';
+        } else {
+          try {
+            final result = await github.compact(
+              parsed.repositorySlug,
+              retentionDays: 0,
+              via: location,
+            );
+            historyCut = true;
+            log.info('compact', {
+              'repository': parsed.repositorySlug,
+              'compacted': result.compacted,
+              'kept': result.kept,
+              'why': 'vault_removed',
+            });
+          } on Object catch (e) {
+            log.error('compact_failed', e, {
+              'repository': parsed.repositorySlug,
+            });
+            historyError = e is TomSecretsCompactionException
+                ? e.message
+                : 'the history could not be cut: $e';
+          }
+        }
+      }
+      await _tellingStates(
+        () => _vaults.retire(store, keepKeys: keepKeys, deleteFile: false),
+      );
+      log.info('vault_removed', {
+        'store': store,
+        'fileDeleted': deleteFile,
+        'keysKept': keepKeys,
+        'historyCut': historyCut,
+      });
+      final primary = _vaults.primaryName;
+      if (primary != null) {
+        _emit({
+          'op': 'store_changed',
+          'store': primary,
+          'revision': ?_vaults.statusOf(primary)?.revision,
+        });
+      }
+      return (
+        location: location,
+        historyCut: historyCut,
+        historyError: historyError,
+      );
+    });
+  }
+
+  /// Lists the existing vault file at [location] as the further vault
+  /// [store] (`vault.add`, protocol.md 6.4), with [keys] or the keys kept
+  /// when it was removed. Answers its revision.
+  Future<String> addVault(
+    String store,
+    String location, {
+    TomSecretsHeldKeys? keys,
+    String? githubToken,
+  }) async {
+    final revision = await _serial(
+      () => _tellingStates(
+        () => _vaults.addExisting(
+          store,
+          location,
+          keys: keys,
+          githubToken: githubToken,
+        ),
+      ),
+    );
+    log.info('vault_added', {
+      'store': store,
+      'github': location.startsWith('github:'),
+    });
+    final primary = _vaults.primaryName;
+    if (primary != null) {
+      _emit({
+        'op': 'store_changed',
+        'store': primary,
+        'revision': ?_vaults.statusOf(primary)?.revision,
+      });
+    }
+    _emit({'op': 'store_changed', 'store': store, 'revision': revision});
+    return revision;
+  }
+
+  /// The vaults that could be added (`vault.candidates`, protocol.md 6.4):
+  /// those removed with their keys kept, then the vault files in the
+  /// repositories and folders the listed vaults are in that no listed vault
+  /// is at. A repository GitHub does not answer for is named in
+  /// `unreachable`.
+  Future<({List<Map<String, Object?>> vaults, List<String> unreachable})>
+  vaultCandidates() async {
+    final listed = _vaults.listedLocators;
+    final kept = _vaults.removedVaults;
+    final keptAt = {for (final k in kept) k.location};
+    final samples = <String, String>{};
+    final folders = <String>{};
+    for (final locator in [...listed, ...keptAt]) {
+      final parsed = TomSecretsVaultLocator.parse(locator);
+      switch (parsed) {
+        case TomSecretsGitHubLocator():
+          samples.putIfAbsent(
+            '${parsed.repositorySlug}@${parsed.branch ?? ''}',
+            () => locator,
+          );
+        case TomSecretsFileLocator():
+          folders.add(File(parsed.path).parent.path);
+        default:
+      }
+    }
+    final found = <String>[];
+    final unreachable = <String>[];
+    final github = _github;
+    for (final sample in samples.values) {
+      if (github == null) break;
+      try {
+        found.addAll(await github.vaultFiles(sample));
+      } on Object catch (e) {
+        if (tomSecretsFetchFailureOf(e) == null) rethrow;
+        unreachable.add(
+          (TomSecretsVaultLocator.parse(sample) as TomSecretsGitHubLocator)
+              .repositorySlug,
+        );
+      }
+    }
+    for (final folder in folders) {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) continue;
+      for (final f in dir.listSync().whereType<File>()) {
+        if (f.path.endsWith('.kdbx') ||
+            f.path.endsWith('.kdbx$tomSecretsOuterSuffix')) {
+          found.add(TomSecretsFileLocator(f.absolute.path).text);
+        }
+      }
+    }
+    String suggest(String locator) {
+      final name = TomSecretsVaultLocator.parse(locator).fileName
+          .replaceAll(tomSecretsOuterSuffix, '')
+          .replaceAll('.kdbx', '')
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9_-]'), '-');
+      return name.isEmpty ? 'vault' : name;
+    }
+
+    return (
+      vaults: [
+        for (final k in kept)
+          {'location': k.location, 'name': k.name, 'keysKept': true},
+        for (final f in found.toSet())
+          if (!listed.contains(f) && !keptAt.contains(f))
+            {'location': f, 'name': suggest(f), 'keysKept': false},
+      ],
+      unreachable: unreachable,
+    );
   }
 
   /// Writes [primary] into the bootstrap file (`bootstrap.yaml` in the data
@@ -6166,6 +6356,142 @@ final class _AdminSession {
             'reason': ?e.reason,
           });
         }
+      case 'vault.remove':
+        final store = m['store'];
+        bool flag(String key) => m[key] == true;
+        if (store is! String ||
+            [
+              'keepKeys',
+              'deleteFile',
+              'cutHistory',
+            ].any((k) => m[k] != null && m[k] is! bool)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.remove carries store and the flags keepKeys, deleteFile, '
+                'cutHistory',
+            {'reason': 'remove'},
+          );
+          return;
+        }
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        try {
+          final removed = await service.removeVault(
+            store,
+            keepKeys: flag('keepKeys'),
+            deleteFile: flag('deleteFile'),
+            cutHistory: flag('cutHistory'),
+          );
+          connection.send({
+            'op': 'vaultRemoved',
+            'id': id,
+            'store': store,
+            'location': removed.location,
+            'historyCut': removed.historyCut,
+            'historyError': ?removed.historyError,
+          });
+        } on TomSecretsSaveException catch (e) {
+          service.log.info('remove_refused', {
+            'store': store,
+            'kind': e.kind,
+            'reason': e.reason,
+          });
+          connection.sendError(id, e.kind, e.message, {
+            if (e.kind == 'offline' || e.kind == 'token_expired')
+              'stores': [store],
+            'reason': ?e.reason,
+          });
+        }
+      case 'vault.add':
+        final store = m['store'];
+        final location = m['location'];
+        final wireKeys = m['keys'];
+        final token = m['githubToken'];
+        if (store is! String ||
+            location is! String ||
+            (wireKeys != null && wireKeys is! Map) ||
+            (token != null && (token is! String || token.isEmpty))) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.add carries store, location and perhaps keys',
+            {'reason': 'add'},
+          );
+          return;
+        }
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        TomSecretsHeldKeys? keys;
+        if (wireKeys != null) {
+          keys = _newKeysOf((wireKeys as Map).cast<String, Object?>());
+          if (keys == null) {
+            connection.sendError(id, 'malformed', 'keys cannot be read', {
+              'reason': 'keys',
+            });
+            return;
+          }
+        }
+        try {
+          final revision = await service.addVault(
+            store,
+            location,
+            keys: keys,
+            githubToken: token as String?,
+          );
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'store': store,
+            'location': location,
+            'revision': revision,
+          });
+        } on TomSecretsSaveException catch (e) {
+          service.log.info('add_refused', {
+            'store': store,
+            'kind': e.kind,
+            'reason': e.reason,
+          });
+          connection.sendError(id, e.kind, e.message, {
+            if (e.kind == 'offline' || e.kind == 'token_expired')
+              'stores': [store],
+            'reason': ?e.reason,
+          });
+        }
+      case 'vault.candidates':
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final candidates = await service.vaultCandidates();
+        connection.send({
+          'op': 'vaultCandidates',
+          'id': id,
+          'vaults': candidates.vaults,
+          'unreachable': candidates.unreachable,
+        });
       case 'vault.create':
         final store = m['store'];
         final location = m['location'];

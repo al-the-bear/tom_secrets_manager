@@ -2346,6 +2346,145 @@ void main() {
       expect(bad.kind, 'malformed');
     });
   });
+
+  group('removing a vault and adding an existing one (protocol.md 6.4)', () {
+    test('vault.candidates lists the vault files of the repositories no '
+        'listed vault is at; vault.remove keeps the keys and vault.add takes '
+        'the vault back with them', () async {
+      await put(
+        'github:$_repo/archive.kdbx',
+        _vault('archive', 'archive-demo-pw', {'Old/Key': 'old-1'}),
+      );
+      final service = await start();
+      var answer = await admin.request('vault.candidates');
+      expect(answer['vaults'], [
+        {
+          'location': 'github:$_repo/archive.kdbx',
+          'name': 'archive',
+          'keysKept': false,
+        },
+      ]);
+      expect(answer['unreachable'], isEmpty);
+
+      answer = await admin.request('vault.remove', {
+        'store': 'team',
+        'keepKeys': true,
+      });
+      expect(answer['op'], 'vaultRemoved');
+      expect(answer['location'], _team);
+      expect(answer['historyCut'], isFalse);
+      expect(stores(service).keys, isNot(contains('team')));
+      expect(server.bytesAt(_repo, 'team.kdbx'), isNotNull, reason: 'kept');
+      answer = await admin.request('vault.candidates');
+      expect((answer['vaults']! as List).first, {
+        'location': _team,
+        'name': 'team',
+        'keysKept': true,
+      });
+
+      await admin.request('vault.add', {'store': 'team', 'location': _team});
+      expect(stores(service)['team']!['state'], 'current');
+      expect(await get('team/Api/Token'), 'token-1');
+      answer = await admin.request('vault.candidates');
+      expect((answer['vaults']! as List).map((v) => (v as Map)['location']), [
+        'github:$_repo/archive.kdbx',
+      ]);
+
+      // An existing file with its keys typed in; wrong ones change nothing.
+      final wrong = await refused(
+        admin.request('vault.add', {
+          'store': 'archive',
+          'location': 'github:$_repo/archive.kdbx',
+          'keys': {'password': 'not-it'},
+        }),
+      );
+      expect(wrong.details['reason'], 'bad_password');
+      expect(stores(service).keys, isNot(contains('archive')));
+      await admin.request('vault.add', {
+        'store': 'archive',
+        'location': 'github:$_repo/archive.kdbx',
+        'keys': {'password': 'archive-demo-pw'},
+      });
+      expect(await get('archive/Old/Key'), 'old-1');
+    });
+
+    test('vault.remove with the file deleted and the keys forgotten: the file '
+        'goes from GitHub in a commit, nothing is kept; with cutHistory the '
+        'repository\'s history is cut', () async {
+      final git = GitMemoryServer();
+      final seconds = now.millisecondsSinceEpoch ~/ 1000;
+      for (final (text, daysAgo) in [('v1', 20), ('v2', 0)]) {
+        final repo = git.repository;
+        final parent = await repo.refs.read('refs/heads/main');
+        final tree = await repo.editTree(
+          parent == null ? null : (await repo.readCommit(parent)).tree,
+          writes: {'other.kdbx': utf8.encode(text)},
+        );
+        final id = await repo.commit(
+          tree: tree,
+          parents: [?parent],
+          message: 'tsm: other.kdbx from mbp',
+          author: GitPerson(
+            name: 'mbp',
+            email: 'mbp@tsm.invalid',
+            seconds: seconds - daysAgo * 86400,
+          ),
+        );
+        await repo.refs.write('refs/heads/main', id);
+      }
+      final service = await start(
+        remoteFor: (vault, token) => GitHttpRemote(git.url, client: git.client),
+        readerFor: (vault) => TomSecretsGitCommitReader(git.repository),
+      );
+      final answer = await admin.request('vault.remove', {
+        'store': 'other',
+        'deleteFile': true,
+        'cutHistory': true,
+      });
+      expect(answer['historyCut'], isTrue, reason: '${answer['historyError']}');
+      expect(server.bytesAt(_otherRepo, 'other.kdbx'), isNull);
+      expect(stores(service).keys, isNot(contains('other')));
+      final root = await git.repository.readCommit(
+        (await git.repository.refs.read('refs/heads/main'))!,
+      );
+      expect(root.parents, isEmpty);
+      final candidates = await admin.request('vault.candidates');
+      expect(
+        (candidates['vaults']! as List).where(
+          (v) => (v as Map)['location'] == _other,
+        ),
+        isEmpty,
+        reason: 'no keys kept, no file there',
+      );
+      final gone = await refused(
+        admin.request('vault.add', {'store': 'other', 'location': _other}),
+      );
+      expect(gone.details['reason'], 'keys');
+    });
+
+    test('the primary is not removed; cutHistory needs the file deleted; an '
+        'unknown vault is not found', () async {
+      await start();
+      expect(
+        (await refused(
+          admin.request('vault.remove', {'store': 'primary'}),
+        )).details['reason'],
+        'store',
+      );
+      expect(
+        (await refused(
+          admin.request('vault.remove', {'store': 'team', 'cutHistory': true}),
+        )).details['reason'],
+        'cutHistory',
+      );
+      expect(
+        (await refused(
+          admin.request('vault.remove', {'store': 'nothing'}),
+        )).kind,
+        'not_found',
+      );
+    });
+  });
 }
 
 /// The relay folder of a store through the service's `relay.*` requests,

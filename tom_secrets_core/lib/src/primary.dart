@@ -18,6 +18,10 @@ const String tomSecretsProductGroup = '.tom-secrets';
 /// The subgroup holding the further vaults.
 const String tomSecretsVaultsGroup = 'vaults';
 
+/// The subgroup keeping the keys of vaults removed from the list, so the
+/// vault can be added again without its keys (never served).
+const String tomSecretsRemovedVaultsGroup = 'removed-vaults';
+
 /// The fields of a vault entry.
 abstract final class TomSecretsVaultFields {
   /// The vault's locator.
@@ -177,7 +181,10 @@ final class TomSecretsPrimaryVaults {
   /// The primary's own locator, which its list may not hold.
   final String? primaryLocator;
 
-  KdbxGroup? _group({bool create = false}) {
+  KdbxGroup? _group({bool create = false}) =>
+      _subgroup(tomSecretsVaultsGroup, create: create);
+
+  KdbxGroup? _subgroup(String name, {bool create = false}) {
     final root = file.body.rootGroup;
     var product = root.groups
         .where((g) => g.name.get() == tomSecretsProductGroup)
@@ -186,11 +193,9 @@ final class TomSecretsPrimaryVaults {
       if (!create) return null;
       product = file.createGroup(parent: root, name: tomSecretsProductGroup);
     }
-    final vaults = product.groups
-        .where((g) => g.name.get() == tomSecretsVaultsGroup)
-        .firstOrNull;
-    if (vaults != null || !create) return vaults;
-    return file.createGroup(parent: product, name: tomSecretsVaultsGroup);
+    final group = product.groups.where((g) => g.name.get() == name).firstOrNull;
+    if (group != null || !create) return group;
+    return file.createGroup(parent: product, name: name);
   }
 
   /// Every further vault, in file order. An entry without a readable locator,
@@ -303,6 +308,53 @@ final class TomSecretsPrimaryVaults {
     final entry = group?.entries.where((e) => e.label == name).firstOrNull;
     if (entry == null) return false;
     file.deleteEntry(entry);
+    return true;
+  }
+
+  /// Takes the vault [name] off the list. With [keepKeys] its entry (the
+  /// keys) moves into `.tom-secrets/removed-vaults`, where [removed] finds
+  /// it when the vault is added again; otherwise it is deleted for good
+  /// (not into the recycle bin). An entry of the same location kept before
+  /// is replaced. Answers whether the vault was listed.
+  bool retire(String name, {required bool keepKeys}) {
+    final entry = _group()?.entries.where((e) => e.label == name).firstOrNull;
+    if (entry == null) return false;
+    final locator = entry.getString(TomSecretsVaultFields.locator)?.getText();
+    if (locator != null) forgetRemoved(locator);
+    if (keepKeys) {
+      file.move(entry, _subgroup(tomSecretsRemovedVaultsGroup, create: true)!);
+    } else {
+      file.deletePermanently(entry);
+    }
+    return true;
+  }
+
+  /// The vaults removed with their keys kept, in file order.
+  List<TomSecretsVaultKeys> removed() => [
+    for (final e
+        in _subgroup(tomSecretsRemovedVaultsGroup)?.entries ??
+            const <KdbxEntry>[])
+      ?_read(e),
+  ];
+
+  /// The keys kept for the vault removed from [locator], or null.
+  TomSecretsVaultKeys? removedAt(String locator) =>
+      removed().where((v) => v.locator == locator).firstOrNull;
+
+  /// Deletes the keys kept for the vault removed from [locator] for good;
+  /// answers whether there were any.
+  bool forgetRemoved(String locator) {
+    final group = _subgroup(tomSecretsRemovedVaultsGroup);
+    final kept = group?.entries
+        .where(
+          (e) =>
+              e.getString(TomSecretsVaultFields.locator)?.getText() == locator,
+        )
+        .toList();
+    if (kept == null || kept.isEmpty) return false;
+    for (final e in kept) {
+      file.deletePermanently(e);
+    }
     return true;
   }
 }
