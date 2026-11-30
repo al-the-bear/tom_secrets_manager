@@ -964,8 +964,14 @@ before, and daily once due. (`core/device_settings.dart`,
 - **The clipboard.** A copied value is cleared after 30 seconds, and only
   while the clipboard still holds it. On macOS it is marked concealed and
   transient, so clipboard managers skip it; on Android it is marked
-  sensitive; on iOS it stays on the device. On Windows and Linux it is
-  plain text: Windows keeps it in its clipboard history.
+  sensitive; on iOS it stays on the device. On Windows it is placed with
+  the formats `ExcludeClipboardContentFromMonitorProcessing`,
+  `CanIncludeInClipboardHistory` (0) and `CanUploadToCloudClipboard` (0),
+  so it stays out of the clipboard history (Win+V) and the cloud clipboard,
+  and is cleared by the clipboard's sequence number. On Linux it is plain
+  text: there is no concealed flag every desktop honours, and a clipboard
+  manager may record it. (`desktop/native/clipboard_windows.cpp`,
+  `tom_host_ui`'s `TomDesktopClipboardPort`.)
 - **Screens.** The desktop app's window is excluded from screen capture on
   macOS and Windows (not possible on Linux); the Android app sets
   `FLAG_SECURE`, and the iOS app covers its screen when it leaves the
@@ -1043,7 +1049,8 @@ are held in memory.
 
 **Residual risks the code names:**
 
-- the Windows clipboard history and the plain clipboard on Linux;
+- the plain clipboard on Linux, and on Windows a clipboard manager that
+  ignores the exclusion formats;
 - on Linux without the system install and on Windows, a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as
