@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.30.0
+
+- `settings.set` from an admin other than the app (`tsm settings set`,
+  protocol.md 6.3): taken with the master password, sealed under the bundle
+  key and compared with the primary's held keys (`password_needed`,
+  `bad_password`; a wrong one counts as a failed authentication), or on a
+  connection that claimed the service. A served store the primary does not
+  list is refused (`not_found`, reason `store`), from every admin.
+- The device settings over the approval link (protocol.md 9.7): a host
+  answers `settings.get` and takes `settings.set` from an approver it
+  records, refuses what it cannot take with the reason and audits the
+  change (outcome `settings`); the app reaches a paired host's settings
+  with `link.settings.get` / `link.settings.set`.
+  `TomSecretsApproverLinks.hostSettings` / `setHostSettings`,
+  `TomSecretsService.changeSettings`,
+  `TomSecretsSettingsRefused`, `TomSecretsSettingsChange`;
+  `TomSecretsApprovalHost` gains `settingsReport` and `changeSettings`;
+  `TomSecretsLinkDeliveryException` carries the host's `reason` and
+  `hostMessage`; `TomSecretsVaultSet.primaryPasswordMatches`.
+
 ## 0.29.0
 
 - Removing a vault and adding an existing one (protocol.md 6.4):

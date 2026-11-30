@@ -183,10 +183,17 @@ log_level: info
 
 ## The device settings
 
-Kept per machine, never synced, in the device settings container. The app's
-Settings screen reads and writes them with the admin requests `settings.get`
-and `settings.set`; a value applies at once where it can, the rest at the
-next unlock. Read by `TomSecretsDeviceSettings` (`tom_secrets_core`).
+Kept per machine, never synced, in the device settings container. They are
+read and written with the admin requests `settings.get` and `settings.set`
+(protocol.md 6.3) from three places: the app's Settings screen;
+`tsm settings` on the machine, which proves the master password (asked on
+the terminal); and a paired desktop's app over the approval link
+(`link.settings.get` / `.set`, protocol.md 9.7), which the host accepts from
+an approver it trusts and audits. A served store the primary does not list
+is refused. A value applies at once where it can, the rest at the next
+unlock. Read by `TomSecretsDeviceSettings` (`tom_secrets_core`); `tsm` and
+the app name them by the dotted keys of `tomSecretsSettingKeys`
+(`tom_secrets_client`), e.g. `serviceLock.idleSeconds`.
 
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |

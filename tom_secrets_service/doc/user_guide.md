@@ -302,11 +302,23 @@ Each machine keeps its own settings, never synced, in the device settings
 container (`device-settings.kdbx` in the data directory, its key in the
 keychain or, on a server without one, in the primary vault or a key file).
 
-**To change them:** in the manager app, Settings › "This machine". Only
-the app on the same machine writes them; `tsm status` shows the lock mode,
-and `tsm` cannot change them. A server without the app runs with the defaults,
-except what `tsm pair` sets: the approval link (`--link`) and where the
-container's key is kept (`--device-key`).
+**To change them**, three ways:
+
+- **The manager app** on the same machine: Settings › "This machine".
+- **`tsm settings`** on the machine itself, a server without the app among
+  them: `tsm settings` prints them, `tsm settings set key=value ...`
+  changes them. `tsm` asks for the master password on the terminal (never
+  as an argument) and the service checks it before it writes; an unknown
+  key or a wrong value is refused before anything is sent, with the keys
+  listed. See the [`tsm` user guide](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-settings).
+- **A paired desktop** that approves for this machine: its app's Pairing
+  screen › Paired devices › "Settings…" reads them over the approval link
+  and writes what is changed. This machine accepts the change from an
+  approver it trusts, records it in its audit log, and refuses what it
+  cannot take with the reason (a served store its primary does not list).
+
+`tsm pair` also sets the approval link (`--link`) and where the container's
+key is kept (`--device-key`) when it sets a machine up.
 
 The settings that matter most to an operator:
 

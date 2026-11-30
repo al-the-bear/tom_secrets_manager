@@ -298,6 +298,37 @@ final class TomSecretsApproverLinks {
     }
   }
 
+  /// The device settings of the paired [host], read over its approval link
+  /// (`settings.get`, protocol.md 9.7): as `settings.get` answers them
+  /// there. Throws [TomSecretsLinkDeliveryException] when the host is not
+  /// connected or refuses.
+  Future<Map<String, Object?>> hostSettings(String host) async {
+    final got = await _link(host).request({'op': 'settings.get'});
+    return {
+      for (final e in got.entries)
+        if (e.key != 'op' && e.key != 'id') e.key: e.value,
+    };
+  }
+
+  /// Writes [device] as the paired [host]'s device settings over its
+  /// approval link (`settings.set`, protocol.md 9.7); answers the settings
+  /// that apply at the host's next unlock. Throws
+  /// [TomSecretsLinkDeliveryException] with the host's reason when it
+  /// refuses (for example a store its primary does not list).
+  Future<List<String>> setHostSettings(
+    String host,
+    Map<String, Object?> device,
+  ) async {
+    final got = await _link(
+      host,
+    ).request({'op': 'settings.set', 'device': device});
+    return [for (final k in (got['nextUnlock'] as List? ?? const [])) '$k'];
+  }
+
+  _HostLink _link(String host) =>
+      _links[host] ??
+      (throw TomSecretsLinkDeliveryException('$host is not a paired host'));
+
   static bool _sameKey(TomSecretsLinkPublicKey a, TomSecretsLinkPublicKey b) =>
       base64.encode(a.x25519) == base64.encode(b.x25519) &&
       base64.encode(a.mlKem768) == base64.encode(b.mlKem768);
@@ -442,7 +473,7 @@ final class _HostLink {
           await _service.writeTrust();
           _service.log.info('host_link_key_taken', {'host': host});
         });
-      case 'ok' || 'error':
+      case 'ok' || 'error' || 'deviceSettings':
         final id = m['id'];
         if (id is int) _answers.remove(id)?.complete(m);
       default:
@@ -450,9 +481,9 @@ final class _HostLink {
     }
   }
 
-  /// Sends [message] and waits for its answer: `ok`, else
-  /// [TomSecretsLinkDeliveryException].
-  Future<void> request(Map<String, Object?> message) async {
+  /// Sends [message] and waits for its answer (`ok`, or what the message
+  /// is answered with); an `error` is [TomSecretsLinkDeliveryException].
+  Future<Map<String, Object?>> request(Map<String, Object?> message) async {
     final s = session;
     if (s == null) {
       throw TomSecretsLinkDeliveryException('$host is not connected');
@@ -468,12 +499,15 @@ final class _HostLink {
       _answers.remove(id);
       throw TomSecretsLinkDeliveryException('$host did not answer in time');
     }
-    if (got['op'] != 'ok') {
+    if (got['op'] == 'error') {
       throw TomSecretsLinkDeliveryException(
         '$host refused ${message['op']}: ${got['message']}',
         kind: got['kind'] as String?,
+        reason: (got['details'] as Map?)?['reason'] as String?,
+        hostMessage: got['message'] as String?,
       );
     }
+    return got;
   }
 
   void _ended(TomSecretsLinkSession s) {

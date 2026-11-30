@@ -32,6 +32,7 @@ export 'src/peer_identity.dart';
 export 'src/rate_limits.dart';
 export 'src/relay_links.dart';
 export 'src/secret_frame.dart';
+export 'src/settings_change.dart';
 export 'src/service.dart';
 export 'src/system_mode.dart';
 export 'src/token_check.dart';

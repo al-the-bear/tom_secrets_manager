@@ -1195,6 +1195,31 @@ final class TomSecretsVaultSet {
   /// keys (the service keeps them in the keychain).
   Future<void> Function(TomSecretsHeldKeys keys)? onPrimaryKeysChanged;
 
+  /// Whether [password] is the primary's master password (with the key file
+  /// held, if any): its composite key compared with the one held, in
+  /// constant time. False while locked. Answers without reading the vault
+  /// (the guard of `settings.set` from `tsm`, protocol.md 6.3).
+  bool primaryPasswordMatches(String password) {
+    final held = _primaryKeys;
+    if (held == null) return false;
+    final heldKey = held.credentials.getHash();
+    final typed = tomSecretsCompositeKey(
+      password: password,
+      keyFile: held.keyFile?.withRevealed(Uint8List.fromList),
+    );
+    try {
+      if (heldKey.length != typed.length) return false;
+      var diff = 0;
+      for (var i = 0; i < typed.length; i++) {
+        diff |= heldKey[i] ^ typed[i];
+      }
+      return diff == 0;
+    } finally {
+      heldKey.fillRange(0, heldKey.length, 0);
+      typed.fillRange(0, typed.length, 0);
+    }
+  }
+
   /// The primary's keys as the quick unlock seals them (the caller wipes
   /// them), or null while locked.
   Uint8List? encodedPrimaryKeys() => _primaryKeys?.encode();

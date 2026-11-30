@@ -23,6 +23,7 @@ import 'access.dart';
 import 'audit.dart';
 import 'identity.dart';
 import 'log.dart';
+import 'settings_change.dart';
 
 /// What the approvals need from the service.
 abstract interface class TomSecretsApprovalHost {
@@ -59,6 +60,16 @@ abstract interface class TomSecretsApprovalHost {
 
   /// The current time (UTC) the key dates are recorded at.
   DateTime get now;
+
+  /// The device settings as `settings.get` answers them (protocol.md 6.3).
+  Map<String, Object?> settingsReport();
+
+  /// Checks and writes the device settings [device] (`settings.set`);
+  /// throws `TomSecretsSettingsRefused` for a change it cannot take.
+  Future<TomSecretsSettingsChange> changeSettings(
+    Object? device, {
+    required String by,
+  });
 }
 
 /// An answer to a prompt.
@@ -1709,6 +1720,53 @@ final class TomSecretsApprovals
           await service.writeTrust();
           await reload();
           await ok();
+        // A trusted approver reads and changes this host's device settings
+        // (protocol.md 9.7, tsm_d14); a change is audited.
+        case 'settings.get':
+          if (service.trust.approver(session.peerDevice) == null) {
+            await fail('denied', 'not an approver of this host', 'refused');
+            return;
+          }
+          await session.send({
+            'op': 'deviceSettings',
+            'id': id,
+            ...service.settingsReport(),
+          });
+        case 'settings.set':
+          final approver = session.peerDevice;
+          if (service.trust.approver(approver) == null) {
+            await fail('denied', 'not an approver of this host', 'refused');
+            return;
+          }
+          final TomSecretsSettingsChange change;
+          try {
+            change = await service.changeSettings(
+              m['device'],
+              by: 'link:$approver',
+            );
+          } on TomSecretsSettingsRefused catch (e) {
+            await fail(e.kind, e.message, e.reason);
+            return;
+          }
+          service.audit?.add(
+            TomSecretsAuditRecord(
+              time: DateTime.now().toUtc(),
+              host: service.host,
+              identity: {
+                'kind': 'approval-link',
+                'exe': 'approval link from $approver',
+                'device': approver,
+              },
+              refs: ['settings: ${change.changed.join(', ')}'],
+              outcome: 'settings',
+              approver: approver,
+            ),
+          );
+          await session.send({
+            'op': 'ok',
+            'id': id,
+            'nextUnlock': change.nextUnlock,
+          });
         case 'linkKey':
           final recorded = service.trust.approver(session.peerDevice);
           if (recorded == null || m['device'] != session.peerDevice) {

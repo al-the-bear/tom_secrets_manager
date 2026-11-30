@@ -17,15 +17,26 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 /// A message the host refused (`error`), or a link that could not be
 /// opened or closed before every answer.
 final class TomSecretsLinkDeliveryException implements Exception {
-  /// A failure: [message], and the error's [kind] when the host answered
-  /// one.
-  const TomSecretsLinkDeliveryException(this.message, {this.kind});
+  /// A failure: [message], and the error's [kind], [reason] and the host's
+  /// own [hostMessage] when the host answered one.
+  const TomSecretsLinkDeliveryException(
+    this.message, {
+    this.kind,
+    this.reason,
+    this.hostMessage,
+  });
 
   /// What went wrong.
   final String message;
 
   /// The host's error kind, or null when the link itself failed.
   final String? kind;
+
+  /// The host's error reason (`details.reason`), or null.
+  final String? reason;
+
+  /// The host's error message, or null.
+  final String? hostMessage;
 
   @override
   String toString() => 'TomSecretsLinkDeliveryException: $message';

@@ -362,4 +362,66 @@ void main() {
     });
     expect((await answer).text, 'demo-db-pw');
   });
+
+  test('mbp\'s app reads and changes bigbeast\'s device settings over the '
+      'link; bigbeast audits the change and refuses one it cannot take, '
+      'with the reason', () async {
+    final got = await adminA.request('link.settings.get', {'host': 'bigbeast'});
+    expect(got['host'], 'bigbeast');
+    final device = (got['device']! as Map).cast<String, Object?>();
+    expect(device['approvalLink'], '127.0.0.1:$linkPort');
+    expect(got['stores'], containsAll(['primary', 'team']));
+
+    final answer = await adminA.request('link.settings.set', {
+      'host': 'bigbeast',
+      'device': {...device, 'refreshMinutes': 41},
+    });
+    expect(answer['nextUnlock'], isEmpty);
+    expect(bigbeast.settings.refreshMinutes, 41);
+    expect(mbp.settings.refreshMinutes, isNot(41));
+
+    await expectLater(
+      adminA.request('link.settings.set', {
+        'host': 'bigbeast',
+        'device': {
+          ...device,
+          'servedStores': ['primary', 'nowhere'],
+        },
+      }),
+      throwsA(
+        isA<TomSecretsAdminException>()
+            .having((e) => e.kind, 'kind', 'not_found')
+            .having((e) => e.details['reason'], 'reason', 'store')
+            .having((e) => e.details['host'], 'host', 'bigbeast')
+            .having((e) => e.message, 'message', contains('nowhere')),
+      ),
+    );
+    expect(bigbeast.settings.servedStores, isNull);
+
+    await bigbeast.audit!.flush();
+    final records = await adminB.request('audit.query', {
+      'from': DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .toIso8601String(),
+      'to': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+    });
+    final settings = [
+      for (final r in (records['records']! as List).cast<Map>())
+        if (r['outcome'] == 'settings') r,
+    ];
+    expect(settings.single['approver'], 'mbp');
+    expect(settings.single['refs'], ['settings: refreshMinutes']);
+
+    // A host this device does not approve for.
+    await expectLater(
+      adminA.request('link.settings.get', {'host': 'nowhere'}),
+      throwsA(
+        isA<TomSecretsAdminException>().having(
+          (e) => e.details['reason'],
+          'reason',
+          'link',
+        ),
+      ),
+    );
+  });
 }

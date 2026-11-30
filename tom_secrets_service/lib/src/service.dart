@@ -44,11 +44,12 @@ import 'quick_unlock.dart';
 import 'relay_links.dart';
 import 'rate_limits.dart';
 import 'secret_frame.dart';
+import 'settings_change.dart';
 import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.29.0';
+const String tomSecretsServiceVersion = '0.30.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -2938,6 +2939,7 @@ final class TomSecretsService
 
   /// The device settings of `settings.get` (protocol.md 6.3): the settings,
   /// the command-line approval switch and the stores the primary names.
+  @override
   Map<String, Object?> settingsReport() => {
     'device': settings.toJson(),
     'cliApprovals': _trust?.cliApprovals ?? false,
@@ -2947,6 +2949,60 @@ final class TomSecretsService
       for (final k in _vaults.unserved) k.name,
     ],
   };
+
+  /// Checks [device] (a `settings.set`'s `device`, from the admin endpoint
+  /// or a trusted approver over the approval link) and writes it: the
+  /// types and ranges ([tomSecretsSettingsProblem]), and served stores the
+  /// primary names. The quick unlock's switch is kept as it is (it follows
+  /// the PIN). Throws [TomSecretsSettingsRefused] for a change it cannot
+  /// take; logs who made it ([by]).
+  @override
+  Future<TomSecretsSettingsChange> changeSettings(
+    Object? device, {
+    required String by,
+  }) async {
+    if (device is! Map) {
+      throw const TomSecretsSettingsRefused(
+        'malformed',
+        'settings',
+        'device is an object',
+      );
+    }
+    final map = device.cast<String, Object?>();
+    final problem = tomSecretsSettingsProblem(map);
+    if (problem != null) {
+      throw TomSecretsSettingsRefused('malformed', 'settings', problem);
+    }
+    final known = {for (final s in settingsReport()['stores']! as List) '$s'};
+    final served = map['servedStores'];
+    if (served is List) {
+      final unknown = [
+        for (final s in served)
+          if (!known.contains(s)) '$s',
+      ];
+      if (unknown.isNotEmpty) {
+        throw TomSecretsSettingsRefused(
+          'not_found',
+          'store',
+          'the primary vault lists no store ${unknown.join(', ')} '
+              '(it lists ${known.join(', ')})',
+        );
+      }
+    }
+    final old = settings.toJson();
+    final value = TomSecretsDeviceSettings.fromJson(
+      map,
+    ).withQuickUnlockPin(settings.quickUnlockPin);
+    final changed = [
+      for (final k in {...old.keys, ...value.toJson().keys})
+        if (k != 'memoryOnlyApplied' &&
+            jsonEncode(old[k]) != jsonEncode(value.toJson()[k]))
+          k,
+    ]..sort();
+    final later = await writeSettings(value);
+    log.info('settings', {'nextUnlock': later.length, 'by': by});
+    return TomSecretsSettingsChange(changed: changed, nextUnlock: later);
+  }
 
   /// Writes [value] as the device settings (`settings.set`) and applies what
   /// can change while unlocked: the lock policy, the refresh interval and
@@ -3101,7 +3157,7 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
     if (v is! Map) return '$key is an object';
     final mode = v['mode'];
     if (mode != null && !TomSecretsLockMode.values.any((m) => m.name == mode)) {
-      return '$key.mode is never or idle';
+      return '$key.mode is never, idle or osUnlock';
     }
     for (final k in ['idleSeconds', 'maxUnlockedSeconds']) {
       final s = v[k];
@@ -4672,6 +4728,10 @@ final class _AdminSession {
   // before `auth` and on a connection that claimed the service.
   Uint8List? _bundleKey;
   bool authenticated = false;
+
+  /// Whether this connection claimed the service: the master password was
+  /// proved at the claim (protocol.md 6.2).
+  bool claimed = false;
   bool subscribed = false;
   bool _authenticating = false;
   late final Future<TomSecretsPeerMeasurement> _measured;
@@ -4942,6 +5002,7 @@ final class _AdminSession {
       }
     }
     authenticated = true;
+    claimed = true;
     _agreeFeatures(m);
     connection.send({
       'op': 'claimed',
@@ -5668,6 +5729,52 @@ final class _AdminSession {
       );
     }
     return key;
+  }
+
+  /// Whether an admin other than the app (`tsm`) proved the master
+  /// password for [op] (protocol.md 6.3): by the claim this connection
+  /// made, or by `password` sealed under the bundle key and compared with
+  /// the primary's held keys. Answers the refusal itself (a wrong password
+  /// counts as an authentication failure and waits as `auth` does).
+  Future<bool> _passwordProven(
+    int id,
+    String op,
+    Map<String, Object?> m,
+  ) async {
+    if (claimed) return true;
+    final key = _bundleKey;
+    if (key == null || m['password'] == null) {
+      connection.sendError(id, 'denied', 'the master password is needed', {
+        'reason': 'password_needed',
+      });
+      return false;
+    }
+    // Wrong passwords before wait, as `auth` and `claim` do.
+    final delay = service.config.authDelay(service._authFailures);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    final sealed = await _sealedField(id, key, op, 'password', m);
+    if (sealed == null) return false;
+    final bool ok;
+    try {
+      ok = service.vaults.primaryPasswordMatches(utf8.decode(sealed));
+    } on FormatException {
+      return false;
+    } finally {
+      sealed.fillRange(0, sealed.length, 0);
+    }
+    if (ok) {
+      service._authFailures = 0;
+      return true;
+    }
+    service._authFailures++;
+    service.log.info('password_refused', {
+      'op': op,
+      'failures': service._authFailures,
+    });
+    connection.sendError(id, 'denied', 'the master password is wrong', {
+      'reason': 'bad_password',
+    });
+    return false;
   }
 
   /// The field [field] of [op] in [m], opened with [key]; null (answered)
@@ -6885,34 +6992,79 @@ final class _AdminSession {
           ...service.settingsReport(),
         });
       case 'settings.set':
+        if (service.isLocked || service.deviceContainer == null) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        // The app as it is; `tsm` (any admin but the app) behind the master
+        // password.
+        if (!isApp && !await _passwordProven(id, 'settings.set', m)) return;
+        try {
+          final change = await service.changeSettings(
+            m['device'],
+            by: isApp ? 'app' : 'tsm',
+          );
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'nextUnlock': change.nextUnlock,
+          });
+        } on TomSecretsSettingsRefused catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': e.reason});
+        }
+      // A paired host's settings over its approval link (protocol.md 6.3,
+      // 9.7): the app only, as the approver the host trusts.
+      case 'link.settings.get' || 'link.settings.set':
         if (!isApp) {
           connection.sendError(id, 'denied', 'only the manager app', {
             'reason': 'wrong_executable',
           });
           return;
         }
-        if (service.isLocked || service.deviceContainer == null) {
+        final host = m['host'];
+        if (host is! String) {
+          connection.sendError(id, 'malformed', 'host', {'reason': 'host'});
+          return;
+        }
+        final links = service.approverLinks;
+        if (service.isLocked || links == null) {
           connection.sendError(id, 'locked', 'unlock the service first');
           return;
         }
-        final device = m['device'];
-        final problem = device is Map
-            ? tomSecretsSettingsProblem(device.cast<String, Object?>())
-            : 'device is an object';
-        if (problem != null) {
-          connection.sendError(id, 'malformed', problem, {
-            'reason': 'settings',
-          });
-          return;
+        try {
+          if (op == 'link.settings.get') {
+            connection.send({
+              'op': 'deviceSettings',
+              'id': id,
+              'host': host,
+              ...await links.hostSettings(host),
+            });
+          } else {
+            final device = m['device'];
+            if (device is! Map) {
+              connection.sendError(id, 'malformed', 'device is an object', {
+                'reason': 'settings',
+              });
+              return;
+            }
+            final later = await links.setHostSettings(
+              host,
+              device.cast<String, Object?>(),
+            );
+            service.log.info('link_settings', {'host': host});
+            connection.send({'op': 'ok', 'id': id, 'nextUnlock': later});
+          }
+        } on TomSecretsLinkDeliveryException catch (e) {
+          // The host's own refusal keeps its kind and reason; a host not
+          // reached is unavailable.
+          final kind = e.kind;
+          connection.sendError(
+            id,
+            kind ?? 'unavailable',
+            e.hostMessage ?? e.message,
+            {'host': host, 'reason': e.reason ?? kind ?? 'link'},
+          );
         }
-        // The quick unlock's switch follows the PIN (quickUnlock.set and
-        // .remove), never settings.set.
-        final value = TomSecretsDeviceSettings.fromJson(
-          (device! as Map).cast<String, Object?>(),
-        ).withQuickUnlockPin(service.settings.quickUnlockPin);
-        final later = await service.writeSettings(value);
-        service.log.info('settings', {'nextUnlock': later.length});
-        connection.send({'op': 'ok', 'id': id, 'nextUnlock': later});
       case 'github.app':
         connection.send({
           'op': 'githubApp',
