@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// Fixtures of the product's other repositories, found where they are: in
-/// the maintainers' workspace (`tom_ai/secrets_clients` beside
-/// `tom_ai/secrets_manager`) or as clones side by side under their GitHub
-/// names (`tom_secrets_clients` beside `tom_secrets_manager`), as the CI
-/// finds them.
+/// Fixtures of the product's other repositories, found where they are:
+/// beside this repository under the folder names of the maintainers'
+/// workspace (`secrets_clients` beside `secrets_manager`) or as clones side
+/// by side under their GitHub names (`tom_secrets_clients` beside
+/// `tom_secrets_manager`), as the CI finds them.
 library;
 
 import 'dart:io';
