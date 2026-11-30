@@ -49,7 +49,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.31.0';
+const String tomSecretsServiceVersion = '0.31.1';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -359,6 +359,24 @@ const List<String> tomSecretsServiceFeatures = [
 /// The size of a `getFile` chunk (protocol.md 2.5: at most 1 MiB less the
 /// 8 id bytes).
 const int tomSecretsFileChunkSize = 256 * 1024;
+
+/// [locator] as a key that is the same for every way of writing the same
+/// vault: a `file:` locator's path with its separators as `/`, `.` and
+/// empty segments dropped, and on [windows] (default: this system) its case
+/// folded; any other locator as written.
+String tomSecretsLocatorKey(String locator, {bool? windows}) {
+  const scheme = 'file:';
+  if (!locator.startsWith(scheme)) return locator;
+  final win = windows ?? Platform.isWindows;
+  final path = locator.substring(scheme.length).replaceAll(r'\', '/');
+  final absolute = path.startsWith('/');
+  final segments = [
+    for (final s in path.split('/'))
+      if (s.isNotEmpty && s != '.') s,
+  ];
+  final joined = '${absolute ? '/' : ''}${segments.join('/')}';
+  return '$scheme${win ? joined.toLowerCase() : joined}';
+}
 
 /// A running service.
 final class TomSecretsService
@@ -2848,6 +2866,13 @@ final class TomSecretsService
         }
       }
     }
+    // A file found in a listed vault's folder is that vault when its path is
+    // (on Windows a listed C:\vaults/team.kdbx is the C:\vaults\team.kdbx
+    // found there): compared by location, not as written.
+    final known = {
+      for (final l in [...listed, ...keptAt]) tomSecretsLocatorKey(l),
+    };
+    final seen = <String>{};
     String suggest(String locator) {
       final name = TomSecretsVaultLocator.parse(locator).fileName
           .replaceAll(tomSecretsOuterSuffix, '')
@@ -2861,8 +2886,9 @@ final class TomSecretsService
       vaults: [
         for (final k in kept)
           {'location': k.location, 'name': k.name, 'keysKept': true},
-        for (final f in found.toSet())
-          if (!listed.contains(f) && !keptAt.contains(f))
+        for (final f in found)
+          if (!known.contains(tomSecretsLocatorKey(f)) &&
+              seen.add(tomSecretsLocatorKey(f)))
             {'location': f, 'name': suggest(f), 'keysKept': false},
       ],
       unreachable: unreachable,

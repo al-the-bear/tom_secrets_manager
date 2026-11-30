@@ -323,9 +323,15 @@ void main() {
       '${demo.dir}/ops.kdbx',
     ).writeAsBytesSync(await _newVault(stray, 'ops'));
     final candidates = await admin.request('vault.candidates');
-    expect((candidates['vaults']! as List).map((v) => (v as Map)['location']), [
-      stray,
-    ]);
+    // The listed vaults' own files are no candidates, however their path
+    // was written (on Windows the listing mixes / and \).
+    expect(
+      [
+        for (final v in candidates['vaults']! as List)
+          tomSecretsLocatorKey((v as Map)['location'] as String),
+      ],
+      [tomSecretsLocatorKey(stray)],
+    );
     await admin.request('vault.add', {
       'store': 'ops',
       'location': stray,

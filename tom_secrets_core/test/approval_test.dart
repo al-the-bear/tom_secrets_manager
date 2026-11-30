@@ -21,9 +21,10 @@ import 'package:tom_pqc/src/pqc_backend.dart' show pqcBackend;
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+import 'support/siblings.dart';
 import 'support/vaults.dart';
 
-const _vectors = '../../secrets_clients/protocol/vectors';
+final String _vectors = clientVectors();
 
 Map<String, Object?> _load(String name) =>
     (jsonDecode(File('$_vectors/$name.json').readAsStringSync()) as Map)

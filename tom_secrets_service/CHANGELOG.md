@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.31.1
+
+- `vault.candidates` compares a file found in a listed vault's folder with
+  the listed vaults by location (`tomSecretsLocatorKey`: separators, `.`
+  segments, case on Windows), so a listed vault is no candidate however its
+  path was written (on Windows `C:\vaults/team.kdbx` and
+  `C:\vaults\team.kdbx`).
+- `tom_secrets_core` 0.2.43.
+
 ## 0.31.0
 
 - Per-device key slots (tsm_d15): the service keeps its slot key (trust

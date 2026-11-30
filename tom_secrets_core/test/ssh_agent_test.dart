@@ -376,6 +376,8 @@ void main() {
     });
   });
 
+  // Its setUp makes keys with ssh-keygen: without it (Windows' OpenSSH is
+  // not on the path of every shell) the group does not run.
   group('the agent protocol', () {
     late Directory dir;
     late List<TomSecretsSshPrivateKey> keys;
@@ -558,7 +560,7 @@ void main() {
         }
       },
     );
-  });
+  }, skip: _keygen == null ? 'no ssh-keygen' : false);
 
   test(
     'sshd: ssh authenticates through the agent with a bound session; a '

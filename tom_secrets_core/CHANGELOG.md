@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.43
+
+- The TCP channel of pairing and the approval link
+  (`TomSecretsSocketChannel.close`) sends what was written before it ends:
+  it flushed nothing and destroyed the socket, so the last frame (a declined
+  pairing, a final answer) could be dropped, on Windows every time.
+
 ## 0.2.42
 
 - Per-device key slots (tsm_d15): the outer format 2

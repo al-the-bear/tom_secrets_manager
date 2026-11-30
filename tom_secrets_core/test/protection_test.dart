@@ -18,6 +18,7 @@ import 'package:tom_core_storage/testing.dart';
 import 'package:tom_core_storage/tom_core_storage.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+import 'support/siblings.dart';
 import 'support/vaults.dart';
 
 Uint8List hex(String text) {
@@ -53,43 +54,57 @@ void main() {
       expect(file.toString(), isNot(contains(toHex(file.key).toUpperCase())));
     });
 
-    test('KeePass\'s own 2.0 key file (the KDBX corpus) parses, its hash '
-        'checked', () {
-      final corpus = File(
-        '../../core_extension/tom_kdbx_store/test/corpus/keys/corpus_v2.keyx',
-      ).readAsBytesSync();
-      final file = TomSecretsKeyFile.parse(corpus);
-      expect(
-        toHex(file.key),
-        '0b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186',
-      );
-      expect(file.hash, '83B7A8ED');
-      expect(
-        Credentials.keyFileKey(file.toBytes()),
-        Credentials.keyFileKey(corpus),
-      );
-    });
+    test(
+      'KeePass\'s own 2.0 key file (the KDBX corpus) parses, its hash '
+      'checked',
+      () {
+        final corpus = File(
+          '${kdbxCorpus()}/keys/corpus_v2.keyx',
+        ).readAsBytesSync();
+        final file = TomSecretsKeyFile.parse(corpus);
+        expect(
+          toHex(file.key),
+          '0b30557a9fc4e90e33587da2c7ec11365b80a5caef14395e83a8cdf2173c6186',
+        );
+        expect(file.hash, '83B7A8ED');
+        expect(
+          Credentials.keyFileKey(file.toBytes()),
+          Credentials.keyFileKey(corpus),
+        );
+      },
+      skip: kdbxCorpus() == null
+          ? 'the KDBX corpus of tom_kdbx_store is not here'
+          : false,
+    );
 
-    test('KeePass\'s vaults under a key file open with the core\'s '
-        'credentials (the key derived once)', () async {
-      const corpus = '../../core_extension/tom_kdbx_store/test/corpus';
-      final keyFile = File('$corpus/keys/corpus_v2.keyx').readAsBytesSync();
-      final alone = await KdbxFormat().read(
-        File('$corpus/keepass2_41_argon2d_aes_keyfile.kdbx').readAsBytesSync(),
-        TomSecretsKeyFile.parse(keyFile).credentials(null),
-      );
-      expect(alone.body, isNotNull);
-      final both = await KdbxFormat().read(
-        File('$corpus/kxc_created_both.kdbx').readAsBytesSync(),
-        TomSecretsVaultKeys(
-          name: 'demo',
-          locator: 'file:/demo.kdbx',
-          password: 'corpus-demo',
-          keyFile: keyFile,
-        ).credentials,
-      );
-      expect(both.body, isNotNull);
-    });
+    test(
+      'KeePass\'s vaults under a key file open with the core\'s '
+      'credentials (the key derived once)',
+      () async {
+        final corpus = kdbxCorpus();
+        final keyFile = File('$corpus/keys/corpus_v2.keyx').readAsBytesSync();
+        final alone = await KdbxFormat().read(
+          File(
+            '$corpus/keepass2_41_argon2d_aes_keyfile.kdbx',
+          ).readAsBytesSync(),
+          TomSecretsKeyFile.parse(keyFile).credentials(null),
+        );
+        expect(alone.body, isNotNull);
+        final both = await KdbxFormat().read(
+          File('$corpus/kxc_created_both.kdbx').readAsBytesSync(),
+          TomSecretsVaultKeys(
+            name: 'demo',
+            locator: 'file:/demo.kdbx',
+            password: 'corpus-demo',
+            keyFile: keyFile,
+          ).credentials,
+        );
+        expect(both.body, isNotNull);
+      },
+      skip: kdbxCorpus() == null
+          ? 'the KDBX corpus of tom_kdbx_store is not here'
+          : false,
+    );
 
     test('a wrong hash, another version or a short key is refused', () {
       final good = utf8.decode(TomSecretsKeyFile.generate().toBytes());

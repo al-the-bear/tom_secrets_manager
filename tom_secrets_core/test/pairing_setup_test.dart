@@ -171,7 +171,8 @@ void main() {
         '2027-02-13T00:00:00.000Z',
       );
       final bootstrap = File(run.bootstrapPath).readAsStringSync();
-      expect(bootstrap, contains('primary: "file:$primaryPath"'));
+      // A YAML double-quoted string: a Windows path's backslashes escaped.
+      expect(bootstrap, contains('primary: ${jsonEncode('file:$primaryPath')}'));
       expect(bootstrap, contains('host: "bigbeast"'));
 
       final container = await TomSecretsDeviceContainer.open(

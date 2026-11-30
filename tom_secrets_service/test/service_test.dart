@@ -23,6 +23,7 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
+import 'support/siblings.dart';
 
 /// A raw protocol connection: frames in, frames out.
 final class Raw {
@@ -297,11 +298,7 @@ void main() {
   group('the admin channel', () {
     test('the mutual challenge matches protocol/vectors/hmac.json', () {
       final vectors =
-          jsonDecode(
-                File(
-                  '../../secrets_clients/protocol/vectors/hmac.json',
-                ).readAsStringSync(),
-              )
+          jsonDecode(File('${clientVectors()}/hmac.json').readAsStringSync())
               as Map;
       for (final c in (vectors['cases'] as List).cast<Map>()) {
         final key = base64.decode(c['adminKey'] as String);

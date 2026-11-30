@@ -20,14 +20,11 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
+import 'support/siblings.dart';
 
 /// The signature vectors: the approver key and its key-change statement.
 final Map<String, Object?> _vectors =
-    (jsonDecode(
-              File(
-                '../../secrets_clients/protocol/vectors/signatures.json',
-              ).readAsStringSync(),
-            )
+    (jsonDecode(File('${clientVectors()}/signatures.json').readAsStringSync())
             as Map)
         .cast();
 

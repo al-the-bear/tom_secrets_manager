@@ -179,7 +179,8 @@ void main() {
       expect(settings.serviceLock.mode, TomSecretsLockMode.never);
 
       final bootstrap = File(run.bootstrapPath).readAsStringSync();
-      expect(bootstrap, contains('primary: "${locator.text}"'));
+      // A YAML double-quoted string: a Windows path's backslashes escaped.
+      expect(bootstrap, contains('primary: ${jsonEncode(locator.text)}'));
       expect(bootstrap, contains('device_key: keychain'));
       expect(bootstrap, contains('host: "demo-host"'));
       expect(bootstrap, isNot(contains(_password)));

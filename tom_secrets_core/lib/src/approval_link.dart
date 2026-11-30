@@ -518,8 +518,24 @@ final class TomSecretsSocketChannel implements TomSecretsApprovalChannel {
   @override
   void send(List<int> bytes) => socket.add(bytes);
 
+  /// Ends the channel after what was sent has gone out: the last frame
+  /// (a declined pairing, a final answer) reaches the other side, which
+  /// [Socket.destroy] alone would drop. A peer that has gone, or one that
+  /// does not take the rest within [_drain], ends it at once.
   @override
-  Future<void> close() async => socket.destroy();
+  Future<void> close() async {
+    try {
+      await socket.flush().timeout(_drain);
+      await socket.close().timeout(_drain);
+    } on Object {
+      // Why: the peer is gone or stalled; nothing more can reach it, and the
+      // channel ends below either way.
+    } finally {
+      socket.destroy();
+    }
+  }
+
+  static const Duration _drain = Duration(seconds: 5);
 }
 
 /// A frame on the channel: the length as 4 bytes big-endian, then [bytes].

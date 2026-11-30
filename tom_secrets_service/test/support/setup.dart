@@ -128,6 +128,12 @@ void trustTestServices() =>
       pinOnFirstUse: true,
     );
 
+/// The transport the service uses on this platform: Unix sockets on Linux
+/// and macOS, localhost TCP on Windows.
+final TomSecretsTransport demoTransport = Platform.isWindows
+    ? TomSecretsTransport.tcp
+    : TomSecretsTransport.unix;
+
 final class Demo {
   Demo._(this.dir);
 
@@ -205,14 +211,15 @@ final class Demo {
   /// The idle source.
   final FakeIdle idle = FakeIdle();
 
-  /// A runtime directory of [transport].
-  TomSecretsRuntime runtime([
-    TomSecretsTransport transport = TomSecretsTransport.unix,
-  ]) => TomSecretsRuntime('$dir/run', transport: transport);
+  /// A runtime directory of [transport]: by default the platform's (Unix
+  /// sockets on Linux and macOS, localhost TCP on Windows, as the service
+  /// itself chooses).
+  TomSecretsRuntime runtime([TomSecretsTransport? transport]) =>
+      TomSecretsRuntime('$dir/run', transport: transport ?? demoTransport);
 
-  /// Starts a service.
+  /// Starts a service, by default on the platform's transport.
   Future<TomSecretsService> start({
-    TomSecretsTransport transport = TomSecretsTransport.unix,
+    TomSecretsTransport? transport,
     // Null: the service's own approvals and grants.
     TomSecretsAccessPolicy? policy = const AllowAllPolicy(),
     TomSecretStore? keychain,
@@ -245,7 +252,7 @@ final class Demo {
   }) async {
     final service = await TomSecretsService.launch(
       TomSecretsServiceConfig(
-        runtime: runtime(transport),
+        runtime: runtime(transport ?? demoTransport),
         bootstrap: bootstrap,
         adminKey: adminKey,
         idleSource: idle,
