@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.35.0
+
+- A Windows system install seals its identity key to the TPM
+  (`TomSecretsTpmIdentityStore`, `status.identity.kept` `tpm`): a
+  non-exportable RSA-2048 user key of the service's account in the
+  Microsoft Platform Crypto Provider wraps an AES-256 key with RSA-OAEP,
+  which seals the secret with AES-GCM; a copy of `service-identity.json`
+  opens nowhere else. Without a TPM 2.0 the secret stays in the account's
+  data folder (`kept` `system`) and a later start with one seals it.
+
 ## 0.34.0
 
 - `status` names this device's key: `slotKey` (its slot public key in

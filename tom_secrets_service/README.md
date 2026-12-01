@@ -443,7 +443,10 @@ Windows (`TomSecretsDpapiIdentityStore`), in the file (0600) on Linux, and
 with `tsm install --system` in a directory only the set-group-ID service
 reaches on Linux (`TomSecretsSystemMode`, which drops the group right
 after) and in the data folder of the service's own account on Windows
-(`TomSecretsWindowsSystemMode`, below). The key is the same after every
+(`TomSecretsWindowsSystemMode`, below), sealed there to the TPM where a
+TPM 2.0 is ready (`TomSecretsTpmIdentityStore`: a non-exportable RSA key
+of the account in the Platform Crypto Provider wraps an AES-GCM key;
+`kept` `tpm`). The key is the same after every
 restart, and `keys.rotate {identity}` replaces it with a statement the old
 key signs (not on a Linux system install).
 

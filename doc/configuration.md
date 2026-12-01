@@ -391,7 +391,7 @@ writes:
 | `%ProgramFiles%\Tom Secrets Manager\install.json` | `apps`: the manager apps the services admit (`--app`), with their tools folder's browser host and passkey plugin | as `bin` |
 | `%ProgramData%\Tom Secrets Manager\` | the record and the users' folders | owned by the administrators, inheritance cut: administrators and SYSTEM full, users read |
 | `%ProgramData%\Tom Secrets Manager\system.json` | the record: `version`, `prefix`, `installed`, `windows`, `users` (each `sid`, `name`, `service`, `serviceSid`, `dataDirectory`, `runtimeDirectory`) | as its folder; a record or folder others may write is ignored |
-| `%ProgramData%\Tom Secrets Manager\<user SID>\` | the service's data directory: `bootstrap.yaml`, `device-settings.kdbx`, `service-identity.json` (the secret key in it), `keys.json` (the key store), the audit and operational logs | owned by the service's account, inheritance cut: only it and SYSTEM |
+| `%ProgramData%\Tom Secrets Manager\<user SID>\` | the service's data directory: `bootstrap.yaml`, `device-settings.kdbx`, `service-identity.json` (the secret key sealed to the TPM where a TPM 2.0 is ready, else in it), `keys.json` (the key store), the audit and operational logs | owned by the service's account, inheritance cut: only it and SYSTEM |
 | `%ProgramData%\Tom Secrets Manager\logs\TomSecrets-<user SID>.log` | the service host's log and the service's standard error | administrators and SYSTEM full, the service's account writes, the user reads |
 | the user's runtime directory | the endpoints, as for every service | owned by the user; the user and SYSTEM full, the service's account reads and writes |
 

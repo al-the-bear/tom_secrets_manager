@@ -623,10 +623,10 @@ as far as it can:
 | Windows | in `service-identity.json`, protected with DPAPI for your account | other users; a copied disk | other programs of yours |
 | Linux | in `service-identity.json` (0600) | other users | other programs of yours |
 | Linux, system install | `/var/lib/tom-secrets-manager/identity/<uid>.json`, reached only by the installed service | other users; other programs of yours | root |
-| Windows, system install | `%ProgramData%\Tom Secrets Manager\<your SID>\service-identity.json`, in a folder only the service's own account and SYSTEM reach | other users; other programs of yours | administrators |
+| Windows, system install | `%ProgramData%\Tom Secrets Manager\<your SID>\service-identity.json`, in a folder only the service's own account and SYSTEM reach; with a TPM 2.0 sealed to it, so a copy opens nowhere else | other users; other programs of yours; with a TPM, a copy taken to another machine | administrators on this machine |
 
 `tsm status --json` names where it is (`identity.kept`: `keychain`,
-`dpapi`, `file`, `system`).
+`dpapi`, `file`, `system`, `tpm`).
 
 **macOS prompts.** The keychain trusts the service's signature. An ad-hoc
 signed build's signature changes with every update, so after an update
@@ -768,6 +768,7 @@ password carries it out.
 | `tsm` or the app says `service_untrusted` with `unpinned` ("Is this your secrets service?") | a service runs that this program did not start and has no identity key pinned for; nothing was sent | compare the words shown with the ones another of your devices shows for this machine (the app's Pairing screen), then `tsm trust <words>` or the app's "The words are the same: trust it" |
 | `tsm` or the app says `service_key_changed` | the service presents another identity key than the one pinned: its data directory was replaced or set up anew, or something else answers in its place; nothing was sent | if you replaced it: `tsm trust --remove`, start the service with `tsm start` or compare the new words; if not, do not enter the master password and find out what answers |
 | the service exits with code 9 | `service-identity.json` in the data directory cannot be read, its store does not give the key (a locked macOS keychain over SSH, a refused prompt, DPAPI in another account), or a system install's key cannot be read or made | the message says which: start it once from the desktop session and choose "Always Allow" (macOS); start it in your own logon (Windows); run `sudo tsm install --system` again (system install); for a file that cannot be read, restore it from the data directory's backup, or remove it (the service makes a new key, and `tsm` and the app then ask you to compare its words) |
+| a Windows system install's service stops at its start, its log naming the TPM (`the TPM key that sealed the identity key is not on this machine`, `the TPM did not open the identity key`) | the identity key is sealed to the TPM, and the TPM was cleared, replaced, or the data folder copied from another machine: the key cannot be opened | an administrator removes `%ProgramData%\Tom Secrets Manager\<SID>\service-identity.json` (taking the folder over); the next start makes a new key, sealed again, and you compare its words (`tsm trust`) |
 | `tsm start` says the Windows service `TomSecrets-<SID>` could not be started | the Windows system install's service stopped at its start: its account is not in the record (exit code 9, `system`), its data folder is not its account's alone, or it is not set up yet | read its log, `%ProgramData%\Tom Secrets Manager\logs\TomSecrets-<SID>.log`; an administrator runs `tsm install --system --user <name>` again, and `tsm pair --system` when it was never set up |
 | the service exits with code 8 | the data directory belongs to another user, is no folder, or cannot be made the user's alone | fix its owner (`chown -R <user>`), or point `TSM_DATA_DIR` at a folder of the service's user |
 | `denied` with `other_user` or `unidentifiable` | the asking process runs as another user, or the OS would not say who it is | run the program as the service's user |

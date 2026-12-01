@@ -500,7 +500,7 @@ signature.
 | Windows (default) | DPAPI in the user's scope (`CryptProtectData`): the file holds the protected blob | other users; a copied disk | the user's own programs: DPAPI is per user, not per process |
 | Linux (default) | the file, mode 0600 in a 0700 folder | other users | the user's own programs |
 | Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
-| Windows system install (`tsm install --system`) | `%ProgramData%\Tom Secrets Manager\<user SID>\service-identity.json`, in a folder that grants only the service's own account `NT SERVICE\TomSecrets-<user SID>` and SYSTEM; the service runs as a Windows service under that account | other users; the user's own programs: they cannot read the folder (the identity key, the key store, the bootstrap), open the service's process for its memory, or replace its programs under `%ProgramFiles%` | administrators (they can take the folder over); SYSTEM |
+| Windows system install (`tsm install --system`) | `%ProgramData%\Tom Secrets Manager\<user SID>\service-identity.json`, in a folder that grants only the service's own account `NT SERVICE\TomSecrets-<user SID>` and SYSTEM; the service runs as a Windows service under that account. With a TPM 2.0 the file holds the secret only sealed to the TPM (a non-exportable key of that account wraps it), else the secret itself | other users; the user's own programs: they cannot read the folder (the identity key, the key store, the bootstrap), open the service's process for its memory, or replace its programs under `%ProgramFiles%`; with a TPM, a copy of the file taken to another machine | administrators on this machine (they can take the folder over, and use the account's TPM key there); SYSTEM; without a TPM, a copy of the file |
 
 On Linux the system install works like this:
 
@@ -538,6 +538,20 @@ system install runs the whole service under an account of its own:
    in place of the Credential Manager (the account has no user's
    credentials). The user's runtime directory additionally grants the
    account (to write its endpoints there), owned by the user.
+   With a TPM 2.0, the identity key's secret in that folder is sealed to
+   it (`status.identity.kept`: `tpm`). The TPM holds neither ML-DSA-65 nor
+   Ed25519, so it does not sign. Instead, a non-exportable RSA-2048 key of
+   the account in the Microsoft Platform Crypto Provider (a user key,
+   export policy none) wraps a fresh AES-256 key with RSA-OAEP, and that
+   key seals the secret with AES-GCM. A copy of the file opens nothing on
+   another machine; on this one only the account's logon reaches the TPM
+   key. The signatures stay in the service's process. Without a TPM the
+   secret stays in the file (`kept`: `system`), and a later start with a
+   TPM seals it. A TPM that is cleared (or a motherboard replaced) loses
+   the key: the service then stops at its start (exit code 9) rather than
+   make a new key; an administrator removes `service-identity.json`, the
+   next start makes a new key, and the user's programs trust it by its
+   words.
 3. The administrator sets it up with `tsm pair --system`: the pairing
    writes into that folder while the administrators hold it for the time
    of the pairing, and gives it back to the account.

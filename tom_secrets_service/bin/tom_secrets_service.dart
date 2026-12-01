@@ -226,12 +226,12 @@ Future<void> main() async {
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).
         identityKey: systemKey,
-        // A Windows system install keeps it in its data directory, which
-        // only its account and SYSTEM reach.
-        identityStore:
-            systemKey == null &&
-                windowsSystem == null &&
-                !bootstrap.identityKeyInFile
+        // A Windows system install seals it to the TPM (a non-exportable key
+        // of its account), else keeps it in its data directory, which only
+        // its account and SYSTEM reach.
+        identityStore: windowsSystem != null
+            ? TomSecretsTpmIdentityStore()
+            : systemKey == null && !bootstrap.identityKeyInFile
             ? tomSecretsPlatformIdentityStore()
             : null,
         agentPipe: windowsSystem?.agentPipe ?? TomSecretsRuntime.agentPipe,
