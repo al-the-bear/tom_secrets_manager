@@ -380,7 +380,11 @@ The container's key, by the mode `bootstrap.yaml` names.
 
 ### TomSecretsDeviceContainer
 
-The device settings container, opened with its key.
+The device settings container, opened with its key. Two services of one
+user may hold it at once (the manager app's own service beside a standalone
+one): every write takes the file lock `<container>.lock`, reads the file
+again and changes only its own part; `refresh` takes up what the other
+wrote.
 
 **Kind:** `final class`
 
@@ -394,6 +398,7 @@ The device settings container, opened with its key.
 
 | Property | Type | Description |
 | --- | --- | --- |
+| `path` | `String` | The container's file. |
 | `settings` | `TomSecretsDeviceSettings` | The settings as read (defaults for what is not stored). |
 
 #### Methods
@@ -403,6 +408,7 @@ The device settings container, opened with its key.
 | `trust(device, {now})` | `Future<TomSecretsTrust>` | The device's trust material (its keys, the approvers and hosts it recorded), created for `device` (its key pairs dated `now`) and committed when the container holds none yet. |
 | `writeTrust(value)` | `Future<void>` | Replaces the trust material and commits the container. |
 | `write(value)` | `Future<void>` | Replaces the settings and commits the container. |
+| `refresh()` | `Future<bool>` | Takes up what another service of this user wrote since this one last read or wrote the file (the trust into the object held, unless it is unchanged there); whether anything changed. |
 
 ---
 

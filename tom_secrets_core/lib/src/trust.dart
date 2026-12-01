@@ -218,6 +218,36 @@ final class TomSecretsTrust {
        _linkSeeds = linkSeeds,
        _previousLinkSeeds = previousLinkSeeds;
 
+  /// Takes [other]'s state into this object (the same device's material as
+  /// another service of the user wrote it, protocol.md 6.7), so whoever
+  /// holds this object sees it.
+  void takeUp(TomSecretsTrust other) {
+    if (other.device != device) {
+      throw ArgumentError.value(other.device, 'other', 'another device');
+    }
+    _approverSeeds = other._approverSeeds;
+    _linkSeeds = other._linkSeeds;
+    _previousLinkSeeds = other._previousLinkSeeds;
+    previousLinkUntil = other.previousLinkUntil;
+    approvers
+      ..clear()
+      ..addAll(other.approvers);
+    hosts
+      ..clear()
+      ..addAll(other.hosts);
+    cliApprovals = other.cliApprovals;
+    approverKeySince = other.approverKeySince;
+    linkKeySince = other.linkKeySince;
+    pins
+      ..clear()
+      ..addAll(other.pins);
+    clientTokens
+      ..clear()
+      ..addAll(other.clientTokens);
+    _slotSecret = other._slotSecret;
+    slotKeySince = other.slotKeySince;
+  }
+
   /// New trust material for [device]: fresh key pairs (created [now],
   /// default the current time) and audit-log key, no approver or host
   /// recorded, command-line approvals off.

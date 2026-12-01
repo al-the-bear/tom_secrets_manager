@@ -264,6 +264,7 @@ A device's trust material.
 | --- | --- | --- |
 | `recordPeer({device, tokenKey, at, approverKey, approverLinkKey, hostLinkKey, hostAddress, link, peerIsGiver})` | `void` | Records what a pairing with the peer `device` gave: it approves for this host with `approverKey` (reached over the approval link with `approverLinkKey`), and this device approves for it as a host with `hostLinkKey` at `hostAddress`; `tokenKey` is the approval-token key both sides derived. **[C]** With `link` (the relay server and link id the pairing agreed on) each record keeps the relay and its channel; `peerIsGiver` tells which side gave the pairing. |
 | `stampKeyDates(now)` | `bool` | Gives every key without a recorded date the date `now`: trust material written before the dates were kept counts its keys' age from then. Whether anything changed (the caller writes the trust back). |
+| `takeUp(other)` | `void` | Takes `other`'s state (the same device's material as another service of the user wrote it) into this object, so whoever holds it sees it. |
 | `clientTokenIdOf(hash)` | `String?` | The token id whose hash is `hash` (hex), or null. |
 | `approverKey()` | `Future<TomSecretsApproverKey>` | This device's approver key pair. |
 | `ensureSlotKey(now)` | `bool` | **[C]** Makes this device's slot key pair when it has none, dated `now`; whether it did (the caller writes the trust back). |

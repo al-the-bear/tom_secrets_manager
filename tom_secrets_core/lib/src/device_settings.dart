@@ -480,8 +480,14 @@ final class TomSecretsDeviceKeys {
 }
 
 /// The device settings container, opened with its key.
+///
+/// Two services of one user may hold it at once (the manager app's own
+/// service beside a standalone one, protocol.md 6.7): every write takes the
+/// file lock `<container>.lock`, reads the file again and changes only its
+/// own part, so neither writes over the other's; [refresh] takes up what
+/// the other wrote.
 final class TomSecretsDeviceContainer {
-  TomSecretsDeviceContainer._(this._container, this.settings, this._trust);
+  TomSecretsDeviceContainer._(this._container, this.path);
 
   /// Opens (or creates in memory) the container at [path] with [key].
   static Future<TomSecretsDeviceContainer> open(String path, String key) async {
@@ -493,26 +499,102 @@ final class TomSecretsDeviceContainer {
       keys: keys,
       namespace: tomSecretsDeviceNamespace,
     );
-    final store = await container.load();
+    final device = TomSecretsDeviceContainer._(container, path);
+    await device._exclusive(device._load);
+    return device;
+  }
+
+  /// The container's file.
+  final String path;
+
+  final TomKdbxSettingsContainer _container;
+
+  /// The settings as read (defaults for what is not stored).
+  TomSecretsDeviceSettings settings = const TomSecretsDeviceSettings();
+
+  TomSecretsTrust? _trust;
+
+  // The trust fragment as this process last read or wrote it.
+  String? _trustSeen;
+
+  // The file as last read or written (its time and size): [refresh] reads
+  // it again only when it changed.
+  ({DateTime modified, int size})? _seen;
+
+  // Reads the file. The trust read is taken into the object held (so the
+  // service's references see it), unless [keepTrust]: a write of the
+  // trust held.
+  Future<void> _load({bool keepTrust = false}) async {
+    final store = await _container.load();
     final fragment = store.readFragment(tomSecretsDeviceGroup);
-    final settings = fragment == null
+    settings = fragment == null
         ? const TomSecretsDeviceSettings()
         : TomSecretsDeviceSettings.fromJson(
             (jsonDecode(fragment) as Map).cast<String, Object?>(),
           );
-    final trust = store.readFragment(tomSecretsTrustGroup);
-    return TomSecretsDeviceContainer._(
-      container,
-      settings,
-      trust == null
-          ? null
-          : TomSecretsTrust.fromJson(
-              (jsonDecode(trust) as Map).cast<String, Object?>(),
-            ),
+    _seen = await _stat();
+    if (keepTrust) return;
+    final json = store.readFragment(tomSecretsTrustGroup);
+    // Unchanged since this process read or wrote it: the object held stays
+    // as it is, with a change not written yet.
+    if (json == null || json == _trustSeen) return;
+    _trustSeen = json;
+    final read = TomSecretsTrust.fromJson(
+      (jsonDecode(json) as Map).cast<String, Object?>(),
     );
+    final held = _trust;
+    if (held == null || held.device != read.device) {
+      _trust = read;
+    } else {
+      held.takeUp(read);
+    }
   }
 
-  TomSecretsTrust? _trust;
+  Future<({DateTime modified, int size})?> _stat() async {
+    final stat = await File(path).stat();
+    if (stat.type == FileSystemEntityType.notFound) return null;
+    return (modified: stat.modified, size: stat.size);
+  }
+
+  // POSIX record locks belong to the process, so the writers of this
+  // process are put in a row as well.
+  Future<void> _queue = Future<void>.value();
+
+  /// Runs [action] holding the container's file lock.
+  Future<T> _exclusive<T>(Future<T> Function() action) {
+    final run = _queue.then((_) async {
+      final lockFile = File('$path.lock');
+      await lockFile.parent.create(recursive: true);
+      final lock = await lockFile.open(mode: FileMode.append);
+      try {
+        await lock.lock(FileLock.blockingExclusive);
+        return await action();
+      } finally {
+        try {
+          await lock.unlock();
+        } on FileSystemException {
+          // Released with the close below.
+        }
+        await lock.close();
+      }
+    });
+    _queue = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// Takes up what another service of this user wrote since this one last
+  /// read or wrote the file; answers whether anything changed.
+  Future<bool> refresh() => _exclusive(() async {
+    final now = await _stat();
+    if (now == _seen) return false;
+    final before = (
+      jsonEncode(settings.toJson()),
+      jsonEncode(_trust?.toJson()),
+    );
+    await _load();
+    return before !=
+        (jsonEncode(settings.toJson()), jsonEncode(_trust?.toJson()));
+  });
 
   /// The device's trust material (its keys, the approvers and hosts it
   /// recorded), created for [device] (its key pairs dated [now]) and
@@ -520,33 +602,43 @@ final class TomSecretsDeviceContainer {
   Future<TomSecretsTrust> trust(String device, {DateTime? now}) async {
     final existing = _trust;
     if (existing != null) return existing;
-    final created = TomSecretsTrust.create(device, now: now);
-    await writeTrust(created);
-    return created;
+    return _exclusive(() async {
+      await _load();
+      if (_trust case final written?) return written;
+      final created = TomSecretsTrust.create(device, now: now);
+      await _commit(tomSecretsTrustGroup, created.toJson(), 'tsm: trust');
+      _trust = created;
+      return created;
+    });
   }
 
   /// Replaces the trust material and commits the container.
-  Future<void> writeTrust(TomSecretsTrust value) async {
-    _container.store!.writeFragment(
-      tomSecretsTrustGroup,
-      jsonEncode(value.toJson()),
-    );
-    await _container.save(message: 'tsm: trust');
+  Future<void> writeTrust(TomSecretsTrust value) => _exclusive(() async {
+    await _load(keepTrust: true);
+    await _commit(tomSecretsTrustGroup, value.toJson(), 'tsm: trust');
     _trust = value;
-  }
-
-  final TomKdbxSettingsContainer _container;
-
-  /// The settings as read (defaults for what is not stored).
-  TomSecretsDeviceSettings settings;
+  });
 
   /// Replaces the settings and commits the container.
-  Future<void> write(TomSecretsDeviceSettings value) async {
-    _container.store!.writeFragment(
+  Future<void> write(TomSecretsDeviceSettings value) => _exclusive(() async {
+    await _load();
+    await _commit(
       tomSecretsDeviceGroup,
-      jsonEncode(value.toJson()),
+      value.toJson(),
+      'tsm: device settings',
     );
-    await _container.save(message: 'tsm: device settings');
     settings = value;
+  });
+
+  Future<void> _commit(
+    String group,
+    Map<String, Object?> value,
+    String message,
+  ) async {
+    final json = jsonEncode(value);
+    _container.store!.writeFragment(group, json);
+    if (group == tomSecretsTrustGroup) _trustSeen = json;
+    await _container.save(message: message);
+    _seen = await _stat();
   }
 }

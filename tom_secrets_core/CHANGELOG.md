@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.46
+
+- The device container shared by two services of one user (the manager
+  app's own service beside a standalone one): every write takes the file
+  lock `<container>.lock` and reads the file again, so neither writes over
+  the other's part; `TomSecretsDeviceContainer.refresh` takes up what the
+  other wrote, into the trust object held (`TomSecretsTrust.takeUp`).
+
 ## 0.2.45
 
 - `TomSecretsFirstRun.secureDataDirectory`: false leaves the data
