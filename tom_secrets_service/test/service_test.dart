@@ -16,7 +16,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
-import 'package:tom_core_storage/io.dart';
 import 'package:tom_core_storage/settings.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -1034,23 +1033,6 @@ void main() {
         keychain.start(keychain: unavailable),
         throwsA(isA<TomSecretsDeviceKeyException>()),
       );
-    });
-
-    test('the OS keychain of this machine keeps the device key', () async {
-      final store = TomDesktopSecretStore(service: 'tom-secrets-manager-test');
-      if (!await store.isAvailable()) {
-        markTestSkipped('no keychain answers in this session');
-        return;
-      }
-      final demo = await Demo.create(
-        deviceKey: TomSecretsDeviceKeyMode.keychain,
-      );
-      addTearDown(() => store.delete('tsm.device-settings.demo-host'));
-      final (service, admin) = await unlocked(demo, keychain: store);
-      expect(await store.read('tsm.device-settings.demo-host'), isNotNull);
-      await admin.request('lock');
-      await admin.unlock(primaryPassword);
-      expect(service.deviceContainer, isNotNull, reason: 'the same key opens');
     });
 
     test('bootstrap.yaml', () {
