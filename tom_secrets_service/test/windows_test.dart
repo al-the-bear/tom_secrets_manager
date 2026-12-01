@@ -9,7 +9,10 @@
 library;
 
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
@@ -99,9 +102,30 @@ void main() {
     },
   );
 
-  test('the input idle time from GetLastInputInfo', () async {
+  test('the input idle time from GetLastInputInfo; none in session 0 (a '
+      'service, an SSH session), which sees no user\'s input', () async {
     final idle = await tomSecretsSystemIdleSource().idleTime();
+    if (_session() == 0) {
+      expect(idle, isNull);
+      return;
+    }
     expect(idle, isNotNull);
     expect(idle!, greaterThanOrEqualTo(Duration.zero));
   });
+}
+
+/// This process's Windows session.
+int _session() {
+  final sessionOf = DynamicLibrary.open('kernel32.dll')
+      .lookupFunction<
+        Int32 Function(Uint32, Pointer<Uint32>),
+        int Function(int, Pointer<Uint32>)
+      >('ProcessIdToSessionId');
+  final session = calloc<Uint32>();
+  try {
+    if (sessionOf(pid, session) == 0) return -1;
+    return session.value;
+  } finally {
+    calloc.free(session);
+  }
 }
