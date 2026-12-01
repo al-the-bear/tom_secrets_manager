@@ -838,6 +838,11 @@ AutoFill and Safari extensions are its other targets (below).
   installed for the user, else the one in the app's tools folder, and
   `tsm` beside it, starts the service and attaches over
   `TomSecretsAdminClientChannel`, with the admin key in the keychain;
+  `TomSecretsInAppServiceHost` starts the app's own service as its child
+  process and talks to it over its standard input and output
+  (`tomSecretsStartInAppService`); `TomSecretsDesktopServiceHosts` offers
+  the two to the start-up choice (`TomSecretsServiceChoice` in
+  `tom_secrets_ui`);
   `TomSecretsDesktopServiceInstaller` runs `tsm install` and
   `tsm uninstall` for "Run the service on its own";
 - `TomSecretsPluginTray`, `TomSecretsPluginWindow` and
@@ -1130,15 +1135,19 @@ flowchart LR
 ```
 -->
 
-One service runs per OS user. It is the one installed for the user, if
-there is one (`tsm install`, started at login: a LaunchAgent running from
+By default the app runs its own service: the one in its `tsm/bin`
+folder, as its child process, with no endpoint (protocol.md 6.7); it holds
+`in-app.lock` in the runtime directory and ends with the app. Programs are
+served by a service running on its own beside it, the one installed for
+the user (`tsm install`, started at login: a LaunchAgent running from
 `~/Library/Application Support/TomSecretsManagerService` on macOS, a
 systemd user unit running from `~/.local/lib/tom-secrets-manager` on
 Linux, a Run value for `%LOCALAPPDATA%\Programs\TomSecretsManager` on
-Windows; the folder's `install.json` names the apps it admits as admins),
-else the one in the app's `tsm/bin` folder, which the app starts. The app
-attaches once it has checked who answers and the service's identity key;
-`tsm` and every client find the service through the runtime directory.
+Windows; the folder's `install.json` names the apps it admits as admins)
+or one `tsm start` started. The app uses that one instead when it is
+chosen at the start, and attaches once it has checked who answers and the
+service's identity key; `tsm` and every client find it through the
+runtime directory.
 The only network listener is the approval link, and only when it is on.
 
 ### A headless server

@@ -119,10 +119,14 @@ authenticated **admin endpoint**. A third endpoint is an **ssh-agent**: ssh
 signs with keys kept in the vaults, without the key ever leaving the
 service.
 
-The app starts the service it carries, or the service is installed on its
-own for the user (`tsm install`, or "Run the service on its own" in the
-app's settings), so it keeps running when the app quits: a LaunchAgent on
-macOS, a systemd user unit on Linux, a Run entry on Windows. On a shared
+By default the app runs a service of its own: the service it carries, as
+its child process, with no endpoint at all; the admin protocol runs over the
+child's standard input and output, and the service ends with the app. For
+programs, the service is installed on its own for the user (`tsm install`,
+or "Run the service on its own" in the app's settings), so it serves them
+and keeps running when the app quits: a LaunchAgent on macOS, a systemd
+user unit on Linux, a Run entry on Windows. The app asks at its start which
+of the two it uses; both may run at once as one device. On a shared
 Linux server `sudo tsm install --system` installs it once for every user.
 Its data directory is the user's alone (0700; on Windows only the user and
 SYSTEM): a looser one is tightened at the start, and another user's refuses
