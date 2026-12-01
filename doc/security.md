@@ -928,7 +928,10 @@ master password itself.
 
 Carried out, a revocation removes the device from this machine's approvers
 and hosts, marks its record revoked with the signed approval, and writes
-every format-2 vault this machine holds again without its slot. Every other
+every format-2 vault this machine holds again without its slot, the
+vaults of one GitHub repository in one commit, so no other device writes
+between them; a vault another device changed meanwhile is merged into that
+commit. A pairing adds the new device's slot the same way. Every other
 writer reads the records and leaves the slot out only for an accepted
 revocation: a revocation nobody approved does not take a slot away. A
 format-2 vault the revoking machine does not serve loses the slot at its

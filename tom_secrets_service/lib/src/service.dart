@@ -50,7 +50,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.32.0';
+const String tomSecretsServiceVersion = '0.33.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -602,33 +602,33 @@ final class TomSecretsService
   /// **[C]** Writes every format-2 vault this machine holds again (the
   /// primary first), with a slot for each device of the moment and under a
   /// new file key: after a pairing (the new device's slot) and a revocation
-  /// (without the revoked device's slot). Answers the stores written; one
-  /// that cannot be written is logged and left to its next write.
+  /// (without the revoked device's slot). The vaults of one `github:`
+  /// repository go in one commit, so no other device writes between them
+  /// (`TomSecretsVaultSet.rewrite`); a `file:` vault is one write. Answers
+  /// the stores written; one that cannot be written is logged and left to
+  /// its next write.
   Future<List<String>> rewriteSlotVaults() async {
     await _syncSlotDevices();
-    final written = <String>[];
-    final names = [
+    final names = <String>[];
+    for (final name in [
       ?_vaults.primaryName,
       for (final s in _vaults.status)
         if (s.name != _vaults.primaryName) s.name,
-    ];
-    for (final name in names) {
+    ]) {
       final held = _vaults.heldStored(name);
       if (held == null) continue;
       try {
-        if (tomSecretsOuterFormatOf(held) != tomSecretsOuterVersionDevices) {
-          continue;
+        if (tomSecretsOuterFormatOf(held) == tomSecretsOuterVersionDevices) {
+          names.add(name);
         }
       } on TomSecretsOuterException {
         continue; // A plain `.kdbx`.
       }
-      try {
-        await _vaults.edit(name, (_) {});
-        written.add(name);
-      } on Object catch (e) {
-        log.error('slot_rewrite_failed', e);
-      }
     }
+    final written = await _vaults.rewrite(
+      names,
+      failed: (_, e) => log.error('slot_rewrite_failed', e),
+    );
     log.info('slot_rewrite', {'stores': written.length});
     return written;
   }

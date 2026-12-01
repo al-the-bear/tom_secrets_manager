@@ -308,6 +308,40 @@ final class TomSecretsCommitted {
   final int conflicts;
 }
 
+/// One vault of a [TomSecretsBatchCommitter.commitBatch], as
+/// [TomSecretsVaultOpener.commit] takes it: [file] written to [locator]
+/// over [base] (the file as the service holds it), [stored] ([file] as the
+/// store keeps it) written as it is unless a merge was needed.
+typedef TomSecretsBatchWrite = ({
+  String locator,
+  KdbxFile file,
+  Uint8List base,
+  Credentials credentials,
+  String? outerKey,
+  Uint8List? stored,
+});
+
+/// An opener that writes several vaults in one commit: those of one
+/// repository and branch (a `github:` opener). A batch of writes another
+/// device could otherwise interleave lands as one change or not at all.
+abstract interface class TomSecretsBatchCommitter {
+  /// What the commits of [locator] share with those that can be written in
+  /// one commit with it (its repository and branch), or null when it is
+  /// written alone.
+  String? batchKey(String locator);
+
+  /// Writes [writes] (all of one [batchKey]) in one commit, as [commit]
+  /// writes each: a file that moved since its base is merged three-way with
+  /// it first, and the commit tried again on top of the new head; a branch
+  /// rewritten without a compaction refuses the batch (`denied`,
+  /// `history_rewritten`), and so does a branch that kept moving (`denied`,
+  /// `branch_moving`). Nothing is written then. Answers each locator's
+  /// store as written.
+  Future<Map<String, TomSecretsCommitted>> commitBatch(
+    List<TomSecretsBatchWrite> writes,
+  );
+}
+
 /// **[C]** An opener whose stores can carry a relay's files (part-relay:
 /// GitHub as the relay): the root of a store's repository, or null when
 /// the store cannot (a `file:` store).
@@ -319,7 +353,10 @@ abstract interface class TomSecretsRelayFolders {
 /// Each locator to the opener of its kind: `file:` vaults to [file],
 /// `github:` vaults to [github].
 final class TomSecretsLocatorOpener
-    implements TomSecretsVaultOpener, TomSecretsRelayFolders {
+    implements
+        TomSecretsVaultOpener,
+        TomSecretsRelayFolders,
+        TomSecretsBatchCommitter {
   /// An opener of `file:` vaults through [file] and `github:` vaults through
   /// [github] (null: `github:` vaults are not opened).
   const TomSecretsLocatorOpener({
@@ -363,6 +400,19 @@ final class TomSecretsLocatorOpener
 
   @override
   Future<String> revision(String locator) => _for(locator).revision(locator);
+
+  @override
+  String? batchKey(String locator) =>
+      switch ((TomSecretsVaultLocator.parse(locator), github)) {
+        (TomSecretsGitHubLocator(), final TomSecretsBatchCommitter g) =>
+          g.batchKey(locator),
+        _ => null,
+      };
+
+  @override
+  Future<Map<String, TomSecretsCommitted>> commitBatch(
+    List<TomSecretsBatchWrite> writes,
+  ) => (github! as TomSecretsBatchCommitter).commitBatch(writes);
 
   @override
   Future<KdbxFile> decode(
@@ -1821,6 +1871,150 @@ final class TomSecretsVaultSet {
       slots: slots,
     );
     return save(name, stored, baseRevision: _revisionOf(opened));
+  }
+
+  /// **[C]** Writes the stores [names] again as they are held, each as
+  /// [edit] writes it with no change (a format-2 file gets the slots of the
+  /// devices of the moment and a new file key): the stores the opener can
+  /// write together ([TomSecretsBatchCommitter.batchKey]: a `github:`
+  /// repository and branch) in one commit each, merged per file with a
+  /// branch that moved; every other store alone, in the order of [names].
+  /// A store, or a group, that cannot be written is told to [failed] and
+  /// left to its next write. Answers the stores written.
+  Future<List<String>> rewrite(
+    List<String> names, {
+    void Function(String name, Object error)? failed,
+  }) async {
+    final batcher = opener is TomSecretsBatchCommitter
+        ? opener as TomSecretsBatchCommitter
+        : null;
+    final groups = <String, List<String>>{};
+    final keyOf = <String, String?>{};
+    for (final name in names) {
+      final opened = _opened[name];
+      final key = opened == null || !_batchable(name, opened)
+          ? null
+          : batcher?.batchKey(opened.locator);
+      keyOf[name] = key;
+      if (key != null) groups.putIfAbsent(key, () => []).add(name);
+    }
+    final written = <String>[];
+    final done = <String>{};
+    for (final name in names) {
+      if (!done.add(name)) continue;
+      final key = keyOf[name];
+      final group = key == null ? null : groups[key]!;
+      if (group == null || group.length == 1) {
+        try {
+          await edit(name, (_) {});
+          written.add(name);
+        } on Object catch (e) {
+          failed?.call(name, e);
+        }
+        continue;
+      }
+      done.addAll(group);
+      try {
+        await _commitGroup(batcher!, group);
+        written.addAll(group);
+      } on Object catch (e) {
+        for (final n in group) {
+          failed?.call(n, e);
+        }
+      }
+    }
+    return written;
+  }
+
+  /// Whether [name] may go into a commit with others: served, current, no
+  /// save of it waiting, and nothing that refuses its write alone ([edit]
+  /// says why when it is written alone).
+  bool _batchable(String name, TomSecretsOpenedVault opened) =>
+      _status[name]?.state == TomSecretsStoreState.current &&
+      !(_status[name]?.keyChanged ?? false) &&
+      !_unwritten.containsKey(name) &&
+      !_slotsMissingFor(name, opened);
+
+  /// The stores [names] written as they are held in one commit through
+  /// [batcher]; the held copies are the written ones from then on.
+  Future<void> _commitGroup(
+    TomSecretsBatchCommitter batcher,
+    List<String> names,
+  ) async {
+    final machine = _machine;
+    if (machine == null) {
+      throw TomSecretsSaveException('not_found', 'the set is locked');
+    }
+    final writes = <TomSecretsBatchWrite>[];
+    for (final name in names) {
+      final opened = _opened[name]!;
+      final keys = (name == _primaryName ? _primaryKeys : _held[name])!;
+      final copy = await opener.decode(
+        opened.locator,
+        opened.stored,
+        keys.credentials,
+        outerKey: keys.outerKeyText,
+      );
+      writes.add((
+        locator: opened.locator,
+        file: copy,
+        base: opened.stored,
+        credentials: keys.credentials,
+        outerKey: keys.outerKeyText,
+        // The held file's outer cipher is kept.
+        stored: await tomSecretsEncodeStored(
+          opened.locator,
+          copy,
+          outerKey: keys.outerKeyText,
+          like: opened.stored,
+          slots: slots,
+        ),
+      ));
+    }
+    final Map<String, TomSecretsCommitted> committed;
+    try {
+      committed = await batcher.commitBatch(writes);
+    } on TomSecretsSaveException catch (e) {
+      if (e.reason == 'history_rewritten') {
+        for (final name in names) {
+          final opened = _opened[name]!;
+          final head = opener.rewrittenHeadOf(opened.locator);
+          if (head == null) continue;
+          _rewritten[name] = head;
+          _setStatus(
+            name,
+            opened.locator,
+            _status[name]?.state ?? TomSecretsStoreState.current,
+            from: opened,
+          );
+        }
+      }
+      rethrow;
+    } on Object catch (e) {
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure == null) rethrow;
+      final now = TomSecretsStoreState.offlineFor(failure);
+      for (final name in names) {
+        final opened = _opened[name]!;
+        _fetched(name, failure);
+        _setStatus(name, opened.locator, now, from: opened, source: 'cache');
+      }
+      throw TomSecretsSaveException(
+        now.wireName,
+        now == TomSecretsStoreState.offline
+            ? 'the store cannot be reached'
+            : 'the store\'s token was refused',
+      );
+    }
+    for (final name in names) {
+      final locator = _opened[name]!.locator;
+      final written = committed[locator]!.opened;
+      _opened[name] = written;
+      if (name == _primaryName) _primary = written;
+      _fetched(name, null);
+      _setStatus(name, locator, TomSecretsStoreState.current, from: written);
+    }
+    _rebuildOpened(machine);
   }
 
   /// Takes the app's edited file of store [name] (protocol.md 6.4): [stored]

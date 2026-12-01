@@ -405,9 +405,11 @@ device forgotten are device changes (`device.change`): carried out once
 another trusted device approved them over the approval link
 (`devicechange.approve` there), or, where there is none, with the master
 password; a revocation writes every format-2 vault again without the
-device's slot. The service keeps its slot key in its trust material and
-the keychain (`tsm.slot-key.<device>`), and writes format-2 files with a
-slot for every device of the moment.
+device's slot, the vaults of one `github:` repository in one commit
+(`TomSecretsVaultSet.rewrite`, merged per file with a branch that moved;
+a `file:` vault one write). The service keeps its slot key in its trust
+material and the keychain (`tsm.slot-key.<device>`), and writes format-2
+files with a slot for every device of the moment.
 
 ### The audit log
 

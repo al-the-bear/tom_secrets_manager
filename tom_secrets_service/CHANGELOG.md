@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.33.0
+
+- A revocation and a pairing write the format-2 vaults of one `github:`
+  repository in one commit (`rewriteSlotVaults` through
+  `TomSecretsVaultSet.rewrite`), so no other device writes between them; a
+  vault another device changed meanwhile is merged into that commit. The
+  GitHub opener is a `TomSecretsBatchCommitter` (`batchKey`,
+  `commitBatch`, `TomSecretsBatchWrite`); `file:` vaults stay one write
+  each.
+
 ## 0.32.0
 
 - The Windows system install (protocol.md decision 59): started by

@@ -45,7 +45,10 @@ typedef TomSecretsGitHubTokens =
 
 /// Opens, reads and writes `github:` vaults.
 final class TomSecretsGitHubOpener
-    implements TomSecretsVaultOpener, TomSecretsRelayFolders {
+    implements
+        TomSecretsVaultOpener,
+        TomSecretsRelayFolders,
+        TomSecretsBatchCommitter {
   /// An opener committing as [device], asking [tokens] for each repository's
   /// token, keeping the offline cache under [cacheDirectory] while
   /// [useCache] answers true (null: no cache), reaching GitHub at [baseUrl]
@@ -313,6 +316,131 @@ final class TomSecretsGitHubOpener
       merged: unit.merges.length > mergesBefore,
       conflicts: conflicts.whereType<TomSecretsVaultConflict>().length,
     );
+  }
+
+  /// How often [commitBatch] tries a commit whose branch moved.
+  static const int maxBatchAttempts = 5;
+
+  @override
+  String? batchKey(String locator) {
+    final vault = _parse(locator);
+    return '${vault.repositorySlug}@${vault.branch ?? ''}';
+  }
+
+  /// Writes [writes], vaults of one repository and branch, in one commit on
+  /// the branch (the tree of its head with each vault's file), committed by
+  /// this device and moved onto the branch without force. Each vault's unit
+  /// [open] kept is its base: a vault whose file moved since refuses the
+  /// commit, so every unit reads the new head and merges its file three-way
+  /// with it (a branch rewritten without a compaction refuses the batch,
+  /// `denied`, `history_rewritten`) and the commit is tried again, at most
+  /// [maxBatchAttempts] times (then `denied`, `branch_moving`). A merged
+  /// file is encoded again with its codec (its slots, a new file key);
+  /// an unmerged one is written as [TomSecretsBatchWrite.stored] gave it.
+  /// The vaults are opened again on the new head (their units kept). A
+  /// remote that cannot be reached or refuses the token throws that
+  /// storage failure; nothing is written then.
+  @override
+  Future<Map<String, TomSecretsCommitted>> commitBatch(
+    List<TomSecretsBatchWrite> writes,
+  ) async {
+    if (writes.isEmpty) return const {};
+    final key = batchKey(writes.first.locator);
+    for (final w in writes) {
+      if (batchKey(w.locator) != key) {
+        throw ArgumentError.value(
+          w.locator,
+          'writes',
+          'not in the repository and branch of ${writes.first.locator}',
+        );
+      }
+    }
+    final vaults = [for (final w in writes) _parse(w.locator)];
+    final units = [
+      for (final w in writes)
+        _units[w.locator] ?? (throw StateError('${w.locator} is not open')),
+    ];
+    final mergesBefore = [for (final u in units) u.merges.length];
+    for (var i = 0; i < writes.length; i++) {
+      units[i].replaceWorking(writes[i].file, stored: writes[i].stored);
+    }
+    final conflicts = <TomSecretsVaultConflict>[];
+    for (var attempt = 1; ; attempt++) {
+      final files = <String, Uint8List>{};
+      for (var i = 0; i < writes.length; i++) {
+        final unit = units[i];
+        final given = writes[i].stored;
+        files[vaults[i].path] =
+            given != null && unit.merges.length == mergesBefore[i]
+            ? given
+            : await _encodeWorking(vaults[i], unit, writes[i].outerKey);
+      }
+      try {
+        await _commitTree(
+          vaults.first,
+          writes: files,
+          expected: {
+            for (var i = 0; i < writes.length; i++)
+              vaults[i].path: tomSecretsBlobId(units[i].baseBytes),
+          },
+          refusals: {
+            for (final v in vaults)
+              v.path: ('${v.fileName} has moved since it was read', 'moved'),
+          },
+          message:
+              'tsm: ${writes.length} vaults written from $device '
+              '(${vaults.map((v) => v.fileName).join(', ')})',
+          moving: 'the branch moved meanwhile',
+        );
+        break;
+      } on TomSecretsSaveException catch (e) {
+        if (e.reason != 'moved' && e.reason != 'branch_moving') rethrow;
+        if (attempt == maxBatchAttempts) {
+          throw TomSecretsSaveException(
+            'denied',
+            'the branch moved during every attempt; save again',
+            reason: 'branch_moving',
+          );
+        }
+      }
+      // The branch moved: every unit reads the new head and merges its file
+      // with it (a file that did not move merges as it is).
+      for (final unit in units) {
+        final found = await unit.pull('');
+        if (found.any((c) => c is TomSecretsHistoryRewritten)) {
+          throw TomSecretsSaveException(
+            'denied',
+            'the branch was rewritten without a compaction',
+            reason: 'history_rewritten',
+          );
+        }
+        conflicts.addAll(found.whereType<TomSecretsVaultConflict>());
+      }
+    }
+    final out = <String, TomSecretsCommitted>{};
+    for (var i = 0; i < writes.length; i++) {
+      final w = writes[i];
+      final merged = units[i].merges.length > mergesBefore[i];
+      await _units.remove(w.locator)?.dispose();
+      out[w.locator] = TomSecretsCommitted(
+        opened: await open(w.locator, w.credentials, outerKey: w.outerKey),
+        merged: merged,
+        conflicts: conflicts.where((c) => c.locator == w.locator).length,
+      );
+    }
+    return out;
+  }
+
+  /// [unit]'s working copy as [vault] keeps it, as the unit's push encodes
+  /// it.
+  Future<Uint8List> _encodeWorking(
+    TomSecretsGitHubLocator vault,
+    TomSecretsVaultUnit unit,
+    String? outerKey,
+  ) async {
+    final file = unit.working;
+    file.body.meta.customData[tomSecretsFormatKey] ??= tomSecretsFormatVersion;
+    return _codec(vault, outerKey).encode(await file.save());
   }
 
   /// Commits [stored], [file] re-keyed, through the unit [open] kept
@@ -673,8 +801,9 @@ final class TomSecretsGitHubOpener
   /// and without [deletes]. Each path of [expected] must hold that blob at
   /// the head (null: no file), else the commit is refused as its
   /// [refusals] entry says (`denied`); a branch that moved meanwhile is
-  /// refused with [moving] (`denied`, [movingReason]).
-  Future<void> _commitTree(
+  /// refused with [moving] (`denied`, [movingReason]). Answers the new
+  /// commit.
+  Future<String> _commitTree(
     TomSecretsGitHubLocator vault, {
     required Map<String, Uint8List> writes,
     Set<String> deletes = const {},
@@ -749,6 +878,7 @@ final class TomSecretsGitHubOpener
         }
         rethrow;
       }
+      return made.sha;
     } on GitHubAuthException {
       throw const TomTokenRejectedException(
         'github',
