@@ -165,7 +165,106 @@ const int _seKernelObject = 6;
 const int _daclSecurityInformation = 0x4;
 const int _protectedDaclSecurityInformation = 0x80000000;
 
-bool _windowsDacl() {
+bool _windowsDacl() => _setDacl(_processSddl, token: false);
+
+/// Windows system install: lets [userSid], the user the service serves,
+/// read who the service's process runs as, which its clients check before
+/// they send anything (protocol.md 3.3): the process DACL grants the user
+/// PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE (0x101000) and nothing
+/// else, and the process token TOKEN_QUERY (0x8) beside the account
+/// [serviceSid] and SYSTEM. Neither reaches the process's memory. Answers
+/// whether both took.
+bool tomSecretsAllowPeerQuery(String userSid, String serviceSid) {
+  if (!Platform.isWindows) return false;
+  return _setDacl('$_processSddl(A;;0x101000;;;$userSid)', token: false) &&
+      _setDacl(
+        'D:P(A;;GA;;;SY)(A;;GA;;;$serviceSid)(A;;0x8;;;$userSid)',
+        token: true,
+      );
+}
+
+/// Windows system install: enables SeDebugPrivilege in the service's token
+/// (the install grants it to the service's account), so the service can
+/// measure the programs of the user it serves, which run as another
+/// account (their executable, arguments and working folder). Answers
+/// whether it is enabled.
+bool tomSecretsEnableDebugPrivilege() {
+  if (!Platform.isWindows) return false;
+  try {
+    final advapi32 = DynamicLibrary.open('advapi32.dll');
+    final kernel32 = DynamicLibrary.open('kernel32.dll');
+    final currentProcess = kernel32
+        .lookupFunction<IntPtr Function(), int Function()>('GetCurrentProcess');
+    final closeHandle = kernel32
+        .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+          'CloseHandle',
+        );
+    final getLastError = kernel32
+        .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
+    final openToken = advapi32
+        .lookupFunction<
+          Int32 Function(IntPtr, Uint32, Pointer<IntPtr>),
+          int Function(int, int, Pointer<IntPtr>)
+        >('OpenProcessToken');
+    final lookup = advapi32
+        .lookupFunction<
+          Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Uint32>),
+          int Function(Pointer<Utf16>, Pointer<Utf16>, Pointer<Uint32>)
+        >('LookupPrivilegeValueW');
+    final adjust = advapi32
+        .lookupFunction<
+          Int32 Function(
+            IntPtr,
+            Int32,
+            Pointer<Uint8>,
+            Uint32,
+            Pointer<Void>,
+            Pointer<Uint32>,
+          ),
+          int Function(
+            int,
+            int,
+            Pointer<Uint8>,
+            int,
+            Pointer<Void>,
+            Pointer<Uint32>,
+          )
+        >('AdjustTokenPrivileges');
+    final token = calloc<IntPtr>();
+    final name = 'SeDebugPrivilege'.toNativeUtf16();
+    // TOKEN_PRIVILEGES: PrivilegeCount u32, then LUID_AND_ATTRIBUTES
+    // {LUID (u32 low, i32 high), u32 Attributes}.
+    final privileges = calloc<Uint8>(16);
+    try {
+      // TOKEN_ADJUST_PRIVILEGES 0x20 | TOKEN_QUERY 0x8.
+      if (openToken(currentProcess(), 0x28, token) == 0) return false;
+      try {
+        final luid = (privileges + 4).cast<Uint32>();
+        if (lookup(nullptr, name, luid) == 0) return false;
+        privileges.cast<Uint32>()[0] = 1;
+        // SE_PRIVILEGE_ENABLED 0x2.
+        privileges.cast<Uint32>()[3] = 2;
+        if (adjust(token.value, 0, privileges, 0, nullptr, nullptr) == 0) {
+          return false;
+        }
+        // ERROR_NOT_ALL_ASSIGNED (1300): the account does not hold it.
+        return getLastError() == 0;
+      } finally {
+        closeHandle(token.value);
+      }
+    } finally {
+      calloc
+        ..free(token)
+        ..free(name)
+        ..free(privileges);
+    }
+  } on Object {
+    return false;
+  }
+}
+
+/// Sets the DACL [sddl] on this process, or with [token] on its token.
+bool _setDacl(String sddl, {required bool token}) {
   try {
     final advapi32 = DynamicLibrary.open('advapi32.dll');
     final kernel32 = DynamicLibrary.open('kernel32.dll');
@@ -228,34 +327,55 @@ bool _windowsDacl() {
           Pointer<Void> Function(Pointer<Void>)
         >('LocalFree');
 
-    final sddl = _processSddl.toNativeUtf16();
+    final openToken = advapi32
+        .lookupFunction<
+          Int32 Function(IntPtr, Uint32, Pointer<IntPtr>),
+          int Function(int, int, Pointer<IntPtr>)
+        >('OpenProcessToken');
+    final closeHandle = kernel32
+        .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+          'CloseHandle',
+        );
+    final text = sddl.toNativeUtf16();
     final descriptor = calloc<Pointer<Void>>();
     final present = calloc<Int32>();
     final dacl = calloc<Pointer<Void>>();
     final defaulted = calloc<Int32>();
     try {
-      if (convert(sddl, 1, descriptor, nullptr) == 0) return false;
+      if (convert(text, 1, descriptor, nullptr) == 0) return false;
       try {
         if (getDacl(descriptor.value, present, dacl, defaulted) == 0 ||
             present.value == 0) {
           return false;
         }
-        return setSecurityInfo(
-              currentProcess(),
-              _seKernelObject,
-              _daclSecurityInformation | _protectedDaclSecurityInformation,
-              nullptr,
-              nullptr,
-              dacl.value,
-              nullptr,
-            ) ==
-            0;
+        var handle = currentProcess();
+        final tokenHandle = calloc<IntPtr>();
+        try {
+          if (token) {
+            // READ_CONTROL 0x20000 | WRITE_DAC 0x40000.
+            if (openToken(handle, 0x60000, tokenHandle) == 0) return false;
+            handle = tokenHandle.value;
+          }
+          return setSecurityInfo(
+                handle,
+                _seKernelObject,
+                _daclSecurityInformation | _protectedDaclSecurityInformation,
+                nullptr,
+                nullptr,
+                dacl.value,
+                nullptr,
+              ) ==
+              0;
+        } finally {
+          if (token && tokenHandle.value != 0) closeHandle(tokenHandle.value);
+          calloc.free(tokenHandle);
+        }
       } finally {
         localFree(descriptor.value);
       }
     } finally {
       calloc
-        ..free(sddl)
+        ..free(text)
         ..free(descriptor)
         ..free(present)
         ..free(dacl)

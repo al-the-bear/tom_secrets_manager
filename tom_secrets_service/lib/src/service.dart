@@ -45,11 +45,12 @@ import 'relay_links.dart';
 import 'rate_limits.dart';
 import 'secret_frame.dart';
 import 'settings_change.dart';
+import 'system_mode.dart' show TomSecretsWindowsSystemMode;
 import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.31.1';
+const String tomSecretsServiceVersion = '0.32.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -90,6 +91,7 @@ final class TomSecretsServiceConfig {
     this.agentPipe = TomSecretsRuntime.agentPipe,
     this.identityStore,
     this.identityKey,
+    this.windowsSystem,
     String? knownHostsFile,
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
@@ -225,6 +227,13 @@ final class TomSecretsServiceConfig {
   /// The ssh-agent's named pipe on Windows; one name per machine, so tests
   /// that run services side by side give each its own.
   final String agentPipe;
+
+  /// Windows system install (`tsm install --system`): the service runs as
+  /// an account of its own for one user; its data directory, made by the
+  /// install and `tsm pair --system`, is checked (the account's and
+  /// SYSTEM's alone), never tightened to the account's user. Null: the
+  /// service runs as the user it serves.
+  final TomSecretsWindowsSystemMode? windowsSystem;
 
   /// Where the identity key's secret is kept: the binary passes
   /// this platform's store (`tomSecretsPlatformIdentityStore`: the macOS
@@ -398,7 +407,12 @@ final class TomSecretsService
     service._hardening = config.harden?.call() ?? const {};
     // Why first: everything the service writes (its log, the cache, the
     // audit log, the agent's keys) goes below it.
-    final tightened = await _prepareDataDirectories(config.bootstrap);
+    var tightened = 0;
+    if (config.windowsSystem case final system?) {
+      system.checkDataDirectory();
+    } else {
+      tightened = await _prepareDataDirectories(config.bootstrap);
+    }
     final runtime = config.runtime;
     await runtime.prepare();
     await runtime.acquire();
@@ -407,11 +421,17 @@ final class TomSecretsService
       // Its identity key (protocol.md 6.1): made at the first start, the
       // same from then on; one that cannot be read stops the start, since
       // every admin has pinned it.
+      // A Windows system install keeps it in its data directory, which
+      // only its account and SYSTEM reach (`kept` `system`).
       service._identityKey =
           config.identityKey ??
-          await TomSecretsServiceIdentityKey.loadOrCreate(
-            config.bootstrap.dataDirectory,
+          await TomSecretsServiceIdentityKey.loadOrCreateFile(
+            File(
+              '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+              '$tomSecretsServiceIdentityFile',
+            ),
             secretStore: config.identityStore,
+            kept: config.windowsSystem != null ? 'system' : null,
           );
       try {
         await service._githubApp.load();

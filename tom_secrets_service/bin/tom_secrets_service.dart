@@ -13,7 +13,11 @@
 ///
 /// Installed with `tsm install --system` (Linux: root's, set-group-ID to
 /// tsm-identity), it takes the real user's identity key first and drops
-/// the group (system_mode.dart).
+/// the group (system_mode.dart). On Windows the install runs it as a
+/// Windows service per user, under an account of its own, started by the
+/// service host: it then serves the user the install's record names, from
+/// its own data directory and key store, and stops when the host closes
+/// its standard input (system_mode.dart, TomSecretsWindowsSystemMode).
 ///
 /// Started by `tsm pair` with a pairing handover instead, it runs the
 /// pairing mode (`tomSecretsRunPairingMode`): it receives a pairing, sets
@@ -26,6 +30,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_core_storage/io.dart' show TomDesktopSecretStore;
+import 'package:tom_core_storage/settings.dart' show TomSecretStore;
 import 'package:tom_secrets_core/tom_secrets_core.dart'
     show
         TomSecretsIdentityKeyUnavailable,
@@ -36,7 +41,7 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 Future<void> main() async {
   // First, before the admin key or anything secret is in memory: no core
   // dumps, not dumpable, the Windows process DACL (status.hardening).
-  final hardening = tomSecretsHardenProcess();
+  final hardening = {...tomSecretsHardenProcess()};
 
   Future<Never> answer(Map<String, Object?> status, int code) async {
     stdout.writeln(jsonEncode(status));
@@ -58,6 +63,36 @@ Future<void> main() async {
       'code': 'identity',
       'message': e.message,
     }, 9);
+  }
+
+  // A Windows system install: the service runs as the account of its
+  // Windows service and serves the user the record names for it.
+  TomSecretsWindowsSystemMode? windowsSystem;
+  try {
+    windowsSystem = TomSecretsWindowsSystemMode.detect();
+  } on TomSecretsSystemModeException catch (e) {
+    await answer({
+      'status': 'error',
+      'code': 'system',
+      'message': e.message,
+    }, 9);
+  }
+  if (windowsSystem != null) {
+    tomSecretsServedUser = windowsSystem.user.sid;
+    // The user's programs run as another account: measuring them needs
+    // the debug privilege, which the install granted this account.
+    hardening['debugPrivilege'] = tomSecretsEnableDebugPrivilege();
+    // The user's programs check who answers (protocol.md 3.3).
+    hardening['peerQuery'] = tomSecretsAllowPeerQuery(
+      windowsSystem.user.sid,
+      windowsSystem.serviceSid,
+    );
+    // The host keeps standard error in the service's log, where an
+    // administrator reads what the service could not set up.
+    stderr.writeln(
+      'system mode for ${windowsSystem.user.sid}: debug privilege '
+      '${hardening['debugPrivilege']}, peer query ${hardening['peerQuery']}',
+    );
   }
 
   final lines = StreamIterator(
@@ -97,12 +132,20 @@ Future<void> main() async {
           'directory (${system.dataDirectory})',
         );
       }
-      final store = TomDesktopSecretStore(service: tomSecretsKeychainService);
+      // `tsm pair --system` (Windows): the keys go into the system
+      // service's own key store, not into the user's keychain.
+      final TomSecretStore? keychain;
+      if (pairing.keyStore case final file?) {
+        keychain = TomSecretsFileSecretStore(file);
+      } else {
+        final store = TomDesktopSecretStore(service: tomSecretsKeychainService);
+        keychain = await store.isAvailable() ? store : null;
+      }
       final code = await tomSecretsRunPairingMode(
         pairing,
         lines: lines,
         answer: (m) => stdout.writeln(jsonEncode(m)),
-        keychain: await store.isAvailable() ? store : null,
+        keychain: keychain,
         systemIdentityKey: systemKey,
       );
       await stdout.flush();
@@ -117,6 +160,13 @@ Future<void> main() async {
         'a system-installed service starts only with ${system.bootstrapPath}',
       );
     }
+    if (windowsSystem != null &&
+        !_samePath(handover.bootstrap, windowsSystem.bootstrapPath)) {
+      throw FormatException(
+        'a system-installed service starts only with '
+        '${windowsSystem.bootstrapPath}',
+      );
+    }
     bootstrap = await TomSecretsBootstrap.read(handover.bootstrap);
   } on Object catch (e) {
     await answer({
@@ -129,6 +179,10 @@ Future<void> main() async {
   final runtime = system != null
       // The user's own runtime directory, from the account.
       ? system.runtime
+      : windowsSystem != null
+      // The served user's runtime directory, which the install grants this
+      // service's account.
+      ? windowsSystem.runtime
       : bootstrap.runtimeDirectory == null
       ? TomSecretsRuntime.current()
       : TomSecretsRuntime(
@@ -149,7 +203,9 @@ Future<void> main() async {
         // (not available in a session without one: `auto` then takes the
         // vault, `keychain` refuses the start), and the GitHub token of each
         // vault repository.
-        keychain: TomDesktopSecretStore(service: tomSecretsKeychainService),
+        keychain:
+            windowsSystem?.keyStore ??
+            TomDesktopSecretStore(service: tomSecretsKeychainService),
         harden: () => hardening,
         // Only tsm and the manager app administer it (protocol.md 6.1).
         adminExecutables: tomSecretsAdminExecutables(
@@ -170,9 +226,16 @@ Future<void> main() async {
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).
         identityKey: systemKey,
-        identityStore: systemKey == null && !bootstrap.identityKeyInFile
+        // A Windows system install keeps it in its data directory, which
+        // only its account and SYSTEM reach.
+        identityStore:
+            systemKey == null &&
+                windowsSystem == null &&
+                !bootstrap.identityKeyInFile
             ? tomSecretsPlatformIdentityStore()
             : null,
+        agentPipe: windowsSystem?.agentPipe ?? TomSecretsRuntime.agentPipe,
+        windowsSystem: windowsSystem,
       ),
     );
   } on TomSecretsAlreadyRunning {
@@ -222,6 +285,15 @@ Future<void> main() async {
     }),
   );
   await stdout.flush();
+
+  // Started by the Windows service host: it stops the service by closing
+  // the service's standard input.
+  if (windowsSystem != null) {
+    unawaited(() async {
+      while (await lines.moveNext()) {}
+      await service.stop();
+    }());
+  }
 
   final signals = <StreamSubscription<ProcessSignal>>[
     ProcessSignal.sigint.watch().listen((_) => unawaited(service.stop())),

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.32.0
+
+- The Windows system install (protocol.md decision 59): started by
+  `tom-secrets-service-host.exe` as the Windows service
+  `TomSecrets-<user SID>` under the account `NT SERVICE\TomSecrets-<user
+  SID>`, the service runs in system mode (`TomSecretsWindowsSystemMode`):
+  its data folder is the install's (refused unless only its account and
+  SYSTEM are granted), its keys are in a key store file there
+  (`TomSecretsFileSecretStore`, `keys.json`) in place of the Credential
+  Manager, its identity key in that folder (`kept` `system`), its ssh-agent
+  pipe `\\.\pipe\tsm-ssh-agent-<user SID>`; it serves the user the record
+  names (`tomSecretsServedUser`), measures the user's programs with the debug
+  privilege (the process object's owner where their token cannot be
+  opened), lets the user read its own token, and stops when the host closes
+  its standard input. It logs its hardening to standard error, which the
+  host keeps in the service's log.
+- The pairing mode writes a system install's key store and leaves its data
+  folder's access to the installer.
+- A service in session 0 measures no idle time: its idle lock does not
+  apply, as on a headless server.
+- `tom_secrets_client` 0.2.32, `tom_secrets_core` 0.2.45.
+
 ## 0.31.1
 
 - `vault.candidates` compares a file found in a listed vault's folder with

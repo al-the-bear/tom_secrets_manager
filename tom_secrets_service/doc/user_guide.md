@@ -621,6 +621,7 @@ as far as it can:
 | Windows | in `service-identity.json`, protected with DPAPI for your account | other users; a copied disk | other programs of yours |
 | Linux | in `service-identity.json` (0600) | other users | other programs of yours |
 | Linux, system install | `/var/lib/tom-secrets-manager/identity/<uid>.json`, reached only by the installed service | other users; other programs of yours | root |
+| Windows, system install | `%ProgramData%\Tom Secrets Manager\<your SID>\service-identity.json`, in a folder only the service's own account and SYSTEM reach | other users; other programs of yours | administrators |
 
 `tsm status --json` names where it is (`identity.kept`: `keychain`,
 `dpapi`, `file`, `system`).
@@ -674,9 +675,48 @@ Updating is the same command with the new release, as root; the keys stay.
 step the install makes:
 [`tsm install`](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-install).
 
+**Windows: a service under its own account.** On Windows the system
+install runs your service as a Windows service of its own, under the
+account `NT SERVICE\TomSecrets-<your SID>`, which nothing else uses. Its
+data folder (the identity key, the bootstrap, the device settings and a key
+store in place of the Credential Manager) is that account's alone, so none
+of your programs reads it, and none opens the service's memory. An
+administrator installs it for you and sets it up, in an elevated prompt:
+
+```powershell
+.\bin\tsm.exe install --system --user alice
+& "$env:ProgramFiles\Tom Secrets Manager\bin\tsm.exe" pair --system `
+    10.0.0.5:47900 7-guitar-orbit --user alice
+```
+
+The pairing prints the service's identity words. Then you, as yourself:
+
+```powershell
+tsm start                     # through the service control manager
+tsm status                    # names the identity's words: compare them
+tsm trust <the words>
+tsm unlock                    # claims it with the master password
+```
+
+What changes for you:
+
+- the service starts at boot, before you sign in, and you may start and
+  stop it (`tsm start`, `tsm stop`, the app) but not change it;
+- nobody holds its admin key: the app and `tsm` claim it with the master
+  password after each start;
+- it is never locked for idle input (a service sees none); the app's lock
+  at the screen lock still applies;
+- its log is `%ProgramData%\Tom Secrets Manager\logs\TomSecrets-<your
+  SID>.log`, which you may read.
+
+Updating is the same install command with the new release (it stops the
+service, replaces the programs and starts it again).
+`tsm uninstall --system --user alice` removes the service and keeps its
+data folder; `--purge` removes that too. The `tsm` user guide lists every
+step.
+
 There is no system install on macOS, where the keychain already binds the
-key to the service, or on Windows, where only a service under an account
-of its own would keep the key from your other programs.
+key to the service.
 
 ## Upgrading and moving it
 
@@ -726,6 +766,7 @@ password carries it out.
 | `tsm` or the app says `service_untrusted` with `unpinned` ("Is this your secrets service?") | a service runs that this program did not start and has no identity key pinned for; nothing was sent | compare the words shown with the ones another of your devices shows for this machine (the app's Pairing screen), then `tsm trust <words>` or the app's "The words are the same: trust it" |
 | `tsm` or the app says `service_key_changed` | the service presents another identity key than the one pinned: its data directory was replaced or set up anew, or something else answers in its place; nothing was sent | if you replaced it: `tsm trust --remove`, start the service with `tsm start` or compare the new words; if not, do not enter the master password and find out what answers |
 | the service exits with code 9 | `service-identity.json` in the data directory cannot be read, its store does not give the key (a locked macOS keychain over SSH, a refused prompt, DPAPI in another account), or a system install's key cannot be read or made | the message says which: start it once from the desktop session and choose "Always Allow" (macOS); start it in your own logon (Windows); run `sudo tsm install --system` again (system install); for a file that cannot be read, restore it from the data directory's backup, or remove it (the service makes a new key, and `tsm` and the app then ask you to compare its words) |
+| `tsm start` says the Windows service `TomSecrets-<SID>` could not be started | the Windows system install's service stopped at its start: its account is not in the record (exit code 9, `system`), its data folder is not its account's alone, or it is not set up yet | read its log, `%ProgramData%\Tom Secrets Manager\logs\TomSecrets-<SID>.log`; an administrator runs `tsm install --system --user <name>` again, and `tsm pair --system` when it was never set up |
 | the service exits with code 8 | the data directory belongs to another user, is no folder, or cannot be made the user's alone | fix its owner (`chown -R <user>`), or point `TSM_DATA_DIR` at a folder of the service's user |
 | `denied` with `other_user` or `unidentifiable` | the asking process runs as another user, or the OS would not say who it is | run the program as the service's user |
 | `denied` with `wrong_executable` | an admin command from a program the service does not admit | use the `tsm` or app beside the service |

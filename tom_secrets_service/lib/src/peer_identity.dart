@@ -152,9 +152,18 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
   return null;
 }
 
-/// This process's OS user: a number on Linux and macOS, a SID string on
-/// Windows; null when it cannot be read.
+/// The user a Windows system-installed service serves (its SID), set once
+/// at its start: the service runs as an account of its own
+/// (`NT SERVICE\TomSecrets-<user SID>`) and serves that user alone, so its
+/// peers are measured against the user, not against the account. Null: the
+/// service serves the user it runs as.
+String? tomSecretsServedUser;
+
+/// The OS user whose programs this service serves: a number on Linux and
+/// macOS, a SID string on Windows (a system-installed service's
+/// [tomSecretsServedUser]); null when it cannot be read.
 Object? tomSecretsOwnUid() {
+  if (tomSecretsServedUser case final served?) return served;
   try {
     if (Platform.isWindows) return _windowsSid(pid);
     return DynamicLibrary.process()
@@ -446,7 +455,88 @@ int? _windowsTcpPeer(int clientPort, int servicePort) {
   }
 }
 
-String? _windowsSid(int pid) {
+/// The SID of the user process [pid] runs as: its token's user, else (a
+/// system install's service account, which may not open another user's
+/// token, while its debug privilege opens the process) the process
+/// object's owner. A process's owner is its token's owner, which a
+/// non-administrator can only set to his own SID.
+String? _windowsSid(int pid) =>
+    _windowsTokenSid(pid) ??
+    (tomSecretsServedUser != null ? _windowsOwnerSid(pid) : null);
+
+String? _windowsOwnerSid(int pid) {
+  const readControl = 0x20000;
+  final handle = _openProcess(readControl, pid);
+  if (handle == 0) return null;
+  final getSecurity = _advapi32
+      .lookupFunction<
+        Uint32 Function(
+          IntPtr,
+          Int32,
+          Uint32,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+        ),
+        int Function(
+          int,
+          int,
+          int,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+        )
+      >('GetSecurityInfo');
+  final toString = _advapi32
+      .lookupFunction<
+        Int32 Function(Pointer<Void>, Pointer<Pointer<Utf16>>),
+        int Function(Pointer<Void>, Pointer<Pointer<Utf16>>)
+      >('ConvertSidToStringSidW');
+  final localFree = _kernel32
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>)
+      >('LocalFree');
+  final owner = calloc<Pointer<Void>>();
+  final descriptor = calloc<Pointer<Void>>();
+  final text = calloc<Pointer<Utf16>>();
+  try {
+    // SE_KERNEL_OBJECT (6), OWNER_SECURITY_INFORMATION (1).
+    if (getSecurity(
+          handle,
+          6,
+          1,
+          owner,
+          nullptr,
+          nullptr,
+          nullptr,
+          descriptor,
+        ) !=
+        0) {
+      return null;
+    }
+    try {
+      if (toString(owner.value, text) == 0) return null;
+      final result = text.value.toDartString();
+      localFree(text.value.cast());
+      return result;
+    } finally {
+      localFree(descriptor.value);
+    }
+  } finally {
+    _closeHandle(handle);
+    calloc
+      ..free(owner)
+      ..free(descriptor)
+      ..free(text);
+  }
+}
+
+String? _windowsTokenSid(int pid) {
   final handle = _openProcess(_processQueryLimitedInformation, pid);
   if (handle == 0) return null;
   final openToken = _advapi32

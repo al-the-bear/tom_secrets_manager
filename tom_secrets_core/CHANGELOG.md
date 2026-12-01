@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.45
+
+- `TomSecretsFirstRun.secureDataDirectory`: false leaves the data
+  directory's access as it is, for a Windows system install, whose
+  installer gives the data folder to the service's own account.
+
 ## 0.2.44
 
 - The import report says a passkey is kept in its login (reason

@@ -16,6 +16,7 @@ export 'src/approver_links.dart';
 export 'src/audit.dart';
 export 'src/bootstrap.dart';
 export 'src/connection.dart';
+export 'src/file_secret_store.dart';
 export 'src/github_app.dart';
 export 'src/github_opener.dart';
 export 'src/hardening.dart';

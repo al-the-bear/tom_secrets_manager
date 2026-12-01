@@ -43,7 +43,8 @@ every key and token.
 | Windows | `%LOCALAPPDATA%\TomSecretsManager` |
 | Linux | `$XDG_DATA_HOME/tom-secrets-manager`, else `$HOME/.local/share/tom-secrets-manager` |
 
-`TSM_DATA_DIR` overrides it. The service takes the folder of the
+`TSM_DATA_DIR` overrides it. A Windows system install's service has its
+own (below). The service takes the folder of the
 `bootstrap.yaml` it starts with as its data directory. Read by
 `tomSecretsDataDirectory` (`tom_secrets_client`'s admin library), used by the
 app and `tsm`.
@@ -147,6 +148,9 @@ Manager).
 | `tsm.github-app.session` | the GitHub App's access and refresh tokens | the service |
 | `tsm.relay-token.<relay>` | a relay server's instance token (`<relay>` base64url, unpadded) | the service |
 | `tsm.service-identity.<id>` (macOS) | the service's identity key, an item only the service's code signature reads; `<id>` the first 16 hex digits of SHA-256 over the key file's path | the service |
+
+A Windows system install's service keeps the same items in a key store file
+of its data folder, `keys.json`, which only its account and SYSTEM read.
 
 The OS unlock keeps `tom_secrets.os_unlock.<store>` in the store Touch ID or
 Windows Hello guards. The macOS AutoFill provider's keys are the items
@@ -373,6 +377,45 @@ their own. `tsm uninstall --system` removes all of it but the identity keys
 (`--purge`: those, with `/var/lib/tom-secrets-manager`, and the group too).
 `--plan` lists the steps of either command and changes nothing.
 
+## The system install (Windows)
+
+`tsm install --system --user <name>` (as an administrator) installs the
+service for one user of a Windows machine as a Windows service of its own;
+run once per user. The user must have signed in once (a profile). It
+writes:
+
+| Path | Holds | Access |
+| --- | --- | --- |
+| `%ProgramFiles%\Tom Secrets Manager\bin\` | the service, `tsm`, the browser host and the service host `tom-secrets-service-host.exe` | the administrators write, everyone reads |
+| `%ProgramFiles%\Tom Secrets Manager\lib\` | the native libraries | as `bin` |
+| `%ProgramFiles%\Tom Secrets Manager\install.json` | `apps`: the manager apps the services admit (`--app`), with their tools folder's browser host and passkey plugin | as `bin` |
+| `%ProgramData%\Tom Secrets Manager\` | the record and the users' folders | owned by the administrators, inheritance cut: administrators and SYSTEM full, users read |
+| `%ProgramData%\Tom Secrets Manager\system.json` | the record: `version`, `prefix`, `installed`, `windows`, `users` (each `sid`, `name`, `service`, `serviceSid`, `dataDirectory`, `runtimeDirectory`) | as its folder; a record or folder others may write is ignored |
+| `%ProgramData%\Tom Secrets Manager\<user SID>\` | the service's data directory: `bootstrap.yaml`, `device-settings.kdbx`, `service-identity.json` (the secret key in it), `keys.json` (the key store), the audit and operational logs | owned by the service's account, inheritance cut: only it and SYSTEM |
+| `%ProgramData%\Tom Secrets Manager\logs\TomSecrets-<user SID>.log` | the service host's log and the service's standard error | administrators and SYSTEM full, the service's account writes, the user reads |
+| the user's runtime directory | the endpoints, as for every service | owned by the user; the user and SYSTEM full, the service's account reads and writes |
+
+The Windows service is `TomSecrets-<user SID>`, started automatically at
+boot under the virtual account `NT SERVICE\TomSecrets-<user SID>` (restarted
+by the service control manager when it fails); its access list lets the
+user start, stop and query it. The account holds the right
+`SeDebugPrivilege`, with which the service measures the user's programs.
+The service host's command line is
+
+```text
+tom-secrets-service-host.exe <service name> <bootstrap path> [<log path>]
+```
+
+`tsm pair --system [--user <name>] <address> <code>` sets the service up
+(the user's own `tsm` cannot write its data folder); the user then claims
+it with the master password (`tsm unlock`, the app). `tsm` and the app
+start it through the service control manager (`tsm start`) and expect it.
+`tsm uninstall --system --user <name>` removes the service, its rights and
+the account's profile (Windows keeps that profile loaded until it restarts;
+it holds no secret); `--purge` also the data folder and the log; with the
+last user the programs and the record go too. `--plan` lists the steps of
+either command and changes nothing.
+
 ## The service installed on its own
 
 `tsm install` (or the app's Settings › This machine › "Run the service on
@@ -443,6 +486,7 @@ those.
 | `HOME`, `USERPROFILE` | `tsm`, the app, the service | the home folder: integrations, `~/.ssh/known_hosts`, the data directory (a system-installed service takes it from the account); `USERPROFILE` also the fallback for the runtime directory and the pin file on Windows |
 | `LOCALAPPDATA` | the clients, the app | the runtime and data directories, the install folder, the browser manifests on Windows |
 | `APPDATA` | the app, `tsm` | the pin file on Windows |
+| `ProgramData`, `ProgramFiles` | `tsm`, the app, the service | Windows: the system install's record and data folders, and its programs' folder (default `C:\ProgramData`, `C:\Program Files`) |
 | `SystemRoot`, `windir` | the TypeScript and Java clients | Windows: the folder whose `System32` holds `netstat`, `tasklist` and `whoami`, which check who answers (protocol.md 3.3); where `SystemRoot` is not set, TypeScript takes `windir`, else `C:\Windows`, and Java the tool on the `PATH` |
 | `USERNAME` | the service, the core | the user-only permissions on Windows |
 | `TMPDIR` | the clients, the service | the runtime directory on macOS |

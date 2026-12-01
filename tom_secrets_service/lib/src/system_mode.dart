@@ -1,8 +1,17 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// The system-installed service on Linux (`tsm install
-/// --system`): the executable is root's and set-group-ID to
+/// The system-installed service (`tsm install --system`).
+///
+/// **Windows** ([TomSecretsWindowsSystemMode]): one Windows service per
+/// user, under a virtual account of its own (`NT SERVICE\TomSecrets-<user
+/// SID>`), started by the service control manager through the service host
+/// (`tom-secrets-service-host.exe`); its setup (bootstrap, key store,
+/// identity key, logs) in a data directory only that account and SYSTEM
+/// reach, so the user's own programs reach none of its secrets. It serves
+/// the user the record names for its account.
+///
+/// **Linux** ([TomSecretsSystemMode]): the executable is root's and set-group-ID to
 /// [tomSecretsSystemGroup], which alone reaches the directory of the
 /// identity keys. Started by a user, it runs as that user with the group's
 /// rights; the kernel's secure mode then keeps the user's other processes
@@ -24,6 +33,9 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+
+import 'file_secret_store.dart';
+import 'peer_identity.dart' show tomSecretsOwnUid;
 
 /// The ids of this process.
 typedef TomSecretsProcessIds = ({
@@ -138,6 +150,99 @@ final class TomSecretsSystemMode {
     }
     (drop ?? tomSecretsDropGroup)();
     return key;
+  }
+}
+
+/// The system mode of a Windows system-installed service: it runs as the
+/// virtual account of its Windows service and serves the user the install's
+/// record names for that account.
+final class TomSecretsWindowsSystemMode {
+  /// The mode for [user], the service's account being [serviceSid].
+  TomSecretsWindowsSystemMode({required this.user, required this.serviceSid});
+
+  /// The system mode of this process: on Windows, running as a virtual
+  /// service account (`S-1-5-80-…`) that the install's record names for a
+  /// user; else null. Throws [TomSecretsSystemModeException] for a service
+  /// account no trusted record names (the record missing, written by
+  /// someone who is not an administrator, or naming another account).
+  static TomSecretsWindowsSystemMode? detect({
+    Object? Function()? ownUser,
+    TomSecretsSystemInstall? Function()? record,
+  }) {
+    if (!Platform.isWindows && ownUser == null) return null;
+    final own = (ownUser ?? tomSecretsOwnUid)();
+    if (own is! String || !own.startsWith('S-1-5-80-')) return null;
+    final install = (record ?? TomSecretsSystemInstall.read)();
+    final user = install?.userOfService(own);
+    if (user == null) {
+      throw TomSecretsSystemModeException(
+        'this service runs as the service account $own, which no system '
+        'install record names (${tomSecretsWindowsSystemFolder()}\\'
+        '$tomSecretsWindowsSystemRecordName, the administrators\' alone); '
+        'run tsm install --system again',
+      );
+    }
+    return TomSecretsWindowsSystemMode(user: user, serviceSid: own);
+  }
+
+  /// The user served.
+  final TomSecretsSystemUser user;
+
+  /// The SID of the service's account.
+  final String serviceSid;
+
+  /// The service's data directory.
+  String get dataDirectory => user.dataDirectory;
+
+  /// The bootstrap, the only one the service starts with.
+  String get bootstrapPath => user.bootstrapPath;
+
+  /// The key store's file in the data directory.
+  String get keyStorePath => user.keyStorePath;
+
+  /// The key store.
+  TomSecretsFileSecretStore get keyStore =>
+      TomSecretsFileSecretStore(keyStorePath);
+
+  /// The SIDs the data directory may grant: the account and SYSTEM.
+  Set<String> get dataGrantees => {serviceSid, tomSecretsWindowsSystemSid};
+
+  /// The user's runtime directory, which the service's account may write:
+  /// checked by SID against the user, SYSTEM and the account.
+  TomSecretsRuntime get runtime => TomSecretsRuntime(
+    user.runtimeDirectory,
+    transport: TomSecretsTransport.tcp,
+    separator: r'\',
+    windowsGrantees: {user.sid, tomSecretsWindowsSystemSid, serviceSid},
+  );
+
+  /// The ssh-agent's pipe: one per user (several users' services run on
+  /// one machine).
+  String get agentPipe => '${TomSecretsRuntime.agentPipe}-${user.sid}';
+
+  /// Checks the data directory: there, owned by the account, granting only
+  /// the account and SYSTEM (as the install and `tsm pair --system` leave
+  /// it). Throws [TomSecretsSystemModeException] when it is not.
+  void checkDataDirectory({
+    TomSecretsWindowsAcl? Function(String path)? aclOf,
+  }) {
+    final acl = (aclOf ?? tomSecretsWindowsAclOf)(dataDirectory);
+    if (acl == null) {
+      throw TomSecretsSystemModeException(
+        'the data directory $dataDirectory cannot be read; is the machine '
+        'set up for the service (tsm pair --system)?',
+      );
+    }
+    if (acl.owner != serviceSid ||
+        !tomSecretsWindowsOnlyGranted(acl, dataGrantees)) {
+      throw TomSecretsSystemModeException(
+        'the data directory $dataDirectory is not the service\'s alone '
+        '(owner ${acl.owner}; granted '
+        '${{for (final e in acl.aces)
+          if (e.allow) e.sid}.join(', ')}); '
+        'run tsm install --system again',
+      );
+    }
   }
 }
 

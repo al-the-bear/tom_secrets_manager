@@ -96,7 +96,7 @@ tsm status
 | 4 | the runtime directory is refused (wrong owner or mode) |
 | 5 | the keychain holding the device key is not available |
 | 8 | the data directory is refused (no folder, another user's, or it cannot be made the user's alone) |
-| 9 | the identity key cannot be read: its file (`service-identity.json`), its store (the macOS keychain, DPAPI), or a system install's |
+| 9 | the identity key cannot be read: its file (`service-identity.json`), its store (the macOS keychain, DPAPI), or a system install's; or, under a Windows service account, the install's record does not name it (`system`) |
 
 Started with `{"identityHelper": 1}` as its first input line instead, the
 executable is an admin's **identity helper**: it answers one JSON line per
@@ -437,9 +437,26 @@ half is in a login-keychain item that trusts the service's code signature
 alone on macOS (`TomSecretsKeychainIdentityStore`), protected with DPAPI on
 Windows (`TomSecretsDpapiIdentityStore`), in the file (0600) on Linux, and
 with `tsm install --system` in a directory only the set-group-ID service
-reaches (`TomSecretsSystemMode`, which drops the group right after). The
-key is the same after every restart, and `keys.rotate {identity}` replaces
-it with a statement the old key signs (not on a system install).
+reaches on Linux (`TomSecretsSystemMode`, which drops the group right
+after) and in the data folder of the service's own account on Windows
+(`TomSecretsWindowsSystemMode`, below). The key is the same after every
+restart, and `keys.rotate {identity}` replaces it with a statement the old
+key signs (not on a Linux system install).
+
+**The Windows system install.** `tsm install --system` registers a user's
+service as the Windows service `TomSecrets-<user SID>` under the virtual
+account `NT SERVICE\TomSecrets-<user SID>`. The Windows service is the
+host `tom-secrets-service-host.exe` (package `tom_secrets_service_host`),
+which runs this service as its child. Started under such an account, the
+service finds the user it serves in the install's record
+(`TomSecretsWindowsSystemMode.detect`), refuses a data folder that grants
+anyone but its account and SYSTEM, keeps its keys in a key store file there
+(`TomSecretsFileSecretStore`, `keys.json`) in place of the Credential
+Manager, measures the user's programs with the debug privilege, lets the
+user read its token (so the user's programs check it), names its ssh-agent
+pipe after the user, and stops when the host closes its standard input.
+Nobody holds the admin key the host hands over: the user's app and `tsm`
+claim it with the master password.
 `identity_key: file` in the bootstrap keeps it in the file. `status` names
 its fingerprint, its words and where it is kept (`kept`). A
 `claim` carries the master password sealed to the one-time key (`sealed`);

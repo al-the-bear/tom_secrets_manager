@@ -244,10 +244,13 @@ final class TomSecretsFirstRun {
   /// A first run for the data directory [dataDirectory] (where
   /// `bootstrap.yaml` goes), keeping keys in [keychain] (null: none on this
   /// machine), reaching GitHub at [githubBaseUrl] through [httpClient];
-  /// new vaults keyed with [argon2].
+  /// new vaults keyed with [argon2]. [secureDataDirectory] false leaves
+  /// the data directory's access as it is: a system install's installer
+  /// gives it to the service's own account.
   TomSecretsFirstRun({
     required this.dataDirectory,
     required this.keychain,
+    this.secureDataDirectory = true,
     http.Client? httpClient,
     this.githubBaseUrl = 'https://api.github.com',
     this.argon2 = tomSecretsDefaultArgon2,
@@ -257,6 +260,9 @@ final class TomSecretsFirstRun {
 
   /// The data directory.
   final String dataDirectory;
+
+  /// Whether the first run makes the data directory the user's alone.
+  final bool secureDataDirectory;
 
   /// The device keychain, or null.
   final TomSecretStore? keychain;
@@ -628,6 +634,7 @@ final class TomSecretsFirstRun {
   /// user-only ACL) on a desktop; a phone keeps it in the app's own
   /// sandbox.
   Future<void> _privateDataDirectory() async {
+    if (!secureDataDirectory) return;
     if (!(Platform.isMacOS || Platform.isLinux || Platform.isWindows)) return;
     try {
       await tomSecretsPrepareDataDirectory(dataDirectory);

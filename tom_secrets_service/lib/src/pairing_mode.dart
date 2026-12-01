@@ -86,6 +86,9 @@ Future<int> tomSecretsRunPairingMode(
   final firstRun = TomSecretsFirstRun(
     dataDirectory: handover.dataDirectory,
     keychain: keychain,
+    // A Windows system install's data directory is its service account's,
+    // secured by `tsm install --system` (its key store names it).
+    secureDataDirectory: handover.keyStore == null,
   );
   if (File(firstRun.bootstrapPath).existsSync()) {
     error(

@@ -131,7 +131,7 @@ compaction cuts them, which happens at once after every key change.
 | Device key | the device settings container | 32 random bytes | the keychain, the vault, or a key file |
 | Admin key | the admin endpoint | 32 random bytes per service start | the keychain of the app and `tsm` |
 | Bundle key | sealed fields on an admin connection | HKDF-SHA-256 over the admin key and both nonces | nowhere: made again for every connection |
-| Service identity key | who answers on the admin endpoint | ML-DSA-65 + Ed25519, at the service's first start | the login keychain (macOS), DPAPI (Windows), a 0600 file or the system install's directory (Linux); its public key in `service-identity.json` and the admins' pin file |
+| Service identity key | who answers on the admin endpoint | ML-DSA-65 + Ed25519, at the service's first start | the login keychain (macOS), DPAPI (Windows), a 0600 file (Linux), or the system install's directory (Linux, Windows); its public key in `service-identity.json` and the admins' pin file |
 | One-time key | a claim's master password | ML-KEM-768 + X25519, per admin connection | the service's memory |
 | Windows client token | the client endpoint on Windows | 32 random bytes per start | the user-only runtime directory |
 | Approval client token | one program's grant | 32 random bytes | the program; the host keeps its hash |
@@ -355,15 +355,17 @@ section), and which service it is (the next).
 
 | Check | Linux, macOS | Windows |
 | --- | --- | --- |
-| The runtime directory is the user's alone | a directory itself (no link to one), the user's, mode 0700 | its access list grants only the user and SYSTEM |
+| The runtime directory is the user's alone | a directory itself (no link to one), the user's, mode 0700 | its access list grants only the user and SYSTEM (and the account of the user's system service) |
 | The admin socket is the user's alone | a socket, the user's, mode 0600 | a localhost port: no file to check, the next two rows carry it |
-| The process answering runs as the user | `SO_PEERCRED`; `LOCAL_PEERPID` and `LOCAL_PEERCRED` | the process owning the other end of the connection (`GetExtendedTcpTable`), its token's SID |
+| The process answering runs as the user | `SO_PEERCRED`; `LOCAL_PEERPID` and `LOCAL_PEERCRED` | the process owning the other end of the connection (`GetExtendedTcpTable`), its token's SID: the user's, or that of the user's system service |
 | It is the service expected | `/proc/<pid>/exe`; `proc_pidpath` | `QueryFullProcessImageNameW` |
 
 The service expected is `tom_secrets_service` beside the app or `tsm`, the
 one in the app's `tsm/bin`, the one installed on its own for the user
 (`tsm install`), the system install's (`/opt/tom-secrets-manager`, named
-by `/etc/tom-secrets-manager/system.json`), or the one `TSM_SERVICE` (or
+by `/etc/tom-secrets-manager/system.json`; on Windows
+`%ProgramFiles%\Tom Secrets Manager`, named by
+`%ProgramData%\Tom Secrets Manager\system.json`), or the one `TSM_SERVICE` (or
 `tsm start --service`) names: the mirror of the service admitting only the
 `tsm` and app beside it (an installed service: and the programs its
 `install.json` names). A `tsm` run from its source expects no service
@@ -413,7 +415,12 @@ sends anything, `hello` included (`protocol.md` 3.3):
 | --- | --- | --- |
 | The runtime directory is the user's alone | `lstat`: a directory itself (no link to one), the user's, mode 0700 | a localhost port: no file to check, the next row carries it |
 | `client.sock` is the user's alone | `lstat`: a socket itself, the user's, mode 0600 | — |
-| The process answering runs as the user | `SO_PEERCRED`; `LOCAL_PEERCRED` or `getpeereid` | the process owning the other end of the connection (`GetExtendedTcpTable`), its token's SID |
+| The process answering runs as the user | `SO_PEERCRED`; `LOCAL_PEERCRED` or `getpeereid` | the process owning the other end of the connection (`GetExtendedTcpTable`), its token's SID: the user's, or that of the user's system service |
+
+The account of the user's system service (Windows, below) is
+`NT SERVICE\TomSecrets-<the user's SID>`; its SID follows from its name,
+so every library computes the one account it accepts from its own user's
+SID, and only an administrator can create a service of that name.
 
 A check that fails ends the connection with `service_untrusted` (`owner`,
 `mode`, `peer_user`), which a program tells from a stopped service
@@ -493,8 +500,9 @@ signature.
 | Windows (default) | DPAPI in the user's scope (`CryptProtectData`): the file holds the protected blob | other users; a copied disk | the user's own programs: DPAPI is per user, not per process |
 | Linux (default) | the file, mode 0600 in a 0700 folder | other users | the user's own programs |
 | Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
+| Windows system install (`tsm install --system`) | `%ProgramData%\Tom Secrets Manager\<user SID>\service-identity.json`, in a folder that grants only the service's own account `NT SERVICE\TomSecrets-<user SID>` and SYSTEM; the service runs as a Windows service under that account | other users; the user's own programs: they cannot read the folder (the identity key, the key store, the bootstrap), open the service's process for its memory, or replace its programs under `%ProgramFiles%` | administrators (they can take the folder over); SYSTEM |
 
-The system install (Linux only) works like this:
+On Linux the system install works like this:
 
 1. The executable is root's and set-group-ID to `tsm-identity`. Started by
    a user, it runs as that user with the group's rights.
@@ -515,10 +523,43 @@ service cannot replace a system-installed key itself (`keys.rotate` answers
 `unsupported`, reason `system_install`); an administrator removes the file,
 and the user's programs trust the new key by its words.
 
-A Windows form that keeps the key from the user's own programs needs the
-service to run under an account of its own. That is a second deployment
-model (its own setup and key store; the service control manager starts it),
-which the product does not offer.
+On Windows a group cannot hide a file from the user's own programs, so the
+system install runs the whole service under an account of its own:
+
+1. An administrator runs `tsm install --system --user <name>`. It copies
+   the tools to `%ProgramFiles%\Tom Secrets Manager\bin` (writable by
+   administrators only) and registers the Windows service
+   `TomSecrets-<user SID>`, started at boot by the service control
+   manager under the virtual account `NT SERVICE\TomSecrets-<user SID>`.
+   The user may start and stop that service and nothing else.
+2. Its data folder, `%ProgramData%\Tom Secrets Manager\<user SID>`, is
+   owned by that account and grants only it and SYSTEM. It holds the
+   identity key, the bootstrap, the device settings and a key store file
+   in place of the Credential Manager (the account has no user's
+   credentials). The user's runtime directory additionally grants the
+   account (to write its endpoints there), owned by the user.
+3. The administrator sets it up with `tsm pair --system`: the pairing
+   writes into that folder while the administrators hold it for the time
+   of the pairing, and gives it back to the account.
+4. The Windows service is a small native host,
+   `tom-secrets-service-host.exe`, which runs the service as its child.
+   The admin key it hands over is random and kept by nobody: the user's
+   app and `tsm` claim the service with the master password.
+5. The service has the debug privilege (granted to its account) to
+   measure the user's programs, whose tokens it may not open: it reads
+   the owner of the process object, which a process of another user who
+   is no administrator cannot set to the user's SID. It grants the user
+   the right to read its own token, so the user's programs check it in
+   turn. Its idle lock does not apply (a service in session 0 sees no
+   user's input), as on a server; the app's screen-lock lock does.
+6. `tsm uninstall --system --user <name>` removes the service and the
+   account's rights, and the data folder only with `--purge`; with the
+   last user the programs and the record go too.
+
+The record `%ProgramData%\Tom Secrets Manager\system.json` names the
+users and their services; the app and `tsm` read it only when it and its
+folder are writable by administrators, SYSTEM or TrustedInstaller alone.
+The live check is `tom_secrets_build/windows/system_install_check.ps1`.
 
 A store that cannot take the key at the first start (a locked keychain in
 an SSH session) leaves it in the file; the service moves it at a later
@@ -1053,7 +1094,8 @@ before, and daily once due. (`core/device_settings.dart`,
   dumpable on Linux; on Windows it sets the error mode and a process DACL
   that refuses memory read and write to all but SYSTEM. The macOS app is
   built with the hardened runtime. (`service/hardening.dart`.)
-- **The data directory is the user's alone.** It holds the device
+- **The data directory is the user's alone** (a Windows system install's:
+  its service account's, above). It holds the device
   settings container, the service's identity key (`service-identity.json`;
   on Linux without the system install its secret half too), the offline
   cache when it is on, the audit log, the operational log and the agent's
@@ -1173,7 +1215,7 @@ are held in memory.
 
 - the plain clipboard on Linux, and on Windows a clipboard manager that
   ignores the exclusion formats;
-- on Linux without the system install and on Windows, a process of the
+- without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as
   well;
@@ -1203,6 +1245,7 @@ are held in memory.
 | The quick unlock | `tom_secrets_service/test/quick_unlock_test.dart` | 5 wrong PINs, the 7-day limit and a re-keyed vault end it, a PIN under 6 characters is refused, nothing but the switch is on the disk, and `tsm` cannot use it |
 | Settings from `tsm` | `tom_secrets_service/test/settings_set_test.dart` | without the master password, or with a wrong one, nothing changes |
 | The system install | `tom_secrets_service/test/system_mode_test.dart` | the directories come from the account, the group is dropped after the key is read |
+| The Windows system install | `tom_secrets_service/test/windows_system_mode_test.dart`, `tsm/test/windows_system_install_test.dart`, `tom_secrets_client/test/windows_system_test.dart`, `tom_secrets_service_host`'s tests, `tom_secrets_build/windows/system_install_check.ps1` (elevated, by hand) | the account's SID from the user's, the access lists by SID, the steps; live: the install, a start by the service control manager, a claim from the user's `tsm`, the identity key and key store unreadable by the user's processes, the uninstall |
 | The data directory | `tom_secrets_client/test/data_directory_private_test.dart` | a new one is the user's alone, a looser one is tightened (POSIX and Windows) |
 | The outer content's tag | `tom_secrets_core/test/poly1305_test.dart` | the Poly1305 of a `.tsmx` file's content gives RFC 8439's vectors, and ciphertext and tag are those of `package:cryptography`'s XChaCha20-Poly1305, each opening the other's |
 | Passkeys | `tom_secrets_core/test/webauthn_test.dart` | ES256 and Ed25519 assertions verify |

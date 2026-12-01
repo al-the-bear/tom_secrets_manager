@@ -8,7 +8,8 @@
 /// policy says so. Client inactivity is never a trigger.
 ///
 /// **Headless never locks automatically**: where the input idle time cannot
-/// be measured (a Linux server reached over SSH, no desktop session) the
+/// be measured (a Linux server reached over SSH, no desktop session; a
+/// Windows service in session 0, which sees no user's input) the
 /// service ignores the mode, the idle time and the maximum time, and locks
 /// only on an explicit `lock`, `stop` or shutdown. Times are measured with a
 /// monotonic stopwatch, so a jumping clock changes nothing.
@@ -77,6 +78,19 @@ final class _WindowsIdleSource implements TomSecretsIdleSource {
     try {
       final user32 = DynamicLibrary.open('user32.dll');
       final kernel32 = DynamicLibrary.open('kernel32.dll');
+      // Session 0 holds the services and no desktop: its last input is
+      // no user's (a system install's service runs there).
+      final sessionOf = kernel32
+          .lookupFunction<
+            Int32 Function(Uint32, Pointer<Uint32>),
+            int Function(int, Pointer<Uint32>)
+          >('ProcessIdToSessionId');
+      final session = calloc<Uint32>();
+      try {
+        if (sessionOf(pid, session) == 0 || session.value == 0) return null;
+      } finally {
+        calloc.free(session);
+      }
       final getLastInputInfo = user32
           .lookupFunction<
             Int32 Function(Pointer<_LastInputInfo>),
