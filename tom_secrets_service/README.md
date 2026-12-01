@@ -409,7 +409,9 @@ device's slot, the vaults of one `github:` repository in one commit
 (`TomSecretsVaultSet.rewrite`, merged per file with a branch that moved;
 a `file:` vault one write). The service keeps its slot key in its trust
 material and the keychain (`tsm.slot-key.<device>`), and writes format-2
-files with a slot for every device of the moment.
+files with a slot for every device of the moment. `status` names its slot
+public key (`slotKey`, `slotKeyId`), what another device sets for it by
+hand (`device.change` `slot`) when its record has none.
 
 ### The audit log
 

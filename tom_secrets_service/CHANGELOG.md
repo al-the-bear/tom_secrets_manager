@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.0
+
+- `status` names this device's key: `slotKey` (its slot public key in
+  base64, protocol.md 6.6) and `slotKeyId`, made at the first unlock and
+  kept across a lock; another device sets it by hand (`device.change`
+  `slot`) when its record has none.
+
 ## 0.33.0
 
 - A revocation and a pairing write the format-2 vaults of one `github:`

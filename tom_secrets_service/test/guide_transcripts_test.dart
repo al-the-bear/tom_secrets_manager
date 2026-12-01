@@ -71,6 +71,15 @@ String normalize(String text, Map<String, String> paths) {
         RegExp(r'"words": "[a-z-]+"'),
         '"words": "harbor-violet-cedar-lantern-maple-orbit-pebble-quill"',
       )
+      // So is this device's key (about 1,600 characters of base64: shortened).
+      .replaceAll(
+        RegExp(r'"slotKey": "[A-Za-z0-9+/=]+"'),
+        '"slotKey": "<this device\'s key, base64>"',
+      )
+      .replaceAll(
+        RegExp(r'"slotKeyId": "[0-9a-f]{16}"'),
+        '"slotKeyId": "3f9c0a5e1b7d2468"',
+      )
       .replaceAll(RegExp(r'"version": "[0-9.]+"'), '"version": "<version>"')
       .replaceAll(RegExp(r'\bversion=[0-9.]+'), 'version=<version>')
       .replaceAll(RegExp(r'\bpid=\d+'), 'pid=4242')

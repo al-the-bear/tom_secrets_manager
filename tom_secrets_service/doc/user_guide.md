@@ -472,6 +472,8 @@ $ tsm status --json
       "notPushed": 0
     }
   ],
+  "slotKey": "<this device's key, base64>",
+  "slotKeyId": "3f9c0a5e1b7d2468",
   "expiring": [],
   "links": [],
   "admins": 1,

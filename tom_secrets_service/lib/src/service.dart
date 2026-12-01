@@ -50,7 +50,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.33.0';
+const String tomSecretsServiceVersion = '0.34.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -565,7 +565,13 @@ final class TomSecretsService
       }
     }
     _slots.selfSecret = base64.decode(trust.slotSecretBase64);
+    _slotPublicKey = (await trust.slotKey()).publicKey;
   }
+
+  /// **[C]** This device's slot public key, what another device
+  /// sets for it by hand (`device.change` `slot`); null until the first
+  /// unlock made it. Not secret: kept across a lock.
+  TomSecretsSlotPublicKey? _slotPublicKey;
 
   /// **[C]** This device's record names its slot public key and its approver
   /// public key, unless it is revoked; whether it changed.
@@ -2044,6 +2050,11 @@ final class TomSecretsService
       'since': _identityKey.created.toIso8601String(),
     },
     'stores': [for (final s in _vaults.status) s.toJson()],
+    // [C] This device's slot public key (protocol.md 6.6).
+    if (_slotPublicKey case final key?) ...{
+      'slotKey': key.toBase64(),
+      'slotKeyId': key.keyIdHex,
+    },
     'expiring': [for (final k in expiring) k.toJson()],
     // [C] The approval links and their state (part-relay).
     if (!isLocked) 'links': _linkStates.report,

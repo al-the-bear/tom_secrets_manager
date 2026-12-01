@@ -186,6 +186,17 @@ void main() {
     });
   });
 
+  test('status names this device\'s key (its slot public key and its id), '
+      'what another device sets for it by hand; kept across a lock', () async {
+    final own = (await bigbeast.trust.slotKey()).publicKey;
+    var status = await adminB.request('status');
+    expect(status['slotKey'], own.toBase64());
+    expect(status['slotKeyId'], own.keyIdHex);
+    await adminB.request('lock');
+    status = await adminB.request('status');
+    expect(status['slotKey'], own.toBase64());
+  });
+
   test('the pairing adds the new device\'s slot to every format-2 vault the '
       'giving machine holds', () async {
     final content = await openFleet(await laptop.slotKey());
