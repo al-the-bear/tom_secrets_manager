@@ -590,7 +590,7 @@ packages:
       path: "../tom_secrets_core"
       relative: true
     source: path
-    version: "0.2.43"
+    version: "0.2.44"
   typed_data:
     dependency: transitive
     description:
