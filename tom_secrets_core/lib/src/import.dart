@@ -297,7 +297,7 @@ enum TomSecretsImportOutcome {
   /// In the vault from an earlier import, no longer in the export: kept.
   notInExport,
 
-  /// A passkey kept in the entry, not yet usable (phase C uses it).
+  /// A passkey kept in the login (`KPEX_PASSKEY_*`), usable at once.
   passkeyKept,
 }
 
@@ -541,7 +541,7 @@ TomSecretsImportReport tomSecretsImport(
         if (item.passkey != null) {
           line(
             TomSecretsImportOutcome.passkeyKept,
-            reason: 'passkey kept, not yet usable',
+            reason: 'passkey kept in its login',
           );
         }
       }

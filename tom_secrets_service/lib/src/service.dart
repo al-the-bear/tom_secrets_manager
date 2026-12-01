@@ -226,7 +226,7 @@ final class TomSecretsServiceConfig {
   /// that run services side by side give each its own.
   final String agentPipe;
 
-  /// Where the identity key's secret is kept (tsm_d11): the binary passes
+  /// Where the identity key's secret is kept: the binary passes
   /// this platform's store (`tomSecretsPlatformIdentityStore`: the macOS
   /// keychain, Windows' DPAPI); null (tests, Linux): the key file itself.
   final TomSecretsIdentitySecretStore? identityStore;
@@ -273,7 +273,7 @@ Set<String> tomSecretsAdminExecutables(
     ),
     for (final path in bootstrap.adminExecutables)
       tomSecretsRealPath(path, null),
-    // A service installed on its own (tsm_d12): the manager apps its
+    // A service installed on its own: the manager apps its
     // install record names (the record in the folder above `bin/`).
     for (final path in _installedApps(dir)) tomSecretsRealPath(path, null),
   };
@@ -313,7 +313,7 @@ const List<String> tomSecretsHelperNames = [
 
 /// The browser host, the helpers and the Windows passkey plugin of a
 /// service started from [serviceExecutable], as real paths beside it
-/// (protocol.md 5.5, 5.8). A service installed on its own (tsm_d12) also
+/// (protocol.md 5.5, 5.8). A service installed on its own also
 /// takes them from the tools folders of the apps its install record names:
 /// Windows starts the passkey plugin from the app's package.
 ({Set<String> browserHosts, Set<String> helpers, Set<String> passkeyPlugins})
@@ -524,7 +524,7 @@ final class TomSecretsService
     }
   }
 
-  /// **[C]** This device's slot key (tsm_d15): the keychain's copy when
+  /// **[C]** This device's slot key: the keychain's copy when
   /// there is one (it opened the primary), else the trust material's, made
   /// now when it has none, copied into the keychain. The directory holds it
   /// from then on.
@@ -548,7 +548,7 @@ final class TomSecretsService
   }
 
   /// **[C]** This device's record names its slot public key and its approver
-  /// public key (tsm_d15), unless it is revoked; whether it changed.
+  /// public key, unless it is revoked; whether it changed.
   Future<bool> _recordDeviceKeys(KdbxFile primary) async {
     final trust = _trust;
     if (trust == null) return false;
@@ -641,7 +641,7 @@ final class TomSecretsService
       : null;
 
   /// **[C]** This device's slot secret and the devices a format-2 write
-  /// carries (tsm_d15), shared by the vault set and the openers.
+  /// carries, shared by the vault set and the openers.
   final TomSecretsSlotDirectory _slots = TomSecretsSlotDirectory();
 
   late final TomSecretsVaultSet _vaults = TomSecretsVaultSet(
@@ -853,7 +853,7 @@ final class TomSecretsService
   DateTime? _offlineCacheRemoved;
 
   /// Applies the in-memory default once to settings stored before it
-  /// (tsm_d7, decision (a)): the offline cache turned off and deleted, the
+  /// (decision (a)): the offline cache turned off and deleted, the
   /// marker written. Then the vault set keeps a save the remote cannot take
   /// in memory whenever the cache is off.
   Future<void> _applyMemoryOnlyDefault() async {
@@ -1140,7 +1140,7 @@ final class TomSecretsService
     final TomSecretsOpenedVault primary;
     var keys = await _withKeychainKeys(primaryLocator, given);
     // This device's slot secret from the keychain: it opens a format-2
-    // primary (tsm_d15) before the device settings container is read.
+    // primary before the device settings container is read.
     _slots.selfSecret = await _keychainSlotSecret();
     TomSecretsOpenedVault? opened;
     Object? refused;
@@ -1200,7 +1200,7 @@ final class TomSecretsService
       // Trust material written before the key dates were kept counts its
       // keys' rotation age from this unlock.
       if (trust.stampKeyDates(now)) await _device!.writeTrust(trust);
-      // The slot key opens the format-2 vaults (tsm_d15): taken before
+      // The slot key opens the format-2 vaults: taken before
       // they are opened.
       await _takeSlotKey(trust);
       await _vaults.openStores(machine: machine, served: settings.servedStores);
@@ -3019,7 +3019,7 @@ final class TomSecretsService
               : at,
           // The identity key of the service that device runs.
           serviceKey: serviceKey,
-          // [C] Its slot key and approver key (tsm_d15).
+          // [C] Its slot key and approver key.
           outerKey: slotKey,
           approverKey: approverKey?.toJson(),
         ),
@@ -3041,7 +3041,7 @@ final class TomSecretsService
   }
 
   /// **[C]** The device changes this device prepared that wait for an
-  /// approval (tsm_d15), by change id.
+  /// approval, by change id.
   final Map<String, Map<String, Object?>> _preparedChanges = {};
 
   /// **[C]** The device changes waiting for another device's approval.
@@ -3053,8 +3053,8 @@ final class TomSecretsService
       },
   ];
 
-  /// **[C]** Prepares the device change [action] of [device] (tsm_d15,
-  /// `device.change`): a revocation, a slot key set by hand ([outerKey]), a
+  /// **[C]** Prepares the device change [action] of [device]
+  /// (`device.change`): a revocation, a slot key set by hand ([outerKey]), a
   /// revoked device's record forgotten. With an approver recorded at pairing
   /// other than [device] itself the change waits for one of them to approve
   /// it over the approval link, and is carried out then (answered `pending`
@@ -5099,7 +5099,7 @@ final class _AdminSession {
         if (allowed == null ||
             allowed.contains(identity.exe) ||
             // The packaged app in a newer version: an app update must not
-            // lock out a service that kept running (tsm_d12).
+            // lock out a service that kept running.
             allowed.any((a) => tomSecretsSamePackagedApp(a, identity.exe))) {
           return true;
         }
@@ -5933,7 +5933,7 @@ final class _AdminSession {
     }
   }
 
-  /// The device-change requests (protocol.md 6.3, tsm_d15).
+  /// The device-change requests (protocol.md 6.3).
   Future<void> _deviceChange(int id, String op, Map<String, Object?> m) async {
     void malformed(String message, [String reason = 'device_change']) =>
         connection.sendError(id, 'malformed', message, {'reason': reason});
@@ -6487,7 +6487,7 @@ final class _AdminSession {
               for (final v in service.vaults.unserved)
                 {'store': v.name, 'location': v.locator},
             ],
-            // [C] What opens and writes a format-2 file (tsm_d15): this
+            // [C] What opens and writes a format-2 file: this
             // device's slot secret and the devices a write carries.
             if (service.vaults.slots.selfSecret case final secret?)
               'slots': {
@@ -7308,7 +7308,7 @@ final class _AdminSession {
           return;
         }
         await _relayTokens(id, op, m);
-      // [C] Device changes (tsm_d15): prepared here, approved by another
+      // [C] Device changes: prepared here, approved by another
       // trusted device over the approval link, or by the master password.
       case 'device.change' ||
           'device.change.cancel' ||

@@ -27,8 +27,8 @@ import 'outer.dart';
 /// and every write gets a slot for each, so a device holding only the old
 /// key still reads it.
 ///
-/// **[C]** It may also hold the tokens of format 2 (per-device slots,
-/// tsm_d15), each an item of its own: `rec:<public key>` (the recovery key
+/// **[C]** It may also hold the tokens of format 2 (per-device
+/// slots), each an item of its own: `rec:<public key>` (the recovery key
 /// a write moves the file to format 2 with), `dev:<public key>` (a device
 /// a format-2 write gets a slot for), `self:<secret>` (this device's own
 /// slot secret, which opens a format-2 file) and `fmt:1` (a write goes back

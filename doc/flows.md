@@ -100,6 +100,43 @@ Fails with: `primaryNotFound`, `wrongPassword`, `repositoryKeyWrong`
 (`repositoryKeyNeeded` when the file is outer encrypted and no key was
 given), `notAVault`. A machine can also be set up by pairing (below).
 
+## Installing the service
+
+This diagram shows `tsm install`, the service installed on its own for one
+user.
+
+![Installing the service](images/diagrams/flows/62-install.svg)
+
+<!-- diagram 62-install
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant T as tsm install
+  participant F as Install folder
+  participant L as Login start
+  U-&gt;&gt;T: tsm install (--plan lists the steps)
+  T-&gt;&gt;F: copy bin/ and lib/, write install.json
+  T-&gt;&gt;L: LaunchAgent, systemd user unit, or the Run key
+  Note over L: at every login: tsm start from the install folder
+```
+-->
+
+The folder is `~/Library/Application Support/TomSecretsManagerService` on
+macOS, `%LOCALAPPDATA%\Programs\TomSecretsManager` on Windows (outside the
+app's MSIX package) and `~/.local/lib/tom-secrets-manager` on Linux;
+`install.json` names the manager apps the installed service admits
+(`--app`). The service keeps running when the app quits or is updated.
+`--no-login` leaves out the start at login; `tsm uninstall` removes both.
+
+On a shared Linux server, `sudo tsm install --system` installs the service
+under `/opt/tom-secrets-manager` for every user, root's and set-group-ID to
+`tsm-identity`, records it in `/etc/tom-secrets-manager/system.json` and
+links `tsm` at `/usr/local/bin/tsm`. Started by a user, it reads or makes
+that user's identity key in `/var/lib/tom-secrets-manager/identity` and
+drops the group before it reads anything the caller controls.
+`sudo tsm uninstall --system` removes it; the identity keys stay unless
+`--purge`.
+
 ## Unlock and lock
 
 ### Starting the service and attaching
@@ -141,7 +178,54 @@ Fails with: `already_running` (exit 3: attach to the running service, or
 admin's side, with nothing sent, `service_untrusted` (the endpoint is not
 the user's service, or no key is pinned for it: `unpinned`),
 `service_key_changed` (another key than the pinned one) and
-`service_impostor` (a signature or `authed` that does not check out).
+`service_impostor` (a signature or `authed` that does not check out). The
+service refuses a claim not sealed to the one-time key (`malformed`
+`unsealed`, the connection closed) and one that does not open (`denied`
+`bad_seal`).
+
+### Claiming the service
+
+This diagram shows `tsm unlock` claiming a service whose admin key it does
+not hold, as on a server reached over SSH.
+
+![Claiming the service](images/diagrams/flows/58-claim.svg)
+
+<!-- diagram 58-claim
+```mermaid
+sequenceDiagram
+  participant T as tsm
+  participant S as Service
+  participant H as Service executable (helper)
+  Note over T: check the runtime directory, the socket, the peer's user and executable
+  S-&gt;&gt;T: challenge (service nonce, start)
+  T-&gt;&gt;S: identify (admin nonce)
+  S--&gt;&gt;T: identity (key, one-time key, signature)
+  T-&gt;&gt;H: verify the signature, encapsulate to the one-time key
+  Note over T: compare the key with the pin
+  T-&gt;&gt;S: claim (sealed: master password, key file)
+  Note over S: open the seal, check the password against the primary
+  S--&gt;&gt;T: claimed (a new admin key)
+```
+-->
+
+`tsm` links no post-quantum code: the service executable beside it checks
+the signature and encapsulates for it (its helper mode), and the password
+never passes the helper. The claim's secrets are sealed to the one-time
+key (HKDF-SHA-256, info `tsm-claim-v1`, AES-256-GCM). The claim makes a new
+admin key and closes every other admin connection that used the old one.
+A claimed connection has no bundle key: it sends no sealed fields, so the
+OS unlock and the quick unlock are not offered on it.
+
+With no pin for the service, `tsm` shows its identity key's eight words and
+stops (`service_untrusted`, `unpinned`). The user compares them with the
+words another device shows for this machine and runs `tsm trust <words>`
+(the app: "The words are the same: trust it"), which pins the key. After
+`service_key_changed` the pin is removed by hand (`tsm trust --remove`, the
+app's "I set this service up anew") and the new key compared like a first
+one.
+
+Fails with: `denied` `bad_password` and `bad_seal` (counted, delayed as
+`auth`), `malformed` `unsealed`, and the admin-side failures above.
 
 ### Unlocking with the master password
 
@@ -195,6 +279,46 @@ forgets the item and asks for the password; `not_found` when the bundle
 names another vault; `unsupported` on a connection that claimed the
 service.
 
+### Unlocking with the PIN or the biometric after a lock
+
+This diagram shows the quick unlock: set up at an unlock with the master
+password, used after an idle or screen lock.
+
+![The quick unlock](images/diagrams/flows/59-unlock-quick.svg)
+
+<!-- diagram 59-unlock-quick
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant A as App
+  participant S as Service
+  Note over A,S: after an unlock with the master password
+  A-&gt;&gt;S: quickUnlock.set (the PIN, sealed)
+  A-&gt;&gt;S: quickUnlock.token
+  S--&gt;&gt;A: quickToken (sealed), kept behind the biometric
+  Note over S: the primary's keys sealed in memory
+  Note over S: idle or screen lock
+  U-&gt;&gt;A: PIN, or Touch ID / Windows Hello
+  A-&gt;&gt;S: unlock {pin} or {quick} (sealed under the bundle key)
+  Note over S: open the sealed keys, then unlock as with the password
+  S--&gt;&gt;A: ok
+```
+-->
+
+Only the manager app sends these messages, each sealed under the
+connection's bundle key; `tsm` takes the master password alone. A PIN has
+at least 6 characters. `quickUnlock.remove` forgets the PIN (the switch
+`quickUnlockPin` off) or the token. A restart, "Lock completely", 5 wrong
+PINs, a re-keyed primary and 7 days after the last unlock with the master
+password end the quick unlock. Fails with: `denied` `bad_pin` (with
+`attemptsLeft`), `pin_wiped` (the fifth wrong PIN), `quick_expired`,
+`no_quick_unlock`, `bad_token`, `rekeyed`, `wrong_executable` (not the
+app), `password_first` (setting a PIN or a token with no recent unlock
+by the master password), `malformed` `pin` (shorter than 6 characters),
+`unsupported` on a claimed
+connection, and `offline` or `token_expired` `no_copy` (GitHub cannot be
+reached, the offline cache off).
+
 ### Locking
 
 This diagram shows what locks the service and what locking does.
@@ -217,9 +341,12 @@ sequenceDiagram
 
 The service locks itself after the idle time (mode b) or the maximum
 unlocked time; the app sends `lock` when the screen locks in mode (c), at
-sleep when "lock at sleep" is on, and for "Lock completely" (which first
-forgets the OS unlock's session item). A server without a desktop session
-never locks itself.
+sleep when "lock at sleep" is on, and for "Lock completely"
+(`lock {completely}`), which also ends the quick unlock: the service wipes
+the keys sealed for the PIN and the biometric, and the app forgets its
+session item. A lock drops the vault files the service held; with the
+offline cache off the next unlock fetches them again. A server without a
+desktop session never locks itself.
 
 **A client while the service is locked.** With `wait` set and an admin
 subscribed to events, the service sends the admins `unlock_needed`, the
@@ -468,8 +595,8 @@ sequenceDiagram
   S-&gt;&gt;T: status received (giver, vaults)
   T-&gt;&gt;S: password
   Note over S: set up from the bundle
-  S-&gt;&gt;T: status setUp, exit 0
-  Note over T: start the service, unlock
+  S-&gt;&gt;T: status setUp (the service's identity key), exit 0
+  Note over T: pin the identity key, start the service, unlock
 ```
 -->
 
@@ -529,7 +656,8 @@ sequenceDiagram
 The app builds the code from the nameplate the relay gave. Fails with: 401
 (an instance token is needed), 404 (no pairing under that number), 409
 (two devices are there already), 429 (retried once after `Retry-After`),
-no answer within 30 seconds.
+no answer within 30 seconds. A quiet channel gets the relay's `ping` every
+30 seconds (below).
 
 ### Through a magic-wormhole server
 
@@ -561,10 +689,11 @@ the host's ten-minute limit.
 
 The bundle carries the chosen vaults (name, location, whether primary, key
 file, repository key), the shared configuration, the GitHub tokens with
-their expiry, and the giver's public keys with its link address and, when
-agreed, the relay and link id of the approval link. Never a private key,
-the master password, the allow list or the audit log. The new device
-answers `done` with its own public keys and its platform (`macos`,
+their expiry, and the giver's public keys (approver, link, its service's
+identity key, its slot key) with its link address and, when agreed, the
+relay and link id of the approval link. Never a private key, the master
+password, the allow list or the audit log. The new device answers `done`
+with the same public keys of its own and its platform (`macos`,
 `windows`, `linux`, `ios`, `android`), which the giver keeps in the new
 device's record.
 
@@ -586,11 +715,7 @@ sequenceDiagram
 ```
 -->
 
-A revocation (`device.change`, from the app only) ends a pairing once
-another trusted device approved it over the approval link
-(`tsm-devicechange-v1`), or, where there is none, the master password did;
-every vault with per-device keys is then written again without the revoked
-device's slot.
+A revocation ends a pairing (see [Device changes](#device-changes)).
 
 ## The approval link
 
@@ -614,10 +739,12 @@ sequenceDiagram
 ```
 -->
 
-Afterwards the host sends `approval_needed`, `approval_closed` and
-`linkKey`; the approver sends `approve`, `grant`, `revoke`, `keychange`
-and `linkKey`, each answered `ok` or `error`; either side sends `rekey`
-after 2^20 frames or an hour. The host listens only on its configured
+Afterwards the host sends `approval_needed`, `approval_closed`,
+`devicechange_needed`, `devicechange_closed` and `linkKey`; the approver
+sends `approve`, `grant`, `revoke`, `keychange`, `devicechange.answer`,
+`settings.get` (answered `deviceSettings`), `settings.set` and `linkKey`,
+each answered `ok` or `error`; either side sends `rekey` after 2^20 frames
+or an hour. The host listens only on its configured
 approval-link address and only while unlocked. A link that ends is opened
 again after 5 seconds, doubling up to 5 minutes.
 
@@ -645,7 +772,88 @@ The pairing agreed on the relay and a random link id; the channels are
 `<id>-g` (the giving device as host) and `<id>-r`. In token mode both sides
 send the relay's instance token. A relay that refuses is shown as
 `unreachable` with the relay's reason. The relay ends a channel after 24
-hours alone; the host opens it again.
+hours alone; the host opens it again. The relay sends a text frame `ping`
+every 30 seconds on every pairing channel and approval link
+(`link.pingSeconds`; 0 switches it off), so a reverse proxy's idle timeout
+does not close a quiet link; both sides ignore it, since everything they
+send is binary.
+
+## Device changes
+
+This diagram shows a device revoked on one device and approved on another.
+
+![A device change](images/diagrams/flows/60-device-change.svg)
+
+<!-- diagram 60-device-change
+```mermaid
+sequenceDiagram
+  participant A as App (device 1)
+  participant S as Service (device 1)
+  participant D as Service (device 2)
+  participant B as App (device 2)
+  A-&gt;&gt;S: device.change (the device: revoke, slot or forget)
+  S--&gt;&gt;A: deviceChange (pending, the approvers)
+  S-&gt;&gt;D: devicechange_needed (over the link)
+  D-&gt;&gt;B: event devicechange_needed (host/id)
+  B-&gt;&gt;D: devicechange.approve (approve or never)
+  Note over D: sign the change (tsm-devicechange-v1)
+  D-&gt;&gt;S: devicechange.answer (the signed change)
+  S-&gt;&gt;D: devicechange_closed
+  Note over S: record it, revoke, write the format-2 vaults without the slot
+  S-&gt;&gt;A: event device_change (done, the vaults rewritten)
+```
+-->
+
+A device change revokes a device, sets its slot key by hand or forgets a
+revoked device; the app alone sends it. The approvers are the devices
+recorded at pairing other than the one changed; the answer counts only from
+one of them, signed with the approver key the host recorded. With no such
+approver, `device.change` carries the master password, sealed under the
+bundle key, and the device signs the change itself (`by: masterPassword`).
+A revocation writes every format-2 vault this machine holds again without
+the revoked device's slot. `device.changes` lists the changes waiting,
+`device.change.cancel` drops one. Fails with: `denied` `password_needed`
+(no other approver and no master password), `denied` `bad_password`
+(counted), `not_found` (no paired device), `malformed` (this device
+itself, a device not revoked for `forget`, a slot key that cannot be read),
+`locked`, `denied` `wrong_executable` (not the app); a refusal by the
+approver comes as the event `device_change` with the state `refused`, and
+a change that cannot be carried out with `failed`.
+
+## Device settings
+
+This diagram shows a paired host's device settings changed from the app
+over the approval link.
+
+![A host's settings over the approval link](images/diagrams/flows/61-link-settings.svg)
+
+<!-- diagram 61-link-settings
+```mermaid
+sequenceDiagram
+  participant A as App (approver)
+  participant D as Service (approver)
+  participant H as Service (host)
+  A-&gt;&gt;D: link.settings.get (host)
+  D-&gt;&gt;H: settings.get (over the link)
+  H--&gt;&gt;D: deviceSettings
+  D--&gt;&gt;A: deviceSettings (host)
+  A-&gt;&gt;D: link.settings.set (host, device)
+  D-&gt;&gt;H: settings.set
+  Note over H: change the settings, write the audit log
+  H--&gt;&gt;D: ok (nextUnlock)
+  D--&gt;&gt;A: ok (nextUnlock)
+```
+-->
+
+On its own machine the app sends `settings.get` and `settings.set` to its
+service; `tsm settings` does the same, with the master password sealed
+under the bundle key for every change (or on a connection that claimed the
+service). The host takes a link's settings only from an approver it
+recorded at pairing. Settings in `nextUnlock` apply at the next unlock.
+Fails with: `denied` `password_needed` or a wrong password (`tsm`),
+`locked`, `malformed` `settings`, `not_found` `store`, `unavailable`
+`link` (the host not reached), and the host's own refusal with its kind
+and reason.
 
 ## Sync
 
@@ -665,7 +873,7 @@ sequenceDiagram
   S-&gt;&gt;G: conditional request for the branch (ETag)
   G--&gt;&gt;S: 304 not modified (nothing more)
   S-&gt;&gt;G: when it moved: read head, file, head again
-  Note over S: reopen with the held keys, keep a cached copy
+  Note over S: reopen with the held keys (into the offline cache when on)
   S-&gt;&gt;A: event store_changed (store, revision)
   A-&gt;&gt;S: vaultKeys, vaultFile (reopen)
 ```
@@ -732,15 +940,15 @@ sequenceDiagram
 -->
 
 A refused token is not tried again until `reload` or the next unlock. The
-waiting edit lives in memory only: the lock or a stop drops it, and the
-app says so. A restarted service has no copy to serve: its unlock waits
-for GitHub (`offline`, reason `no_copy`), and a vault never fetched is
-`unavailable`. With the offline cache on, the service opens a vault from
-its last file on the disk after a restart too, but refuses a `save` while
-the store is on that copy (`offline`, `token_expired`); only the service's
-own writes to the primary wait and are written at the next refresh. The
-phone keeps no cache and holds an unwritten save in memory like the
-default (below).
+waiting edit lives in memory only: the lock or a stop drops it, and the app says
+so. A locked or restarted service holds no copy: an unlock without GitHub is
+refused with `offline` (or `token_expired`), reason `no_copy`, and the app says
+to unlock again once GitHub answers; a vault never fetched is `unavailable`.
+With the offline cache on, the service opens a vault from its last file on the
+disk after a restart too, but refuses a `save` while the store is on that copy
+(`offline`, `token_expired`); only the service's own writes to the primary wait
+and are written at the next refresh. The phone keeps no cache and holds an
+unwritten save in memory like the default (below).
 
 ### A conflict
 
@@ -1058,7 +1266,8 @@ sequenceDiagram
 
 ### The device's own key pairs
 
-This diagram shows a device rotating its approver and link key pairs.
+This diagram shows a device rotating its approver and link key pairs and
+its service's identity key.
 
 ![Rotating the device's key pairs](images/diagrams/flows/39-rotate-device.svg)
 
@@ -1068,15 +1277,19 @@ sequenceDiagram
   participant A as App (Keys)
   participant S as Service
   participant H as Paired hosts
-  A-&gt;&gt;S: keys.rotate (approver, link)
+  A-&gt;&gt;S: keys.rotate (approver, link, identity)
   Note over S: key-change statement, grants signed again, save
+  Note over S: identity: the old key signs the new one
   S-&gt;&gt;H: keychange, linkKey (over the link)
   S--&gt;&gt;A: keysRotated (delivered, pending)
 ```
 -->
 
 Hosts not reached get the new keys at later refreshes, at most every 15
-minutes; the previous link key stays usable for 14 days.
+minutes; the previous link key stays usable for 14 days. The admins follow
+a new identity key at their next connection by the statement the old key
+signed. A system-installed service's identity key is not rotated
+(`unsupported`, reason `system_install`).
 
 ## GitHub access
 

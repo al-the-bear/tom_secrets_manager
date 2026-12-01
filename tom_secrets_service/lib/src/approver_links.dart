@@ -302,7 +302,7 @@ final class TomSecretsApproverLinks {
   }
 
   /// **[C]** Answers the paired host's device change [qualified]
-  /// (`devicechange_needed`, tsm_d15): approved, the change is signed with
+  /// (`devicechange_needed`): approved, the change is signed with
   /// this device's approver key (`tsm-devicechange-v1`, `by: device`) and
   /// sent over the link (`devicechange.answer`); refused, the host drops it.
   /// Throws [StateError] for a change no host waits on and
@@ -496,7 +496,7 @@ final class _HostLink {
         final id = m['approvalId'];
         if (id is! String || waiting.remove(id) == null) return;
         _service.emitToApprovers({...forApps(id, m), 'host': host});
-      // [C] A device change the host asks this device to approve (tsm_d15).
+      // [C] A device change the host asks this device to approve.
       case 'devicechange_needed':
         final id = m['approvalId'];
         if (id is! String || m['host'] != host || m['change'] is! Map) return;

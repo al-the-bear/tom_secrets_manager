@@ -15,10 +15,12 @@ own: the service and the apps decide where files live and when to sync; the
 core says what a vault is and what each operation does to it.
 
 - **Vaults and locators.** A vault is a KDBX 4.1 file keyed through Argon2id
-  (`tomSecretsNewVault`). A locator names where it lives: `file:<absolute
-  path>`, `github:<owner>/<repo>[@<branch>]/<path>`, or `git:` (recognised).
-  The primary vault lists every further vault with its keys, so unlocking the
-  primary opens everything.
+  (`tomSecretsNewVault`; for a new vault 64 MiB, 4 iterations and 1 lane, the
+  same on every device; a vault keeps the parameters it was made with). A
+  locator names where it lives: `file:<absolute path>`,
+  `github:<owner>/<repo>[@<branch>]/<path>`, or `git:` (recognised). The primary
+  vault lists every further vault with its keys, so unlocking the primary opens
+  everything.
 - **The KDBX mapping.** The core reads and writes KDBX only through
   `tom_kdbx_store`, and maps the product's concepts onto standard KDBX fields:
   the metadata entry `.tom-secrets` (store name, kind, file binding, the shared
@@ -38,17 +40,21 @@ core says what a vault is and what each operation does to it.
   one `tom_core_sync` sync unit over `tom_core_storage`'s GitHub backend (the
   REST API, no clone): open reads the head and the file, save commits on top
   of the base without force, a moved branch is merged three-way and committed
-  again. The last file retrieved of each vault is kept, still encrypted, so a
-  vault opens offline and an offline edit merges on reconnecting.
+  again. Given an offline cache (the device setting `offlineCache`, off by
+  default: the vaults are then held in memory only), the last file retrieved
+  of each vault is kept, still encrypted, so a vault opens offline and an
+  offline edit merges on reconnecting.
 - **Merge.** Entries and groups are records keyed by UUID; a field only one
   side changed takes that side, a real conflict keeps the newer value, puts
   the loser into the entry's history and records the conflict until it is
   settled.
 - **Key files and outer encryption.** A vault's credential may add a KeePass
   2.0 XML key file. A vault in a repository may also be stored as
-  `<vault>.kdbx.tsmx`: encrypted once under a random file key wrapped under
-  each repository key (XChaCha20-Poly1305 by default, AES-256-GCM
-  selectable).
+  `<vault>.kdbx.tsmx`: encrypted once under a random file key wrapped in key
+  slots (XChaCha20-Poly1305 by default, AES-256-GCM selectable). Format 1
+  has a slot per repository key; format 2 a slot per device that is not
+  revoked, wrapped to the device's own MLKEM768-X25519 key pair, and one for
+  the vault's recovery key, whose secret is only on the emergency sheet.
 - **Compaction.** A history compaction rewrites a vault branch to one root
   commit (after a key change, or keeping the repository's retention), pushed
   over the git protocol; the cycle tells a compaction (followed silently) from
@@ -70,11 +76,15 @@ core says what a vault is and what each operation does to it.
 - **Pairing.** Two of the user's machines pair with a short code
   (`<number>-<word>-<word>`): SPAKE2 (RFC 9382), an ML-KEM-768 exchange inside,
   then the giving side's bundle of vault keys. The device records of the
-  primary vault say what every device received.
+  primary vault say what every device received and its platform. Revoking
+  a device, setting its slot key by hand and forgetting it are device
+  changes, carried out once another trusted device approved them (or, with
+  none, with the master password).
 - **First run and device settings.** The first run sets a machine up: the
   primary vault created or opened (local or on GitHub), its protection layers,
   the keys kept in the device keychain, or everything taken from a pairing.
-  The device settings (lock policies, served stores, timeouts, key ages) live
+  The device settings (lock policies, served stores, the offline cache,
+  timeouts, key ages) live
   in a local settings container whose key is kept in the OS keychain, the
   primary vault or a key file.
 
@@ -86,13 +96,14 @@ dart pub add tom_secrets_core
 
 ```yaml
 dependencies:
-  tom_secrets_core: ^0.2.28
+  tom_secrets_core: ^0.2.44
 ```
 
 Requires Dart SDK `^3.10.0`. The post-quantum algorithms come from `tom_pqc`,
 whose build hook compiles its C sources for the target, so building an
-application that uses this package needs the platform's C compiler as `tom_pqc`
-describes it (clang on macOS and Linux, MSVC on Windows). The library re-exports the KDBX types a caller handles
+application that uses this package needs the platform's C compiler as
+`tom_pqc` describes it (clang on macOS and Linux, MSVC on Windows). The
+library re-exports the KDBX types a caller handles
 (`Credentials`, `ProtectedValue`, `KdbxFile`, `KdbxEntry`, `KdbxGroup`,
 `KdbxFormat`, ...) from `tom_kdbx_store`; using the GitHub cycle also needs
 `tom_core_storage` for the storage backend.
@@ -109,7 +120,7 @@ describes it (clang on macOS and Linux, MSVC on Windows). The library re-exports
 | Stores indexed with overlays and flat keys | `TomSecretsStore`, `TomSecretsIndexedEntry` |
 | Resolution with rank vectors, ambiguity and explanation | `TomSecretsResolver.resolve`, `TomSecretsResolver.explain` |
 | Masked field values zeroed after use | `TomSecretsFieldValue` |
-| TOTP in three KDBX conventions | `TomSecretsTotp` |
+| TOTP in three KDBX conventions; what a user types or a QR code holds (an `otpauth://` URI, Google Authenticator's `otpauth-migration://` export, a base32 or a hex secret) | `TomSecretsTotp`, `TomSecretsTotp.parse`, `TomSecretsTotpMigration` |
 | Password generator | `TomSecretsPasswordGenerator`, `TomSecretsPasswordPolicy` |
 | Auto-type: KeePass's sequence syntax, window associations, which entries fit a window | `tomSecretsParseAutoType`, `tomSecretsAutoTypeSequenceFor`, `tomSecretsAutoTypeCandidates` |
 | Health report: weak (zxcvbn), reused, old, expiring and breached passwords, short keys (DP-179); the breach check over the Have I Been Pwned range API (the hash prefix only, padded) | `tomSecretsHealthReport`, `tomSecretsPasswordStrength`, `TomSecretsKeyStrength`, `TomSecretsBreachCheck` |
@@ -124,7 +135,7 @@ describes it (clang on macOS and Linux, MSVC on Windows). The library re-exports
 | Feature | API |
 | --- | --- |
 | KeePass 2.0 XML key files | `TomSecretsKeyFile` |
-| Outer encryption `.tsmx`, key slots per repository key | `tomSecretsOuterEncrypt`, `tomSecretsOuterDecrypt`, `TomSecretsRepositoryKey` |
+| Outer encryption `.tsmx`: format 1 with key slots per repository key, format 2 with a slot per device and a recovery slot | `tomSecretsOuterEncrypt`, `tomSecretsOuterEncryptDevices`, `tomSecretsOuterDecrypt`, `TomSecretsRepositoryKey`, `TomSecretsSlotKeyPair`, `TomSecretsSlotPublicKey`, `tomSecretsOuterFormatOf` |
 | A vault file as its store keeps it | `tomSecretsEncodeStored`, `tomSecretsDecodeStored` |
 
 ### Sync
@@ -147,7 +158,9 @@ describes it (clang on macOS and Linux, MSVC on Windows). The library re-exports
 | Approval code and single-use token | `tomSecretsApprovalCode`, `tomSecretsCodeToken`, `tomSecretsRedeemToken` |
 | Approval link (Noise KK + ML-KEM-768) | `TomSecretsLinkSession`, `TomSecretsApprovalChannel` |
 | Pairing (SPAKE2, RFC 9382) | `TomSecretsPairingCode`, `tomSecretsGivePairing`, `tomSecretsReceivePairing`, `TomSecretsPairingWindow` |
-| Device records | `TomSecretsDeviceRecords` |
+| Device records (with each device's platform and slot key) | `TomSecretsDeviceRecords` |
+| Device changes approved by another trusted device | `tomSecretsDeviceChange`, `tomSecretsApproveDeviceChange`, `tomSecretsDeviceChangeProblem`, `tomSecretsSlotDevices` |
+| The service's identity key (ML-DSA-65 + Ed25519) and the one-time key a claim is sealed to | `TomSecretsServiceIdentityKey`, `TomSecretsOneTimeKey`, `TomSecretsPqcIdentityCrypto` |
 | Relays (phase C): one interface for the transports (pairing, mailbox, link), relay ids; GitHub as the relay for pairing (frames as files, polled) and the mailbox (the inbox folders); the relay server (`tsm:`) for pairing, the link and the mailbox, its requests paced; a magic-wormhole mailbox server (`wormhole:`) for pairing; the pairing window hosting on a relay beside the LAN | `TomSecretsRelay`, `TomSecretsRelayId`, `TomSecretsPairingChannel`, `TomSecretsGitHubRelay`, `TomSecretsServerRelay`, `TomSecretsRelayPacer`, `TomSecretsWormholeRelay`, `tomSecretsRelayFor`, `TomSecretsRelayFolder`, `tomSecretsReceivePairingVia` |
 | The `age` v1 file format (phase C): hybrid `mlkem768x25519` and classical `X25519` recipients, a passphrase (`scrypt`), the armour; checked against the age testkit and `filippo.io/age` | `tomSecretsAgeEncrypt`, `tomSecretsAgeEncryptPassphrase`, `tomSecretsAgeDecrypt`, `tomSecretsAgeArmor`, `TomSecretsAgeIdentity` |
 | Single-entry exports (phase C): entries as a share for members' keys, a passphrase or a classical key, as armoured text, a QR code or a `.tsmshare` file; the `inbox/<member>/` folders' names and expiry | `TomSecretsShare`, `tomSecretsShareOf`, `tomSecretsWriteShare`, `tomSecretsReadShare`, `tomSecretsImportShare`, `tomSecretsShareFitsQr`, `tomSecretsInboxPath`, `tomSecretsInboxExpired` |
@@ -387,6 +400,13 @@ in KeePass and KeePassXC. A `.tsmx` file no held key has a slot for throws
 `TomSecretsOuterException`. The fixtures in `test/fixtures/outer/` are files
 every later version must still open.
 
+Format 2 (`tomSecretsOuterEncryptDevices`) wraps the file key to public
+keys: a slot for every device that is not revoked (its
+`TomSecretsSlotKeyPair` secret in the device's keychain, its public key in
+its device record) and a recovery slot, whose public key the header carries
+so every writer keeps it. A device adds a new device's slot with the public
+key alone; a file written without a revoked device's slot is closed to it.
+
 ### Sync, merge and compaction
 
 `TomSecretsVaultUnit` keeps one vault converged with its remote. Its storage is
@@ -424,8 +444,8 @@ again, up to `maxPushAttempts`. Commit messages name the vault and the device
 `TomGitHubStorage(committer: tomSecretsDeviceCommitter(device))` the device is
 also the commit's author. When the remote cannot be reached or refuses the
 token, the vault opens from the offline cache when one is given
-(`source`, `fetchedAt`, `offlineReason`). `rekey` commits a re-keyed file as it is and switches the
-unit to the new credentials.
+(`source`, `fetchedAt`, `offlineReason`). `rekey` commits a re-keyed file as
+it is and switches the unit to the new credentials.
 
 The merge can also be called on its own:
 
@@ -734,7 +754,7 @@ vault (`@host:<host>/.tom-secrets/device`) or in a key file.
                                                                   ▲
    TomSecretsVaultUnit ── TomStorage (GitHub REST) ───────────────┤
         │  merge: tomSecretsMergeVaults                           │
-        └─ TomSecretsOfflineCache (last file, still encrypted) ───┘
+        └─ TomSecretsOfflineCache (opt-in: last file, encrypted) ─┘
 ```
 
 ### Key types
@@ -797,7 +817,7 @@ vault (`@host:<host>/.tom-secrets/device`) or in a key file.
 
 ## Status
 
-Version 0.2.28. The test suite (`dart test`) covers the model, resolution, the
+Version 0.2.44. The test suite (`dart test`) covers the model, resolution, the
 merge and the GitHub cycle against a fake GitHub server, the offline cache,
 compaction, the outer encryption against the fixtures in `test/fixtures/outer/`,
 the importers against synthetic exports, trust rotation, and the approval

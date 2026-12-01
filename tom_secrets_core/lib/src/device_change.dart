@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// **[C]** Device changes (tsm_d15, protocol.md 9.4): revoking a device,
+/// **[C]** Device changes (protocol.md 9.4): revoking a device,
 /// setting a device's slot key by hand and forgetting a pairing are
 /// prepared on one device and carried out only once another trusted device
 /// approved them over the approval link. The approval is a signed object

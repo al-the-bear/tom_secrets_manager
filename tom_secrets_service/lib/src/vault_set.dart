@@ -491,7 +491,7 @@ final class TomSecretsFileOpener implements TomSecretsVaultOpener {
   /// The opener.
   const TomSecretsFileOpener({this.slots});
 
-  /// **[C]** The service's slot directory (tsm_d15), for every codec of a
+  /// **[C]** The service's slot directory, for every codec of a
   /// `.tsmx` file.
   final TomSecretsSlotDirectory? slots;
 
@@ -1163,7 +1163,7 @@ final class TomSecretsVaultSet {
   /// The opener.
   final TomSecretsVaultOpener opener;
 
-  /// **[C]** The slot directory (tsm_d15): this device's slot secret and the
+  /// **[C]** The slot directory: this device's slot secret and the
   /// devices a format-2 write carries; the openers the service builds share
   /// it.
   final TomSecretsSlotDirectory slots;
@@ -3363,7 +3363,7 @@ final class TomSecretsVaultSet {
     if (!opened.locator.endsWith(tomSecretsOuterSuffix)) return false;
     final List<String> slots;
     try {
-      // A format-2 file is opened by this device's slot (tsm_d15): no
+      // A format-2 file is opened by this device's slot: no
       // repository key of its slots is held.
       if (tomSecretsOuterFormatOf(opened.stored) != tomSecretsOuterVersion) {
         return false;

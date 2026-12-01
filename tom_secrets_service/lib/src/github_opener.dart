@@ -70,7 +70,7 @@ final class TomSecretsGitHubOpener
   final TomSecretsGitRemoteFor? _remoteFor;
   final TomSecretsCommitReaderFor? _readerFor;
 
-  /// **[C]** The service's slot directory (tsm_d15): this device's slot
+  /// **[C]** The service's slot directory: this device's slot
   /// secret and the devices of the moment, for every codec of a `.tsmx`
   /// file (format 2).
   final TomSecretsSlotDirectory? slots;

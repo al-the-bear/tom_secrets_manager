@@ -252,6 +252,8 @@ A device's trust material.
 | `cliApprovals` | `bool` | Whether `tsm` on this device may pre-approve and issue tokens; switched only from the manager app. |
 | `approverKeySince` | `DateTime?` | When this device's approver key pair was created: the start of its rotation age; null in trust material written before the date was kept (`stampKeyDates`). |
 | `linkKeySince` | `DateTime?` | When this device's approval-link key pair was created. |
+| `slotKeySince` | `DateTime?` | **[C]** When this device's slot key pair (its slot in outer format 2) was made. |
+| `slotSecretBase64` | `String` | **[C]** This device's slot secret as base64, what the keychain keeps beside the trust material (`tomSecretsSlotKeyHandle`); `ensureSlotKey` first. |
 | `pins` | `Map<String, String>` | The SHA-256 recorded for each pinned grant of this host (grant id → hex): a grant's signed members carry no hash, and the host keeps it here, out of the synced vault, so no one who can write the vault can move a pin. |
 | `clientTokens` | `Map<String, TomSecretsClientTokenRecord>` | The client tokens of this host's `exe-token` grants (token id → record): only the token's hash, never the token. |
 | `linkKeyPending` | `List<TomSecretsRecordedHost>` | The hosts the current link key has not reached yet while the previous one is in use. |
@@ -264,6 +266,9 @@ A device's trust material.
 | `stampKeyDates(now)` | `bool` | Gives every key without a recorded date the date `now`: trust material written before the dates were kept counts its keys' age from then. Whether anything changed (the caller writes the trust back). |
 | `clientTokenIdOf(hash)` | `String?` | The token id whose hash is `hash` (hex), or null. |
 | `approverKey()` | `Future<TomSecretsApproverKey>` | This device's approver key pair. |
+| `ensureSlotKey(now)` | `bool` | **[C]** Makes this device's slot key pair when it has none, dated `now`; whether it did (the caller writes the trust back). |
+| `setSlotSecret(secret, now)` | `bool` | **[C]** Takes `secret` (32 bytes, the keychain's copy) as this device's slot secret, dated `now` when it is new; whether it changed. |
+| `slotKey()` | `Future<TomSecretsSlotKeyPair>` | **[C]** This device's slot key pair (`ensureSlotKey` first). |
 | `linkKey()` | `Future<TomSecretsLinkKey>` | This device's approval-link key pair. |
 | `rotateApproverKey({now})` | `Future<Map<String, Object?>>` | Rotates this device's approver key pair: a new hybrid pair (Ed25519 + ML-DSA-65) replaces it from `now` on, and the key-change statement (9.4, `tsm-keychange-v1`) is answered, signed by the old and the new pair with both algorithms (four signatures). |
 | `rotateLinkKey({now, migration})` | `void` | Rotates this device's approval-link key pair: a new pair from `now` on; the previous one stays in use for every recorded host until the new key reached it (`markLinkKeyDelivered`) or `migration` is over. |
@@ -324,6 +329,7 @@ The domain labels of the signed objects.
 | `approval` | `String` | An approval record. |
 | `keyChange` | `String` | A key-change statement. |
 | `approverKey` | `String` | An approver key's id. |
+| `deviceChange` | `String` | **[C]** An approved device change: a revocation, a slot key set by hand, a pairing forgotten (`tsm-devicechange-v1`). |
 
 ---
 
@@ -941,6 +947,7 @@ A device's public keys for the approvals: its approver key pair (null when it is
 | `serviceKey` | `String?` | The public identity key of the device's secrets service (base64, protocol.md 6.1), or null for a device that runs none or names none. |
 | `linkRelay` | `String?` | **[C]** The relay server its approval link may also go through (`tsm:<url>`), or null; `fromJson` drops a relay or link id that cannot be used (an older peer names none). |
 | `linkId` | `String?` | **[C]** The random link id (128 bits, base64url) of that relay link. |
+| `slotKey` | `String?` | **[C]** The device's slot public key (base64): format-2 vault files get a slot for it; the giving side records it with the device. |
 
 #### Methods
 
@@ -1445,6 +1452,7 @@ One paired device.
 | Method | Return Type | Description |
 | --- | --- | --- |
 | `toJson()` | `Map<String, Object?>` | The record as the wire carries it (`pair.list`). |
+| `withServiceKey(key)` | `TomSecretsDeviceRecord` | This record with `serviceKey` replaced. |
 | `withGitHub(auth, expires)` | `TomSecretsDeviceRecord` | This record with `githubAuth` and `githubTokenExpires` replaced. |
 | `copy({...})` | `TomSecretsDeviceRecord` | **[C]** This record with the fields given replaced (null clears one). |
 

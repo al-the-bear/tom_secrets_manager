@@ -1814,6 +1814,7 @@ An entry auto-type may type into a window, and why.
 | `tomSecretsAmbiguousCharacters` | `String` | The characters `TomSecretsPasswordPolicy.excludeAmbiguous` leaves out, because they are easily confused when read or typed. |
 | `tomSecretsProductGroup` | `String` | The root group holding the product's own groups (never resolved into). |
 | `tomSecretsVaultsGroup` | `String` | The subgroup holding the further vaults. |
+| `tomSecretsRemovedVaultsGroup` | `String` | The subgroup keeping the keys of vaults removed from the list (`removed-vaults`), so a vault is added again without its keys; never served. |
 | `tomSecretsNextKeysGroup` | `String` | **[C]** The subgroup holding the primary's own next keys during a guided rotation of them: `next-keys`. |
 | `tomSecretsPublicSuffixListVersion` | `String` | The version of the Public Suffix List the URL matching carries (regenerated with `tool/update_public_suffix_list.py`). |
 | `tomSecretsKeeAgentSettingsName` | `String` | `KeeAgent.settings`, the attachment KeePassXC's SSH agent reads an entry's settings from. |
@@ -1834,6 +1835,7 @@ An entry auto-type may type into a window, and why.
 | Function | Signature | Description |
 | --- | --- | --- |
 | `tomSecretsGitHubTokenHandle` | `String tomSecretsGitHubTokenHandle(String owner, String repository)` | The device keychain's handle of the GitHub token for `owner`/`repository`. |
+| `tomSecretsSlotKeyHandle` | `String tomSecretsSlotKeyHandle(String device)` | **[C]** The device keychain's handle of `device`'s slot secret (base64), `tsm.slot-key.<device>`: it opens a format-2 primary before the device settings container is read. |
 | `tomSecretsGitHubTokenExpiryHandle` | `String tomSecretsGitHubTokenExpiryHandle(String owner, String repository)` | The device keychain's handle of the expiry (ISO 8601) recorded with the GitHub token for `owner`/`repository` when it was entered. |
 | `tomSecretsKeyFileHandle` | `String tomSecretsKeyFileHandle(TomSecretsVaultLocator locator)` | The device keychain's handle of the key file of the vault at `locator`: `tsm.key-file.<id>`, the id the first 16 hex digits of SHA-256 over the vault's identity (an OS keychain refuses `/` in an item's name). |
 | `tomSecretsRepositoryKeyHandle` | `String tomSecretsRepositoryKeyHandle(TomSecretsVaultLocator locator)` | The device keychain's handle of the repository key (base64) of the repository the vault at `locator` is in: `tsm.repository-key.<id>`, the id as for `tomSecretsKeyFileHandle` over the repository's identity. |

@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// The system-installed service on Linux (`tsm install --system`,
-/// tsm_d11): the executable is root's and set-group-ID to
+/// The system-installed service on Linux (`tsm install
+/// --system`): the executable is root's and set-group-ID to
 /// [tomSecretsSystemGroup], which alone reaches the directory of the
 /// identity keys. Started by a user, it runs as that user with the group's
 /// rights; the kernel's secure mode then keeps the user's other processes

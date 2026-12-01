@@ -59,7 +59,7 @@ tests and embedding.
 
 ```yaml
 dependencies:
-  tom_secrets_service: ^0.25.10
+  tom_secrets_service: ^0.31.1
 ```
 
 ```sh
@@ -160,9 +160,12 @@ the code. In short:
 
 - **The device settings** are kept per machine, never synced, in the device
   settings container (`TomSecretsDeviceSettings` of `tom_secrets_core`); the
-  manager app reads and writes them with `settings.get` and `settings.set`.
+  manager app reads and writes them with `settings.get` and `settings.set`,
+  `tsm settings` with the master password, and a trusted approver over the
+  approval link (the app's `link.settings.get` and `link.settings.set`).
   They hold the lock policies, the served stores, the refresh interval, the
-  timeouts, the approval link's address and the key ages.
+  offline cache (`offlineCache`, off by default), the timeouts, the approval
+  link's address and the key ages.
 - **The environment:** `TSM_RUNTIME_DIR` moves the runtime directory (set it
   for the service and its clients alike); the starters (the app, `tsm`) read
   `TSM_DATA_DIR` and `TSM_SERVICE`.
@@ -181,6 +184,12 @@ answering is this user's service, before it sends its key proof or a
 master password (protocol.md 6.0). `service.lock` is the
 single-instance lock, released by the OS when the process dies;
 `service.json` names the PID, the start, the protocol and the endpoints.
+
+The data directory (the offline cache, the audit log, the device settings,
+the log, the identity key's public half) is made the user's alone at every
+start too: a missing one is created with mode 0700 (on Windows the same
+access list), a looser one is tightened, one another user owns is refused
+(exit code 8).
 
 | Endpoint | Linux, macOS | Windows |
 | --- | --- | --- |
@@ -443,11 +452,12 @@ a claim in the clear is refused (`malformed`, reason `unsealed`).
 | `approve`, `approvals.list`, `approval.issue`, `approval.redeem`, `approvers.cliSwitch` | answering approvals, and command-line approvals on or off |
 | `grants.list`, `grants.add`, `grants.revoke` | the allow list |
 | `pair.identity`, `pair.record`, `pair.list` | pairing records; **[C]** `pair.identity` with a relay server names it for the approval link with a fresh link id, `pair.record`'s `link` keeps the relay link agreed, its `record.slotKey` the new device's slot key |
-| **[C]** `device.change`, `device.change.cancel`, `device.changes`, `devicechange.approve` | device changes (tsm_d15): prepared here and approved by another trusted device, or answered for a paired host |
+| **[C]** `device.change`, `device.change.cancel`, `device.changes`, `devicechange.approve` | device changes: prepared here and approved by another trusted device, or answered for a paired host |
 | `relay.token.set`, `relay.token.list` | **[C]** a relay server's instance token kept in the keychain for the approval link and the mailbox puts through it (manager app only); never answered |
 | `relay.put` | **[C]** a share put into members' mailboxes on a relay server with the kept instance token (manager app only; a shared vault whose mailbox relay is a relay server) |
 | `audit.query` | the audit log |
-| `settings.get`, `settings.set` | the device settings (a write only from the manager app) |
+| `settings.get`, `settings.set` | the device settings; a write from the manager app, from `tsm` with the master password (sealed under the connection's bundle key), or over the approval link from an approver of this host |
+| `link.settings.get`, `link.settings.set` | a paired host's device settings over its approval link (manager app only) |
 | `keys` | every key with its due date; **[C]** the typed certificates and PGP keys of the stores served with their own expiry (kinds `certificate`, `pgp_key`, reminded from 30 days before) |
 | `vaultKeys`, `vaultFile`, `save`, `history.resolve` | the editing path (below) |
 | `compact` | the history of a `github:` vault repository cut now, with the repository's own `.tsm/compaction.yaml` retention or `retentionDays` instead (0 after a key change), pushed over git by this device |
@@ -521,14 +531,16 @@ keys and the vault files beside the listed vaults.
 - **The vaults are kept in memory only** by default. While the service
   runs, a vault GitHub cannot serve stays on the copy held (`offline` or
   `token_expired`, `source: cache`); a restarted service fetches every vault
-  again, and an unlock while GitHub cannot be reached is refused
-  (`offline`, reason `no_copy`). A vault never fetched is `unavailable`
+  again, and an unlock while GitHub cannot be reached (or refuses the
+  token) and no copy is held is refused (`offline` or `token_expired`,
+  reason `no_copy`). A vault never fetched is `unavailable`
   (with the `reason` it waits for).
-- **The offline cache** (the device setting `offlineCache`, off by default)
-  also keeps every fetched file as stored, so a vault opens from it after a
-  restart. Turning it off overwrites and deletes the files; turning it on
-  fills it with the copies held. Device settings stored before the default
-  take it once at the next unlock (`statusReport.offlineCacheRemoved`).
+- **The offline cache** (the device setting `offlineCache`, off by default) also
+  keeps every fetched file as stored, so a vault opens from it after a restart.
+  Turning it off overwrites and deletes the files; turning it on fills it with
+  the copies held. Device settings without the mark `memoryOnlyApplied` take the
+  in-memory default once at the next unlock, which deletes the cache
+  (`status.offlineCacheRemoved`).
 - **The refresh** runs at unlock, on `reload` and every `refreshMinutes`. A
   file that did not move costs one conditional request; a moved file is
   reopened with the keys held (`store_changed`); a file whose key changed goes
@@ -582,16 +594,16 @@ The idle time comes from CoreGraphics on macOS, `GetLastInputInfo` on Windows
 and logind's idle hint on Linux; where it cannot be measured (no desktop
 session) the service never locks itself, the maximum unlocked time included.
 
-**The quick unlock** (`TomSecretsQuickUnlock`, protocol.md 6.4): after an
-unlock with the master password the manager app may have the primary's keys
-sealed in the service's memory, under a PIN (`quickUnlock.set`, Argon2id
-over the PIN) and under a random token the app keeps behind the biometric
-(`quickUnlock.token`, HKDF), both salted with a secret that exists only in
-memory. A lock keeps them; `unlock {pin}` or `unlock {quick}` (sealed under
-the connection's bundle key, from the app only, never `tsm`) opens them.
-They end with the process, at `lock {completely}`, after 5 wrong PINs, when
-the primary was re-keyed, and 7 days after the last unlock with the master
-password. Only the device settings' switch `quickUnlockPin` is written.
+**The quick unlock** (`TomSecretsQuickUnlock`, protocol.md 6.4): after an unlock
+with the master password the manager app may have the primary's keys sealed in
+the service's memory, under a PIN of at least 6 characters (`quickUnlock.set`,
+Argon2id over the PIN) and under a random token the app keeps behind the
+biometric (`quickUnlock.token`, HKDF), both salted with a secret that exists
+only in memory. A lock keeps them; `unlock {pin}` or `unlock {quick}` (sealed
+under the connection's bundle key, from the app only, never `tsm`) opens them.
+They end with the process, at `lock {completely}`, after 5 wrong PINs, when the
+primary was re-keyed, and 7 days after the last unlock with the master password.
+Only the device settings' switch `quickUnlockPin` is written.
 
 ### Hardening and memory hygiene
 
@@ -703,7 +715,7 @@ password. Only the device settings' switch `quickUnlockPin` is written.
 
 ## Status
 
-Version 0.25.10. The suite runs with `testkit :test` from the package folder.
+Version 0.31.1. The suite runs with `testkit :test` from the package folder.
 It covers the service in-process and as a compiled process (the handover, a
 second start, SIGTERM), the editing path and the log, the secret frames, the
 hardening seen from outside a hardened process, the peer identity of a real

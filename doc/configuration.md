@@ -80,8 +80,8 @@ file, `services`, in the product's configuration directory:
 
 | OS | Path |
 | --- | --- |
-| Linux, macOS | `$XDG_CONFIG_HOME/tsm/services`, else `~/.config/tsm/services` |
-| Windows | `%APPDATA%\tsm\services` |
+| Linux, macOS | `$XDG_CONFIG_HOME/tsm/services` (when it is an absolute path), else `~/.config/tsm/services` |
+| Windows | `%APPDATA%\tsm\services`, else `%USERPROFILE%\AppData\Roaming\tsm\services` |
 
 `TSM_CONFIG_DIR` overrides the directory. The file is JSON, the user's
 alone (mode 0600 in a 0700 directory): `{"version": 1, "services":
@@ -90,7 +90,8 @@ name, `runtime` the runtime directory the service answers in (none: that
 host's service wherever it answers, a pin from a device record), `key` the
 public key in base64, `source` how the pin came to be (`start`, `pairing`,
 `trust`, `rotation`). `tsm trust --list` shows it; `tsm trust --remove`
-removes this machine's pin.
+removes the pin of this machine's service in this runtime directory, and
+`tsm trust --remove --host <name>` every pin of that host.
 
 ### The runtime directory
 
@@ -188,42 +189,54 @@ Kept per machine, never synced, in the device settings container. They are
 read and written with the admin requests `settings.get` and `settings.set`
 (protocol.md 6.3) from three places: the app's Settings screen;
 `tsm settings` on the machine, which proves the master password (asked on
-the terminal); and a paired desktop's app over the approval link
-(`link.settings.get` / `.set`, protocol.md 9.7), which the host accepts from
-an approver it trusts and audits. A served store the primary does not list
-is refused. A value applies at once where it can, the rest at the next
-unlock. Read by `TomSecretsDeviceSettings` (`tom_secrets_core`); `tsm` and
-the app name them by the dotted keys of `tomSecretsSettingKeys`
-(`tom_secrets_client`), e.g. `serviceLock.idleSeconds`.
+the terminal, or read with `--password-stdin`); and a paired desktop's app
+over the approval link (`link.settings.get` / `.set`, protocol.md 9.7),
+which the host accepts from an approver it trusts and audits. A served
+store the primary does not list is refused. A value applies at once,
+except `servedStores`, `defaultEnvironment` and `approvalLink`, which apply
+at the next unlock; `tsm settings set` names them. `tsm`, the app and the
+service refuse a value outside its range. Read by
+`TomSecretsDeviceSettings` (`tom_secrets_core`); `tsm` and the app name
+them by the dotted keys of `tomSecretsSettingKeys` (`tom_secrets_client`),
+e.g. `serviceLock.idleSeconds`.
 
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `serviceLock` | lock policy | `idle`, 30 minutes | when the service locks itself |
 | `appLock` | lock policy | `idle`, 10 minutes | when the app locks its window |
-| `defaultEnvironment` | string | none | this machine's default `env` value |
-| `servedStores` | list of store names | every store | the vaults this machine serves |
-| `refreshMinutes` | int, 0 or more | 5 | the refresh interval; 0 switches the timer off |
+| `defaultEnvironment` | string, may be cleared (`key=`) | none | this machine's default `env` value (next unlock) |
+| `servedStores` | list of store names (`tsm`: comma-separated), may be cleared | every store | the vaults this machine serves (next unlock) |
+| `refreshMinutes` | int, 0..1440 | 5 | the refresh interval; 0 switches the timer off |
 | `offlineCache` | bool | `false` | whether fetched files are also kept on the disk, so the service starts without GitHub; off, the vaults are in memory only and a save GitHub cannot take waits in memory; turning it off overwrites and deletes the files |
-| `memoryOnlyApplied` | bool | `true` | set once the in-memory default was applied; settings stored without it take it at the next unlock (the cache turned off and deleted) |
-| `keyExpiryWarningDays` | int | 14 | days before a GitHub token's expiry the reminders start |
-| `approvalTimeoutSeconds` | int | 60 | how long a request waits for an unlock or an approval |
-| `codeTimeoutSeconds` | int | 300 | how long an approval code is valid |
-| `approvalLink` | `address:port` | no link | where this host's approval link listens (a VPN or LAN address, never all interfaces) |
-| `otherKeyWarningDays` | int | 30 | days before its due date the reminders of every other key start |
-| `keyPairAgeMonths` | int | 24 | rotation age of the approver and approval-link key pairs |
-| `primaryKeyAgeMonths` | int | 24 | rotation age a new key file or repository key of the primary gets |
-| `vaultKeyAgeMonths` | int | 12 | rotation age a new key file or repository key of every other vault gets |
-| `memberKeyAgeMonths` | int | 24 | rotation age of the member key |
-| `quickUnlockPin` | bool | off | quick unlock with a PIN is on; set by `quickUnlock.set` and `.remove`, never by `settings.set`. The PIN and the keys it seals live in the service's memory only |
+| `keyExpiryWarningDays` | int, 1..365 | 14 | days before a GitHub token's expiry the reminders start |
+| `approvalTimeoutSeconds` | int, 5..3600 | 60 | how long a request waits for an unlock while the app is attached, or for the answer of an attached or linked approver |
+| `codeTimeoutSeconds` | int, 60..3600 | 300 | how long an approval code is valid, and how long a request waits for one when no approver is connected |
+| `approvalLink` | `address:port`, may be cleared | no link | where this host's approval link listens (a VPN or LAN address, never all interfaces; next unlock) |
+| `otherKeyWarningDays` | int, 1..365 | 30 | days before its due date the reminders of every other key start |
+| `keyPairAgeMonths` | int, 1..120 | 24 | rotation age of the approver and approval-link key pairs |
+| `primaryKeyAgeMonths` | int, 1..120 | 24 | rotation age a new key file or repository key of the primary gets |
+| `vaultKeyAgeMonths` | int, 1..120 | 12 | rotation age a new key file or repository key of every other vault gets |
+| `memberKeyAgeMonths` | int, 1..120 | 24 | rotation age of the member key |
+| `quickUnlockPin` | bool | `false` | quick unlock with a PIN is on; set by `quickUnlock.set` and `.remove`, never by `settings.set`, and not listed by `tsm settings`. The PIN (6 characters or more, letters allowed) and the keys it seals live in the service's memory only |
 
 A lock policy holds:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `mode` | `never`, `idle`, `osUnlock` | `idle` | (a) never relock; (b) relock after the idle time; (c) relock when idle or at the screen lock, unlock with Touch ID or Windows Hello |
-| `idleSeconds` | int | 1800 (service), 600 (app) | the input idle time |
-| `maxUnlockedSeconds` | int | off | the longest unlocked time, whatever the input |
-| `lockOnSleep` | bool | `false` | the app locks the service when the system sleeps |
+| `idleSeconds` | int, 60..604800 | 1800 (service), 600 (app) | the input idle time |
+| `maxUnlockedSeconds` | int, 60..604800, may be cleared | not set | the longest unlocked time, whatever the input |
+| `lockOnSleep` | bool | `false` | the app locks the service (`serviceLock`) or itself (`appLock`) when the system sleeps |
+
+The container also holds `memoryOnlyApplied`, a marker the service keeps
+itself: settings stored without it have the offline cache turned off and
+deleted once, at the next unlock.
+
+The command-line approvals switch (`cliApprovals`, off by default) is kept
+with the device's trust material in the same container. `settings.get`
+reports it and `tsm settings --json` shows it; only the manager app changes
+it (`approvers.cliSwitch`). While it is off, `tsm` neither pre-approves
+requests nor issues tokens.
 
 ```json
 {
@@ -267,6 +280,14 @@ stores:
 ```
 
 ## Entry and vault metadata
+
+### A new vault
+
+Every vault the product makes, the primary and every further one, is KDBX
+4.1 with its key derived through Argon2id over 64 MiB, 4 iterations, 1
+lane: the same on every device, nothing tunes it per device. A vault keeps
+the parameters it was made with. Made by `tomSecretsNewVault`
+(`tom_secrets_core`).
 
 ### Fields the user sets on an entry
 
@@ -318,6 +339,10 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | `tsm.sharing` (primary) | the `member-key` entry; `member` entries with `tsm.recipient`, `tsm.fingerprint`, `tsm.checked` | the member key and the members |
 | `@host:<host>/.tom-secrets/device` | the device key (vault mode) | the device settings container's key |
 
+A vault with per-device keys holds one slot per paired device, at most 254;
+each device opens it with its slot secret (`tsm.slot-key.<device>` in the
+keychain).
+
 A share is a JSON document of the format `tsm.share`, version 1.
 
 ## The system install (Linux)
@@ -329,20 +354,23 @@ Linux machine. It writes:
 | --- | --- | --- |
 | `/opt/tom-secrets-manager/bin/` | the service, `tsm` and the browser host | root's; the service `root:tsm-identity`, mode 2755 (set-group-ID) |
 | `/opt/tom-secrets-manager/lib/` | the native libraries | root's |
-| `/var/lib/tom-secrets-manager/identity/` | each user's identity key, `<uid>.json` | `root:tsm-identity`, mode 2770: no user reaches it |
+| `/var/lib/tom-secrets-manager/identity/` | each user's identity key, `<uid>.json` | `root:tsm-identity`, mode 2770: no user reaches it; its parent `/var/lib/tom-secrets-manager` root's, 755 |
 | `/etc/tom-secrets-manager/system.json` | the record: `version`, `prefix`, `group`, `identityDirectory`, `installed` | root's, 0644; a record root does not own, or that others may write, is ignored |
 | `/usr/local/bin/tsm` | a link to the installed `tsm` | made only where no other file is |
 
 The group is `tsm-identity` (made by the install when missing). A
-system-installed service takes the user's data directory and runtime
-directory from the account: `~/.local/share/tom-secrets-manager` and
-`/run/user/<uid>/tsm` (else `/tmp/tsm-<uid>`). It ignores `TSM_DATA_DIR`,
-`TSM_RUNTIME_DIR`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR` and the bootstrap's
-`runtime_dir`.
+system-installed service takes the user's home folder from the account, and
+from it the data directory and runtime directory:
+`~/.local/share/tom-secrets-manager` and `/run/user/<uid>/tsm` (else
+`/tmp/tsm-<uid>`). It ignores `HOME`, `TSM_DATA_DIR`, `TSM_RUNTIME_DIR`,
+`XDG_DATA_HOME`, `XDG_RUNTIME_DIR` and the bootstrap's `runtime_dir`; it
+starts only with that data directory's `bootstrap.yaml`, and `tsm pair`
+sets up only that data directory.
 
 `tsm` and the app start the system install's service and expect it beside
 their own. `tsm uninstall --system` removes all of it but the identity keys
-(`--purge`: those and the group too).
+(`--purge`: those, with `/var/lib/tom-secrets-manager`, and the group too).
+`--plan` lists the steps of either command and changes nothing.
 
 ## The service installed on its own
 
@@ -354,7 +382,7 @@ running when the app quits, is ended or is updated.
 | Platform | Folder | Started at login by |
 | --- | --- | --- |
 | macOS | `~/Library/Application Support/TomSecretsManagerService` | `~/Library/LaunchAgents/com.althebear.tomsecrets.service.plist`: runs `tsm start` at load and leaves the service running (`AbandonProcessGroup`); its output in `launchd.log` in the folder |
-| Linux | `~/.local/lib/tom-secrets-manager` | `~/.config/systemd/user/tom-secrets-manager.service` (`XDG_CONFIG_HOME`): a oneshot running `tsm start`, enabled for `default.target`; `~/.local/bin/tsm` links the installed `tsm` where no other file is |
+| Linux | `~/.local/lib/tom-secrets-manager` | `~/.config/systemd/user/tom-secrets-manager.service` (`XDG_CONFIG_HOME`): a oneshot running `tsm start`, enabled for `default.target`; `~/.local/bin/tsm` links the installed `tsm` where that folder exists and no other file is |
 | Windows | `%LOCALAPPDATA%\Programs\TomSecretsManager` | the value `TomSecretsManagerService` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: `conhost.exe --headless "<folder>\bin\tsm.exe" start` |
 
 `TSM_INSTALL_DIR` names another folder. The folder's `install.json`
@@ -377,7 +405,13 @@ passkey plugin from those apps' tools folders as well.
 
 The app and `tsm` start the installed service first (after `TSM_SERVICE`)
 and expect it on the admin endpoint. `tsm uninstall` removes the folder
-and the start at login.
+and the start at login; a service started from it runs until `tsm stop`.
+
+`tsm install` takes `--service <path>`, the service executable to copy
+(default `TSM_SERVICE`, else the one beside `tsm`); `--app <path>`, a
+further manager app to admit, written into `apps`; `--no-login`, no start
+at login; and `--plan`, which lists the steps and changes nothing (also
+for `tsm uninstall`).
 
 ## Environment variables
 
@@ -388,7 +422,7 @@ and the start at login.
 | `TSM_RUNTIME_DIR` | the service, every client, the app | the runtime directory | the OS's (above) |
 | `TSM_DATA_DIR` | the app, `tsm` | the data directory | the OS's (above) |
 | `TSM_CONFIG_DIR` | the app, `tsm` | the directory of the pin file | the OS's (above) |
-| `TSM_INSTALL_DIR` | the app, `tsm`, the service's admin check | the folder of the service installed on its own | the OS's (above) |
+| `TSM_INSTALL_DIR` | the app, `tsm`, the service's admin check | another folder for the service installed on its own (tests) | the OS's (above) |
 | `TSM_SERVICE` | `tsm`, the app | the service executable to start, and one an admin expects to answer on the admin endpoint (protocol.md 6.0) | `tom_secrets_service` beside `tsm` or in the app's `tsm/bin` |
 | `TSM_LOGIN_ITEM` | the desktop app | `off`: a development run; no login item is registered, an old one is removed | on |
 | `TSM_RELAY_CONFIG` | the relay server | its configuration file | `config=` argument, else `./relay.yaml` |
@@ -396,17 +430,23 @@ and the start at login.
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
 
+`tsm` run from its source (`dart run bin/tsm.dart`) has no folder of its
+own: it expects no service beside itself (only `TSM_SERVICE`, `--service`
+and the installs), and makes no helper links; run the built `tsm` for
+those.
+
 ### System variables the product reads
 
 | Variable | Read by | For |
 | --- | --- | --- |
-| `HOME`, `USERPROFILE` | `tsm`, the app, the service | the home folder: integrations, `~/.ssh/known_hosts`, the data directory |
-| `LOCALAPPDATA`, `APPDATA` | the clients, the app | the runtime and data directories, the browser manifests on Windows |
+| `HOME`, `USERPROFILE` | `tsm`, the app, the service | the home folder: integrations, `~/.ssh/known_hosts`, the data directory (a system-installed service takes it from the account); `USERPROFILE` also the fallback for the runtime directory and the pin file on Windows |
+| `LOCALAPPDATA` | the clients, the app | the runtime and data directories, the install folder, the browser manifests on Windows |
+| `APPDATA` | the app, `tsm` | the pin file on Windows |
 | `USERNAME` | the service, the core | the user-only permissions on Windows |
 | `TMPDIR` | the clients, the service | the runtime directory on macOS |
 | `XDG_RUNTIME_DIR` | the clients, the service | the runtime directory on Linux |
 | `XDG_DATA_HOME` | the app, `tsm` | the data directory on Linux |
-| `XDG_CONFIG_HOME` | the desktop app | the autostart entry on Linux (`$XDG_CONFIG_HOME/autostart`) |
+| `XDG_CONFIG_HOME` | the app, `tsm` | on Linux the autostart entry (`$XDG_CONFIG_HOME/autostart`) and the systemd user unit of the service installed on its own; on Linux and macOS the pin file |
 | `XDG_SESSION_ID`, `DISPLAY`, `WAYLAND_DISPLAY` | the service | whether a desktop session exists to measure idle time in |
 | `XDG_SESSION_TYPE`, `DISPLAY`, `WAYLAND_DISPLAY` | the desktop app | whether auto-type is possible (X11 only) |
 | `PATH` | `tsm integrations` | finding git for the credential helper |
@@ -419,6 +459,7 @@ and the start at login.
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
 | `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
 | `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
+| `TSM_PLUGIN_BUILD_TESTS`, `FETCHCONTENT_SOURCE_DIR_TSM_C` | CMake, set by the CI when it builds the Windows passkey plugin | CMake options, not environment variables: the plugin's tests off, and the C client taken from the checked-out `tom_secrets_clients` |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST` | tests | writing transcripts and vectors, and the live checks against GitHub and a wormhole server |
 
 ## The integrations' files
@@ -582,6 +623,9 @@ Kept by the mobile app in its preferences.
 | `mobile.primary` | set at setup | — | the primary vault's location |
 | `mobile.device` | set at setup | — | this device's name |
 | `mobile.tokenExpires` | — | JSON of `owner/repo` to date | the GitHub tokens' expiry, for the reminder two weeks ahead |
+
+A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
+when the device's limit is not known) is refused at the unlock, not opened.
 
 ### The desktop app's preferences
 

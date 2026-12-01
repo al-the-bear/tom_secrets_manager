@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.44
+
+- The import report says a passkey is kept in its login (reason
+  `passkey kept in its login`): the AutoFill provider, the browser and the
+  Windows passkeys use it at once.
+- Documentation: the README and the API summaries describe the outer
+  format 2, the device changes, the identity key and the quick unlock.
+
 ## 0.2.43
 
 - The TCP channel of pairing and the approval link

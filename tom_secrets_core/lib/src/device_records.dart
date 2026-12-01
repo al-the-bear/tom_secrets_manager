@@ -115,7 +115,7 @@ final class TomSecretsDeviceRecord {
   /// words, to compare with what that machine's `tsm status` shows.
   final String? serviceKey;
 
-  /// **[C]** Its slot public key (base64, 1,216 bytes; tsm_d15): format-2
+  /// **[C]** Its slot public key (base64, 1,216 bytes): format-2
   /// vault files get a slot for it while it is not revoked.
   final String? outerKey;
 

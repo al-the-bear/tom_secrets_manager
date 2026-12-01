@@ -53,7 +53,7 @@ abstract final class TomSecretsSignedLabels {
   /// An approver key's id.
   static const approverKey = 'tsm-approver-key-v1';
 
-  /// **[C]** An approved device change (tsm_d15): a revocation, a slot key
+  /// **[C]** An approved device change: a revocation, a slot key
   /// set by hand, a pairing forgotten.
   static const deviceChange = 'tsm-devicechange-v1';
 }

@@ -165,8 +165,8 @@ final class TomSecretsGitHubLocator extends TomSecretsVaultLocator {
 String tomSecretsGitHubTokenHandle(String owner, String repository) =>
     'tsm.github-token.$owner:$repository';
 
-/// **[C]** The device keychain's handle of [device]'s slot secret (base64,
-/// tsm_d15): it opens the format-2 primary before the device settings
+/// **[C]** The device keychain's handle of [device]'s slot secret
+/// (base64): it opens the format-2 primary before the device settings
 /// container (which may need the primary) is read.
 String tomSecretsSlotKeyHandle(String device) => 'tsm.slot-key.$device';
 

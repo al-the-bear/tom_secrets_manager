@@ -502,7 +502,7 @@ final class TomSecretsPairingPeerKeys {
   /// paired device knows every other service's key.
   final String? serviceKey;
 
-  /// **[C]** The device's slot public key (base64, tsm_d15): format-2 vault
+  /// **[C]** The device's slot public key (base64): format-2 vault
   /// files get a slot for it. The giving side records it with the device.
   final String? slotKey;
 

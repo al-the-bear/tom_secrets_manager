@@ -413,7 +413,7 @@ final class TomSecretsTrust {
     return null;
   }
 
-  /// **[C]** This device's slot secret (tsm_d15): the 32-byte secret of
+  /// **[C]** This device's slot secret: the 32-byte secret of
   /// its MLKEM768-X25519 slot key pair, which opens the format-2 vault files
   /// written with its slot. Null in trust material written before it was
   /// made ([ensureSlotKey]).

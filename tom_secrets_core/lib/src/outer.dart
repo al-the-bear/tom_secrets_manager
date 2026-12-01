@@ -18,7 +18,7 @@
 /// | nonce | the content's nonce (12 or 24) |
 /// | rest | ciphertext and its 16-byte tag |
 ///
-/// **Format 2** (per-device slots, tsm_d15): one slot per device that is not
+/// **Format 2** (per-device slots): one slot per device that is not
 /// revoked, wrapped to the device's own key pair, and one for the vault's
 /// recovery key pair, whose secret is only on the emergency sheet. A key
 /// pair is MLKEM768-X25519 (X-Wing): a 32-byte secret, a 1,216-byte public
@@ -68,7 +68,7 @@ const String tomSecretsOuterSuffix = '.tsmx';
 const int tomSecretsOuterVersion = 1;
 
 /// **[C]** The `.tsmx` format version with per-device slots and a recovery
-/// slot (tsm_d15).
+/// slot.
 const int tomSecretsOuterVersionDevices = 2;
 
 const List<int> _magic = [0x54, 0x53, 0x4D, 0x58]; // TSMX
@@ -173,7 +173,7 @@ Uint8List _lengthPrefixed(String text) {
   ]);
 }
 
-/// **[C]** A slot key pair of format 2 (tsm_d15): a device's own pair (its
+/// **[C]** A slot key pair of format 2: a device's own pair (its
 /// secret in the device's keychain, its public key in its device record),
 /// or a vault's recovery pair (its secret only on the emergency sheet).
 /// MLKEM768-X25519: a 32-byte secret, a 1,216-byte public key.
@@ -287,7 +287,7 @@ final class TomSecretsSlotPublicKey {
 }
 
 /// **[C]** What a device holds for format-2 files, kept current while it
-/// runs (tsm_d15): its own slot secret (which opens a file written with its
+/// runs: its own slot secret (which opens a file written with its
 /// slot) and the slot public keys of the devices a write carries (from the
 /// primary's device records). One per service, shared by every codec it
 /// makes, so a vault kept open writes the devices of the moment.

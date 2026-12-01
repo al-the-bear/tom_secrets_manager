@@ -1564,7 +1564,7 @@ final class TomSecretsApprovals
     service.log.info('link_connected', {'device': session.peerDevice});
   }
 
-  // ── Device changes (tsm_d15, protocol.md 9.4, 9.7) ──────────────────────
+  // ── Device changes (protocol.md 9.4, 9.7) ──────────────────────
 
   final Map<String, _DeviceChangeWait> _changes = {};
 
@@ -1844,7 +1844,7 @@ final class TomSecretsApprovals
           await service.writeTrust();
           await reload();
           await ok();
-        // [C] An approver's answer to a device change (tsm_d15).
+        // [C] An approver's answer to a device change.
         case 'devicechange.answer':
           final problem = await _deviceChangeAnswer(session.peerDevice, m);
           if (problem != null) {
@@ -1853,7 +1853,7 @@ final class TomSecretsApprovals
           }
           await ok();
         // A trusted approver reads and changes this host's device settings
-        // (protocol.md 9.7, tsm_d14); a change is audited.
+        // (protocol.md 9.7); a change is audited.
         case 'settings.get':
           if (service.trust.approver(session.peerDevice) == null) {
             await fail('denied', 'not an approver of this host', 'refused');
@@ -1970,7 +1970,7 @@ bool _sameList(List<Object?> a, List<Object?> b) {
 }
 
 /// **[C]** A device change on a device with no other trusted device to
-/// approve it: it takes the master password (tsm_d15).
+/// approve it: it takes the master password.
 final class TomSecretsDeviceChangeNeedsPassword implements Exception {
   /// The refusal.
   const TomSecretsDeviceChangeNeedsPassword();

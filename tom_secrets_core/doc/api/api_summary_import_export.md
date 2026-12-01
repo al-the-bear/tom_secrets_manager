@@ -310,7 +310,7 @@ What happened to one item.
 | `leftOut` | Left out by choice (archived). |
 | `notImported` | Not imported (deleted in the vault, a passkey, ...). |
 | `notInExport` | In the vault from an earlier import, no longer in the export: kept. |
-| `passkeyKept` | A passkey kept in the entry, not yet usable (phase C uses it). |
+| `passkeyKept` | A passkey kept in the login (`KPEX_PASSKEY_*`), usable at once. |
 
 ---
 

@@ -213,7 +213,7 @@ void main() {
     });
 
     test('passkeys into KPEX_PASSKEY_*: every key shape converted to PKCS#8 '
-        'PEM, the report says kept but not yet usable', () async {
+        'PEM, the report says kept in its login', () async {
       final publics =
           jsonDecode(
                 File(
@@ -232,7 +232,7 @@ void main() {
           'Demo Passkey Five',
         ]),
       );
-      expect(kept.first.reason, 'passkey kept, not yet usable');
+      expect(kept.first.reason, 'passkey kept in its login');
       expect(
         report.withOutcome(TomSecretsImportOutcome.notImported).single.title,
         'Demo Passkey Without Key',

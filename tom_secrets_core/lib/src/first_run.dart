@@ -579,7 +579,7 @@ final class TomSecretsFirstRun {
       if (trust != null) {
         await container.writeTrust(trust);
         // The slot secret also in the keychain: it opens a format-2 primary
-        // before the container is read (tsm_d15).
+        // before the container is read.
         await store?.write(
           tomSecretsSlotKeyHandle(trust.device),
           trust.slotSecretBase64,

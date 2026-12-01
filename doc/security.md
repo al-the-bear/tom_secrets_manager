@@ -10,7 +10,9 @@ files that implement what it says, relative to their package's root:
 - `core/` is `tom_secrets_core/lib/src/`;
 - `service/` is `tom_secrets_service/lib/src/`;
 - `client/` is `tom_secrets_client/lib/src/`;
-- `ui/` is `tom_secrets_ui/lib/src/`.
+- `tsm/` is `tsm/lib/src/` (the `tsm` package);
+- `ui/` is `tom_secrets_ui/lib/src/`;
+- `desktop/` is `tom_secrets_desktop/`.
 
 `protocol.md` is the
 [protocol document](https://github.com/al-the-bear/tom_secrets_clients/blob/main/protocol/protocol.md).
@@ -26,7 +28,7 @@ This diagram shows what surrounds the entries of a vault on GitHub.
 flowchart LR
   e["Entries"]:::file
   kdbx[("KDBX 4.1<br/&gt;AES-256, inner stream ChaCha20,<br/&gt;key: Argon2id over the<br/&gt;master password and key file")]:::vault
-  outer["Outer file .kdbx.tsmx<br/&gt;XChaCha20-Poly1305 (default)<br/&gt;or AES-256-GCM,<br/&gt;one slot per repository key"]:::file
+  outer["Outer file .kdbx.tsmx<br/&gt;XChaCha20-Poly1305 (default)<br/&gt;or AES-256-GCM;<br/&gt;format 1: a slot per repository key,<br/&gt;format 2: a slot per device<br/&gt;and a recovery slot"]:::file
   gh["GitHub sees: the path,<br/&gt;the size, the commits"]:::external
   e --&gt; kdbx
   kdbx --&gt; outer
@@ -54,7 +56,7 @@ authenticated data binds every slot and the content to the header and to
 the file's path in the repository, so neither a slot nor the content can be
 moved to another file. (`core/outer.dart`, `core/stored_vault.dart`.)
 
-This diagram shows the outer file's structure.
+This diagram shows the outer file's structure in format 1.
 
 ![The outer file's structure](images/diagrams/security/2-tsmx.svg)
 
@@ -88,6 +90,25 @@ others keep theirs. The move back ("Back to the shared key") writes format 1
 under the repository key again and cuts the history. (`core/outer.dart`,
 `core/device_change.dart`, protocol.md 6.6.)
 
+This diagram shows the outer file's structure in format 2.
+
+![The outer file's structure in format 2](images/diagrams/security/10-tsmx-devices.svg)
+
+<!-- diagram 10-tsmx-devices
+```mermaid
+flowchart TB
+  h["Header: magic TSMX, format 2, cipher id,<br/&gt;slot count (1 to 255, the recovery slot among them),<br/&gt;the recovery public key (1,216 bytes)"]:::file
+  s["Per slot: key id (8 bytes of SHA-256 of the slot's public key),<br/&gt;KEM ciphertext (1,120 bytes), nonce,<br/&gt;the file key wrapped (32 bytes), tag"]:::file
+  c["Content: nonce, then the KDBX file encrypted<br/&gt;under the file key, tag"]:::file
+  h --&gt; s
+  s --&gt; c
+```
+-->
+
+A slot's authenticated data is the header before the first slot (in
+format 2 with the recovery public key), its key id and the file's path;
+the content's is the whole header and the path.
+
 **What GitHub sees.** The repository holds the outer files (or plain KDBX
 files when no repository key is set), the recipients files of shared vaults, the
 inbox folders and the compaction workflow. GitHub, and anyone who can read
@@ -102,15 +123,22 @@ compaction cuts them, which happens at once after every key change.
 | --- | --- | --- | --- |
 | Master password | the primary vault | by the user | in the user's head |
 | Key file | a vault, beside the password | 32 random bytes in a KeePass XML file | each device's keychain, the primary, the emergency sheet |
-| Repository key | a vault's outer file | 32 random bytes | each device's keychain, the primary, the emergency sheet |
-| Composite key | the primary, for the OS unlock | from password and key file | behind Touch ID or Windows Hello, never the password |
+| Repository key | a vault's outer file (format 1) | 32 random bytes | each device's keychain, the primary, the emergency sheet |
+| Slot key | this device's slot in a format-2 outer file | MLKEM768-X25519, a 32-byte secret | the trust material and the keychain (`tsm.slot-key.<device>`); its public key in the device record |
+| Recovery key | a format-2 outer file | MLKEM768-X25519, one per vault | the emergency sheet only; its public key in the file's header |
+| Composite key | the primary, for the OS unlock | from password and key file | behind Touch ID or Windows Hello when "Remember the master password" is on, never the password |
+| Quick-unlock secret and token | the primary's keys sealed after a lock | 32 random bytes each | the secret in the service's memory only; the token in the app's session item behind the biometric |
 | Device key | the device settings container | 32 random bytes | the keychain, the vault, or a key file |
 | Admin key | the admin endpoint | 32 random bytes per service start | the keychain of the app and `tsm` |
+| Bundle key | sealed fields on an admin connection | HKDF-SHA-256 over the admin key and both nonces | nowhere: made again for every connection |
+| Service identity key | who answers on the admin endpoint | ML-DSA-65 + Ed25519, at the service's first start | the login keychain (macOS), DPAPI (Windows), a 0600 file or the system install's directory (Linux); its public key in `service-identity.json` and the admins' pin file |
+| One-time key | a claim's master password | ML-KEM-768 + X25519, per admin connection | the service's memory |
 | Windows client token | the client endpoint on Windows | 32 random bytes per start | the user-only runtime directory |
 | Approval client token | one program's grant | 32 random bytes | the program; the host keeps its hash |
 | Approver key pair | grants and other signed objects | Ed25519 + ML-DSA-65 | the device settings container |
 | Approval-link key pair | the approval link | X25519 + ML-KEM-768 | the device settings container |
 | Audit-log key | the audit log | 32 random bytes | the device settings container |
+| Approval-token key | approval codes between two devices | derived at pairing | the device settings container |
 | Member key | shared vaults and shares | `age` hybrid identity | the primary's `tsm.sharing` group |
 | Shared vault keys | a shared vault | key file and repository key | the recipients file, for each member |
 | GitHub token | the vault repositories | pasted, or the App's device flow | the keychain |
@@ -131,7 +159,8 @@ This diagram shows which key opens which.
 flowchart LR
   mp{{"Master password"}}:::key
   kf{{"Key file"}}:::key
-  rk{{"Repository key"}}:::key
+  rk{{"Repository key<br/&gt;(format 1)"}}:::key
+  sk{{"Slot key or<br/&gt;recovery key<br/&gt;(format 2)"}}:::key
   prim[("Primary vault")]:::vault
   others[("Further vaults")]:::vault
   dk{{"Device key"}}:::key
@@ -142,6 +171,7 @@ flowchart LR
   mp -.-&gt; prim
   kf -.-&gt; prim
   rk -.-&gt; prim
+  sk -.-&gt; prim
   prim -- holds their keys --&gt; others
   prim -- holds --&gt; mk
   mk -.-&gt; rf
@@ -183,17 +213,17 @@ the finish removes it and the history is cut. (`core/outer.dart`,
 
 ### The slot key and the recovery key
 
-Per-device slots (format 2) use two kinds of MLKEM768-X25519 key pair, each
-a 32-byte secret and a 1,216-byte public key. A device's **slot key** is
-made with its trust material (at the pairing, the First run, or the first
-unlock after the update); its secret is in the trust material and, so the
-primary opens before the device settings container, in the keychain
-(`tsm.slot-key.<device>`); its public key is in the device record
-(`outerKey`). A vault's **recovery key** is made when the vault moves to
-format 2; its secret is printed on the emergency sheet and kept nowhere
-else, its public key is in the file's header and the vault's keys
-(`rec:<public key>`). Given where a repository key is asked for, the
-recovery secret opens the vault. (`core/outer.dart`, `core/trust.dart`.)
+Per-device slots (format 2) use two kinds of MLKEM768-X25519 key pair, each a
+32-byte secret and a 1,216-byte public key. A device's **slot key** is made with
+its trust material (at the pairing, the First run, or the first unlock of a
+device whose trust material has none); its secret is in the trust material and,
+so the primary opens before the device settings container, in the keychain
+(`tsm.slot-key.<device>`); its public key is in the device record (`outerKey`).
+A vault's **recovery key** is made when the vault moves to format 2; its secret
+is printed on the emergency sheet and kept nowhere else, its public key is in
+the file's header and the vault's keys (`rec:<public key>`). Given where a
+repository key is asked for, the recovery secret opens the vault.
+(`core/outer.dart`, `core/trust.dart`.)
 
 ### The composite key and the OS unlock
 
@@ -204,7 +234,8 @@ it is forgotten at a service stop, at "Lock completely", at a new start and
 when the service no longer holds the token. A **saved item**, when the user
 chose "Remember the master password", holds the primary's **composite
 key** and repository key (never the password) and unlocks after restarts
-too. Linux has no gated store. On its way
+too. Linux has no gated store, so there the quick unlock is the PIN
+alone. On its way
 to the service the bundle is sealed with AES-256-GCM under a key derived by
 HKDF-SHA-256 from the admin key and both nonces of the admin connection
 (info `tsm-bundle-v1`), the vault name and the service start in the
@@ -222,10 +253,14 @@ undoes a later idle or screen lock. The keys are sealed with AES-256-GCM
 under a key from Argon2id (64 MiB) over the PIN, and under a key from
 HKDF over a 32-byte random token the app keeps behind the biometric; both
 use a 32-byte random secret that exists only in the service's memory as the
-salt. The PIN and the token reach the service sealed under the admin
-connection's bundle key, and only from the manager app: `tsm` takes the
-master password alone. Only the switch "quick unlock with a PIN is on" is
-written, in the device settings. (`service/quick_unlock.dart`,
+salt. A PIN has at least 6 characters (letters allowed); Argon2id runs
+with 64 MiB, 2 passes and 1 lane, and the token's key is HKDF-SHA-256 with
+the info `tsm-quick-token-v1`. The PIN and the token reach the service
+sealed under the admin connection's bundle key, and only from the manager
+app: `tsm` takes the master password alone. Only the switch
+`quickUnlockPin` ("quick unlock with a PIN is on") is written, in the
+device settings (on the phone, the app's preference
+`mobile.quickUnlockPin`). (`service/quick_unlock.dart`,
 `ui/state/os_unlock.dart`, protocol.md 6.4.)
 
 **What a PIN protects against.**
@@ -237,10 +272,11 @@ written, in the device settings. (`service/quick_unlock.dart`,
   there is nothing to try PINs against offline.
 - A program on the machine that is not the manager app: the service takes
   quick-unlock messages from the app alone.
-- A forgotten master password: a restart (reboot, update) and "Lock
-  completely" end the quick unlock, and so do 7 days after the last unlock
-  with the master password; the master password is then typed once, which
-  keeps it in memory.
+- A forgotten master password: a restart (reboot, update), "Lock
+  completely" and a re-keyed primary (the sealed keys no longer match) end
+  the quick unlock, and so do 7 days after the last unlock with the master
+  password; the master password is then typed once, which keeps it in
+  memory.
 
 **What it does not protect against.**
 
@@ -283,6 +319,31 @@ claims a new one with the master password (`claim`), which revokes the old
 one. Locking keeps the admin key. (`client/admin/admin_auth.dart`,
 `client/admin/starter.dart`, `protocol.md` 6.1, 6.2.)
 
+**Sealed fields.** A secret an admin sends on a connection that proved the
+admin key (the PIN, the biometric's token, a master password `tsm` types)
+travels sealed under the connection's bundle key, AES-256-GCM with the
+label `tsm-field:<op>.<field>` and the service start as authenticated
+data, so it cannot be moved into another message. A connection that
+claimed the service has no bundle key and sends no sealed fields.
+(`client/admin/unlock_bundle.dart`.)
+
+### Device settings from `tsm` and over the approval link
+
+`tsm settings` reads and changes this machine's device settings
+(`settings.get`, `settings.set`). The app changes them as it is; `tsm`
+proves the master password for every change, sealed under the bundle key,
+or by the claim its connection made. A wrong password counts as a failed
+authentication and waits as `auth` does. Some settings apply at the next
+unlock (`nextUnlock`).
+
+The app also reads and changes a paired host's device settings over the
+approval link (`link.settings.get`, `link.settings.set`, the app only).
+The host answers only an approver it recorded at pairing and writes every
+change to its audit log with that approver. Whoever holds a trusted,
+unlocked approver device can therefore change a host's settings, the
+offline cache included. (`service/service.dart`, `service/approvals.dart`,
+`service/settings_change.dart`, `protocol.md` 6.3, 9.7.)
+
 ### Who answers on the admin endpoint
 
 A claim sends the master password, and a claimant shares no admin key with
@@ -301,9 +362,13 @@ section), and which service it is (the next).
 
 The service expected is `tom_secrets_service` beside the app or `tsm`, the
 one in the app's `tsm/bin`, the one installed on its own for the user
-(`tsm install`), or the one `TSM_SERVICE` (or `tsm start --service`) names:
-the mirror of the service admitting only the `tsm` and app beside it (an
-installed service: and the programs its `install.json` names). A check
+(`tsm install`), the system install's (`/opt/tom-secrets-manager`, named
+by `/etc/tom-secrets-manager/system.json`), or the one `TSM_SERVICE` (or
+`tsm start --service`) names: the mirror of the service admitting only the
+`tsm` and app beside it (an installed service: and the programs its
+`install.json` names). A `tsm` run from its source expects no service
+beside the Dart VM, only `TSM_SERVICE` and the installs, and makes no
+helper links there. A check
 that fails ends the connection with `service_untrusted` and its reason
 (`owner`, `mode`, `peer_user`, `peer_executable`); nothing was sent, and
 the app and `tsm` say what is wrong and what to do.
@@ -321,10 +386,9 @@ install does not).
 Two traps this closes:
 
 - On a shared Linux host without `XDG_RUNTIME_DIR` the runtime directory is
-  `/tmp/tsm-<uid>`, a name another user can take first. The real service
-  refuses to start there; `tsm` used to connect to whatever socket the other
-  user put there. Now the directory's owner is refused, by the service and
-  by the client, and it is never used or changed.
+  `/tmp/tsm-<uid>`, a name another user can take first. A directory another
+  user owns is refused, by the service and by the client, and is never used
+  or changed.
 - On Windows the admin endpoint is a localhost port. A port file a dead
   service left can name a port another process has taken since. The owner
   and the executable of that process are checked.
@@ -343,11 +407,16 @@ Every service has a signing key pair of its own, made at its first start:
 ML-DSA-65 with Ed25519 as one composite signature (RFC 10073). Its public
 half is in the data directory (`service-identity.json`); the secret half is
 kept as the next section says. The key stays the same across restarts and
-updates, and a key that cannot be read stops the start. The key's
-fingerprint is shown as eight words.
+updates, and a key that cannot be read stops the start (exit code 9). The
+key's fingerprint is shown as eight words: the first 8 bytes of the
+SHA-256 of the public key, one word of a list of 256 per byte. A service
+presents its last 8 key-change statements, so a pin up to 8 rotations old
+follows to the current key.
 
 The app and `tsm` **pin** the public key of each service they know, in one
-file they share (`~/.config/tsm/services`). A key is pinned:
+file they share: `$TSM_CONFIG_DIR/services` when that is set, on Windows
+`%APPDATA%\tsm\services`, else `$XDG_CONFIG_HOME/tsm/services` (by default
+`~/.config/tsm/services`). A key is pinned:
 
 | When | How the admin knows the key is the service's |
 | --- | --- |
@@ -370,8 +439,10 @@ admin checks the signature and compares the key with its pin:
   anew"), and the new key is compared like a first one.
 
 **The claim's password is sealed.** The master password (and key file) of a
-claim is encrypted to the one-time key the service signed (HKDF-SHA-256
-over the X-Wing shared secret and the signed bytes, AES-256-GCM). Only the
+claim is encrypted to the one-time key the service signed: HKDF-SHA-256 of
+the X-Wing shared secret, salted with the SHA-256 of the signed bytes, the
+info `tsm-claim-v1`, then AES-256-GCM. A claim in the clear is refused
+(`malformed`, reason `unsealed`) and the connection closed. Only the
 process that holds the one-time secret key reads it, and the signature says
 that process holds the pinned identity key. A process that only passes the
 connection on reads nothing; one that swaps the one-time key breaks the
@@ -395,10 +466,10 @@ signature.
 
 | Form | Where the secret key is | What it stops | What it does not stop |
 | --- | --- | --- | --- |
-| macOS (default) | a login-keychain item the service makes itself (`SecItemAdd`), so its access list trusts the service's code signature alone | other users; a copied disk; other programs of the user (they get the system's prompt) | a user who answers that prompt with "Allow"; the ad-hoc signature changes with every build, so each update prompts once until the team-signed build (tsm_sec11) keeps it stable |
+| macOS (default) | a login-keychain item the service makes itself (`SecItemAdd`), so its access list trusts the service's code signature alone | other users; a copied disk; other programs of the user (they get the system's prompt) | a user who answers that prompt with "Allow"; the ad-hoc signature changes with every build, so each update prompts once; a team-signed build keeps it stable |
 | Windows (default) | DPAPI in the user's scope (`CryptProtectData`): the file holds the protected blob | other users; a copied disk | the user's own programs: DPAPI is per user, not per process |
 | Linux (default) | the file, mode 0600 in a 0700 folder | other users | the user's own programs |
-| Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
+| Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
 
 The system install (Linux only) works like this:
 
@@ -424,7 +495,7 @@ and the user's programs trust the new key by its words.
 A Windows form that keeps the key from the user's own programs needs the
 service to run under an account of its own. That is a second deployment
 model (its own setup and key store; the service control manager starts it),
-and it is not built yet.
+which the product does not offer.
 
 A store that cannot take the key at the first start (a locked keychain in
 an SSH session) leaves it in the file; the service moves it at a later
@@ -435,7 +506,7 @@ purpose.
 service: any process of the user could ask it to sign and pose as the
 service. The process that holds the key is the one that runs the session
 with the client. (`service/identity_store.dart`, `service/system_mode.dart`,
-`tsm/system_install.dart`.)
+`client/admin/system_install.dart`, `tsm/system_install.dart`.)
 
 ### Client tokens
 
@@ -551,9 +622,11 @@ sequenceDiagram
   participant A as Desktop app
   participant S as Secrets service
   participant K as OS keychain
-  U-&gt;&gt;A: master password, or Touch ID / Windows Hello
-  A-&gt;&gt;S: unlock (password, or the sealed composite key)
-  S-&gt;&gt;K: read the primary's key file and repository key
+  participant G as GitHub
+  U-&gt;&gt;A: master password, PIN, or Touch ID / Windows Hello
+  A-&gt;&gt;S: unlock (password, PIN, token or composite key, sealed)
+  S-&gt;&gt;K: read the primary's key file and repository key or slot key
+  S-&gt;&gt;G: fetch a github: primary (or the offline cache, when on)
   S-&gt;&gt;S: open the primary
   S-&gt;&gt;K: read the device key
   S-&gt;&gt;S: open the device settings container
@@ -562,12 +635,14 @@ sequenceDiagram
 ```
 -->
 
-The service opens the primary first, completing the keys from the keychain
-(and trying the next keys of a rotation when the current ones fail), then
-the device settings container, then every vault the primary lists; a vault
-whose key does not open is `needs_unlock` and the others are still served.
-Then it starts the trust material, the audit log, the approvals and the
-links. (`service/service.dart`.)
+The service opens the primary first (fetching it when it is on GitHub),
+completing the keys from the keychain and trying the next keys of a
+rotation when the current ones fail; without GitHub and without the offline
+cache the unlock is refused (`no_copy`). Then it opens the device settings
+container, then every vault the primary lists; a vault whose key does not
+open is `needs_unlock` and the others are still served. Then it starts the
+trust material, the audit log, the approvals and the links.
+(`service/service.dart`.)
 
 **The lock modes** (`core/device_settings.dart`,
 `service/lock_policy.dart`):
@@ -726,10 +801,11 @@ the session key is derived from both secrets, so breaking either one alone
 does not open the bundle. The frames are XChaCha20-Poly1305. The window
 closes after 5 minutes and listens on private addresses only.
 
-The bundle carries the chosen vaults with their key files and repository
-keys, the shared configuration, the GitHub tokens and the giver's public
-keys; never a private key, the master password, the allow list or the
-audit log. Both sides also derive the approval-token key for approval
+The bundle carries the chosen vaults with their key files and repository keys,
+the shared configuration, the GitHub tokens and the giver's public keys
+(approver, link, its service's identity key, its slot key), and the new device
+answers with its own; never a private key, the master password, the allow list
+or the audit log. Both sides also derive the approval-token key for approval
 codes. (`core/pairing.dart`, `protocol.md` 9.8.)
 
 ### The approval link
@@ -761,11 +837,17 @@ approver holds its static ML-KEM key. Through a relay server the same
 handshake runs over two relay channels named by a random 128-bit link id.
 (`core/approval_link.dart`, `protocol.md` 9.7.)
 
+Beside the approvals, the link carries the approver's grants, grant
+revocations and key changes, its answers to device changes
+(`devicechange.answer`), and its reads and changes of the host's device
+settings (`settings.get`, `settings.set`; see above). Each is accepted only
+from an approver the host recorded at pairing.
+
 ### Device records and revocation
 
 The primary keeps a record per device (`.tom-secrets/devices`): its platform,
-when and by whom it was paired, the key ids it holds, its approver key and
-its slot key, and how it reaches GitHub.
+when and by whom it was paired, the key ids it holds, its approver key, its
+service's identity key, its slot key, and how it reaches GitHub.
 
 **A revocation needs a second device.** Revoking a device, setting its slot
 key by hand and forgetting a revoked device are device changes: prepared on
@@ -774,8 +856,9 @@ another trusted device approved them over the approval link. The approval
 is a signed object (`tsm-devicechange-v1`, Ed25519 and ML-DSA-65 of the
 approver key), from neither the device it changes nor the one that asked;
 the preparing host checks it against the approver key it recorded at
-pairing. So whoever holds one unlocked device cannot lock the others out. A
-host with no other approver (a single device, or one whose only approver is
+pairing. A device does not change itself, and only a revoked device is
+forgotten. So whoever holds one unlocked device cannot lock the others out.
+A host with no other approver (a single device, or one whose only approver is
 the device revoked) takes the master password instead, no weaker than the
 master password itself.
 
@@ -801,7 +884,7 @@ device whose own code is changed holds the keys it holds.
 Grants, revocations, approval records and key-change statements are
 encoded with length-prefixed fields (no JSON is signed) under a label each
 (`tsm-grant-v1`, `tsm-revoke-v1`, `tsm-approval-v1`, `tsm-keychange-v1`,
-**[C]** `tsm-devicechange-v1`).
+`tsm-devicechange-v1`).
 Each carries a signature list with one Ed25519 and one ML-DSA-65
 signature. An object is accepted only when one recorded approver key
 verified **both**; unknown keys and algorithms are ignored. A key change is
@@ -829,7 +912,10 @@ long as either holds.
 | --- | --- | --- |
 | Pairing | SPAKE2 on P-256 | ML-KEM-768 inside |
 | The approval link | X25519 (Noise KK) | ML-KEM-768 mixed into the key |
-| Grants, revocations, approvals, key changes | Ed25519 | ML-DSA-65 |
+| Grants, revocations, approvals, key changes, device changes | Ed25519 | ML-DSA-65 |
+| The service's identity | Ed25519 | ML-DSA-65 (composite, RFC 10073) |
+| A claim's master password | X25519 | ML-KEM-768 (X-Wing one-time key) |
+| Per-device slots (format 2) | X25519 | ML-KEM-768 (X-Wing) |
 | Member keys, recipients files, shares | X25519 | ML-KEM-768 (X-Wing, `age`'s `mlkem768x25519`) |
 
 The vaults, outer files and the audit log are encrypted with symmetric
@@ -924,7 +1010,8 @@ one slot, cuts the history and offers the new emergency sheet.
 (`core/rotation.dart`, `core/primary.dart`, `service/vault_set.dart`.)
 
 **Key ages.** The app reminds the user from 30 days before a vault's key is
-due (12 months), and of the approver, link and member key pairs after 24
+due (24 months for the primary's key file and repository key, 12 for the
+other vaults'), and of the approver, link and member key pairs after 24
 months, from 14 days before a GitHub token expires, then 7 days and 1 day
 before, and daily once due. (`core/device_settings.dart`,
 `service/key_expiry.dart`.)
@@ -944,16 +1031,18 @@ before, and daily once due. (`core/device_settings.dart`,
   that refuses memory read and write to all but SYSTEM. The macOS app is
   built with the hardened runtime. (`service/hardening.dart`.)
 - **The data directory is the user's alone.** It holds the device
-  settings container, the offline cache when it is on, the audit log,
-  the operational log and the agent's public keys. It is made mode 0700
-  (on Windows: the inheritance cut, only the user and SYSTEM) by the First
-  run, `tsm pair`,
-  the app and every start of the service; at each start the service
-  tightens a looser one (group and others lose every bit on the folder and
-  everything in it) and logs `data_directory_tightened`, and refuses one
-  another user owns (exit code 8). On Linux and macOS it also sets its
-  umask to 077, so every file it writes is 0600. (`client/admin/
-  data_directory.dart`, `service/hardening.dart`, `core/first_run.dart`.)
+  settings container, the service's identity key (`service-identity.json`;
+  on Linux without the system install its secret half too), the offline
+  cache when it is on, the audit log, the operational log and the agent's
+  public keys. It is made mode 0700 (on Windows: the inheritance cut, only
+  the user and SYSTEM) by the First run, `tsm pair`, the app and every
+  start of the service; at each start the service tightens a looser one
+  (group and others lose every bit on the folder and everything in it) and
+  logs `data_directory_tightened`, and refuses one another user owns or
+  one it cannot tighten (exit code 8, `data_directory`). On Linux and
+  macOS it also sets its umask to 077, so every file it writes is 0600.
+  (`client/admin/data_directory.dart`, `service/hardening.dart`,
+  `core/first_run.dart`.)
 - **Logs without values.** The operational log never holds a value,
   password, key or token; an exception is logged by its type and code,
   never its message; references and identities appear only at the debug
@@ -984,20 +1073,29 @@ before, and daily once due. (`core/device_settings.dart`,
 
 The vaults are kept in memory only by default: the device setting
 `offlineCache` is off. A service fetches every vault at its unlock and
-holds the files (encrypted as stored) while it runs; through an outage it
-serves the copies held, and an edit then waits in memory and is written
-when GitHub answers. A restarted service cannot be unlocked until GitHub
-answers. Nothing of a vault is then on the disk to be copied, stolen with
-the laptop, or kept past a rotation: an old copy opens with the old keys,
-so a copy that outlives a rotation undoes part of it. Device settings
-stored before this default take it once: the service turns the cache off,
-overwrites and deletes its files, and the app says so.
+holds the files (encrypted as stored) while it stays unlocked; through an
+outage it serves the copies held, and an edit then waits in memory and is
+written when GitHub answers. A lock or a stop drops them, with any edit
+still waiting. The next unlock, with the master password, the PIN or the
+biometric, fetches the primary again: without GitHub it is refused with
+`offline` (or `token_expired`), reason `no_copy`, and the app asks to
+unlock again once GitHub answers. Nothing of a vault is then on the disk to
+be copied, stolen with the laptop, or kept past a rotation: an old copy
+opens with the old keys, so a copy that outlives a rotation undoes part of
+it. Device settings without the marker `memoryOnlyApplied` are brought to
+this default once, at an unlock: the service turns the cache off,
+overwrites and deletes its files, reports `offlineCacheRemoved` in its
+status, and the app says so. (`core/offline_cache.dart`,
+`service/service.dart`, `service/vault_set.dart`.)
 
 Turning the offline cache on (Settings) keeps the last fetched file of
 each `github:` vault in the data directory, encrypted as stored, so the
 service starts without GitHub. With the disk and the master password (and
 the key file, which the keychain holds) such a copy opens anywhere.
-Turning it off overwrites every file with zeros and deletes it.
+Turning it off overwrites every file with zeros, flushes and deletes it;
+where the file system keeps old blocks elsewhere (copy-on-write, an SSD)
+the overwrite cannot reach them, and those blocks stay encrypted as
+stored.
 
 The other places a vault's content reaches the disk, each needed for what
 it does:
@@ -1025,9 +1123,9 @@ are held in memory.
 | A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
-| Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, and the user and executable of the process answering; a failure sends nothing |
+| Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, the user and executable of the process answering, and the service's signature with the identity key it pinned; a failure sends nothing, and a claim's password is sealed to the service's one-time key |
 | A malicious relay | It carries only encrypted frames; pairing is authenticated by the code, the link by keys from pairing, mailbox items are `age` files, and a mailbox opens only to its member key's proof |
-| A lost phone | Its vaults are in memory only while unlocked; the unlock needs the master password or the biometric; the device is revoked and its GitHub access withdrawn |
+| A lost phone | Its vaults are in memory only while unlocked; the unlock needs the master password, the PIN or the biometric; another trusted device approves its revocation (or the master password does), the format-2 vaults are written without its slot, and its GitHub access is withdrawn |
 | An eavesdropper recording today for a quantum computer | Every exchange between devices is hybrid |
 | A guessed pairing code | One guess per window, then the code is burnt |
 
@@ -1075,7 +1173,13 @@ are held in memory.
 | OpenSSL | `tom_secrets_core/test/ssh_agent_test.dart` | OpenSSL-encrypted SSH keys, where `openssl` is installed |
 | KeePassXC | `tom_secrets_core/test/new_vault_test.dart` | new vaults open in `keepassxc-cli`, where installed |
 | KeePass files | `tom_kdbx_store`'s compatibility corpus | files written by KeePass 2.62, KeePassXC and the libraries |
-| Outer-format fixtures | `tom_secrets_core/test/fixtures/outer/` | files every later version must still open |
+| Outer-format fixtures | `tom_secrets_core/test/fixtures/outer/` | format-1 files (one per cipher) every later version must still open |
+| Per-device slots | `tom_secrets_core/test/outer_devices_test.dart` | every device and the recovery secret open a format-2 file, a device left out of a write does not, format 1 is still read and written, the move to format 2 and back keeps the content |
+| Device changes | `tom_secrets_core/test/device_change_test.dart` | a change counts only when another device approved it, and a writer keeps the slot of a device revoked without an accepted approval |
+| The quick unlock | `tom_secrets_service/test/quick_unlock_test.dart` | 5 wrong PINs, the 7-day limit and a re-keyed vault end it, a PIN under 6 characters is refused, nothing but the switch is on the disk, and `tsm` cannot use it |
+| Settings from `tsm` | `tom_secrets_service/test/settings_set_test.dart` | without the master password, or with a wrong one, nothing changes |
+| The system install | `tom_secrets_service/test/system_mode_test.dart` | the directories come from the account, the group is dropped after the key is read |
+| The data directory | `tom_secrets_client/test/data_directory_private_test.dart` | a new one is the user's alone, a looser one is tightened (POSIX and Windows) |
 | The outer content's tag | `tom_secrets_core/test/poly1305_test.dart` | the Poly1305 of a `.tsmx` file's content gives RFC 8439's vectors, and ciphertext and tag are those of `package:cryptography`'s XChaCha20-Poly1305, each opening the other's |
 | Passkeys | `tom_secrets_core/test/webauthn_test.dart` | ES256 and Ed25519 assertions verify |
 | The conformance suite | `tom_secrets_clients/conformance/` | every client library behaves the same, with the parity gate |
