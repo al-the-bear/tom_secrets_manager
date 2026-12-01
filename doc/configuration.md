@@ -413,7 +413,8 @@ start it through the service control manager (`tsm start`) and expect it.
 `tsm uninstall --system --user <name>` removes the service, its rights and
 the account's profile (Windows keeps that profile loaded until it restarts;
 it holds no secret); `--purge` also the data folder and the log; with the
-last user the programs and the record go too. `--plan` lists the steps of
+last user the programs and the record go too, and the install's folder when
+nothing is left in it. `--plan` lists the steps of
 either command and changes nothing.
 
 ## The service installed on its own
