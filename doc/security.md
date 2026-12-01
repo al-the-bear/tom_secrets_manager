@@ -303,7 +303,11 @@ bytes, kept by the mode `bootstrap.yaml` names: `keychain` (handle
 by the user only), or `auto`, the keychain where there is one. Since the key
 is random, the container's own key derivation adds no protection. Losing it
 loses this machine's trust material: the machine is paired again.
-(`core/device_settings.dart`, `service/bootstrap.dart`.)
+The app's own service and a service of its own may hold it at once (below):
+each writes it under the file lock `<container>.lock`, reading the file
+again first, and takes up what the other wrote, so neither writes over
+the other's settings or trust material. (`core/device_settings.dart`,
+`service/bootstrap.dart`.)
 
 ### The admin key and the admin challenge
 
@@ -326,6 +330,24 @@ label `tsm-field:<op>.<field>` and the service start as authenticated
 data, so it cannot be moved into another message. A connection that
 claimed the service has no bundle key and sends no sealed fields.
 (`client/admin/unlock_bundle.dart`.)
+
+### The app's own service and its channel
+
+By default the manager app runs a service of its own as its child process
+(`protocol.md` 6.7). It opens no endpoint and no port: its admin channel is
+its standard input and output, which only the app that started it holds,
+so no other program on the machine reaches it and there is no socket whose
+owner, mode or peer has to be checked. The protocol on the channel is the
+endpoint's: the service proves the identity key its status line named
+(the app refuses another, `service_key_changed`), both sides prove the
+admin key of the handover, and the service measures its parent process as
+the admin. A child that is not the one the app started is refused before
+anything is sent. The service ends when the channel ends. Programs are
+served only by a service of its own (`tsm install`), which may run beside
+it; both are this device, with one identity key and one device record. A
+local service the app did not start is pinned by comparing its words.
+(`client/admin/starter.dart`, `client/admin/byte_channel.dart`,
+`service/service.dart`.)
 
 ### Device settings from `tsm` and over the approval link
 

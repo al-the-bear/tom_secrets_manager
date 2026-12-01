@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.36.0
+
+- The in-app service (protocol.md 6.7): a handover naming `inApp` runs the
+  service as the manager app's child process with no endpoint, the admin
+  protocol over its standard input and output
+  (`TomSecretsServiceConfig.inApp`, `TomSecretsService.attachInApp`), the
+  runtime directory's `in-app.lock`, its own log `service-app.log`;
+  `status` names `inApp`. It keeps the approval links only while no
+  standalone service runs, handing them over and taking them back.
+- Two services of one user on one data directory: the device container is
+  written under its lock and each takes up the other's writes before its
+  admin requests and on a timer (`tom_secrets_core` 0.2.46).
+
 ## 0.35.0
 
 - A Windows system install seals its identity key to the TPM

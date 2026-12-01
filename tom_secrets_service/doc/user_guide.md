@@ -17,6 +17,7 @@ tests, so they show what the service writes).
 - [What the service is](#what-the-service-is)
 - [Starting and stopping it](#starting-and-stopping-it)
 - [Running it on its own](#running-it-on-its-own)
+- [The manager app's own service](#the-manager-apps-own-service)
 - [The runtime and data directories](#the-runtime-and-data-directories)
 - [Unlocking and the lock modes](#unlocking-and-the-lock-modes)
 - [The device settings](#the-device-settings)
@@ -92,7 +93,8 @@ key on its standard input, which the starter keeps in the keychain.
 
 | Where | Started by | Stopped by |
 | --- | --- | --- |
-| A desktop | the manager app, when it opens and finds no service | Settings › "Stop the service", or `tsm stop` |
+| A desktop | the manager app as its own service, by default (below) | quitting the app |
+| A desktop, started by the app as a service of its own | the manager app, when the user chooses "This machine's running service" and none runs | Settings › "Stop the service", or `tsm stop` |
 | A desktop, installed on its own | login (a LaunchAgent, a systemd user unit, the Run key), else the app or `tsm start` | `tsm stop`, or Settings › "Stop the service" |
 | A desktop, at login | the app, with Settings › "Start the app at login, in the tray" on (a login item on macOS, the Run key on Windows, an XDG autostart entry on Linux) | logging out (the service ends on SIGHUP) |
 | A headless server | `tsm start` (see the [`tsm` user guide](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-start)) | `tsm stop`, or SIGTERM |
@@ -175,6 +177,41 @@ install.
 the service first: Windows does not delete a program that runs. The app
 then starts the service from its own folder again.
 
+## The manager app's own service
+
+By default the manager app runs a service of its own: the same service
+executable from the app's tools folder, as a child process of the app. It
+opens no endpoint and no port. The app talks to it over the child's
+standard input and output, which nothing else on the machine can reach,
+and it ends when the app quits. Which service the app uses is the app's
+start-up choice ("Run the service in this app", "This machine's running
+service", a service connected to before); the
+[app's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_app/doc/user_guide.md)
+describes it.
+
+What follows from that:
+
+- **Programs** (`tsm get`, `tsm run`, the client libraries, ssh, git, the
+  browser) reach no in-app service: it has no client endpoint and no
+  ssh-agent. For programs, run a service of its own beside it
+  ([Running it on its own](#running-it-on-its-own)).
+- **`tsm`** cannot administer it: `tsm status` answers `runs inside the
+  manager app`, and its other admin commands say so and exit 3.
+- **Both at once.** An in-app service and a service of its own may run at
+  the same time. They are one device: the same data directory, identity
+  key, device record and settings. Each writes the device settings
+  container under its lock file (`device-settings.kdbx.lock`) and takes
+  up what the other wrote within a minute, and at its next admin request.
+  The service of its own serves the programs and keeps the approval links
+  to the paired hosts; the in-app service keeps them only while none runs.
+  Under a Windows system install the system service is another account,
+  so it and the app's own service are two devices.
+- **Its log** is `service-app.log` in the data directory, beside the
+  service of its own's `service.log`.
+- **Its lock.** While it runs it holds `in-app.lock` in the runtime
+  directory, where `service.json` and the endpoints of a service of its
+  own would be.
+
 ## The runtime and data directories
 
 The **runtime directory** holds the endpoints while the service runs. It
@@ -195,7 +232,8 @@ srw-------  client.sock
 ```
 
 - `service.lock` keeps a second service from starting; the OS releases it
-  when the service ends.
+  when the service ends. The manager app's own service holds `in-app.lock`
+  instead, and writes neither `service.json` nor an endpoint.
 - `service.json` names the running service and its endpoints, for the
   clients:
 
@@ -240,9 +278,14 @@ and refuses to start in one another user owns.
 $ ls -l /home/demo/.local/share/tom-secrets-manager
 -rw-------  device-settings.kdbx
 -rw-------  device-settings.kdbx.key
+-rw-------  device-settings.kdbx.lock
 -rw-------  service-identity.json
 -rw-------  service.log
 ```
+
+`device-settings.kdbx.lock` is held while the settings container is
+written, so a service of its own and the app's own service never write it
+at once.
 
 `service-identity.json` is the service's **identity key**, made at its
 first start. The app and `tsm` remember its public key (they *pin* it) and

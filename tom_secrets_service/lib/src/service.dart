@@ -50,7 +50,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.35.0';
+const String tomSecretsServiceVersion = '0.36.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -92,6 +92,7 @@ final class TomSecretsServiceConfig {
     this.identityStore,
     this.identityKey,
     this.windowsSystem,
+    this.inApp = false,
     String? knownHostsFile,
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
@@ -223,6 +224,14 @@ final class TomSecretsServiceConfig {
 
   /// Whether the ssh-agent endpoint is offered (part-os-integration).
   final bool sshAgent;
+
+  /// An in-app service (protocol.md 6.7): the manager app's child process,
+  /// administered over its standard input and output alone
+  /// ([TomSecretsService.attachInApp]). It opens no endpoint, no ssh-agent,
+  /// no App Group socket and no approval-link listener, holds the runtime
+  /// directory's in-app lock instead of the service lock, and keeps the
+  /// approval links only while no standalone service runs.
+  final bool inApp;
 
   /// The ssh-agent's named pipe on Windows; one name per machine, so tests
   /// that run services side by side give each its own.
@@ -415,7 +424,11 @@ final class TomSecretsService
     }
     final runtime = config.runtime;
     await runtime.prepare();
-    await runtime.acquire();
+    if (config.inApp) {
+      await runtime.acquireInApp();
+    } else {
+      await runtime.acquire();
+    }
     try {
       await service._deviceKeys.effectiveMode();
       // Its identity key (protocol.md 6.1): made at the first start, the
@@ -438,20 +451,21 @@ final class TomSecretsService
       } on Object catch (e) {
         config.log.error('github_app_unreadable', e);
       }
-      await runtime.removeStaleEndpoints();
-      await service._bind();
+      if (!config.inApp) {
+        await runtime.removeStaleEndpoints();
+        await service._bind();
+      }
     } on Object catch (e) {
       config.log.error('start_failed', e);
       await service._closeServers();
-      await runtime.removeEndpoints();
-      await runtime.release();
+      await service._releaseRuntime();
       rethrow;
     }
     config.log.info('start', {
       'version': tomSecretsServiceVersion,
       'pid': pid,
       'platform': Platform.operatingSystem,
-      'transport': runtime.transport.name,
+      'transport': config.inApp ? 'in-app' : runtime.transport.name,
       'host': config.host,
       for (final e in service._hardening.entries) e.key: e.value,
     });
@@ -689,6 +703,11 @@ final class TomSecretsService
   }
 
   Timer? _refreshTimer;
+
+  // The look at the other service of this user (protocol.md 6.7): the
+  // device container it wrote, and for an in-app service whether a
+  // standalone one runs. Independent of the refresh, which may be off.
+  Timer? _deviceTimer;
   final Map<String, String> _reminded = {};
   late final TomSecretsDeviceKeys _deviceKeys = TomSecretsDeviceKeys(
     mode: config.bootstrap.deviceKey,
@@ -991,6 +1010,34 @@ final class TomSecretsService
     return server;
   }
 
+  /// Gives the runtime directory up: the endpoint files and the service
+  /// lock, or an in-app service's lock.
+  Future<void> _releaseRuntime() async {
+    final runtime = config.runtime;
+    if (config.inApp) {
+      await runtime.releaseInApp();
+      return;
+    }
+    await runtime.removeEndpoints();
+    await runtime.release();
+  }
+
+  /// Serves the manager app that started this in-app service over
+  /// [channel], its standard input and output (protocol.md 6.7): one admin
+  /// session, its peer [measured] (the parent process). The service stops
+  /// when the channel ends.
+  void attachInApp(
+    TomSecretsByteChannel channel, {
+    required TomSecretsPeerMeasurement measured,
+  }) {
+    _AdminSession.overChannel(
+      this,
+      channel,
+      measured: Future.value(measured),
+      onEnded: () => unawaited(stop()),
+    );
+  }
+
   Future<void> _closeServers() async {
     await _clientServer?.close();
     if (_groupClientServer != null) {
@@ -1236,24 +1283,9 @@ final class TomSecretsService
       );
       final approvals = _approvals = TomSecretsApprovals(this);
       await approvals.reload();
-      // The sessions to the paired hosts this device approves for.
-      _approverLinks = TomSecretsApproverLinks(
-        this,
-        approvals,
-        retry: config.approverLinkRetry,
-        relayFor: linkRelay,
-        states: _linkStates,
-      )..start();
-      // [C] The channels the approvers with a relay link come through.
-      _relayLinkHost = TomSecretsRelayLinkHost(
-        trust: trust,
-        host: config.host,
-        approvals: approvals,
-        relayFor: linkRelay,
-        states: _linkStates,
-        log: log,
-        retry: config.approverLinkRetry,
-      )..start();
+      // An in-app service leaves the links to a standalone service of the
+      // user that runs beside it (protocol.md 6.7).
+      if (!config.inApp || !await _standaloneRunning()) _startLinks();
       final refresh = settings.refreshMinutes;
       _lastUsedTimer = Timer.periodic(
         config.lastUsedInterval ??
@@ -1261,7 +1293,7 @@ final class TomSecretsService
         (_) => unawaited(_flushLastUsed()),
       );
       final link = settings.approvalLink;
-      if (link != null) {
+      if (link != null && !config.inApp) {
         _linkServer = await TomSecretsLinkServer.start(
           address: link,
           trust: _trust!,
@@ -1278,6 +1310,10 @@ final class TomSecretsService
       rethrow;
     }
     _lockTimer.start(settings.serviceLock);
+    _deviceTimer = Timer.periodic(
+      config.refreshTick,
+      (_) => unawaited(_lookAtOtherService()),
+    );
     if (settings.refreshMinutes > 0) {
       _refreshTimer = Timer.periodic(
         config.refreshTick,
@@ -1960,6 +1996,8 @@ final class TomSecretsService
     _lockTimer.stop();
     _refreshTimer?.cancel();
     _refreshTimer = null;
+    _deviceTimer?.cancel();
+    _deviceTimer = null;
     await _dropApprovals();
     _vaults.lock();
     _device = null;
@@ -1986,8 +2024,7 @@ final class TomSecretsService
       r.close();
     }
     _serverRelays.clear();
-    await config.runtime.removeEndpoints();
-    await config.runtime.release();
+    await _releaseRuntime();
     log.info('stop');
     if (!_done.isCompleted) _done.complete();
   }
@@ -2038,6 +2075,8 @@ final class TomSecretsService
     },
     'protocol': 1,
     'service': {'version': tomSecretsServiceVersion, 'start': startedAt},
+    // The manager app's own service (protocol.md 6.7): no endpoint.
+    if (config.inApp) 'inApp': true,
     // The quick unlock (protocol.md 6.4): never a key or a PIN. The switch
     // is the device settings' (read while unlocked; locked, the slots tell).
     'quickUnlock': quickUnlock.toStatus(pinOn: settings.quickUnlockPin),
@@ -2084,14 +2123,104 @@ final class TomSecretsService
     }
   }
 
-  Future<void> _dropApprovals() async {
-    _lastUsedTimer?.cancel();
-    _lastUsedTimer = null;
-    await _flushLastUsed();
+  /// Opens the sessions to the paired hosts this device approves for, and
+  /// [C] the channels the approvers with a relay link come through.
+  void _startLinks() {
+    _approverLinks = TomSecretsApproverLinks(
+      this,
+      _approvals!,
+      retry: config.approverLinkRetry,
+      relayFor: linkRelay,
+      states: _linkStates,
+    )..start();
+    _relayLinkHost = TomSecretsRelayLinkHost(
+      trust: _trust!,
+      host: config.host,
+      approvals: _approvals!,
+      relayFor: linkRelay,
+      states: _linkStates,
+      log: log,
+      retry: config.approverLinkRetry,
+    )..start();
+  }
+
+  Future<void> _stopLinks() async {
     await _approverLinks?.stop();
     _approverLinks = null;
     await _relayLinkHost?.stop();
     _relayLinkHost = null;
+  }
+
+  /// Whether a standalone service of this user runs: another process holds
+  /// the runtime directory's service lock.
+  Future<bool> _standaloneRunning() async {
+    final file = File(config.runtime.lockFile);
+    if (!await file.exists()) return false;
+    final RandomAccessFile lock;
+    try {
+      lock = await file.open(mode: FileMode.append);
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      await lock.lock(FileLock.exclusive);
+      await lock.unlock();
+      return false;
+    } on FileSystemException {
+      return true;
+    } finally {
+      await lock.close();
+    }
+  }
+
+  bool _looking = false;
+
+  Future<void> _lookAtOtherService() async {
+    if (_looking || isLocked) return;
+    _looking = true;
+    try {
+      await _takeUpDevice();
+      await _followStandalone();
+    } on Object catch (e) {
+      log.error('device_take_up_failed', e);
+    } finally {
+      _looking = false;
+    }
+  }
+
+  /// Takes up the device container's changes another service of this user
+  /// wrote (protocol.md 6.7): the trust into the object held, the settings
+  /// applied as a `settings.set` applies them.
+  Future<void> _takeUpDevice() async {
+    final device = _device;
+    if (device == null) return;
+    final old = device.settings;
+    if (!await device.refresh()) return;
+    if (jsonEncode(old.toJson()) != jsonEncode(device.settings.toJson())) {
+      await _applySettings(old, device.settings);
+    }
+    log.info('device_taken_up');
+  }
+
+  /// An in-app service hands the approval links over to a standalone
+  /// service that started, and takes them back when it ended.
+  Future<void> _followStandalone() async {
+    if (!config.inApp || isLocked || _approvals == null) return;
+    final standalone = await _standaloneRunning();
+    if (standalone && _approverLinks != null) {
+      await _stopLinks();
+      log.info('links_handed_over');
+    } else if (!standalone && _approverLinks == null) {
+      _startLinks();
+      log.info('links_taken_over');
+    }
+  }
+
+  Future<void> _dropApprovals() async {
+    _lastUsedTimer?.cancel();
+    _lastUsedTimer = null;
+    await _flushLastUsed();
+    await _stopLinks();
     _approvals?.abandonAll();
     _browserOnce.clear();
     await _approvals?.closeLinks();
@@ -3379,6 +3508,15 @@ final class TomSecretsService
       });
     }
     await _device!.write(value);
+    return _applySettings(old, value);
+  }
+
+  /// Applies what of [value] can change while unlocked (see
+  /// [writeSettings]); answers the settings that apply at the next unlock.
+  Future<List<String>> _applySettings(
+    TomSecretsDeviceSettings old,
+    TomSecretsDeviceSettings value,
+  ) async {
     _vaults.keepUnwrittenSaves = !value.offlineCache;
     if (old.offlineCache && !value.offlineCache) {
       // Turned off: no vault file stays on the disk.
@@ -5050,16 +5188,32 @@ final class _ClientSession {
 
 /// One admin connection.
 final class _AdminSession {
-  _AdminSession(this.service, Socket socket) {
-    _measured = service.config.peerMeasurer.measure(socket);
-    connection = TomSecretsConnection(
-      socket,
+  _AdminSession(TomSecretsService service, Socket socket)
+    : this.overChannel(
+        service,
+        TomSecretsSocketByteChannel(socket),
+        measured: service.config.peerMeasurer.measure(socket),
+      );
+
+  /// A session over [channel] (an in-app service's standard input and
+  /// output, protocol.md 6.7), its peer [measured]; [onEnded] is told once
+  /// the channel ends.
+  _AdminSession.overChannel(
+    this.service,
+    TomSecretsByteChannel channel, {
+    required Future<TomSecretsPeerMeasurement> measured,
+    void Function()? onEnded,
+  }) {
+    _measured = measured;
+    connection = TomSecretsConnection.channel(
+      channel,
       onMessage: (m) => unawaited(_message(m)),
       onClosed: () {
         service._admins.remove(this);
         _bundleKey?.fillRange(0, _bundleKey!.length, 0);
         _oneTime?.dispose();
         _oneTime = null;
+        onEnded?.call();
       },
     );
     service._admins.add(this);
@@ -5187,6 +5341,13 @@ final class _AdminSession {
       return;
     }
     try {
+      // What another service of this user wrote first (protocol.md 6.7):
+      // a stat of the device container while nothing changed.
+      try {
+        await service._takeUpDevice();
+      } on Object catch (e) {
+        service.log.error('device_take_up_failed', e);
+      }
       await _request(id as int, op, m);
     } on Object catch (e) {
       // A request never goes unanswered, and its failure never ends the

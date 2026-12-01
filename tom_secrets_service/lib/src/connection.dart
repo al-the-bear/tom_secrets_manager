@@ -14,7 +14,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:tom_secrets_client/admin.dart'
-    show TomSecretsChunkAssembler, tomSecretsChunkedFrames;
+    show
+        TomSecretsByteChannel,
+        TomSecretsChunkAssembler,
+        TomSecretsSocketByteChannel,
+        tomSecretsChunkedFrames;
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 
 import 'secret_frame.dart';
@@ -24,11 +28,23 @@ final class TomSecretsConnection {
   /// Reads [socket]; [onMessage] gets each JSON message, [onClosed] is told
   /// once when the connection ends.
   TomSecretsConnection(
-    this.socket, {
+    Socket socket, {
+    required void Function(Map<String, Object?> message) onMessage,
+    required void Function() onClosed,
+  }) : this.channel(
+         TomSecretsSocketByteChannel(socket),
+         onMessage: onMessage,
+         onClosed: onClosed,
+       );
+
+  /// Reads [channel] (a socket, or an in-app service's standard input and
+  /// output, protocol.md 6.7); as the default constructor.
+  TomSecretsConnection.channel(
+    this.channel, {
     required this.onMessage,
     required this.onClosed,
   }) {
-    _subscription = socket.listen(
+    _subscription = channel.input.listen(
       _data,
       onError: (Object _) => close(),
       onDone: close,
@@ -36,8 +52,8 @@ final class TomSecretsConnection {
     );
   }
 
-  /// The socket.
-  final Socket socket;
+  /// The bytes it runs over.
+  final TomSecretsByteChannel channel;
 
   /// Called for every message.
   final void Function(Map<String, Object?> message) onMessage;
@@ -61,6 +77,7 @@ final class TomSecretsConnection {
     _chunked = true;
     _reader.binaryAllowed = true;
   }
+
   late final StreamSubscription<List<int>> _subscription;
   bool _closed = false;
 
@@ -87,9 +104,7 @@ final class TomSecretsConnection {
           message = tomSecretsDecodePayload(frame.payload);
           if (TomSecretsChunkAssembler.isChunked(message)) {
             if (!_chunked) {
-              throw TomSecretsFrameException(
-                'chunked members were not agreed',
-              );
+              throw TomSecretsFrameException('chunked members were not agreed');
             }
             message = _chunks.begin(message);
           }
@@ -156,8 +171,8 @@ final class TomSecretsConnection {
 
   Future<void> _write(Uint8List frame) async {
     try {
-      socket.add(frame);
-      await socket.flush();
+      channel.add(frame);
+      await channel.flush();
     } on Object {
       // The peer went first; the connection closes on its own.
     } finally {
@@ -192,7 +207,7 @@ final class TomSecretsConnection {
     // The queued frames are written (and wiped) first; a peer that stops
     // reading does not hold the close up for long.
     await _tail.timeout(const Duration(seconds: 5), onTimeout: () {});
-    socket.destroy();
+    channel.destroy();
     onClosed();
   }
 }

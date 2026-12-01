@@ -105,6 +105,25 @@ request, `{"op":"verify", …}` with `{"valid"}` and `{"op":"encapsulate",
 `tsm` uses it for the two post-quantum operations of the identity exchange,
 so `tsm` links none; no secret of a vault passes it.
 
+### The in-app service
+
+The manager app runs a service of its own by default
+(`tomSecretsStartInAppService`, protocol.md 6.7): the same executable as
+its child process, with a handover naming `inApp`. After its status line
+the service's standard output carries its admin frames and its standard
+input the app's, the protocol of the admin endpoint unchanged
+(`TomSecretsService.attachInApp`, the parent process measured as the
+admin). `TomSecretsServiceConfig.inApp` opens no endpoint, no ssh-agent, no
+App Group socket and no approval-link listener, holds the runtime
+directory's `in-app.lock` instead of `service.lock`, logs to
+`service-app.log`, and keeps the approval links only while no standalone
+service of the user runs. It stops when its standard input ends.
+
+Both may run at once and are one device: the device settings container
+(`device-settings.kdbx`) is written under `device-settings.kdbx.lock`, and
+each takes up the other's writes at its next admin request and every
+`refreshTick`.
+
 ### The pairing mode
 
 `tsm pair` starts the executable with a pairing handover instead

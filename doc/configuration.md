@@ -62,10 +62,12 @@ way.
 | `bootstrap.yaml` | the service's start configuration (below) | the First run, `tsm pair`, the service |
 | `device-settings.kdbx` | the device settings and trust material (KDBX) | the service |
 | `device-settings.kdbx.key` | the container's key in key-file mode (mode 0600) | the service |
+| `device-settings.kdbx.lock` | held while the container is written, so the app's own service and a service of its own never write it at once | the service |
 | `service-identity.json` | the service's identity key (mode 0600): the public key, when it was made, the statements of the keys it replaced, and where the secret key is (`secret`: the macOS keychain item, the DPAPI blob on Windows) or the secret key itself (`secretKey`, on Linux, or where no store took it) | the service, at its first start; the First run and `tsm pair` when the machine is set up by pairing (with the secret key in it, which the service moves into its store at its next start) |
 | `cache/` | the offline cache, while `offlineCache` is on: `<owner>/<repository>/<path>` and `<path>.tsm-cache.json` beside each file (locator, head, blob id, fetch time) | the service |
 | `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line, kept 90 days | the service |
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
+| `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 
@@ -112,6 +114,7 @@ admin and every client refuses to use one (protocol.md 3.3, 6.0).
 | File | Holds |
 | --- | --- |
 | `service.lock` | the single-instance lock, released when the service ends |
+| `in-app.lock` | held by the manager app's own service while it runs (protocol.md 6.7), which writes no `service.json` and no endpoint |
 | `service.json` | `pid`, `start`, `protocol`, and the endpoints `client`, `admin`, `agent` (each `{socket}`, `{port}` or `{pipe}`) |
 | `client.sock`, `admin.sock`, `agent.sock` | the endpoints on macOS and Linux |
 | `client.port`, `client.token`, `admin.port` | the endpoints on Windows: localhost ports and the per-start client token |

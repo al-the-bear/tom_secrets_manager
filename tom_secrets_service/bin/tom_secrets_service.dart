@@ -6,6 +6,11 @@
 /// its standard input, answers one status line on its standard output, and
 /// runs until `shutdown`, SIGTERM or SIGHUP (logout).
 ///
+/// Started by the manager app as its in-app service (a handover naming
+/// `inApp`, protocol.md 6.7), it opens no endpoint: after its status line its
+/// standard output carries its admin frames and its standard input the
+/// app's, and it stops when its standard input ends.
+///
 /// Exit codes: 0 stopped, 2 the handover or the bootstrap cannot be read,
 /// 3 already running, 4 the runtime directory is refused, 5 the device key's
 /// keychain is not available, 8 the data directory is refused, 9 the
@@ -28,6 +33,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:tom_core_storage/io.dart' show TomDesktopSecretStore;
 import 'package:tom_core_storage/settings.dart' show TomSecretStore;
@@ -95,14 +101,17 @@ Future<void> main() async {
     );
   }
 
+  // The first line raw: an in-app service's admin frames follow it on the
+  // same input, which the line modes read as lines.
+  final input = _FirstLine(stdin);
   final lines = StreamIterator(
-    stdin.transform(utf8.decoder).transform(const LineSplitter()),
+    input.rest.transform(utf8.decoder).transform(const LineSplitter()),
   );
   final TomSecretsHandover handover;
   final TomSecretsBootstrap bootstrap;
   try {
-    if (!await lines.moveNext()) throw const FormatException('no handover');
-    final line = lines.current;
+    final line = await input.line;
+    if (line == null) throw const FormatException('no handover');
     // An admin's identity helper (`tsm`, which links no post-quantum code):
     // the two primitives, one JSON line in and one out, until the input
     // ends. No secret of a vault passes it.
@@ -167,6 +176,9 @@ Future<void> main() async {
         '${windowsSystem.bootstrapPath}',
       );
     }
+    if (handover.inApp && (system != null || windowsSystem != null)) {
+      throw const FormatException('a system install runs no in-app service');
+    }
     bootstrap = await TomSecretsBootstrap.read(handover.bootstrap);
   } on Object catch (e) {
     await answer({
@@ -192,6 +204,8 @@ Future<void> main() async {
               : TomSecretsTransport.unix,
         );
   final lookup = tomSecretsLookupExecutables(Platform.resolvedExecutable);
+  final measurer = TomSecretsSystemPeerMeasurer();
+  final inApp = handover.inApp;
   final TomSecretsService service;
   try {
     service = await TomSecretsService.launch(
@@ -199,6 +213,17 @@ Future<void> main() async {
         runtime: runtime,
         bootstrap: bootstrap,
         adminKey: handover.adminKey,
+        peerMeasurer: measurer,
+        inApp: inApp,
+        // Its own operational log: a standalone service of the user may
+        // write `service.log` at the same time.
+        log: inApp
+            ? TomSecretsLog(
+                '${bootstrap.dataDirectory}${Platform.pathSeparator}'
+                'service-app.log',
+                level: bootstrap.logLevel,
+              )
+            : null,
         // The OS keychain, for the device key's `keychain` and `auto` modes
         // (not available in a session without one: `auto` then takes the
         // vault, `keychain` refuses the start), and the GitHub token of each
@@ -286,6 +311,18 @@ Future<void> main() async {
   );
   await stdout.flush();
 
+  // The in-app service: the app that started it, the parent, is its one
+  // admin, over the pipes; the service stops when they end.
+  if (inApp) {
+    final parent = tomSecretsProcessInfo(pid)?.parentPid;
+    service.attachInApp(
+      TomSecretsStreamByteChannel(input.rest, stdout),
+      measured: parent == null
+          ? const TomSecretsPeerRefused('unidentifiable', 'no parent')
+          : measurer.measureProcess(parent),
+    );
+  }
+
   // Started by the Windows service host: it stops the service by closing
   // the service's standard input.
   if (windowsSystem != null) {
@@ -313,3 +350,54 @@ Future<void> main() async {
 bool _samePath(String a, String b) =>
     File(a).absolute.uri.normalizePath().path ==
     File(b).absolute.uri.normalizePath().path;
+
+/// The first line of [input] (null when it ends before one), and the bytes
+/// after it as they come.
+final class _FirstLine {
+  _FirstLine(Stream<List<int>> input) {
+    _subscription = input.listen(
+      _data,
+      onError: _rest.addError,
+      onDone: () {
+        if (!_line.isCompleted) {
+          _line.complete(
+            _buffer.isEmpty ? null : utf8.decode(_buffer.takeBytes()),
+          );
+        }
+        unawaited(_rest.close());
+      },
+    );
+    _rest.onListen = _subscription.resume;
+    _rest.onPause = _subscription.pause;
+    _rest.onResume = _subscription.resume;
+    _rest.onCancel = _subscription.cancel;
+  }
+
+  late final StreamSubscription<List<int>> _subscription;
+  final Completer<String?> _line = Completer();
+  final StreamController<List<int>> _rest = StreamController();
+  final BytesBuilder _buffer = BytesBuilder(copy: false);
+
+  /// The first line.
+  Future<String?> get line => _line.future;
+
+  /// What follows it.
+  Stream<List<int>> get rest => _rest.stream;
+
+  void _data(List<int> bytes) {
+    if (_line.isCompleted) {
+      _rest.add(bytes);
+      return;
+    }
+    final end = bytes.indexOf(0x0a);
+    if (end < 0) {
+      _buffer.add(bytes);
+      return;
+    }
+    _buffer.add(bytes.sublist(0, end));
+    _line.complete(utf8.decode(_buffer.takeBytes()));
+    if (end + 1 < bytes.length) _rest.add(bytes.sublist(end + 1));
+    // Until someone reads the rest.
+    if (!_rest.hasListener) _subscription.pause();
+  }
+}

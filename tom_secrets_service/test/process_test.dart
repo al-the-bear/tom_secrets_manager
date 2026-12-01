@@ -13,6 +13,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart'
+    show TomSecretsPqcIdentityCrypto;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
@@ -254,5 +256,63 @@ void main() {
         .first;
     expect(jsonDecode(line), containsPair('code', 'handover'));
     expect(await process.exitCode, 2);
+  });
+
+  test('the in-app service: no endpoint, the admin protocol over its pipes, '
+      'a standalone service beside it; it ends with its input', () async {
+    final demo = await Demo.create();
+    final runtime = demo.runtime();
+    final bootstrap = File('${demo.dir}/data/bootstrap.yaml')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        'primary: ${demo.bootstrap.primary}\n'
+        'runtime_dir: ${runtime.directory}\n'
+        'device_key: keyfile\n'
+        'identity_key: file\n'
+        // This test process is the app here.
+        'admin_executables:\n'
+        '  - "${tomSecretsProcessInfo(pid)!.exe}"\n',
+      );
+    final started = await tomSecretsStartInAppService(
+      executable: exe,
+      bootstrap: bootstrap.path,
+      crypto: const TomSecretsPqcIdentityCrypto(),
+    );
+    expect(started, isA<TomSecretsInAppStarted>(), reason: '$started');
+    final service = (started as TomSecretsInAppStarted).service;
+    addTearDown(() => service.process.kill(ProcessSignal.sigkill));
+
+    // No endpoint and no service.json: only the in-app lock tells it runs.
+    expect(File(runtime.adminSocket).existsSync(), isFalse);
+    expect(File(runtime.clientSocket).existsSync(), isFalse);
+    expect(File(runtime.infoFile).existsSync(), isFalse);
+    expect(await runtime.inAppRunning(), isTrue);
+
+    final admin = service.admin;
+    expect((await admin.request('status'))['inApp'], isTrue);
+    await admin.unlock(primaryPassword);
+    expect((await admin.request('status'))['locked'], isFalse);
+
+    // A standalone service of the same user starts beside it and serves
+    // the programs.
+    final standalone = await tomSecretsStartService(
+      executable: exe,
+      bootstrap: bootstrap.path,
+    );
+    expect(standalone, isA<TomSecretsStarted>(), reason: '$standalone');
+    final info = jsonDecode(File(runtime.infoFile).readAsStringSync()) as Map;
+    final standalonePid = info['pid'] as int;
+    addTearDown(() => Process.killPid(standalonePid, ProcessSignal.sigkill));
+    expect(File(runtime.clientSocket).existsSync(), isTrue);
+    // Both are this device: the same identity key.
+    expect((standalone as TomSecretsStarted).identity, service.identity);
+    Process.killPid(standalonePid);
+
+    // Its log is its own.
+    expect(File('${demo.dir}/data/service-app.log').existsSync(), isTrue);
+
+    await service.stop();
+    expect(await service.exitCode, 0);
+    expect(await runtime.inAppRunning(), isFalse);
   });
 }
