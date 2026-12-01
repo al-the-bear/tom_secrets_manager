@@ -401,6 +401,29 @@ whose executable can be read must match. What tells the service apart from
 any other process of the user there is its identity key.
 (`client/admin/service_trust.dart`, `protocol.md` 6.0.)
 
+### Who answers a client
+
+A program reading a secret sends none, but it uses what it is answered as
+the secret: a database password, an API endpoint's token. A process of
+another user in the service's place could hand it a value of that user's
+choosing. So every client library, in all nine languages, checks before it
+sends anything, `hello` included (`protocol.md` 3.3):
+
+| Check | Linux, macOS | Windows |
+| --- | --- | --- |
+| The runtime directory is the user's alone | `lstat`: a directory itself (no link to one), the user's, mode 0700 | a localhost port: no file to check, the next row carries it |
+| `client.sock` is the user's alone | `lstat`: a socket itself, the user's, mode 0600 | — |
+| The process answering runs as the user | `SO_PEERCRED`; `LOCAL_PEERCRED` or `getpeereid` | the process owning the other end of the connection (`GetExtendedTcpTable`), its token's SID |
+
+A check that fails ends the connection with `service_untrusted` (`owner`,
+`mode`, `peer_user`), which a program tells from a stopped service
+(`not_running`); `tsm get` and `tsm run` exit 12 and say what to do. The
+executable is not compared: a client does not know which service its user
+runs, and a process of the user's own reads the user's secrets anyway.
+Where a language has no call for the peer's user, its library asks the
+OS's own tools: Node.js `ss` (Linux) and `lsof` (macOS), Node.js and Java
+`netstat` and `tasklist` (Windows); each library's README says how.
+
 ### The service's identity key
 
 Every service has a signing key pair of its own, made at its first start:
@@ -1124,6 +1147,7 @@ are held in memory.
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
 | Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, the user and executable of the process answering, and the service's signature with the identity key it pinned; a failure sends nothing, and a claim's password is sealed to the service's one-time key |
+| Another user's process in the service's place, for a program reading a secret | Every client library checks the runtime directory, `client.sock` and the user of the process answering before it sends anything; a failure is `service_untrusted`, and no value is taken |
 | A malicious relay | It carries only encrypted frames; pairing is authenticated by the code, the link by keys from pairing, mailbox items are `age` files, and a mailbox opens only to its member key's proof |
 | A lost phone | Its vaults are in memory only while unlocked; the unlock needs the master password, the PIN or the biometric; another trusted device approves its revocation (or the master password does), the format-2 vaults are written without its slot, and its GitHub access is withdrawn |
 | An eavesdropper recording today for a quantum computer | Every exchange between devices is hybrid |
@@ -1184,6 +1208,7 @@ are held in memory.
 | Passkeys | `tom_secrets_core/test/webauthn_test.dart` | ES256 and Ed25519 assertions verify |
 | The conformance suite | `tom_secrets_clients/conformance/` | every client library behaves the same, with the parity gate |
 | Who answers on the admin endpoint | `tom_secrets_client/test/service_trust_test.dart`, `tom_secrets_service/test/process_test.dart` | a directory or socket of another owner or mode, a link, a peer of another user and another process in the service's place are refused and nothing is sent; the built service passes when it is the one expected; run on macOS, Linux and Windows |
+| Who answers a client | each client library's tests (Dart `peer_check_test.dart`, and the others' own), the conformance table `trust.json` (`tom_secrets_clients/conformance`), `ci.sh :conformance-root` | a directory or socket open to others, a link, no socket, another owner and a peer of another user are refused before `hello`; a missing directory is `not_running`; the cases of another user run as root in a Linux container; every runner on macOS and Linux, on Windows every runner whose toolchain the host has |
 
 Some checks were made by hand and are not repeated by the tests: the
 certificates against OpenSSL, the passkeys against `py_webauthn` as a

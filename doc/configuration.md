@@ -105,7 +105,8 @@ removes the pin of this machine's service in this runtime directory, and
 `TSM_RUNTIME_DIR` overrides it for the service and every client; the
 service's `runtime_dir` in `bootstrap.yaml` overrides it for the service. It
 is made mode 0700 (on Windows, the user and SYSTEM only), and the service
-refuses to start in one that another user owns or others can read.
+refuses to start in one that another user owns or others can read; every
+admin and every client refuses to use one (protocol.md 3.3, 6.0).
 
 | File | Holds |
 | --- | --- |

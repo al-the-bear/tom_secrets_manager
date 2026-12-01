@@ -1210,9 +1210,11 @@ hardening and the memory hygiene in depth.
 `unsupported`, `internal`), each with a `reason` in its details. The core
 throws `TomSecretsResolveException` with the same kinds; the service
 answers them as `error` frames; every client library maps them to its own
-error type (`TomSecretsErrorKind` in Dart) and adds `not_running`. An
-admin library adds `service_untrusted` (reasons `owner`, `mode`,
-`peer_user`, `peer_executable`, `unpinned`, `no_identity`),
+error type (`TomSecretsErrorKind` in Dart) and adds `not_running` and
+`service_untrusted` (reasons `owner`, `mode`, `peer_user`: the runtime
+directory, its socket or the process answering is not the user's own,
+checked before anything is sent). An admin library's `service_untrusted`
+adds `peer_executable`, `unpinned` and `no_identity`, and it adds
 `service_key_changed` and `service_impostor`, which no one sends: the
 admin decides them before it sends anything. A receiver treats a kind it
 does not know as `internal`, so a new kind never breaks an older client. A
