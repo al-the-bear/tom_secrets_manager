@@ -443,6 +443,7 @@ those.
 | `HOME`, `USERPROFILE` | `tsm`, the app, the service | the home folder: integrations, `~/.ssh/known_hosts`, the data directory (a system-installed service takes it from the account); `USERPROFILE` also the fallback for the runtime directory and the pin file on Windows |
 | `LOCALAPPDATA` | the clients, the app | the runtime and data directories, the install folder, the browser manifests on Windows |
 | `APPDATA` | the app, `tsm` | the pin file on Windows |
+| `SystemRoot`, `windir` | the TypeScript and Java clients | Windows: the folder whose `System32` holds `netstat`, `tasklist` and `whoami`, which check who answers (protocol.md 3.3); where `SystemRoot` is not set, TypeScript takes `windir`, else `C:\Windows`, and Java the tool on the `PATH` |
 | `USERNAME` | the service, the core | the user-only permissions on Windows |
 | `TMPDIR` | the clients, the service | the runtime directory on macOS |
 | `XDG_RUNTIME_DIR` | the clients, the service | the runtime directory on Linux |
