@@ -336,6 +336,7 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | Where | Fields | Meaning |
 | --- | --- | --- |
 | The file's custom data | `tsm.format` (`1.0`) | the product's format version |
+| The file's custom data | `tsm.version` | the vault's version, raised by every write; a device takes no file below the highest it has seen (protocol.md 6.8) |
 | An entry's custom data | `tsm.conflict` | an unsettled merge conflict |
 | An imported entry | `tsm.import.<source>.id` (also `.updated`, `.imported`, `.category`) | matching on a later import |
 | `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
