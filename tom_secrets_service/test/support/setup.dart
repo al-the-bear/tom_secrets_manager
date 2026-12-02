@@ -245,6 +245,7 @@ final class Demo {
     String agentPipe = TomSecretsRuntime.agentPipe,
     TomSecretsRelay Function(String relay, String? token)? linkRelayFor,
     bool inApp = false,
+    TomSecretsRemoteAdminLimits Function()? remoteAdminLimits,
     // A small Argon2id for the quick unlock's PIN, so tests run quickly.
     TomSecretsPinKdf quickUnlockKdf = const TomSecretsPinKdf(
       memoryKiB: 256,
@@ -287,6 +288,7 @@ final class Demo {
         linkRelayFor: linkRelayFor,
         quickUnlockKdf: quickUnlockKdf,
         inApp: inApp,
+        remoteAdminLimits: remoteAdminLimits,
       ),
     );
     addTearDown(service.stop);

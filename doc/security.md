@@ -349,6 +349,39 @@ local service the app did not start is pinned by comparing its words.
 (`client/admin/starter.dart`, `client/admin/byte_channel.dart`,
 `service/service.dart`.)
 
+### Remote admin: the admin link and its keys
+
+A standalone service on another machine (a headless server) is
+administered by a manager app paired with it, over the network
+(`protocol.md` 6.9). It listens only where the device setting `remoteAdmin`
+names, every interface only when written so; the in-app service never
+listens. The pairing is device pairing's, under its own purpose: SPAKE2
+with the one-time code `tsm remote pair` prints and ML-KEM-768 inside, one
+attempt per window of 5 minutes. It gives the app the service's identity
+key (pinned as 6.1) and admin link key, and the service the app device's
+admin link key. Every session is the approval link's Noise KK hybrid
+handshake under its own protocol name
+(`tsm-admin-v1_KK-hybrid_25519+MLKEM768_ChaChaPoly_SHA256`): only a paired
+device completes it, only the paired service answers it, and it never
+completes as the approval link or the other way. Inside, the admin
+protocol runs unchanged with an admin key derived from the handshake hash,
+one per session: nothing secret per device is stored but the link keys.
+The master password crosses the network only inside the link's
+encryption; the client endpoint stays local, so no secret is served over
+the network. A remote device administers as the app does and cannot claim
+the service.
+
+The service keeps its admin link key and the devices in
+`remote-admin.json`, encrypted and authenticated under a key derived from
+its identity key: it opens before the unlock behind the identity key's
+boundary on each platform, and a program that writes the data directory
+cannot add a device. Each source address is limited (10 connections a
+minute, 60 an hour); 5 failed handshakes in 10 minutes block it for an
+hour, doubling up to a week. `tsm remote revoke` (or the app's Forget)
+ends a device's sessions and refuses it from then on. The firewall rule for
+the port is the user's. (`core/admin_link.dart`, `core/pairing.dart`,
+`service/remote_admin.dart`, `protocol.md` 6.9.)
+
 ### A vault's version and the versions a device knows
 
 Every write of a vault raises its version, a counter in the KDBX meta data
@@ -1249,6 +1282,7 @@ are held in memory.
 | A lost phone | Its vaults are in memory only while unlocked; the unlock needs the master password, the PIN or the biometric; another trusted device approves its revocation (or the master password does), the format-2 vaults are written without its slot, and its GitHub access is withdrawn |
 | An eavesdropper recording today for a quantum computer | Every exchange between devices is hybrid |
 | A guessed pairing code | One guess per window, then the code is burnt |
+| A stranger on the network at the remote admin port | Only a device paired with the service by its one-time code completes the admin link's handshake, under the name it was paired with; failed handshakes block the address; the app talks only to the service whose link and identity keys it paired with; a revoked device is refused |
 
 **Not protected against:**
 

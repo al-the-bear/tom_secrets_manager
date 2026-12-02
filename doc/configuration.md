@@ -69,7 +69,12 @@ way.
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
 | `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
+| `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
+
+`remote-admin.json` goes with `service-identity.json`: it opens only under
+the key derived from that identity key, so a service that made a new
+identity key starts its remote admin anew (the apps pair again).
 
 `service-identity.json` is what the app and `tsm` know the service by
 (protocol.md 6.1). Keep it with the data directory when you move or restore
@@ -220,6 +225,7 @@ e.g. `serviceLock.idleSeconds`.
 | `approvalTimeoutSeconds` | int, 5..3600 | 60 | how long a request waits for an unlock while the app is attached, or for the answer of an attached or linked approver |
 | `codeTimeoutSeconds` | int, 60..3600 | 300 | how long an approval code is valid, and how long a request waits for one when no approver is connected |
 | `approvalLink` | `address:port`, may be cleared | no link | where this host's approval link listens (a VPN or LAN address, never all interfaces; next unlock) |
+| `remoteAdmin` | `address:port`, may be cleared | off | where a standalone service listens for the manager apps paired with it (protocol.md 6.9), locked or not, at once; every interface (`0.0.0.0`) only when written so; the in-app service never listens. `tsm remote enable` / `disable` write it |
 | `otherKeyWarningDays` | int, 1..365 | 30 | days before its due date the reminders of every other key start |
 | `keyPairAgeMonths` | int, 1..120 | 24 | rotation age of the approver and approval-link key pairs |
 | `primaryKeyAgeMonths` | int, 1..120 | 24 | rotation age a new key file or repository key of the primary gets |

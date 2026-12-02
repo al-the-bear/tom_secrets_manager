@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.38.0
+
+- Remote admin (protocol.md 6.9): a standalone service listens on the
+  device setting `remoteAdmin` for the manager apps paired with it, locked
+  or not; the in-app service never does. `remote.pair` opens a pairing
+  window (one code, 5 minutes, one attempt); a paired device administers the
+  service over the admin link (Noise KK hybrid, its own protocol name), the
+  admin protocol unchanged inside with the session's own admin key, as the
+  manager app; a `claim` there is refused. `remote.list`, `remote.revoke`
+  (the device's sessions end), `status.remoteAdmin`. The admin link key, the
+  devices and the address are kept in `remote-admin.json`, sealed under a
+  key derived from the identity key, sealed again when it rotates. Limits per
+  source address (10 a minute, 60 an hour; 5 failed handshakes in 10 minutes
+  block the address for an hour, doubling up to a week); refusals logged and
+  audited.
+
 ## 0.37.1
 
 - A primary opened `rolled_back` at the unlock names its `rollback`

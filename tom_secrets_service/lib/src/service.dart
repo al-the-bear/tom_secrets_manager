@@ -42,6 +42,7 @@ import 'log.dart';
 import 'peer_identity.dart';
 import 'quick_unlock.dart';
 import 'relay_links.dart';
+import 'remote_admin.dart';
 import 'rate_limits.dart';
 import 'secret_frame.dart';
 import 'settings_change.dart';
@@ -50,7 +51,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.37.1';
+const String tomSecretsServiceVersion = '0.38.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -73,6 +74,7 @@ final class TomSecretsServiceConfig {
     String? host,
     this.lockCheckInterval = const Duration(seconds: 15),
     this.authDelay = tomSecretsAuthDelay,
+    this.remoteAdminLimits,
     this.harden,
     TomSecretsLog? log,
     TomSecretsPeerMeasurer? peerMeasurer,
@@ -158,6 +160,10 @@ final class TomSecretsServiceConfig {
 
   /// The delay after a number of failed admin authentications.
   final Duration Function(int failures) authDelay;
+
+  /// The remote admin listener's limits (protocol.md 6.9); null: the
+  /// defaults. Tests make them tighter.
+  final TomSecretsRemoteAdminLimits Function()? remoteAdminLimits;
 
   /// Hardens the process at start and answers what it achieved
   /// (`status.hardening`); the binary passes `tomSecretsHardenProcess`, an
@@ -398,7 +404,10 @@ String tomSecretsLocatorKey(String locator, {bool? windows}) {
 
 /// A running service.
 final class TomSecretsService
-    implements TomSecretsApprovalHost, TomSecretsAgentHost {
+    implements
+        TomSecretsApprovalHost,
+        TomSecretsAgentHost,
+        TomSecretsRemoteAdminHost {
   TomSecretsService._(this.config) : _adminKey = config.adminKey;
 
   /// Starts the service: makes the data directory (and a cache directory
@@ -454,6 +463,7 @@ final class TomSecretsService
       if (!config.inApp) {
         await runtime.removeStaleEndpoints();
         await service._bind();
+        await service._startRemoteAdmin();
       }
     } on Object catch (e) {
       config.log.error('start_failed', e);
@@ -513,6 +523,7 @@ final class TomSecretsService
 
   /// The public identity key (protocol.md 6.1): what the starter's `ready`
   /// line names and the admins pin.
+  @override
   Uint8List get identityKey => _identityKey.publicKey;
 
   /// Rotates the identity key (`keys.rotate {identity}`): the old key signs
@@ -528,6 +539,14 @@ final class TomSecretsService
     }
     _identityKey = await _identityKey.rotate(now: now);
     log.info('identity_rotated');
+    // The remote admin state is sealed under a key of the identity key.
+    try {
+      await _remoteState?.rekey(
+        _identityKey.deriveKey(tomSecretsRemoteAdminFileLabel),
+      );
+    } on Object catch (e) {
+      log.error('remote_admin_state_failed', e);
+    }
     final primary = _vaults.primary;
     if (primary != null) {
       try {
@@ -732,6 +751,10 @@ final class TomSecretsService
   final TomSecretsLinkStates _linkStates = TomSecretsLinkStates();
   TomSecretsAuditLog? _audit;
   TomSecretsLinkServer? _linkServer;
+  // Remote admin (protocol.md 6.9): the state read at the start, the
+  // listener while `remoteAdmin` names an address (a standalone service).
+  TomSecretsRemoteAdminState? _remoteState;
+  TomSecretsRemoteAdminServer? _remoteServer;
   Timer? _lastUsedTimer;
   ServerSocket? _clientServer;
   ServerSocket? _groupClientServer;
@@ -1313,6 +1336,9 @@ final class TomSecretsService
         );
         log.info('link_listening', {'address': _linkServer!.address});
       }
+      // The setting decides; what the start read from the remote admin
+      // state follows it.
+      await _setRemoteAdmin(settings.remoteAdmin);
     } on Object {
       await _dropApprovals();
       _vaults.lock();
@@ -2022,6 +2048,8 @@ final class TomSecretsService
     if (_stopping) return _done.future;
     _stopping = true;
     await lock(reason: 'stop');
+    await _remoteServer?.close();
+    _remoteServer = null;
     await _closeServers();
     for (final c in [..._clients]) {
       await c.connection.close();
@@ -2073,6 +2101,137 @@ final class TomSecretsService
     }
   }
 
+  /// Reads the remote admin state (protocol.md 6.9) and listens where it
+  /// names: before any unlock, so a paired app can unlock the service. A
+  /// state that does not open is logged and nothing listens.
+  Future<void> _startRemoteAdmin() async {
+    try {
+      _remoteState = await TomSecretsRemoteAdminState.load(
+        config.bootstrap.dataDirectory,
+        _identityKey.deriveKey(tomSecretsRemoteAdminFileLabel),
+      );
+    } on Object catch (e) {
+      log.error('remote_admin_state_unreadable', e);
+      return;
+    }
+    await _listenRemote(_remoteState!.listen);
+  }
+
+  /// Sets where remote admin listens ([address], null: nowhere), keeps it
+  /// in the remote admin state and restarts the listener. An in-app
+  /// service never listens.
+  Future<void> _setRemoteAdmin(String? address) async {
+    final state = _remoteState;
+    if (config.inApp || state == null) return;
+    if (state.listen != address) {
+      state.listen = address;
+      await state.save();
+    }
+    if (_remoteServer != null &&
+        address != null &&
+        _remoteListensOn == address) {
+      return;
+    }
+    await _listenRemote(address);
+  }
+
+  String? _remoteListensOn;
+
+  Future<void> _listenRemote(String? address) async {
+    await _remoteServer?.close();
+    _remoteServer = null;
+    _remoteListensOn = null;
+    final state = _remoteState;
+    if (address == null || state == null) return;
+    try {
+      _remoteServer = await TomSecretsRemoteAdminServer.start(
+        listen: address,
+        state: state,
+        host: this,
+        log: log,
+        limits: config.remoteAdminLimits?.call(),
+        clock: () => now,
+      );
+      _remoteListensOn = address;
+      log.info('remote_admin_listening', {'address': _remoteServer!.address});
+    } on Object catch (e) {
+      log.error('remote_admin_listen_failed', e, {'address': address});
+    }
+  }
+
+  /// The listener of remote admin, while one runs.
+  TomSecretsRemoteAdminServer? get remoteAdminServer => _remoteServer;
+
+  /// `status.remoteAdmin`: where it listens and the paired devices.
+  Map<String, Object?> remoteAdminReport() => {
+    'listen': ?_remoteState?.listen,
+    'address': ?_remoteServer?.address,
+    'devices': _remoteState?.devices.length ?? 0,
+  };
+
+  @override
+  String get serviceName => config.host;
+
+  @override
+  void attachRemote(TomSecretsAdminLink link) {
+    _AdminSession.remote(this, link);
+  }
+
+  @override
+  void remoteAdminEvent(String outcome, {String? device, String? address}) {
+    log.info('remote_admin', {
+      'outcome': outcome,
+      'device': ?device,
+      'address': ?address,
+    });
+    // Audited while unlocked (the audit log's key is the primary's).
+    _audit?.add(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: {'remoteAdmin': device ?? '', 'address': ?address},
+        refs: const [],
+        outcome: 'remote:$outcome',
+      ),
+    );
+  }
+
+  /// Opens a remote admin pairing window (`remote.pair`): its code, where
+  /// the listener is and when it closes. Throws [StateError] while nothing
+  /// listens.
+  Map<String, Object?> openRemotePairing() {
+    final server = _remoteServer;
+    if (server == null) throw StateError('remote admin is off');
+    final window = server.openWindow();
+    remoteAdminEvent('window');
+    return {
+      'code': window.code.text,
+      'address': server.address,
+      'expires': window.expires.toUtc().toIso8601String(),
+      'identity': tomSecretsIdentityWords(identityKey),
+    };
+  }
+
+  /// The devices paired for remote admin (`remote.list`).
+  List<Map<String, Object?>> get remoteDevices => [
+    for (final d
+        in _remoteState?.devices ?? const <TomSecretsRemoteAdminDevice>[])
+      d.toJson(withKey: false),
+  ];
+
+  /// Revokes the remote admin device [device] (`remote.revoke`): it is
+  /// forgotten and its sessions end; whether it was paired.
+  Future<bool> revokeRemoteDevice(String device) async {
+    final state = _remoteState;
+    if (state == null || !state.remove(device)) return false;
+    await state.save();
+    for (final a in [..._admins]) {
+      if (a.remoteDevice == device) await a.connection.close();
+    }
+    remoteAdminEvent('revoked', device: device);
+    return true;
+  }
+
   /// The `statusReport` members.
   Map<String, Object?> statusReport() => {
     'locked': isLocked,
@@ -2107,6 +2266,8 @@ final class TomSecretsService
     'expiring': [for (final k in expiring) k.toJson()],
     // [C] The approval links and their state (part-relay).
     if (!isLocked) 'links': _linkStates.report,
+    // Remote admin (protocol.md 6.9): where it listens, how many devices.
+    if (!config.inApp) 'remoteAdmin': remoteAdminReport(),
     'admins': _admins.where((a) => a.authenticated).length,
     'hardening': _hardening,
     // The offline cache this start deleted when it applied the in-memory
@@ -3578,6 +3739,9 @@ final class TomSecretsService
       log.info('offline_cache_filled', {'files': await _fillOfflineCache()});
     }
     _lockTimer.update(value.serviceLock);
+    if (old.remoteAdmin != value.remoteAdmin) {
+      await _setRemoteAdmin(value.remoteAdmin);
+    }
     _vaults.refreshInterval = Duration(
       minutes: value.refreshMinutes > 0 ? value.refreshMinutes : 5,
     );
@@ -3727,6 +3891,12 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
   if (link is String) {
     // Port 0: the system picks one (a machine's own tests).
     final problem = tomSecretsApprovalLinkProblem(link, anyPort: true);
+    if (problem != null) return problem;
+  }
+  final remote = device['remoteAdmin'];
+  if (remote != null) {
+    if (remote is! String || remote.isEmpty) return 'remoteAdmin is a string';
+    final problem = tomSecretsRemoteAdminProblem(remote, anyPort: true);
     if (problem != null) return problem;
   }
   if (device['offlineCache'] case final v? when v is! bool) {
@@ -5245,15 +5415,27 @@ final class _AdminSession {
         measured: service.config.peerMeasurer.measure(socket),
       );
 
+  /// A session of the paired remote device on [link] (protocol.md 6.9):
+  /// Noise KK proved the device, the admin key is the session's own.
+  _AdminSession.remote(TomSecretsService service, TomSecretsAdminLink link)
+    : this.overChannel(
+        service,
+        link,
+        measured: Future.value(const TomSecretsPeerRefused('remote')),
+        remote: link,
+      );
+
   /// A session over [channel] (an in-app service's standard input and
-  /// output, protocol.md 6.7), its peer [measured]; [onEnded] is told once
-  /// the channel ends.
+  /// output, protocol.md 6.7; a remote device's admin link, 6.9), its peer
+  /// [measured]; [onEnded] is told once the channel ends.
   _AdminSession.overChannel(
     this.service,
     TomSecretsByteChannel channel, {
     required Future<TomSecretsPeerMeasurement> measured,
     void Function()? onEnded,
-  }) {
+    TomSecretsAdminLink? remote,
+  }) : remoteDevice = remote?.peer,
+       _remoteKey = remote?.adminKey {
     _measured = measured;
     connection = TomSecretsConnection.channel(
       channel,
@@ -5306,8 +5488,17 @@ final class _AdminSession {
       .toLowerCase()
       .replaceAll('.exe', '');
 
+  /// The paired device of a remote session (protocol.md 6.9), or null.
+  final String? remoteDevice;
+
+  // A remote session's admin key, derived from its handshake.
+  final Uint8List? _remoteKey;
+
+  /// The admin key `auth` proves: the service's, or a remote session's own.
+  Uint8List get _sessionAdminKey => _remoteKey ?? service._adminKey;
+
   /// Whether this admin is `tsm` (which cannot answer a prompt, DP-19).
-  bool get isTsm => _exeName == 'tsm';
+  bool get isTsm => remoteDevice == null && _exeName == 'tsm';
 
   /// Whether this admin is an approver: subscribed and not `tsm` (the
   /// manager app, or, without an executable check, any admin).
@@ -5316,13 +5507,19 @@ final class _AdminSession {
   /// Whether this admin is the manager app's executable (or no executable
   /// check is configured: an in-process service in tests).
   bool get isApp =>
+      remoteDevice != null ||
       !isTsm &&
-      (service.config.adminExecutables == null ||
-          const {'tom_secrets_desktop', 'tom_secrets_app'}.contains(_exeName));
+          (service.config.adminExecutables == null ||
+              const {
+                'tom_secrets_desktop',
+                'tom_secrets_app',
+              }.contains(_exeName));
 
   /// Whether the admin's measured executable may administer (protocol.md
   /// 6.1); refuses and closes the connection otherwise.
   Future<bool> _checkExecutable() async {
+    // A remote device is the manager app its pairing named.
+    if (remoteDevice != null) return true;
     final measurement = await _measured;
     final String reason;
     switch (measurement) {
@@ -5376,6 +5573,10 @@ final class _AdminSession {
       if (delay > Duration.zero) await Future<void>.delayed(delay);
       if (op == 'auth') {
         await _auth(m);
+      } else if (remoteDevice != null) {
+        // A remote device is proved by its pairing; a claim would replace
+        // the local admin key and drop the local admins.
+        await _fail('remote', 'a remote device does not claim the service');
       } else {
         await _claim(m);
       }
@@ -5467,7 +5668,7 @@ final class _AdminSession {
       return _fail('bad_mac', 'the admin nonce is not 32 bytes');
     }
     final expected = tomSecretsChallengeMac(
-      service._adminKey,
+      _sessionAdminKey,
       tomSecretsAdminLabel,
       _serviceNonce,
       adminNonce,
@@ -5480,7 +5681,7 @@ final class _AdminSession {
     authenticated = true;
     _agreeFeatures(m);
     _bundleKey = tomSecretsBundleKey(
-      service._adminKey,
+      _sessionAdminKey,
       _serviceNonce,
       adminNonce,
     );
@@ -5489,7 +5690,7 @@ final class _AdminSession {
       'op': 'authed',
       'mac2': base64.encode(
         tomSecretsChallengeMac(
-          service._adminKey,
+          _sessionAdminKey,
           tomSecretsServiceLabel,
           _serviceNonce,
           adminNonce,
@@ -7730,6 +7931,46 @@ final class _AdminSession {
         } on TomSecretsSettingsRefused catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': e.reason});
         }
+      // Remote admin (protocol.md 6.9): the pairing window, the devices
+      // paired, a revocation. Locked or not: a server is set up from tsm.
+      case 'remote.pair':
+        if (service.remoteAdminServer == null) {
+          connection.sendError(
+            id,
+            'unavailable',
+            'remote admin is off: set remoteAdmin first (tsm remote enable)',
+            {'reason': 'remote_admin_off'},
+          );
+          return;
+        }
+        connection.send({
+          'op': 'remotePairing',
+          'id': id,
+          ...service.openRemotePairing(),
+        });
+      case 'remote.list':
+        connection.send({
+          'op': 'remoteDevices',
+          'id': id,
+          ...service.remoteAdminReport(),
+          'paired': service.remoteDevices,
+        });
+      case 'remote.revoke':
+        final device = m['device'];
+        if (device is! String || device.isEmpty) {
+          connection.sendError(id, 'malformed', 'device', {'reason': 'device'});
+          return;
+        }
+        // Answered first: a device revoking itself loses this session.
+        final paired = service.remoteDevices.any((d) => d['device'] == device);
+        if (!paired) {
+          connection.sendError(id, 'not_found', 'no such device', {
+            'reason': 'device',
+          });
+          return;
+        }
+        connection.send({'op': 'ok', 'id': id});
+        await service.revokeRemoteDevice(device);
       // A paired host's settings over its approval link (protocol.md 6.3,
       // 9.7): the app only, as the approver the host trusts.
       case 'link.settings.get' || 'link.settings.set':

@@ -26,6 +26,7 @@ tests, so they show what the service writes).
 - [The endpoints](#the-endpoints)
 - [Who may ask: clients and approvals](#who-may-ask-clients-and-approvals)
 - [The approval link and relays](#the-approval-link-and-relays)
+- [Remote admin from the manager app](#remote-admin-from-the-manager-app)
 - [The logs](#the-logs)
 - [The identity key and the system install](#the-identity-key-and-the-system-install)
 - [Upgrading and moving it](#upgrading-and-moving-it)
@@ -522,6 +523,9 @@ $ tsm status --json
   "slotKeyId": "3f9c0a5e1b7d2468",
   "expiring": [],
   "links": [],
+  "remoteAdmin": {
+    "devices": 0
+  },
   "admins": 1,
   "keepsUnwritten": true,
   "agent": {
@@ -534,7 +538,8 @@ $ tsm status --json
 ```
 
 `lockMode` is the lock mode's letter; `expiring` lists the keys due a
-reminder; `links` every approval link with its state; `notPushed` the
+reminder; `links` every approval link with its state; `remoteAdmin` where
+remote admin listens and how many devices are paired (below); `notPushed` the
 saves still waiting to reach GitHub; `keepsUnwritten` is true while the
 offline cache is off, so saves GitHub has not taken are held in memory. A
 real service's report also has
@@ -621,6 +626,51 @@ devices paired as its approvers. It needs both services unlocked.
 [a server's prompt on the user's desktop](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md#a-servers-prompt-on-the-users-desktop)
 and
 [the approval link](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md#the-approval-link).
+
+## Remote admin from the manager app
+
+A server without a desktop can be administered from the manager app on
+your desktop: unlocked, locked, its settings changed, its vaults edited,
+everything the app does with its own machine's service. Only a service
+running on its own (`tsm install`, `tsm start`) offers it; the app's own
+service never does.
+
+1. **Listen.** On the server, unlocked:
+
+   ```text
+   $ tsm remote enable --listen 10.8.0.6:47740
+   ```
+
+   It writes the device setting `remoteAdmin` and listens at once, locked
+   or not, also after every restart. Name the VPN or LAN address the
+   desktop reaches; every interface (`0.0.0.0:47740`) only if you mean it.
+   Open the port in the server's firewall for the desktops that may
+   connect; nothing opens it for you.
+2. **Pair.** On the server, `tsm remote pair` prints the address and a
+   one-time code, valid 5 minutes for one device. In the app: *Connect to a
+   running service › Pair with a service…*, enter both. The app shows the
+   service's words; compare them with `tsm status` on the server.
+3. **Use it.** The app lists the server in its start-up dialog by name and
+   address. Choosing it opens the admin link and asks for the master
+   password when the service is locked.
+
+The connection is the approval link's Noise KK handshake with ML-KEM-768,
+under its own protocol name: only a desktop paired with the code completes
+it, only this service answers it, and the master password crosses the
+network only encrypted. Programs on the server are still served by its
+local client endpoint only.
+
+| Command | Does |
+| --- | --- |
+| `tsm remote list` | where it listens and the devices paired, with when each last connected |
+| `tsm remote revoke <device>` | forgets a device and ends its sessions; the app's *Forget* does the same for its own device |
+| `tsm remote disable` | stops listening (the pairings are kept) |
+
+The service keeps its remote admin key and the paired devices in
+`remote-admin.json` in the data directory, sealed under a key of its
+identity key. Each address may connect 10 times a minute and 60 times an
+hour; 5 failed handshakes within 10 minutes block it for an hour, then
+longer. `service.log` names every refusal (`remote_admin`).
 
 ## The logs
 
