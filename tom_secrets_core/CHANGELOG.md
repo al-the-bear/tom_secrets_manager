@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.48
+
+- Remote admin (protocol.md 6.9): `TomSecretsAdminLink` (`connect`,
+  `accept`), the approval link's Noise KK hybrid handshake under its own
+  protocol name `tsm-admin-v1_KK-hybrid_25519+MLKEM768_ChaChaPoly_SHA256`
+  as the byte channel the admin protocol runs over, with a per-session
+  admin key derived from the handshake hash; the first frames
+  `tsm-remote-pair-v1` and `tsm-remote-admin-v1`; the code pairing with a
+  service (`tomSecretsGiveRemoteAdminPairing`,
+  `tomSecretsReceiveRemoteAdminPairing`), sharing device pairing's SPAKE2
+  and ML-KEM-768 exchange under its own purpose; the device setting
+  `remoteAdmin`; `TomSecretsServiceIdentityKey.deriveKey`.
+- `TomSecretsLinkInitiator` and `TomSecretsLinkResponder` take the Noise
+  protocol name; `TomSecretsLinkFrameReader.deliver`.
+
 ## 0.2.47
 
 - A vault's version against a rollback (protocol.md 6.8): `tsm.version` in

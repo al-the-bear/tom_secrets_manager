@@ -6,6 +6,7 @@
 /// (part-structure). The reference grammar is `tom_secrets_client`'s.
 library;
 
+export 'src/admin_link.dart';
 export 'src/approval_code.dart';
 export 'src/approval_link.dart';
 export 'src/auto_type.dart';

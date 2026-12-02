@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:tom_pqc/tom_pqc.dart';
+import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 import 'package:tom_secrets_client/admin.dart';
 
 /// The file of the service's identity key in its data directory.
@@ -452,6 +453,24 @@ final class TomSecretsServiceIdentityKey {
     }
     dispose();
     return rotated;
+  }
+
+  /// A 32-byte key derived from the secret key for [label]
+  /// (HKDF-SHA-256): what the service seals its own files under that must
+  /// open before the unlock, behind the same boundary as this key (the
+  /// remote admin state, protocol.md 6.9). A rotated key derives another.
+  Uint8List deriveKey(String label) {
+    final secret = _pair.secretKey.extractBytes();
+    try {
+      return tomSecretsHkdf(
+        secret,
+        salt: utf8.encode('tsm-service-identity-derive-v1'),
+        info: utf8.encode(label),
+        length: 32,
+      );
+    } finally {
+      secret.fillRange(0, secret.length, 0);
+    }
   }
 
   /// Wipes the secret key.

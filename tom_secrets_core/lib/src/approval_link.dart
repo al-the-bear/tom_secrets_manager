@@ -120,8 +120,8 @@ Future<Uint8List> tomSecretsLinkRekey(List<int> key) async {
 
 /// Noise's symmetric state with SHA-256.
 final class _SymmetricState {
-  _SymmetricState() {
-    h = _sha256(utf8.encode(tomSecretsLinkProtocolName));
+  _SymmetricState(String protocolName) {
+    h = _sha256(utf8.encode(protocolName));
     ck = Uint8List.fromList(h);
   }
 
@@ -316,7 +316,8 @@ final class TomSecretsLinkInitiator {
     this.me,
     this.responder, {
     this.random = const TomSecretsSystemLinkRandom(),
-  });
+    this.protocolName = tomSecretsLinkProtocolName,
+  }) : _state = _SymmetricState(protocolName);
 
   /// This approver's static key.
   final TomSecretsLinkKey me;
@@ -327,7 +328,11 @@ final class TomSecretsLinkInitiator {
   /// The randomness.
   final TomSecretsLinkRandom random;
 
-  final _SymmetricState _state = _SymmetricState();
+  /// The Noise protocol name the handshake hash starts from: the approval
+  /// link's, or the admin link's ([tomSecretsAdminLinkProtocolName]).
+  final String protocolName;
+
+  final _SymmetricState _state;
   late SimpleKeyPair _e;
   late MlKem768KeyPair _eKem;
 
@@ -395,7 +400,8 @@ final class TomSecretsLinkResponder {
     this.me,
     this.initiator, {
     this.random = const TomSecretsSystemLinkRandom(),
-  });
+    this.protocolName = tomSecretsLinkProtocolName,
+  }) : _state = _SymmetricState(protocolName);
 
   /// This host's static key.
   final TomSecretsLinkKey me;
@@ -406,7 +412,11 @@ final class TomSecretsLinkResponder {
   /// The randomness.
   final TomSecretsLinkRandom random;
 
-  final _SymmetricState _state = _SymmetricState();
+  /// The Noise protocol name the handshake hash starts from: the approval
+  /// link's, or the admin link's ([tomSecretsAdminLinkProtocolName]).
+  final String protocolName;
+
+  final _SymmetricState _state;
   late Uint8List _re;
   late Uint8List _reKem;
 
@@ -564,6 +574,12 @@ final class TomSecretsLinkFrameReader {
 
   /// The error the channel ended with (e.g. a relay that failed), or null.
   Object? get error => _queue.error;
+
+  /// From now on every frame goes to [deliver] (the ones read but not yet
+  /// taken first), [onEnd] once the channel ends: for a transport that
+  /// follows a handshake read with [next].
+  void deliver(void Function(Uint8List frame) deliver, void Function() onEnd) =>
+      _queue.deliver(deliver, onEnd);
 }
 
 /// The frames of a channel: during the handshake read one by one with

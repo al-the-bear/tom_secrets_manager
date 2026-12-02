@@ -29,6 +29,7 @@ import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityKeyLength;
 import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 
+import 'admin_link.dart' show tomSecretsRemotePairFrame;
 import 'approval_link.dart';
 import 'outer.dart' show TomSecretsSlotPublicKey;
 import 'pairing_words.dart';
@@ -696,71 +697,13 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
   final frames = TomSecretsLinkFrameReader(channel);
   final io = _Io(channel, frames, timeout);
   try {
-    final hello = await io.plain('hello');
-    if (hello['version'] != tomSecretsPairingVersion) {
-      io.sendPlain({'op': 'error', 'reason': 'version'});
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.version,
-        'the other device speaks another pairing version',
-      );
-    }
-    final receiver = hello['device'];
-    if (receiver is! String || receiver.isEmpty) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'no device name',
-      );
-    }
-    final spake = TomSecretsSpake2.b(
-      code.w,
-      a: utf8.encode(receiver),
-      b: utf8.encode(device),
+    final (:peer, :session) = await _giverHandshake(
+      io,
+      code: code,
+      device: device,
       y: y,
     );
-    io.sendPlain({
-      'op': 'hello',
-      'version': tomSecretsPairingVersion,
-      'device': device,
-      'message': base64.encode(spake.message),
-    });
-    final keys = _finish(spake, await io.plain('message'));
-    final confirm = await io.plain('confirm');
-    if (!_equal(_bytes(confirm['mac']), keys.confirmA)) {
-      io.sendPlain({'op': 'error', 'reason': 'wrong_code'});
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.wrongCode,
-        'wrong code: a new one is needed',
-      );
-    }
-    io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmB)});
-
-    // Under the SPAKE2 key: the ML-KEM-768 exchange.
-    final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
-    final kem = await io.sealed(channelKey, 'kem', 'A');
-    final ek = _bytes(kem['encapsulationKey']);
-    if (ek.length != MlKem768.publicKeyLength ||
-        !MlKem768.isValidPublicKey(ek)) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'not an ML-KEM-768 encapsulation key',
-      );
-    }
-    final encapsulation = MlKem768.encapsulate(ek);
-    await io.seal(channelKey, 'B', {
-      'op': 'kem',
-      'ciphertext': base64.encode(encapsulation.ciphertext),
-    });
-    final secret = encapsulation.sharedSecret.extractBytes();
-    encapsulation.sharedSecret.dispose();
-    final session = _sessionKey(keys, ek, encapsulation.ciphertext, secret);
-    await _confirmSession(
-      io,
-      session,
-      keys,
-      ek,
-      encapsulation.ciphertext,
-      giver: true,
-    );
+    final receiver = peer;
 
     final bundle = await bundleFor(receiver);
     if (bundle == null) {
@@ -833,106 +776,50 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
   final frames = TomSecretsLinkFrameReader(channel);
   final io = _Io(channel, frames, timeout);
   try {
-    // The giving side's name is known only from its answer: A's message
-    // depends on both identities, so A sends its name first and its SPAKE2
-    // message once it knows B's.
-    io.sendPlain({
-      'op': 'hello',
-      'version': tomSecretsPairingVersion,
-      'device': device,
-    });
-    final hello = await io.plain('hello');
-    if (hello['version'] != tomSecretsPairingVersion) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.version,
-        'the other device speaks another pairing version',
-      );
-    }
-    final giver = hello['device'];
-    if (giver is! String || giver.isEmpty) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'no device name',
-      );
-    }
-    final spake = TomSecretsSpake2.a(
-      code.w,
-      a: utf8.encode(device),
-      b: utf8.encode(giver),
+    final (:peer, :session) = await _receiverHandshake(
+      io,
+      code: code,
+      device: device,
       x: x,
     );
-    io.sendPlain({'op': 'message', 'message': base64.encode(spake.message)});
-    final keys = _finish(spake, hello);
-    io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmA)});
-    final confirm = await io.plain('confirm');
-    if (!_equal(_bytes(confirm['mac']), keys.confirmB)) {
+    final giver = peer;
+
+    final m = await io.sealedAny(session, 'B');
+    if (m['op'] == 'declined') {
       throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.wrongCode,
-        'the other device did not prove the code',
+        TomSecretsPairingFailure.declined,
+        'the other device declined the pairing',
       );
     }
-
-    final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
-    final pair = MlKem768.generateKeyPair();
+    if (m['op'] != 'bundle') {
+      throw TomSecretsPairingException(
+        TomSecretsPairingFailure.protocol,
+        'expected the bundle, got ${m['op']}',
+      );
+    }
+    final bundle = TomSecretsPairingBundle.fromJson(
+      (m['bundle']! as Map).cast(),
+    );
+    final TomSecretsPairingPeerKeys mine;
     try {
-      await io.seal(channelKey, 'A', {
-        'op': 'kem',
-        'encapsulationKey': base64.encode(pair.publicKey),
-      });
-      final kem = await io.sealed(channelKey, 'kem', 'B');
-      final ciphertext = _bytes(kem['ciphertext']);
-      final shared = MlKem768.decapsulate(ciphertext, pair.secretKey);
-      final secret = shared.extractBytes();
-      shared.dispose();
-      final session = _sessionKey(keys, pair.publicKey, ciphertext, secret);
-      await _confirmSession(
-        io,
-        session,
-        keys,
-        pair.publicKey,
-        ciphertext,
-        giver: false,
+      mine = await keysFor(giver, bundle);
+    } on TomSecretsPairingRefusal catch (e) {
+      await io.seal(session, 'A', {'op': 'refused', 'reason': e.reason});
+      throw TomSecretsPairingException(
+        TomSecretsPairingFailure.refused,
+        e.reason,
       );
-
-      final m = await io.sealedAny(session, 'B');
-      if (m['op'] == 'declined') {
-        throw const TomSecretsPairingException(
-          TomSecretsPairingFailure.declined,
-          'the other device declined the pairing',
-        );
-      }
-      if (m['op'] != 'bundle') {
-        throw TomSecretsPairingException(
-          TomSecretsPairingFailure.protocol,
-          'expected the bundle, got ${m['op']}',
-        );
-      }
-      final bundle = TomSecretsPairingBundle.fromJson(
-        (m['bundle']! as Map).cast(),
-      );
-      final TomSecretsPairingPeerKeys mine;
-      try {
-        mine = await keysFor(giver, bundle);
-      } on TomSecretsPairingRefusal catch (e) {
-        await io.seal(session, 'A', {'op': 'refused', 'reason': e.reason});
-        throw TomSecretsPairingException(
-          TomSecretsPairingFailure.refused,
-          e.reason,
-        );
-      }
-      await io.seal(session, 'A', {
-        'op': 'done',
-        'keys': mine.toJson(),
-        'platform': platform ?? Platform.operatingSystem,
-      });
-      return TomSecretsPairingReceived._(
-        giver,
-        bundle,
-        _derive(session, 'tsm-pair-token-key-v1'),
-      );
-    } finally {
-      pair.secretKey.dispose();
     }
+    await io.seal(session, 'A', {
+      'op': 'done',
+      'keys': mine.toJson(),
+      'platform': platform ?? Platform.operatingSystem,
+    });
+    return TomSecretsPairingReceived._(
+      giver,
+      bundle,
+      _derive(session, 'tsm-pair-token-key-v1'),
+    );
   } on TomSecretsPairingException {
     rethrow;
   } on FormatException catch (e) {
@@ -943,6 +830,173 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
   } finally {
     await frames.cancel();
     await channel.close();
+  }
+}
+
+/// The giving side's SPAKE2 and ML-KEM-768 exchange, up to the confirmed
+/// session key: the receiver's name and the key. [purpose] names what the
+/// pairing is for (null: a device pairing; `remote-admin`); a receiver that
+/// pairs for another is refused.
+Future<({String peer, Uint8List session})> _giverHandshake(
+  _Io io, {
+  required TomSecretsPairingCode code,
+  required String device,
+  BigInt? y,
+  String? purpose,
+}) async {
+  final hello = await io.plain('hello');
+  if (hello['version'] != tomSecretsPairingVersion) {
+    io.sendPlain({'op': 'error', 'reason': 'version'});
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.version,
+      'the other device speaks another pairing version',
+    );
+  }
+  if (hello['purpose'] != purpose) {
+    io.sendPlain({'op': 'error', 'reason': 'purpose'});
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'the other side pairs for another purpose',
+    );
+  }
+  final receiver = hello['device'];
+  if (receiver is! String || receiver.isEmpty) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'no device name',
+    );
+  }
+  final spake = TomSecretsSpake2.b(
+    code.w,
+    a: utf8.encode(receiver),
+    b: utf8.encode(device),
+    y: y,
+  );
+  io.sendPlain({
+    'op': 'hello',
+    'version': tomSecretsPairingVersion,
+    'device': device,
+    'purpose': ?purpose,
+    'message': base64.encode(spake.message),
+  });
+  final keys = _finish(spake, await io.plain('message'));
+  final confirm = await io.plain('confirm');
+  if (!_equal(_bytes(confirm['mac']), keys.confirmA)) {
+    io.sendPlain({'op': 'error', 'reason': 'wrong_code'});
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.wrongCode,
+      'wrong code: a new one is needed',
+    );
+  }
+  io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmB)});
+
+  // Under the SPAKE2 key: the ML-KEM-768 exchange.
+  final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
+  final kem = await io.sealed(channelKey, 'kem', 'A');
+  final ek = _bytes(kem['encapsulationKey']);
+  if (ek.length != MlKem768.publicKeyLength || !MlKem768.isValidPublicKey(ek)) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'not an ML-KEM-768 encapsulation key',
+    );
+  }
+  final encapsulation = MlKem768.encapsulate(ek);
+  await io.seal(channelKey, 'B', {
+    'op': 'kem',
+    'ciphertext': base64.encode(encapsulation.ciphertext),
+  });
+  final secret = encapsulation.sharedSecret.extractBytes();
+  encapsulation.sharedSecret.dispose();
+  final session = _sessionKey(keys, ek, encapsulation.ciphertext, secret);
+  await _confirmSession(
+    io,
+    session,
+    keys,
+    ek,
+    encapsulation.ciphertext,
+    giver: true,
+  );
+  return (peer: receiver, session: session);
+}
+
+/// The receiving side's exchange ([_giverHandshake]).
+Future<({String peer, Uint8List session})> _receiverHandshake(
+  _Io io, {
+  required TomSecretsPairingCode code,
+  required String device,
+  BigInt? x,
+  String? purpose,
+}) async {
+  // The giving side's name is known only from its answer: A's message
+  // depends on both identities, so A sends its name first and its SPAKE2
+  // message once it knows B's.
+  io.sendPlain({
+    'op': 'hello',
+    'version': tomSecretsPairingVersion,
+    'device': device,
+    'purpose': ?purpose,
+  });
+  final hello = await io.plain('hello');
+  if (hello['version'] != tomSecretsPairingVersion) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.version,
+      'the other device speaks another pairing version',
+    );
+  }
+  if (hello['purpose'] != purpose) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'the other side pairs for another purpose',
+    );
+  }
+  final giver = hello['device'];
+  if (giver is! String || giver.isEmpty) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'no device name',
+    );
+  }
+  final spake = TomSecretsSpake2.a(
+    code.w,
+    a: utf8.encode(device),
+    b: utf8.encode(giver),
+    x: x,
+  );
+  io.sendPlain({'op': 'message', 'message': base64.encode(spake.message)});
+  final keys = _finish(spake, hello);
+  io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmA)});
+  final confirm = await io.plain('confirm');
+  if (!_equal(_bytes(confirm['mac']), keys.confirmB)) {
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.wrongCode,
+      'the other device did not prove the code',
+    );
+  }
+
+  final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
+  final pair = MlKem768.generateKeyPair();
+  try {
+    await io.seal(channelKey, 'A', {
+      'op': 'kem',
+      'encapsulationKey': base64.encode(pair.publicKey),
+    });
+    final kem = await io.sealed(channelKey, 'kem', 'B');
+    final ciphertext = _bytes(kem['ciphertext']);
+    final shared = MlKem768.decapsulate(ciphertext, pair.secretKey);
+    final secret = shared.extractBytes();
+    shared.dispose();
+    final session = _sessionKey(keys, pair.publicKey, ciphertext, secret);
+    await _confirmSession(
+      io,
+      session,
+      keys,
+      pair.publicKey,
+      ciphertext,
+      giver: false,
+    );
+    return (peer: giver, session: session);
+  } finally {
+    pair.secretKey.dispose();
   }
 }
 
@@ -1134,6 +1188,132 @@ final class _Io {
       );
     }
     return m;
+  }
+}
+
+// ── Pairing with a service for remote admin (protocol.md 6.9) ────────────
+
+/// The purpose a remote-admin pairing names in its `hello`.
+const String tomSecretsRemoteAdminPurpose = 'remote-admin';
+
+/// What the service learns from a remote-admin pairing: the app device's
+/// name and its admin link key.
+final class TomSecretsRemoteAdminDevicePaired {
+  const TomSecretsRemoteAdminDevicePaired._(this.device, this.linkKey);
+
+  /// The app device's name.
+  final String device;
+
+  /// Its public admin link key.
+  final TomSecretsLinkPublicKey linkKey;
+}
+
+/// What the app learns from a remote-admin pairing: the service's name,
+/// identity key (to pin, protocol.md 6.1) and admin link key.
+final class TomSecretsRemoteAdminServicePaired {
+  const TomSecretsRemoteAdminServicePaired._(
+    this.service,
+    this.identityKey,
+    this.linkKey,
+  );
+
+  /// The service's name (its host).
+  final String service;
+
+  /// The service's public identity key.
+  final Uint8List identityKey;
+
+  /// The service's public admin link key.
+  final TomSecretsLinkPublicKey linkKey;
+}
+
+/// The service's side of a remote-admin pairing over [channel], whose first
+/// frame ([tomSecretsRemotePairFrame]) [frames] has read: the user of `tsm
+/// remote pair` holds [code]; [service] is the service's name. After the
+/// code and the session key stand, the app device sends its admin link key
+/// and gets [identityKey] and [linkKey]. Throws [TomSecretsPairingException];
+/// a wrong code fails at the key confirmation.
+Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(
+  TomSecretsApprovalChannel channel,
+  TomSecretsLinkFrameReader frames, {
+  required TomSecretsPairingCode code,
+  required String service,
+  required Uint8List identityKey,
+  required TomSecretsLinkPublicKey linkKey,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final io = _Io(channel, frames, timeout);
+  try {
+    final (:peer, :session) = await _giverHandshake(
+      io,
+      code: code,
+      device: service,
+      purpose: tomSecretsRemoteAdminPurpose,
+    );
+    final m = await io.sealed(session, 'device', 'A');
+    final deviceKey = TomSecretsLinkPublicKey.fromJson(
+      (m['linkKey']! as Map).cast(),
+    );
+    await io.seal(session, 'B', {
+      'op': 'service',
+      'identityKey': base64.encode(identityKey),
+      'linkKey': linkKey.toJson(),
+    });
+    return TomSecretsRemoteAdminDevicePaired._(peer, deviceKey);
+  } on TomSecretsPairingException {
+    rethrow;
+  } on Object catch (e) {
+    throw TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      e is FormatException ? e.message : 'the device sent no link key',
+    );
+  } finally {
+    await frames.cancel();
+    await channel.close();
+  }
+}
+
+/// The app's side of a remote-admin pairing over [channel] (nothing sent
+/// yet): the user typed [code]; [device] is this app device's name and
+/// [linkKey] its admin link key. Throws [TomSecretsPairingException].
+Future<TomSecretsRemoteAdminServicePaired> tomSecretsReceiveRemoteAdminPairing(
+  TomSecretsApprovalChannel channel, {
+  required TomSecretsPairingCode code,
+  required String device,
+  required TomSecretsLinkPublicKey linkKey,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final frames = TomSecretsLinkFrameReader(channel);
+  final io = _Io(channel, frames, timeout);
+  try {
+    channel.send(tomSecretsLinkFrame(utf8.encode(tomSecretsRemotePairFrame)));
+    final (:peer, :session) = await _receiverHandshake(
+      io,
+      code: code,
+      device: device,
+      purpose: tomSecretsRemoteAdminPurpose,
+    );
+    await io.seal(session, 'A', {'op': 'device', 'linkKey': linkKey.toJson()});
+    final m = await io.sealed(session, 'service', 'B');
+    final identityKey = _bytes(m['identityKey']);
+    if (identityKey.length != tomSecretsIdentityKeyLength) {
+      throw const FormatException('not an identity key');
+    }
+    return TomSecretsRemoteAdminServicePaired._(
+      peer,
+      identityKey,
+      TomSecretsLinkPublicKey.fromJson((m['linkKey']! as Map).cast()),
+    );
+  } on TomSecretsPairingException {
+    rethrow;
+  } on Object catch (e) {
+    throw TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      e is FormatException ? e.message : 'the service sent no keys',
+    );
+  } finally {
+    await frames.cancel();
+    await channel.close();
   }
 }
 

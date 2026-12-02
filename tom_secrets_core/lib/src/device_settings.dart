@@ -170,6 +170,7 @@ final class TomSecretsDeviceSettings {
     this.approvalTimeout = const Duration(seconds: 60),
     this.codeTimeout = const Duration(minutes: 5),
     this.approvalLink,
+    this.remoteAdmin,
     this.otherKeyWarningDays = 30,
     this.keyPairAgeMonths = 24,
     this.primaryKeyAgeMonths = tomSecretsPrimaryKeyMonths,
@@ -216,6 +217,7 @@ final class TomSecretsDeviceSettings {
         seconds: intOf('codeTimeoutSeconds', d.codeTimeout.inSeconds),
       ),
       approvalLink: json['approvalLink'] as String?,
+      remoteAdmin: json['remoteAdmin'] as String?,
       otherKeyWarningDays: intOf('otherKeyWarningDays', d.otherKeyWarningDays),
       keyPairAgeMonths: intOf('keyPairAgeMonths', d.keyPairAgeMonths),
       primaryKeyAgeMonths: intOf('primaryKeyAgeMonths', d.primaryKeyAgeMonths),
@@ -285,6 +287,11 @@ final class TomSecretsDeviceSettings {
   /// LAN address, never all interfaces); null: no link (protocol.md 9.7).
   final String? approvalLink;
 
+  /// Where a standalone service listens for the manager apps paired with it
+  /// for remote admin (`address:port`); null: it does not (protocol.md
+  /// 6.9). An in-app service never listens.
+  final String? remoteAdmin;
+
   /// How many days before its due date the reminders of a key other than
   /// the GitHub token start (part-key-rotation, Reminders; DP-85: 30).
   final int otherKeyWarningDays;
@@ -318,6 +325,7 @@ final class TomSecretsDeviceSettings {
     'approvalTimeoutSeconds': approvalTimeout.inSeconds,
     'codeTimeoutSeconds': codeTimeout.inSeconds,
     'approvalLink': ?approvalLink,
+    'remoteAdmin': ?remoteAdmin,
     'otherKeyWarningDays': otherKeyWarningDays,
     'keyPairAgeMonths': keyPairAgeMonths,
     'primaryKeyAgeMonths': primaryKeyAgeMonths,
