@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.47
+
+- A vault's version against a rollback (protocol.md 6.8): `tsm.version` in
+  the KDBX meta data, raised by every write (`tomSecretsSaveVersioned`,
+  `tomSecretsEncodeStored`, the cycle's writes); a merge stands above both
+  sides. The cycle and `tomSecretsMergeVaults` refuse a remote side older
+  than the base (`TomSecretsRolledBackException`).
+- A compaction trailer counts only from the head the device knew
+  (`TomSecretsBranchCompacted.fromKnown`, `tomSecretsClassifyMove`'s
+  `baseHead`), else only when the file is not older than the base.
+- `TomSecretsKnownVersions`; the device container keeps the versions seen
+  and the revocations seen (`seeVersions`, `acceptVersion`,
+  `rememberRevoked`); the pairing bundle hands the giver's versions over
+  (`vaultVersions`), which the paired first run keeps.
+- Grants with an expiry: `tsm-grant-v2` (`expires`), `tomSecretsSignedLabelOf`,
+  `tomSecretsGrantExpired`, `tomSecretsGrantLifetime` (365 days),
+  `tomSecretsGrantRenewWithin` (30 days).
+
 ## 0.2.46
 
 - The device container shared by two services of one user (the manager

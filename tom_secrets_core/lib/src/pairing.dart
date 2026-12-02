@@ -34,6 +34,7 @@ import 'outer.dart' show TomSecretsSlotPublicKey;
 import 'pairing_words.dart';
 import 'relay.dart';
 import 'signed_objects.dart';
+import 'vault_version.dart';
 
 /// The pairing protocol's version (each side's first message carries it).
 const int tomSecretsPairingVersion = 1;
@@ -529,6 +530,7 @@ final class TomSecretsPairingBundle {
     required this.giverKeys,
     this.configYaml,
     this.tokens = const [],
+    this.vaultVersions = const {},
   });
 
   /// From [toJson].
@@ -546,6 +548,9 @@ final class TomSecretsPairingBundle {
           for (final t in (json['tokens'] as List? ?? const []).cast<Map>())
             TomSecretsPairingToken.fromJson(t.cast()),
         ],
+        vaultVersions: TomSecretsKnownVersions.fromJson(
+          json['vaultVersions'],
+        ).all,
       );
 
   /// The vaults, the primary among them when it was chosen.
@@ -560,12 +565,18 @@ final class TomSecretsPairingBundle {
   /// Tokens pasted for the receiving device.
   final List<TomSecretsPairingToken> tokens;
 
+  /// The highest version the giving device has seen of each vault, by
+  /// locator (protocol.md 6.8): the receiving device takes no older file of
+  /// them from its first fetch on.
+  final Map<String, int> vaultVersions;
+
   /// The JSON sent.
   Map<String, Object?> toJson() => {
     'vaults': [for (final v in vaults) v.toJson()],
     'giverKeys': giverKeys.toJson(),
     'configYaml': ?configYaml,
     if (tokens.isNotEmpty) 'tokens': [for (final t in tokens) t.toJson()],
+    if (vaultVersions.isNotEmpty) 'vaultVersions': vaultVersions,
   };
 }
 

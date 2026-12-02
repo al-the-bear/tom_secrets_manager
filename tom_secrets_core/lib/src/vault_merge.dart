@@ -16,6 +16,8 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_core_sync/tom_core_sync.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'vault_version.dart';
+
 /// The custom-data key of an entry's open conflicts.
 const String tomSecretsConflictKey = 'tsm.conflict';
 
@@ -128,6 +130,25 @@ TomSecretsMergeResult tomSecretsMergeVaults({
   String? location,
 }) {
   final at = (now ?? DateTime.now()).toUtc();
+  // The merge is newer than both sides: its version starts at the higher,
+  // and the write that follows raises it (protocol.md 6.8).
+  final version = [
+    tomSecretsVaultVersionOf(ours),
+    tomSecretsVaultVersionOf(theirs),
+  ].reduce((a, b) => a > b ? a : b);
+  // A remote side older than the base is a rollback (protocol.md 6.8):
+  // its differences from the base are not someone's edits.
+  if (base != null) {
+    final known = tomSecretsVaultVersionOf(base);
+    final found = tomSecretsVaultVersionOf(theirs);
+    if (found < known) {
+      throw TomSecretsRolledBackException(
+        location ?? '',
+        known: known,
+        found: found,
+      );
+    }
+  }
   if (ours.body.rootGroup.uuid != theirs.body.rootGroup.uuid) {
     throw TomMergeRefusedException(
       'their root groups differ, so they are not copies of one vault.',
@@ -229,6 +250,7 @@ TomSecretsMergeResult tomSecretsMergeVaults({
     theirsSnapshot: t,
     meta: metaMerge.merged,
   );
+  tomSecretsSetVaultVersion(ours, version);
   final keptGroups = [
     for (final key in {...o.groups.keys, ...t.groups.keys})
       if (!groupMerge.merged.containsKey(key) &&
@@ -386,7 +408,8 @@ final class _Snapshot {
     }
     final meta = {
       for (final e in file.body.meta.customData.entries)
-        e.key: _Attr(e.key, e.value),
+        // The version is not merged per key: the merge takes the higher.
+        if (e.key != tomSecretsVersionKey) e.key: _Attr(e.key, e.value),
     };
     return _Snapshot(entries, groups, meta);
   }
@@ -596,7 +619,9 @@ void _apply({
   // Meta custom data.
   final custom = ours.body.meta.customData;
   for (final key in custom.keys.toList()) {
-    if (!meta.containsKey(key)) custom.remove(key);
+    if (key != tomSecretsVersionKey && !meta.containsKey(key)) {
+      custom.remove(key);
+    }
   }
   for (final MapEntry(:key, :value) in meta.entries) {
     if (custom[key] != value.value) custom[key] = value.value;

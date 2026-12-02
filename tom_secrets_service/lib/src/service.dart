@@ -50,7 +50,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.36.0';
+const String tomSecretsServiceVersion = '0.37.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -1276,7 +1276,17 @@ final class TomSecretsService
       // The slot key opens the format-2 vaults: taken before
       // they are opened.
       await _takeSlotKey(trust);
+      // The versions this device has seen (protocol.md 6.8): no older file
+      // is taken as current; what rises is kept.
+      await _takeUpVersions();
+      _vaults.checkVersions();
       await _vaults.openStores(machine: machine, served: settings.servedStores);
+      _vaults.checkVersions();
+      for (final s in _vaults.status) {
+        if (s.state == TomSecretsStoreState.rolledBack) {
+          log.info('rolled_back', {'store': s.name});
+        }
+      }
       _audit = TomSecretsAuditLog(
         '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit',
         _trust!.auditKey,
@@ -2188,6 +2198,24 @@ final class TomSecretsService
     }
   }
 
+  /// Joins the versions this device has seen (the device settings
+  /// container's and the ones the vault set saw) and keeps them in both:
+  /// from now on every version that rises is written there.
+  Future<void> _takeUpVersions() async {
+    final device = _device;
+    if (device == null) return;
+    _vaults.knownVersions.merge(device.knownVersions);
+    await device.seeVersions(_vaults.knownVersions.all);
+    _vaults.onVersionsSeen = (raised) => unawaited(
+      _device?.seeVersions(raised).catchError((Object e) {
+        log.error('versions_not_kept', e);
+        return false;
+      }),
+    );
+    _vaults.onVersionAccepted = (locator, version) async =>
+        _device?.acceptVersion(locator, version);
+  }
+
   /// Takes up the device container's changes another service of this user
   /// wrote (protocol.md 6.7): the trust into the object held, the settings
   /// applied as a `settings.set` applies them.
@@ -2196,6 +2224,7 @@ final class TomSecretsService
     if (device == null) return;
     final old = device.settings;
     if (!await device.refresh()) return;
+    _vaults.knownVersions.merge(device.knownVersions);
     if (jsonEncode(old.toJson()) != jsonEncode(device.settings.toJson())) {
       await _applySettings(old, device.settings);
     }
@@ -2401,6 +2430,8 @@ final class TomSecretsService
       'rewritten': {'head': status.rewrittenHead},
     if (status.keyChanged) 'keyChanged': true,
     'reason': ?status.reason,
+    if (status.rollback case final r?)
+      'rollback': {'known': r.known, 'found': r.found},
   });
 
   /// Answers the rewritten branch of [store] (`history.resolve`, protocol.md
@@ -2410,12 +2441,19 @@ final class TomSecretsService
     String store, {
     required bool takeRemote,
   }) async {
+    // A rolled-back store (protocol.md 6.8): `remote` takes the older file,
+    // `merge` writes this device's copy back over it.
+    final rolledBack = _vaults.status.any(
+      (s) => s.name == store && s.state == TomSecretsStoreState.rolledBack,
+    );
     final result = await _serial(
       () => _tellingStates(
-        () => _vaults.resolveRewritten(store, takeRemote: takeRemote),
+        () => rolledBack
+            ? _vaults.resolveRollback(store, keepLocal: !takeRemote)
+            : _vaults.resolveRewritten(store, takeRemote: takeRemote),
       ),
     );
-    log.info('history_resolved', {
+    log.info(rolledBack ? 'rollback_resolved' : 'history_resolved', {
       'store': store,
       'take': takeRemote ? 'remote' : 'merge',
       'conflicts': result.conflicts,
@@ -3424,6 +3462,18 @@ final class TomSecretsService
 
   @override
   Future<void> writeTrust() => _device!.writeTrust(_trust!);
+
+  /// The highest version this device has seen of each vault (protocol.md
+  /// 6.8), by locator.
+  Map<String, int> get knownVaultVersions => _vaults.knownVersions.all;
+
+  @override
+  Set<String> get rememberedRevocations => _device?.revokedGrants ?? const {};
+
+  @override
+  Future<void> rememberRevocations(Iterable<String> ids) async {
+    await _device?.rememberRevoked(ids);
+  }
 
   /// The device settings of `settings.get` (protocol.md 6.3): the settings,
   /// the command-line approval switch and the stores the primary names.
@@ -6039,6 +6089,9 @@ final class _AdminSession {
             'id': id,
             'device': service.trust.device,
             ...keys.toJson(),
+            // For the bundle (protocol.md 6.8): the new device takes no
+            // file older than these.
+            'vaultVersions': service.knownVaultVersions,
           });
         case 'pair.record':
           final device = m['device'];

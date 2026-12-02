@@ -23,6 +23,8 @@
   - [TomSecretsBranchAhead](#tomsecretsbranchahead)
   - [TomSecretsBranchCompacted](#tomsecretsbranchcompacted)
   - [TomSecretsBranchRewritten](#tomsecretsbranchrewritten)
+  - [TomSecretsRolledBackException](#tomsecretsrolledbackexception)
+  - [TomSecretsKnownVersions](#tomsecretsknownversions)
   - [TomSecretsCompactionException](#tomsecretscompactionexception)
   - [TomSecretsCompactionSettings](#tomsecretscompactionsettings)
   - [TomSecretsCompactionResult](#tomsecretscompactionresult)
@@ -491,7 +493,7 @@ The history was compacted: the base left it, and the new history starts at a roo
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsBranchCompacted({root, from})` | const | Compacted by the root `root` from the old head `from`. |
+| `TomSecretsBranchCompacted({root, from, fromKnown = true})` | const | Compacted by the root `root` from the old head `from`. The trailer is taken as it is only when `from` is the head the device knew (`fromKnown`); otherwise the cycle takes it as a compaction only when the file's version shows it is not older than the base (protocol.md 6.8), else as rewritten. |
 
 #### Properties
 
@@ -499,6 +501,7 @@ The history was compacted: the base left it, and the new history starts at a roo
 | --- | --- | --- |
 | `root` | `String` | The new root commit. |
 | `from` | `String` | The head the compaction replaced. |
+| `fromKnown` | `bool` | Whether `from` is the head this device knew. |
 
 ---
 
@@ -519,6 +522,40 @@ The history was rewritten without a compaction's trailer (a force push), or coul
 | Property | Type | Description |
 | --- | --- | --- |
 | `reason` | `String` | Why the move counts as rewritten. |
+
+---
+
+### TomSecretsRolledBackException
+
+A file older than the newest this device has seen of its vault (protocol.md 6.8): a writer of the repository committed an earlier file again. Thrown by the cycle's merge (`TomSecretsVaultUnit.pull` and `push`) and by `tomSecretsMergeVaults` for a remote side older than the base.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsRolledBackException(locator, {known, found})` | const constructor | The vault at `locator` at `found`, where this device knew `known`. |
+| `locator` | `String` | The vault's locator. |
+| `known` | `int` | The highest version this device has seen. |
+| `found` | `int` | The version of the file found. |
+
+---
+
+### TomSecretsKnownVersions
+
+The highest version this device has seen of each vault, by locator (kept in the device settings container, handed to a paired device).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsKnownVersions([Map<String, int>? versions])` | constructor | `versions` by locator. |
+| `TomSecretsKnownVersions.fromJson(Object? json)` / `.parse(String? text)` | factories | From its JSON (`{locator: version}`); entries that are not a version are left out. |
+| `of(locator)` | `int` | The highest version seen, 0 when none. |
+| `all` | `Map<String, int>` | Every vault's version. |
+| `see(locator, version)` | `bool` | Records `version` when higher than the one known; whether it was. |
+| `accept(locator, version)` | `void` | Sets `version` even when lower: the user took an older file. |
+| `merge(other)` | `bool` | Takes the higher version of each vault of `other`; whether anything changed. |
+| `toJson()` | `Map<String, int>` | Its JSON. |
 
 ---
 
@@ -610,6 +647,7 @@ What a compaction did.
 | `tomSecretsCompactionScriptPath` | `String` | The script's path in a vault repository. |
 | `tomSecretsCompactionConfigPath` | `String` | The configuration's path in a vault repository. |
 | `tomSecretsTokenExpirationHeader` | `String` | The header GitHub answers a token with an expiry with. |
+| `tomSecretsVersionKey` | `String` | The meta custom-data key of a vault's version, `tsm.version` (protocol.md 6.8). |
 
 ### Functions
 
@@ -618,9 +656,13 @@ What a compaction did.
 | `tomSecretsDeviceCommitter` | `GitHubGitIdentity tomSecretsDeviceCommitter(String device)` | The committer and author of the cycle's commits for `device`: the device name with a placeholder address, `<device>@tsm.invalid` (`.invalid` never resolves, RFC 2606). The composition root passes it as `TomGitHubStorage(committer: ...)`. |
 | `tomSecretsConflictsOf` | `List<TomSecretsEntryConflict> tomSecretsConflictsOf(KdbxEntry entry)` | The open conflicts recorded on `entry`. |
 | `tomSecretsSettleConflicts` | `void tomSecretsSettleConflicts(KdbxEntry entry)` | Settles `entry`'s conflicts: the record goes; the history keeps the loser. |
-| `tomSecretsMergeVaults` | `TomSecretsMergeResult tomSecretsMergeVaults({required KdbxFile? base, required KdbxFile ours, required KdbxFile theirs, DateTime? now, String? location})` | Merges `theirs` into `ours` against their common `base` (null: an empty base, the force-pushed case, where everything present counts as added). `ours` becomes the merged copy; `base` and `theirs` are only read. |
+| `tomSecretsMergeVaults` | `TomSecretsMergeResult tomSecretsMergeVaults({required KdbxFile? base, required KdbxFile ours, required KdbxFile theirs, DateTime? now, String? location})` | Merges `theirs` into `ours` against their common `base` (null: an empty base, the force-pushed case, where everything present counts as added). `ours` becomes the merged copy, its version the higher of `ours` and `theirs`; `base` and `theirs` are only read. A `theirs` older than `base` (protocol.md 6.8) throws `TomSecretsRolledBackException`. |
+| `tomSecretsVaultVersionOf` | `int tomSecretsVaultVersionOf(KdbxFile file)` | The version of `file`: 0 for a file written before versions were kept. |
+| `tomSecretsSetVaultVersion` | `void tomSecretsSetVaultVersion(KdbxFile file, int version)` | Sets `file`'s version (a merge's, the higher of its sides). |
+| `tomSecretsBumpVaultVersion` | `int tomSecretsBumpVaultVersion(KdbxFile file, {int atLeast = 0})` | Raises `file`'s version by one, to above `atLeast` when that is higher: what every write does. |
+| `tomSecretsSaveVersioned` | `Future<Uint8List> tomSecretsSaveVersioned(KdbxFile file)` | `file`'s bytes as written, its version raised first. `tomSecretsEncodeStored` and the cycle's writes use it. |
 | `tomSecretsBlobId` | `String tomSecretsBlobId(List<int> bytes)` | The git blob id of `bytes`: SHA-1 over `blob <length>\0` and the bytes, the id the remote's tree names the file by. |
-| `tomSecretsClassifyMove` | `Future<TomSecretsBranchMove> tomSecretsClassifyMove(TomSecretsCommitReader reader, {required String path, required String baseBlob, required String head, int maxCommits = 100})` | How the branch moved from the base to `head`: the history behind `head` is walked (newest first, every parent) until a commit whose file at `path` is `baseBlob` is found, or every path ends at a root commit, or `maxCommits` commits were read. |
+| `tomSecretsClassifyMove` | `Future<TomSecretsBranchMove> tomSecretsClassifyMove(TomSecretsCommitReader reader, {required String path, required String baseBlob, required String head, String? baseHead, int maxCommits = 100})` | How the branch moved from the base to `head`: the history behind `head` is walked (newest first, every parent) until a commit whose file at `path` is `baseBlob` is found, or every path ends at a root commit, or `maxCommits` commits were read. |
 | `tomSecretsCompactionMessage` | `String tomSecretsCompactionMessage({required String compactedBy, required String oldHead, required int retentionDays})` | The root commit's message: a subject naming who compacted, then the trailers. |
 | `tomSecretsCompact` | `Future<TomSecretsCompactionResult> tomSecretsCompact({required GitHttpRemote remote, required TomSecretsCommitReader reader, required String branch, required String device, int retentionDays = 0, DateTime? now, int maxAttempts = 3})` | Compacts `branch` of `remote` for `device`: a new root commit holding the files as they were `retentionDays` days before `now` (0: as they are now), every later commit of the first-parent line re-created on it with the same tree, message, author and committer, the older ones dropped. |
 | `tomSecretsGitHubRemote` | `GitHttpRemote tomSecretsGitHubRemote(TomSecretsGitHubLocator locator, {required Future<String?> Function() token, http.Client? client})` | The git remote of a `github:` vault's repository for `tomSecretsCompact`: `https://github.com/<owner>/<repository>.git` over smart HTTP, the vault token sent as `x-access-token` (the GitHub token the cycle uses; a compaction needs contents write, no more). |

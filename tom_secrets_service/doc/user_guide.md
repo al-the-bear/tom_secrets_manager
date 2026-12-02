@@ -457,6 +457,8 @@ stateDiagram-v2
     token_expired --&gt; current: new token, reload
     current --&gt; needs_unlock: its key changed
     needs_unlock --&gt; current: the new keys arrive
+    current --&gt; rolled_back: an older file found
+    rolled_back --&gt; current: history.resolve
     unavailable --&gt; current: refresh succeeds
   }
 ```
@@ -469,6 +471,7 @@ stateDiagram-v2
 | `token_expired` | GitHub refused the repository's token | the copy held (memory or the offline cache) |
 | `needs_unlock` | its key changed since the unlock (another device re-keyed it) | its copy under the old key, read-only (when it has one) |
 | `unavailable` | it could not be fetched and has no copy (waiting for GitHub) | nothing |
+| `rolled_back` | its file is older than the version this machine has seen: someone who can write its repository or folder put an earlier file back | the copy held, read-only; an older file found first, flagged; nothing is written until the app's question is answered |
 
 Each change of a vault's state is an event the app shows (`store_state`).
 A vault whose branch on GitHub was rewritten without a compaction is
@@ -821,6 +824,7 @@ password carries it out.
 | a vault `offline` | GitHub cannot be reached | nothing: it serves its copy and fetches again by itself |
 | a vault `token_expired` | GitHub refused the repository's token | renew the token in the app's Keys screen or sign in again (`tsm login`), then `tsm reload` |
 | a vault `needs_unlock` | another device re-keyed it | wait for the primary to bring the new keys, or `tsm lock` and `tsm unlock` |
+| a vault `rolled_back` | its file is older than the version this machine has seen: an earlier file was put back (its repository's token may be in other hands) | answer the app's question: keep this machine's copy (written back) or take the older file; check who can write the repository and renew its tokens |
 | programs wait and never get an answer | the service is locked, or no approver is reachable | unlock it; answer the approval code (`tsm approvals`) |
 | `service.log` shows `refresh_failed` | a fetch failed | see the vault's state in `tsm status` |
 

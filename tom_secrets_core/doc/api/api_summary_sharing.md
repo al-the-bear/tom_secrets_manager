@@ -326,6 +326,7 @@ The domain labels of the signed objects.
 | Property | Type | Description |
 | --- | --- | --- |
 | `grant` | `String` | A grant. |
+| `grantExpiring` | `String` | A grant with an expiry (`expires`), `tsm-grant-v2`: a grant naming one is signed and checked under it (`tomSecretsSignedLabelOf`). |
 | `revoke` | `String` | A revocation. |
 | `approval` | `String` | An approval record. |
 | `keyChange` | `String` | A key-change statement. |
@@ -968,7 +969,7 @@ What the giving side hands over (the pairing bundle): the vaults chosen with the
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsPairingBundle({vaults, giverKeys, configYaml, tokens})` | const | A bundle. |
+| `TomSecretsPairingBundle({vaults, giverKeys, configYaml, tokens, vaultVersions})` | const | A bundle. |
 | `TomSecretsPairingBundle.fromJson(json)` | factory | From `toJson`. |
 
 #### Properties
@@ -979,6 +980,7 @@ What the giving side hands over (the pairing bundle): the vaults chosen with the
 | `giverKeys` | `TomSecretsPairingPeerKeys` | The giving device's public keys. |
 | `configYaml` | `String?` | The dimension configuration (`tsm.config`), or null. |
 | `tokens` | `List<TomSecretsPairingToken>` | Tokens pasted for the receiving device. |
+| `vaultVersions` | `Map<String, int>` | The highest version the giving device has seen of each vault, by locator (protocol.md 6.8): the receiving device takes no older file of them. |
 
 #### Methods
 
@@ -1825,6 +1827,9 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsSignedBytes` | `Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). |
 | `tomSecretsApproverKeyId` | `String tomSecretsApproverKeyId(List<int> ed25519, List<int> mlDsa65)` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). |
 | `tomSecretsVerifiedBy` | `Future<bool> tomSecretsVerifiedBy(TomSecretsApproverPublicKey key, String label, Uint8List bytes, List<Map<String, Object?>> signatures)` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). |
+| `tomSecretsSignedLabelOf` | `String tomSecretsSignedLabelOf(String label, Map<String, Object?> object)` | The label `object` is signed under as an object of `label`: a grant naming `expires` is a `grantExpiring`, every other object its `label`. `signObject` and `tomSecretsAcceptedBy` use it. |
+| `tomSecretsGrantExpiry` | `DateTime? tomSecretsGrantExpiry(Map<String, Object?> object)` | When the grant `object` expires, or null for one without an expiry. |
+| `tomSecretsGrantExpired` | `bool tomSecretsGrantExpired(Map<String, Object?> object, DateTime now)` | Whether the grant has expired at `now`. |
 | `tomSecretsAcceptedBy` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(String label, Map<String, Object?> object, Iterable<TomSecretsApproverPublicKey> recorded)` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. |
 | `tomSecretsAcceptKeyChange` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(Map<String, Object?> statement, TomSecretsApproverPublicKey oldKey)` | The new key of a key-change `statement` when it is accepted (9.4): its old key is `oldKey`, `newKeyId` is the id of the keys it carries, and the old and the new key both signed it with both algorithms. Null otherwise. |
 | `tomSecretsBase32` | `String tomSecretsBase32(List<int> bytes)` | RFC 4648 base32 of `bytes`, upper case, without padding. |

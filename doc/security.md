@@ -349,6 +349,22 @@ local service the app did not start is pinned by comparing its words.
 (`client/admin/starter.dart`, `client/admin/byte_channel.dart`,
 `service/service.dart`.)
 
+### A vault's version and the versions a device knows
+
+Every write of a vault raises its version, a counter in the KDBX meta data
+(`tsm.version`): inside the encrypted file, so only a holder of the vault's
+keys can raise it. Each device keeps the highest version it has seen of
+each vault in its device settings container (the phone in its
+preferences), and a pairing hands the giver's to the new device. A file
+found below it is a rollback: the store is `rolled_back`, its copy held
+served read-only (an older file found first, flagged), its saves and the
+service's own writes of the primary refused, until the user takes the
+older file or writes the copy held back (`history.resolve`). A three-way
+merge never takes a remote side older than its base. The device also keeps
+the grant revocations it has seen, and grants end after 365 days unless
+used. (`core/vault_version.dart`, `core/vault_merge.dart`,
+`core/device_settings.dart`, `service/vault_set.dart`, `protocol.md` 6.8.)
+
 ### Device settings from `tsm` and over the approval link
 
 `tsm settings` reads and changes this machine's device settings
@@ -1223,7 +1239,7 @@ are held in memory.
 | Threat | Why it fails |
 | --- | --- |
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
-| A stolen or read GitHub account | The repository holds only encrypted files; a rewritten history is shown to the user, who decides; every running service keeps the copy it holds |
+| A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
 | A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
@@ -1247,6 +1263,12 @@ are held in memory.
   and emergency sheet): there is no recovery.
 - **What GitHub and a relay see around the data:** names, sizes, times,
   which devices talk.
+- **A repository writer who deletes or withholds:** a stolen GitHub
+  account can delete a vault file or keep the branch where it is; devices
+  then serve the copy they hold, and a device that has never seen a vault
+  (and was not paired by one that has) cannot tell an older file from the
+  current one. It cannot make a device take an older file as current
+  where the version was seen, nor raise a version without the keys.
 - **What a removed member already saw:** removal protects what comes after;
   the rotation offer covers the rest.
 

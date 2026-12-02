@@ -37,9 +37,18 @@ enum TomSecretsSignedKind {
   /// The signed object's domain label.
   final String label;
 
-  /// The members besides the signed ones that the entry keeps.
-  static const extraFields = ['lastUsed'];
+  /// The members besides the signed ones of its label that the entry keeps
+  /// (`expires` is signed under [TomSecretsSignedLabels.grantExpiring]).
+  static const extraFields = ['lastUsed', 'expires'];
 }
+
+/// How long a grant holds from when it is signed (protocol.md 7.3): it
+/// names its end as `expires`.
+const Duration tomSecretsGrantLifetime = Duration(days: 365);
+
+/// A grant still used this close to its end is signed again for another
+/// [tomSecretsGrantLifetime] by the host it applies to.
+const Duration tomSecretsGrantRenewWithin = Duration(days: 30);
 
 /// The field naming an entry's kind.
 const String _kindField = 'tsm.kind';

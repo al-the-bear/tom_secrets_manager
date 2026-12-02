@@ -250,8 +250,13 @@ void main() {
   }
 
   /// Another device writing [file] to [locator] on GitHub.
-  Future<void> put(String locator, KdbxFile file) async =>
-      putBytes(locator, await file.save());
+  // Another device's writes: each raises the version above everything the
+  // service held (protocol.md 6.8), as a real write does.
+  var writes = 1000;
+  Future<void> put(String locator, KdbxFile file) async {
+    tomSecretsSetVaultVersion(file, ++writes);
+    await putBytes(locator, await file.save());
+  }
 
   KdbxFile primaryVault({bool withOther = true, DateTime? otherExpires}) {
     final primary = _vault('primary', primaryPassword, {

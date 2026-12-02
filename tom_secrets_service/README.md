@@ -564,6 +564,14 @@ keys and the vault files beside the listed vaults.
 
 ### `github:` vaults, the offline cache and the refresh
 
+- **The version** (protocol.md 6.8): every store opened is checked against
+  the highest version of its vault this device has seen
+  (`TomSecretsVaultSet.knownVersions`, kept in the device container and
+  handed to a paired device): an older file is `rolled_back`, served from
+  the copy held, saves and the service's own primary writes refused until
+  `history.resolve` (`resolveRollback`) writes the copy back or takes the
+  older file.
+
 - **`github:` vaults** (`TomSecretsGitHubOpener`) are opened through
   `tom_secrets_core`'s `TomSecretsVaultUnit` over `TomGitHubStorage` (the REST
   API, no clone). Each repository's token is asked for on every request: the

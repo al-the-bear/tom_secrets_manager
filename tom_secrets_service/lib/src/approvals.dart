@@ -45,6 +45,14 @@ abstract interface class TomSecretsApprovalHost {
   /// Commits the trust material (recorded pins, keys).
   Future<void> writeTrust();
 
+  /// The grant revocations this device has seen (its device settings
+  /// container, protocol.md 7.3): applied whatever the vault holds, so a
+  /// rolled-back vault cannot bring a revoked grant back.
+  Set<String> get rememberedRevocations;
+
+  /// Keeps the revoked grant [ids].
+  Future<void> rememberRevocations(Iterable<String> ids);
+
   /// Whether an approver app is attached (a subscribed admin that is not
   /// `tsm`).
   bool get hasLocalApprover;
@@ -374,16 +382,23 @@ final class TomSecretsApprovals
     // before the grants, which its new key signed again.
     if (await _takeKeyChanges(group)) await service.writeTrust();
     final keys = await service.trust.grantKeys();
-    _revoked.clear();
+    _revoked
+      ..clear()
+      ..addAll(service.rememberedRevocations);
+    final seen = <String>[];
     for (final r in group.read(service.host, TomSecretsSignedKind.revocation)) {
       if (r['host'] == service.host &&
           await tomSecretsAcceptedBy(TomSecretsSignedLabels.revoke, r, keys) !=
               null) {
-        _revoked.add(r['grantId']! as String);
+        final id = r['grantId']! as String;
+        if (_revoked.add(id)) seen.add(id);
       } else {
         service.log.info('revocation_ignored', {'grantId': r['grantId']});
       }
     }
+    // Kept by the device, so they hold even when the vault loses them.
+    if (seen.isNotEmpty) await service.rememberRevocations(seen);
+    final now = service.now;
     _grants.clear();
     for (final g in group.read(service.host, TomSecretsSignedKind.grant)) {
       final key = g['host'] == service.host
@@ -394,6 +409,10 @@ final class TomSecretsApprovals
         continue;
       }
       if (_revoked.contains(g['id'])) continue;
+      if (tomSecretsGrantExpired(g, now)) {
+        service.log.info('grant_expired', {'grantId': g['id']});
+        continue;
+      }
       _grants.add(TomSecretsGrant._(g, key.keyId));
     }
     _pending.removeWhere(
@@ -1322,15 +1341,18 @@ final class TomSecretsApprovals
     final primary = service.primary;
     if (primary == null) throw StateError('locked');
     final key = await service.trust.approverKey();
+    final created = service.now;
     final grant = await key.signObject(TomSecretsSignedLabels.grant, {
       'id': _newId('g'),
       'host': spec['host'],
       'subject': spec['subject'],
       'secret': spec['secret'],
       'decision': spec['decision'],
-      'created': DateTime.now().toUtc().toIso8601String(),
+      'created': created.toIso8601String(),
       'pin': ?spec['pin'],
       'approver': service.trust.device,
+      // Every grant ends (protocol.md 7.3); one in use is signed again.
+      'expires': created.add(tomSecretsGrantLifetime).toIso8601String(),
     });
     TomSecretsGrantsGroup(
       primary,
@@ -1397,15 +1419,58 @@ final class TomSecretsApprovals
     final primary = service.primary;
     if (_lastUsed.isEmpty || primary == null) return false;
     final group = TomSecretsGrantsGroup(primary);
+    final renewed = await _renewUsed(group);
     final written = [
       for (final MapEntry(key: id, value: time) in _lastUsed.entries)
         if (group.setLastUsed(service.host, id, time)) id,
     ];
-    if (written.isEmpty) return false;
+    if (written.isEmpty && renewed == 0) return false;
     written.forEach(_lastUsed.remove);
     await service.savePrimary();
-    service.log.info('last_used_written', {'grants': written.length});
+    service.log.info('last_used_written', {
+      'grants': written.length,
+      if (renewed > 0) 'renewed': renewed,
+    });
+    if (renewed > 0) await reload();
     return true;
+  }
+
+  /// Signs again, for another [tomSecretsGrantLifetime], every grant of
+  /// this host used since the last write that ends within
+  /// [tomSecretsGrantRenewWithin], with this device's key (it applies to this
+  /// host, which accepts its own key); a revoked grant is never renewed.
+  /// Answers how many.
+  Future<int> _renewUsed(TomSecretsGrantsGroup group) async {
+    final now = service.now;
+    bool renewable(Map<String, Object?> g) {
+      final at = tomSecretsGrantExpiry(g);
+      return at != null &&
+          _lastUsed.containsKey(g['id']) &&
+          !_revoked.contains(g['id']) &&
+          at.isAfter(now) &&
+          !at.isAfter(now.add(tomSecretsGrantRenewWithin));
+    }
+
+    final due = [
+      for (final g in group.read(service.host, TomSecretsSignedKind.grant))
+        if (renewable(g)) g,
+    ];
+    if (due.isEmpty) return 0;
+    final key = await service.trust.approverKey();
+    for (final g in due) {
+      final renewed = {...g}
+        ..remove('signatures')
+        ..remove('lastUsed')
+        ..['approver'] = service.trust.device
+        ..['expires'] = now.add(tomSecretsGrantLifetime).toIso8601String();
+      group.write(
+        service.host,
+        TomSecretsSignedKind.grant,
+        await key.signObject(TomSecretsSignedLabels.grant, renewed),
+      );
+    }
+    service.log.info('grants_renewed', {'grants': due.length});
+    return due.length;
   }
 
   /// Revokes the grant [grantId] of [host] (`grants.revoke`): a signed
@@ -1423,7 +1488,11 @@ final class TomSecretsApprovals
     TomSecretsGrantsGroup(primary)
       ..write(host, TomSecretsSignedKind.revocation, revocation)
       ..remove(host, TomSecretsSignedKind.grant, {'id': grantId});
-    if (host == service.host) _applyRevocation(grantId);
+    if (host == service.host) {
+      _applyRevocation(grantId);
+      // Kept by the device at once (protocol.md 7.3).
+      await service.rememberRevocations([grantId]);
+    }
     await service.savePrimary();
     await service.writeTrust();
     service.log.info('grant_revoked', {'host': host, 'grantId': grantId});
@@ -1813,6 +1882,7 @@ final class TomSecretsApprovals
             return;
           }
           _applyRevocation(revocation['grantId']! as String);
+          await service.rememberRevocations([revocation['grantId']! as String]);
           await service.writeTrust();
           await ok();
         case 'keychange':

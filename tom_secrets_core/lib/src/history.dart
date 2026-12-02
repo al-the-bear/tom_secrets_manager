@@ -242,15 +242,28 @@ final class TomSecretsBranchAhead extends TomSecretsBranchMove {
 /// The history was compacted: the base left it, and the new history starts
 /// at a root commit carrying `Tsm-Compacted-From`. Its files continue the
 /// base's line, so the cycle merges against its base as usual.
+///
+/// The trailer is a commit message anyone who writes the repository can
+/// write: it is taken as it is only when [from] is the head this device
+/// knew ([fromKnown]). Otherwise the cycle takes it as a compaction only
+/// when the file's version shows it is not older than the base (protocol.md
+/// 6.8), else as rewritten.
 final class TomSecretsBranchCompacted extends TomSecretsBranchMove {
   /// Compacted by the root [root] from the old head [from].
-  const TomSecretsBranchCompacted({required this.root, required this.from});
+  const TomSecretsBranchCompacted({
+    required this.root,
+    required this.from,
+    this.fromKnown = true,
+  });
 
   /// The new root commit.
   final String root;
 
   /// The head the compaction replaced.
   final String from;
+
+  /// Whether [from] is the head this device knew.
+  final bool fromKnown;
 }
 
 /// The history was rewritten without a compaction's trailer (a force push),
@@ -275,6 +288,7 @@ Future<TomSecretsBranchMove> tomSecretsClassifyMove(
   required String path,
   required String baseBlob,
   required String head,
+  String? baseHead,
   int maxCommits = 100,
 }) async {
   final seen = <String>{head};
@@ -294,7 +308,11 @@ Future<TomSecretsBranchMove> tomSecretsClassifyMove(
     read++;
     final from = commit.compactedFrom;
     if (from != null) {
-      compaction ??= TomSecretsBranchCompacted(root: commit.id, from: from);
+      compaction ??= TomSecretsBranchCompacted(
+        root: commit.id,
+        from: from,
+        fromKnown: baseHead != null && from == baseHead,
+      );
     }
     for (final parent in commit.parents) {
       if (seen.add(parent)) queue.add(parent);

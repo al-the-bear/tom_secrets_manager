@@ -7,6 +7,7 @@
 /// of it.
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -39,7 +40,13 @@ enum TomSecretsStoreState {
   needsUnlock('needs_unlock'),
 
   /// Could not be opened and has no copy to serve.
-  unavailable('unavailable');
+  unavailable('unavailable'),
+
+  /// The file found is older than the version this device has seen
+  /// (protocol.md 6.8): a writer of the repository committed an earlier file
+  /// again. The copy held is served read-only (else the older file,
+  /// flagged), a save is refused, and `history.resolve` decides.
+  rolledBack('rolled_back');
 
   const TomSecretsStoreState(this.wireName);
 
@@ -50,7 +57,9 @@ enum TomSecretsStoreState {
   /// `token_expired` when GitHub refused the token or none is there, else
   /// `offline`.
   static TomSecretsStoreState offlineFor(Object reason) =>
-      reason is TomSecretsKeyChangedException
+      reason is TomSecretsRolledBackException
+      ? rolledBack
+      : reason is TomSecretsKeyChangedException
       ? needsUnlock
       : reason is TomTokenRejectedException ||
             reason is TomTokenRequiredException
@@ -126,6 +135,17 @@ final class TomSecretsOpenedVault {
   /// Why it was opened from the offline cache (the remote's failure), or
   /// null when it came from the remote or the disk.
   final Object? offlineReason;
+
+  /// This file served for [reason] (a rollback found).
+  TomSecretsOpenedVault withReason(Object reason) => TomSecretsOpenedVault(
+    locator: locator,
+    file: file,
+    stored: stored,
+    revision: revision,
+    source: source,
+    fetchedAt: fetchedAt,
+    offlineReason: reason,
+  );
 
   /// The state of a store holding this file.
   TomSecretsStoreState get state => offlineReason == null
@@ -1084,6 +1104,7 @@ final class TomSecretsStoreStatus {
     this.rewrittenHead,
     this.keyChanged = false,
     this.reason,
+    this.rollback,
   });
 
   /// The store's name.
@@ -1106,7 +1127,12 @@ final class TomSecretsStoreStatus {
     rewrittenHead: rewrittenHead,
     keyChanged: keyChanged,
     reason: reason,
+    rollback: rollback,
   );
+
+  /// In `rolled_back`: the version this device has seen and the older one
+  /// found (protocol.md 6.8).
+  final TomSecretsRolledBackException? rollback;
 
   /// **[C]** Whether it is served from a copy under its old key, read-only,
   /// because another device re-keyed it ([TomSecretsKeyChangedException]).
@@ -1152,6 +1178,8 @@ final class TomSecretsStoreStatus {
     if (rewrittenHead != null) 'rewritten': {'head': rewrittenHead},
     if (keyChanged) 'keyChanged': true,
     'reason': ?reason,
+    if (rollback case final r?)
+      'rollback': {'known': r.known, 'found': r.found},
   };
 }
 
@@ -1230,10 +1258,93 @@ final class TomSecretsVaultSet {
   List<String>? _served;
   int _epoch = 0;
 
-  TomSecretsOpenedVault? _primary;
+  TomSecretsOpenedVault? _primaryHeld;
   String? _primaryName;
+
+  TomSecretsOpenedVault? get _primary => _primaryHeld;
+  set _primary(TomSecretsOpenedVault? opened) {
+    _primaryHeld = opened;
+    if (opened != null) _seen(opened);
+  }
+
+  /// The highest version this device has seen of each vault (protocol.md
+  /// 6.8): every store taken as current raises it; a file found below it
+  /// is a rollback. The service fills it from the device settings
+  /// container and writes what rises ([onVersionsSeen]).
+  final TomSecretsKnownVersions knownVersions = TomSecretsKnownVersions();
+
+  /// Told the versions that rose (locator → version), to keep them.
+  void Function(Map<String, int> raised)? onVersionsSeen;
+
+  /// Told a version the user took although it is lower (`history.resolve`
+  /// of a rolled-back store), to keep it.
+  Future<void> Function(String locator, int version)? onVersionAccepted;
+
+  final Map<String, TomSecretsRolledBackException> _rollbacks = {};
+
+  /// The rollback found at [locator], or null.
+  TomSecretsRolledBackException? rollbackOf(String locator) =>
+      _rollbacks[locator];
+
+  /// Records the version of [opened] when it is taken as current.
+  void _seen(TomSecretsOpenedVault opened) {
+    if (opened.offlineReason != null) return;
+    final version = tomSecretsVaultVersionOf(opened.file);
+    if (knownVersions.see(opened.locator, version)) {
+      onVersionsSeen?.call({opened.locator: version});
+    }
+  }
+
+  /// [opened] checked against the version this device has seen of its
+  /// vault (protocol.md 6.8): an older file comes back with a
+  /// [TomSecretsRolledBackException] as its reason, never taken as current.
+  /// A copy served from the cache was this device's own and is not checked.
+  TomSecretsOpenedVault _versioned(TomSecretsOpenedVault opened) {
+    if (opened.offlineReason != null) return opened;
+    final found = tomSecretsVaultVersionOf(opened.file);
+    final known = knownVersions.of(opened.locator);
+    if (found < known) {
+      final rollback = TomSecretsRolledBackException(
+        opened.locator,
+        known: known,
+        found: found,
+      );
+      _rollbacks[opened.locator] = rollback;
+      return opened.withReason(rollback);
+    }
+    _rollbacks.remove(opened.locator);
+    return opened;
+  }
+
+  /// Checks every store held against the versions known now (after the
+  /// device's known versions were read at the unlock): a held file older
+  /// than one of them is served as `rolled_back`. Answers the stores that
+  /// are.
+  List<String> checkVersions() {
+    final rolled = <String>[];
+    for (final MapEntry(key: name, value: opened) in {
+      ..._opened,
+      ?_primaryName: ?_primary,
+    }.entries) {
+      final checked = _versioned(opened);
+      if (checked.offlineReason is! TomSecretsRolledBackException) continue;
+      rolled.add(name);
+      // The copy held is the older file itself: marked, so nothing takes it
+      // for this device's newer copy.
+      if (_opened.containsKey(name)) _opened[name] = checked;
+      if (name == _primaryName) _primary = checked;
+      _setStatus(
+        name,
+        opened.locator,
+        TomSecretsStoreState.rolledBack,
+        from: opened,
+      );
+    }
+    return rolled;
+  }
+
   TomSecretsHeldKeys? _primaryKeys;
-  final Map<String, TomSecretsOpenedVault> _opened = {};
+  late final Map<String, TomSecretsOpenedVault> _opened = _SeenMap(_seen);
   final Map<String, TomSecretsStoreStatus> _status = {};
   final Map<String, TomSecretsVaultKeys> _keys = {};
   final Map<String, TomSecretsHeldKeys> _held = {};
@@ -1444,10 +1555,8 @@ final class TomSecretsVaultSet {
     String locator,
     TomSecretsHeldKeys keys,
   ) async {
-    final opened = await opener.open(
-      locator,
-      keys.credentials,
-      outerKey: keys.outerKeyText,
+    final opened = _versioned(
+      await opener.open(locator, keys.credentials, outerKey: keys.outerKeyText),
     );
     _primary = opened;
     _primaryKeys = keys;
@@ -1496,6 +1605,8 @@ final class TomSecretsVaultSet {
   /// after a refused token only on an unlock or a `reload`.
   void _fetched(String name, Object? failure) {
     final now = _clock();
+    // A rollback is an answer, not a failure to back off from.
+    if (failure is TomSecretsRolledBackException) failure = null;
     if (failure == null) {
       _next[name] = _Next(now.add(refreshInterval));
       return;
@@ -1535,6 +1646,18 @@ final class TomSecretsVaultSet {
   Future<String> writePrimary() async {
     final primary = _primary!;
     final name = _primaryName;
+    if (name != null &&
+        _status[name]?.state == TomSecretsStoreState.rolledBack) {
+      // The service's own edits wait for the user's answer
+      // (`history.resolve`): a write now would settle it for them.
+      _primaryPending = true;
+      throw TomSecretsSaveException(
+        'denied',
+        'the primary is older than the version this device has seen; '
+            'answer history.resolve first',
+        reason: 'rolled_back',
+      );
+    }
     final TomSecretsCommitted committed;
     try {
       committed = await opener.commit(
@@ -1653,10 +1776,8 @@ final class TomSecretsVaultSet {
     String? outerKey,
   }) async {
     try {
-      final opened = await opener.open(
-        locator,
-        credentials,
-        outerKey: outerKey,
+      final opened = _versioned(
+        await opener.open(locator, credentials, outerKey: outerKey),
       );
       final store = TomSecretsStore.fromFile(opened.file, name: name);
       final keyChanged = opened.offlineReason is TomSecretsKeyChangedException;
@@ -1719,10 +1840,12 @@ final class TomSecretsVaultSet {
   }) async {
     final listed = _keys[name];
     if (listed == null) throw StateError('no store $name');
-    final opened = await opener.open(
-      listed.locator,
-      keys.credentials,
-      outerKey: listed.writtenOuterKeys,
+    final opened = _versioned(
+      await opener.open(
+        listed.locator,
+        keys.credentials,
+        outerKey: listed.writtenOuterKeys,
+      ),
     );
     _held.remove(name)?.dispose();
     _held[name] = keys.withOuterKey(
@@ -1781,10 +1904,12 @@ final class TomSecretsVaultSet {
     if (opened == null) {
       final listed = _editListed[name]!;
       final epoch = _epoch;
-      opened = await opener.open(
-        listed.locator,
-        keys.credentials,
-        outerKey: keys.outerKeyText,
+      opened = _versioned(
+        await opener.open(
+          listed.locator,
+          keys.credentials,
+          outerKey: keys.outerKeyText,
+        ),
       );
       // Locked meanwhile: the keys are gone, nothing is held.
       if (epoch != _epoch) throw StateError(name);
@@ -2222,6 +2347,15 @@ final class TomSecretsVaultSet {
         'the repository key of $name changed on another device; it is '
             'read-only here until the new key is here',
         reason: 'key_changed',
+      );
+    }
+    if (state == TomSecretsStoreState.rolledBack) {
+      newKeys?.dispose();
+      throw TomSecretsSaveException(
+        'denied',
+        'the file of $name on its remote is older than the version this '
+            'device has seen; answer history.resolve first',
+        reason: 'rolled_back',
       );
     }
     if (state == TomSecretsStoreState.offline ||
@@ -3220,10 +3354,12 @@ final class TomSecretsVaultSet {
     );
     final TomSecretsOpenedVault opened;
     try {
-      opened = await opener.open(
-        location,
-        held.credentials,
-        outerKey: held.outerKeyText,
+      opened = _versioned(
+        await opener.open(
+          location,
+          held.credentials,
+          outerKey: held.outerKeyText,
+        ),
       );
       TomSecretsMetadata.read(opened.file);
     } on Object catch (e) {
@@ -3356,6 +3492,88 @@ final class TomSecretsVaultSet {
       merged: committed.merged,
       conflicts: committed.conflicts,
     );
+  }
+
+  /// Answers a rolled-back store (protocol.md 6.8, `history.resolve`):
+  /// [keepLocal] writes the copy this device held over the older file (a
+  /// commit on top, its version above the one known); else the older file
+  /// is taken as it is and its version becomes the one known.
+  Future<TomSecretsSaveResult> resolveRollback(
+    String name, {
+    required bool keepLocal,
+  }) async {
+    final held = _opened[name];
+    final keys = name == _primaryName ? _primaryKeys : _held[name];
+    final machine = _machine;
+    final rollback = held == null ? null : _rollbacks[held.locator];
+    if (_status[name]?.state != TomSecretsStoreState.rolledBack ||
+        held == null ||
+        keys == null ||
+        machine == null ||
+        rollback == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'no rolled-back store $name waits for an answer',
+      );
+    }
+    final locator = held.locator;
+    if (!keepLocal) {
+      // Edits of the service waiting for the answer were made on the copy
+      // given up.
+      if (name == _primaryName) _primaryPending = false;
+      knownVersions.accept(locator, rollback.found);
+      await onVersionAccepted?.call(locator, rollback.found);
+      _rollbacks.remove(locator);
+      final opened = _versioned(
+        await opener.open(
+          locator,
+          keys.credentials,
+          outerKey: keys.outerKeyText,
+        ),
+      );
+      _opened[name] = opened;
+      if (name == _primaryName) _primary = opened;
+      _fetched(name, null);
+      _setStatus(name, locator, opened.state, from: opened);
+      _rebuildOpened(machine);
+      return TomSecretsSaveResult(revision: _revisionOf(opened));
+    }
+    if (held.offlineReason is TomSecretsRolledBackException) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device holds no newer copy of $name to write back',
+        reason: 'rolled_back',
+      );
+    }
+    final TomSecretsCommitted committed;
+    try {
+      // On top of the older file as it is: nothing of it is merged.
+      committed = await opener.commit(
+        locator,
+        held.file,
+        base: await opener.read(locator),
+        credentials: keys.credentials,
+        outerKey: keys.outerKeyText,
+      );
+    } on Object catch (e) {
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure == null) rethrow;
+      final now = TomSecretsStoreState.offlineFor(failure);
+      throw TomSecretsSaveException(
+        now.wireName,
+        now == TomSecretsStoreState.offline
+            ? 'the store cannot be reached'
+            : 'the store\'s token was refused',
+      );
+    }
+    _rollbacks.remove(locator);
+    final written = committed.opened;
+    _opened[name] = written;
+    if (name == _primaryName) _primary = written;
+    _fetched(name, null);
+    _setStatus(name, locator, TomSecretsStoreState.current, from: written);
+    _rebuildOpened(machine);
+    return TomSecretsSaveResult(revision: _revisionOf(written));
   }
 
   static String _revisionOf(TomSecretsOpenedVault v) =>
@@ -3632,6 +3850,9 @@ final class TomSecretsVaultSet {
     keyChanged:
         keyChanged || from?.offlineReason is TomSecretsKeyChangedException,
     reason: reason,
+    rollback: state == TomSecretsStoreState.rolledBack
+        ? _rollbacks[locator]
+        : null,
   );
 
   /// The `reason` of a store that waits for its remote after [failure]: the
@@ -3662,10 +3883,8 @@ final class TomSecretsVaultSet {
         _fetched(name, null);
         return _Outcome.unchanged;
       }
-      final opened = await opener.open(
-        locator,
-        credentials,
-        outerKey: outerKey,
+      final opened = _versioned(
+        await opener.open(locator, credentials, outerKey: outerKey),
       );
       final keyChanged = opened.offlineReason is TomSecretsKeyChangedException;
       if (keyChanged && isPrimary) {
@@ -3773,10 +3992,12 @@ final class TomSecretsVaultSet {
     final keys = primaryKeysWith(next);
     if (keys == null) return null;
     try {
-      final opened = await opener.open(
-        locator,
-        keys.credentials,
-        outerKey: keys.outerKeyText,
+      final opened = _versioned(
+        await opener.open(
+          locator,
+          keys.credentials,
+          outerKey: keys.outerKeyText,
+        ),
       );
       if (opened.offlineReason != null) {
         keys.dispose();
@@ -3882,4 +4103,31 @@ final class _Unwritten {
   final Uint8List stored;
   final String? base;
   final Uint8List baseStored;
+}
+
+/// The stores held: every store put in it as current records its version
+/// ([TomSecretsVaultSet.knownVersions]).
+final class _SeenMap extends MapBase<String, TomSecretsOpenedVault> {
+  _SeenMap(this._seen);
+
+  final void Function(TomSecretsOpenedVault) _seen;
+  final Map<String, TomSecretsOpenedVault> _map = {};
+
+  @override
+  TomSecretsOpenedVault? operator [](Object? key) => _map[key];
+
+  @override
+  void operator []=(String key, TomSecretsOpenedVault value) {
+    _map[key] = value;
+    _seen(value);
+  }
+
+  @override
+  void clear() => _map.clear();
+
+  @override
+  Iterable<String> get keys => _map.keys;
+
+  @override
+  TomSecretsOpenedVault? remove(Object? key) => _map.remove(key);
 }

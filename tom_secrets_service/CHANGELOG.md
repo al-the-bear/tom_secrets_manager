@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.37.0
+
+- Rollback protection (protocol.md 6.8): every store opened is checked
+  against the highest version this device has seen (kept in the device
+  container, handed to paired devices through `pair.identity`'s
+  `vaultVersions`); an older file is `rolled_back` (`rollback: {known,
+  found}` in `status` and `store_state`), served from the copy held,
+  saves and the service's own primary writes refused (`denied`,
+  `rolled_back`) until `history.resolve` takes the older file or writes the
+  copy held back (`TomSecretsVaultSet.resolveRollback`).
+- Grants end (`expires`, 365 days) and are signed again when used in their
+  last 30 days; the revocations the device has seen hold whatever the vault
+  says.
+
 ## 0.36.0
 
 - The in-app service (protocol.md 6.7): a handover naming `inApp` runs the

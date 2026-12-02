@@ -19,6 +19,7 @@ import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'first_run.dart' show tomSecretsPrimaryKeyMonths;
 import 'primary.dart';
 import 'trust.dart';
+import 'vault_version.dart';
 
 /// The settings namespace of the product.
 const String tomSecretsDeviceNamespace = 'tsm';
@@ -29,6 +30,15 @@ const String tomSecretsDeviceGroup = 'device';
 /// The container's group of the device's trust material (keys, recorded
 /// approvers and hosts).
 const String tomSecretsTrustGroup = 'trust';
+
+/// The container's group of the highest version this device has seen of
+/// each vault (protocol.md 6.8).
+const String tomSecretsVersionsGroup = 'vault-versions';
+
+/// The container's group of the grant revocations this device has seen
+/// (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked
+/// grant back.
+const String tomSecretsRevocationsGroup = 'revocations';
 
 /// Where the device settings container's key is kept (DP-15).
 enum TomSecretsDeviceKeyMode {
@@ -533,6 +543,17 @@ final class TomSecretsDeviceContainer {
             (jsonDecode(fragment) as Map).cast<String, Object?>(),
           );
     _seen = await _stat();
+    // Both only grow: what the file holds is added to what is held.
+    knownVersions.merge(
+      TomSecretsKnownVersions.parse(
+        store.readFragment(tomSecretsVersionsGroup),
+      ),
+    );
+    final revoked = store.readFragment(tomSecretsRevocationsGroup);
+    if (revoked != null) {
+      final ids = jsonDecode(revoked);
+      if (ids is List) revokedGrants.addAll(ids.whereType<String>());
+    }
     if (keepTrust) return;
     final json = store.readFragment(tomSecretsTrustGroup);
     // Unchanged since this process read or wrote it: the object held stays
@@ -581,6 +602,56 @@ final class TomSecretsDeviceContainer {
     _queue = run.then((_) {}, onError: (Object _) {});
     return run;
   }
+
+  /// The highest version this device has seen of each vault (protocol.md
+  /// 6.8); written with [seeVersions] and [acceptVersion].
+  final TomSecretsKnownVersions knownVersions = TomSecretsKnownVersions();
+
+  /// The ids of the grants this device has seen revoked (protocol.md 7.3);
+  /// written with [rememberRevoked].
+  final Set<String> revokedGrants = {};
+
+  /// Records [versions] (locator → version seen): each one higher than the
+  /// version known is kept and written; whether anything was.
+  Future<bool> seeVersions(Map<String, int> versions) => _exclusive(() async {
+    await _load();
+    var changed = false;
+    for (final MapEntry(:key, :value) in versions.entries) {
+      changed = knownVersions.see(key, value) || changed;
+    }
+    if (changed) await _commitVersions();
+    return changed;
+  });
+
+  /// Takes [version] of [locator] as known even when it is lower: the user
+  /// chose the older file (`history.resolve`).
+  Future<void> acceptVersion(String locator, int version) =>
+      _exclusive(() async {
+        await _load();
+        knownVersions.accept(locator, version);
+        await _commitVersions();
+      });
+
+  Future<void> _commitVersions() => _commit(
+    tomSecretsVersionsGroup,
+    knownVersions.toJson(),
+    'tsm: vault versions',
+  );
+
+  /// Remembers the revoked grant [ids]; whether any was new.
+  Future<bool> rememberRevoked(Iterable<String> ids) => _exclusive(() async {
+    await _load();
+    final before = revokedGrants.length;
+    revokedGrants.addAll(ids);
+    if (revokedGrants.length == before) return false;
+    _container.store!.writeFragment(
+      tomSecretsRevocationsGroup,
+      jsonEncode(revokedGrants.toList()..sort()),
+    );
+    await _container.save(message: 'tsm: revocations');
+    _seen = await _stat();
+    return true;
+  });
 
   /// Takes up what another service of this user wrote since this one last
   /// read or wrote the file; answers whether anything changed.

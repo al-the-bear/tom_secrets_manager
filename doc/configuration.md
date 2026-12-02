@@ -60,7 +60,7 @@ way.
 | File | Holds | Written by |
 | --- | --- | --- |
 | `bootstrap.yaml` | the service's start configuration (below) | the First run, `tsm pair`, the service |
-| `device-settings.kdbx` | the device settings and trust material (KDBX) | the service |
+| `device-settings.kdbx` | the device settings and trust material, the highest version seen of each vault and the grant revocations seen (KDBX) | the service |
 | `device-settings.kdbx.key` | the container's key in key-file mode (mode 0600) | the service |
 | `device-settings.kdbx.lock` | held while the container is written, so the app's own service and a service of its own never write it at once | the service |
 | `service-identity.json` | the service's identity key (mode 0600): the public key, when it was made, the statements of the keys it replaced, and where the secret key is (`secret`: the macOS keychain item, the DPAPI blob on Windows) or the secret key itself (`secretKey`, on Linux, or where no store took it) | the service, at its first start; the First run and `tsm pair` when the machine is set up by pairing (with the secret key in it, which the service moves into its store at its next start) |
@@ -673,6 +673,7 @@ Kept by the mobile app in its preferences.
 | `mobile.primary` | set at setup | — | the primary vault's location |
 | `mobile.device` | set at setup | — | this device's name |
 | `mobile.tokenExpires` | — | JSON of `owner/repo` to date | the GitHub tokens' expiry, for the reminder two weeks ahead |
+| `mobile.vaultVersions` | — | JSON of locator to version | the highest version seen of each vault (protocol.md 6.8): no older file is taken as current |
 
 A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
 when the device's limit is not known) is refused at the unlock, not opened.

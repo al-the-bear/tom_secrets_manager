@@ -258,7 +258,10 @@ final class TomSecretsGitHubOpener
     String locator,
     KdbxFile file, {
     String? outerKey,
-  }) async => _codec(_parse(locator), outerKey).encode(await file.save());
+  }) async => _codec(
+    _parse(locator),
+    outerKey,
+  ).encode(await tomSecretsSaveVersioned(file));
 
   /// Commits [file] as the vault's new state through the unit [open] kept
   /// (part-stores, DP-81): one commit on the branch through the REST API,
@@ -440,7 +443,7 @@ final class TomSecretsGitHubOpener
   ) async {
     final file = unit.working;
     file.body.meta.customData[tomSecretsFormatKey] ??= tomSecretsFormatVersion;
-    return _codec(vault, outerKey).encode(await file.save());
+    return _codec(vault, outerKey).encode(await tomSecretsSaveVersioned(file));
   }
 
   /// Commits [stored], [file] re-keyed, through the unit [open] kept

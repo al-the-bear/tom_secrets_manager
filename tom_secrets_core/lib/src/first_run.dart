@@ -421,6 +421,7 @@ final class TomSecretsFirstRun {
               !receipt.bundle.tokens.any((t) => t.repository == key))
             TomSecretsPairingToken(repository: key, token: value),
       ],
+      vaultVersions: receipt.bundle.vaultVersions,
     );
   }
 
@@ -429,6 +430,7 @@ final class TomSecretsFirstRun {
     TomSecretsTrust? trust,
     List<TomSecretsPairingVault> further = const [],
     List<TomSecretsPairingToken> tokens = const [],
+    Map<String, int> vaultVersions = const {},
   }) async {
     if (File(bootstrapPath).existsSync()) {
       throw TomSecretsFirstRunException(
@@ -582,6 +584,9 @@ final class TomSecretsFirstRun {
         containerKey,
       );
       await container.write(setup.settings);
+      // The giver's known versions (protocol.md 6.8): no older file of
+      // these vaults is taken from the first fetch on.
+      if (vaultVersions.isNotEmpty) await container.seeVersions(vaultVersions);
       if (trust != null) {
         await container.writeTrust(trust);
         // The slot secret also in the keychain: it opens a format-2 primary

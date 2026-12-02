@@ -41,6 +41,10 @@ abstract final class TomSecretsSignedLabels {
   /// A grant.
   static const grant = 'tsm-grant-v1';
 
+  /// A grant with an expiry (`expires`): a grant naming one is signed
+  /// under this label ([tomSecretsSignedLabelOf]).
+  static const grantExpiring = 'tsm-grant-v2';
+
   /// A revocation.
   static const revoke = 'tsm-revoke-v1';
 
@@ -70,6 +74,17 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'pin',
     'approver',
   ],
+  TomSecretsSignedLabels.grantExpiring: [
+    'id',
+    'host',
+    'subject',
+    'secret',
+    'decision',
+    'created',
+    'pin',
+    'approver',
+    'expires',
+  ],
   TomSecretsSignedLabels.revoke: ['host', 'grantId', 'revoked', 'approver'],
   TomSecretsSignedLabels.approval: [
     'host',
@@ -97,6 +112,27 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'created',
   ],
 };
+
+/// The label [object] is signed under as an object of [label]: a grant
+/// naming `expires` is a [TomSecretsSignedLabels.grantExpiring], every other
+/// object its [label].
+String tomSecretsSignedLabelOf(String label, Map<String, Object?> object) =>
+    label == TomSecretsSignedLabels.grant && object['expires'] != null
+    ? TomSecretsSignedLabels.grantExpiring
+    : label;
+
+/// When the grant [object] expires, or null for a grant without an expiry
+/// (one signed before grants had one) or an `expires` that is no time.
+DateTime? tomSecretsGrantExpiry(Map<String, Object?> object) {
+  final text = object['expires'];
+  return text is String ? DateTime.tryParse(text)?.toUtc() : null;
+}
+
+/// Whether the grant [object] has expired at [now].
+bool tomSecretsGrantExpired(Map<String, Object?> object, DateTime now) {
+  final at = tomSecretsGrantExpiry(object);
+  return at != null && !now.toUtc().isBefore(at);
+}
 
 /// The text a `pin` member is signed as: `hash`, `off`,
 /// `relaxed:<relaxedUntil>`, or empty when absent.
@@ -216,10 +252,13 @@ final class TomSecretsApproverKey {
   Future<Map<String, Object?>> signObject(
     String label,
     Map<String, Object?> object,
-  ) async => {
-    ...object,
-    'signatures': await sign(label, tomSecretsSignedBytes(label, object)),
-  };
+  ) async {
+    final signed = tomSecretsSignedLabelOf(label, object);
+    return {
+      ...object,
+      'signatures': await sign(signed, tomSecretsSignedBytes(signed, object)),
+    };
+  }
 }
 
 List<Map<String, Object?>> _signaturesOf(Map<String, Object?> object) {
@@ -277,15 +316,16 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(
   Map<String, Object?> object,
   Iterable<TomSecretsApproverPublicKey> recorded,
 ) async {
+  final signed = tomSecretsSignedLabelOf(label, object);
   final Uint8List bytes;
   try {
-    bytes = tomSecretsSignedBytes(label, object);
+    bytes = tomSecretsSignedBytes(signed, object);
   } on Object {
     return null;
   }
   final signatures = _signaturesOf(object);
   for (final key in recorded) {
-    if (await tomSecretsVerifiedBy(key, label, bytes, signatures)) return key;
+    if (await tomSecretsVerifiedBy(key, signed, bytes, signatures)) return key;
   }
   return null;
 }

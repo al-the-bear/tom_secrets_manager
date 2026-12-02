@@ -15,6 +15,7 @@ import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'key_file.dart';
 import 'locator.dart';
 import 'outer.dart';
+import 'vault_version.dart';
 
 /// The outer layer of a vault file named [fileName]: a `.tsmx` file opened
 /// with [outerKey], written under [cipher] until it decodes a file (then
@@ -247,6 +248,7 @@ Future<Uint8List> tomSecretsEncodeStored(
   // The file as kept before decides the cipher (a rewrite never switches
   // the repository's) and, in format 2, the recovery key.
   if (codec != null && like != null) codec.like(like);
-  final bytes = await file.save();
+  // Every write raises the vault's version (protocol.md 6.8).
+  final bytes = await tomSecretsSaveVersioned(file);
   return codec == null ? bytes : codec.encode(bytes);
 }

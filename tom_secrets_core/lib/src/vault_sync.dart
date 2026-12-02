@@ -28,6 +28,7 @@ import 'history.dart';
 import 'locator.dart';
 import 'offline_cache.dart';
 import 'vault_merge.dart';
+import 'vault_version.dart';
 
 /// Turns a vault file's stored bytes into KDBX bytes and back: the outer
 /// encryption layer (part-stores, BP-18) plugs in here; the identity when a
@@ -225,7 +226,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
       );
     }
     file.body.meta.customData[tomSecretsFormatKey] = tomSecretsFormatVersion;
-    final stored = await codec.encode(await file.save());
+    final stored = await codec.encode(await tomSecretsSaveVersioned(file));
     final head = await storage.commit(
       locator,
       TomChangeset.singleFile(stored),
@@ -378,7 +379,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
   Future<List<TomSyncConflict>> pull(String remoteHead) async {
     final (stored, head) = await readAtHead(storage, locator);
     if (head != this.head) {
-      final rewritten = await _checkMove();
+      final rewritten = await _checkMove(stored);
       if (rewritten != null) return [rewritten];
     }
     return _mergeIn(stored, head);
@@ -414,7 +415,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
 
   /// How the remote branch moved from the base; a rewritten history is
   /// remembered and answered as a conflict.
-  Future<TomSecretsHistoryRewritten?> _checkMove() async {
+  Future<TomSecretsHistoryRewritten?> _checkMove(Uint8List remote) async {
     final reader = history;
     final path = _historyPath;
     if (reader == null || path == null) return null;
@@ -425,8 +426,27 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
       path: path,
       baseBlob: tomSecretsBlobId(_baseBytes),
       head: remoteHead,
+      baseHead: head,
     );
     _lastMove = move;
+    if (move is TomSecretsBranchCompacted && !move.fromKnown) {
+      // A trailer naming a head this device did not know proves nothing:
+      // the file's version must show it is not older than the base.
+      final found = tomSecretsVaultVersionOf(await _read(remote));
+      final known = tomSecretsVaultVersionOf(await _read(_baseBytes));
+      if (found < known) {
+        _lastMove = const TomSecretsBranchRewritten(
+          'a compaction from a head this device did not know, with an older '
+          'file',
+        );
+        _rewrittenHead = remoteHead;
+        return TomSecretsHistoryRewritten(
+          locator,
+          remoteHead,
+          (_lastMove! as TomSecretsBranchRewritten).reason,
+        );
+      }
+    }
     if (move is! TomSecretsBranchRewritten) {
       _rewrittenHead = null;
       return null;
@@ -459,6 +479,13 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
   Future<List<TomSyncConflict>> _mergeIn(Uint8List stored, String head) async {
     final theirs = await _read(stored);
     final base = await _read(_baseBytes);
+    // A remote file older than the base this device had is a rollback
+    // (protocol.md 6.8): nothing of it is merged.
+    final known = tomSecretsVaultVersionOf(base);
+    final found = tomSecretsVaultVersionOf(theirs);
+    if (found < known) {
+      throw TomSecretsRolledBackException(locator, known: known, found: found);
+    }
     final result = tomSecretsMergeVaults(
       base: base,
       ours: _working,
@@ -484,7 +511,8 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
       _working.body.meta.customData[tomSecretsFormatKey] ??=
           tomSecretsFormatVersion;
       final stored =
-          _replacedStored ?? await codec.encode(await _working.save());
+          _replacedStored ??
+          await codec.encode(await tomSecretsSaveVersioned(_working));
       try {
         head = await storage.commit(
           locator,
@@ -507,7 +535,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
         }
         final (remote, remoteHead) = await readAtHead(storage, locator);
         if (remoteHead == e.expectedHead) continue;
-        final rewritten = await _checkMove();
+        final rewritten = await _checkMove(remote);
         if (rewritten != null) {
           _dirty = true;
           return [...conflicts, rewritten];

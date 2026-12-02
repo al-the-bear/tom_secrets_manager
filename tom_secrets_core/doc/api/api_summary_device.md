@@ -399,6 +399,8 @@ wrote.
 | Property | Type | Description |
 | --- | --- | --- |
 | `path` | `String` | The container's file. |
+| `knownVersions` | `TomSecretsKnownVersions` | The highest version this device has seen of each vault (group `vault-versions`). |
+| `revokedGrants` | `Set<String>` | The ids of the grants this device has seen revoked (group `revocations`). |
 | `settings` | `TomSecretsDeviceSettings` | The settings as read (defaults for what is not stored). |
 
 #### Methods
@@ -408,6 +410,9 @@ wrote.
 | `trust(device, {now})` | `Future<TomSecretsTrust>` | The device's trust material (its keys, the approvers and hosts it recorded), created for `device` (its key pairs dated `now`) and committed when the container holds none yet. |
 | `writeTrust(value)` | `Future<void>` | Replaces the trust material and commits the container. |
 | `write(value)` | `Future<void>` | Replaces the settings and commits the container. |
+| `seeVersions(versions)` | `Future<bool>` | Records the versions seen (locator → version); each one higher than the version known is kept and written (protocol.md 6.8); whether anything was. |
+| `acceptVersion(locator, version)` | `Future<void>` | Takes `version` as known even when it is lower: the user chose the older file. |
+| `rememberRevoked(ids)` | `Future<bool>` | Keeps the revoked grant ids; whether any was new. |
 | `refresh()` | `Future<bool>` | Takes up what another service of this user wrote since this one last read or wrote the file (the trust into the object held, unless it is unchanged there); whether anything changed. |
 
 ---
