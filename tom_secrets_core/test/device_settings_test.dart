@@ -92,4 +92,23 @@ void main() {
     expect(on.withQuickUnlockPin(false).quickUnlockPin, isFalse);
     expect(on.refreshMinutes, d.refreshMinutes);
   });
+
+  test('the browser development extension: off by default and left out of '
+      'the JSON while off, kept when on', () {
+    const d = TomSecretsDeviceSettings();
+    expect(d.browserDevelopmentExtension, isFalse);
+    expect(d.toJson().containsKey('browserDevelopmentExtension'), isFalse);
+    final on = TomSecretsDeviceSettings.fromJson({
+      ...d.toJson(),
+      'browserDevelopmentExtension': true,
+    });
+    expect(on.browserDevelopmentExtension, isTrue);
+    expect(on.toJson()['browserDevelopmentExtension'], isTrue);
+    expect(
+      TomSecretsDeviceSettings.fromJson({
+        'browserDevelopmentExtension': 'yes',
+      }).browserDevelopmentExtension,
+      isFalse,
+    );
+  });
 }

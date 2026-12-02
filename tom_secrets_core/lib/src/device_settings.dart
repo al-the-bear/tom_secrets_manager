@@ -177,6 +177,7 @@ final class TomSecretsDeviceSettings {
     this.vaultKeyAgeMonths = 12,
     this.memberKeyAgeMonths = 24,
     this.quickUnlockPin = false,
+    this.browserDevelopmentExtension = false,
   });
 
   /// From the stored JSON; a value missing takes its default, and a key
@@ -224,6 +225,7 @@ final class TomSecretsDeviceSettings {
       vaultKeyAgeMonths: intOf('vaultKeyAgeMonths', d.vaultKeyAgeMonths),
       memberKeyAgeMonths: intOf('memberKeyAgeMonths', d.memberKeyAgeMonths),
       quickUnlockPin: json['quickUnlockPin'] == true,
+      browserDevelopmentExtension: json['browserDevelopmentExtension'] == true,
     );
   }
 
@@ -232,6 +234,12 @@ final class TomSecretsDeviceSettings {
   /// seals live in the running service's memory only; after a restart the
   /// app asks for the master password once and then for the PIN again.
   final bool quickUnlockPin;
+
+  /// Whether the browser extension's development build, whose key is
+  /// public, is admitted (protocol.md 5.5): only by a development build of
+  /// the service and the browser host (`-Dtsm.development=true`); a release
+  /// build ignores it. Off by default.
+  final bool browserDevelopmentExtension;
 
   /// The service's lock mode (DP-14).
   final TomSecretsLockPolicy serviceLock;
@@ -332,6 +340,7 @@ final class TomSecretsDeviceSettings {
     'quickUnlockPin': ?(quickUnlockPin ? true : null),
     'vaultKeyAgeMonths': vaultKeyAgeMonths,
     'memberKeyAgeMonths': memberKeyAgeMonths,
+    'browserDevelopmentExtension': ?(browserDevelopmentExtension ? true : null),
   };
 }
 

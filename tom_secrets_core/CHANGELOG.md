@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.50
+
+- The device setting `browserDevelopmentExtension`
+  (`TomSecretsDeviceSettings.browserDevelopmentExtension`, off by default,
+  left out of the JSON while off): a development build of the service
+  admits the browser extension's development build only when it is on
+  (tsm_vuln3, protocol.md 5.5).
+
 ## 0.2.49
 
 - `TomSecretsAdminLink.connectTo` and `tomSecretsReceiveRemoteAdminPairingAt`
