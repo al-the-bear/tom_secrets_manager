@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.38.1
+
+- `history.resolve` (protocol.md 6.4, 6.8) is taken from `tsm` too, behind
+  the master password as `settings.set` from `tsm` (sealed under the bundle
+  key, or the claim of its connection; `denied` with `password_needed` or
+  `bad_password` otherwise): a machine without the manager app answers a
+  rolled-back store or a rewritten branch.
+
 ## 0.38.0
 
 - Remote admin (protocol.md 6.9): a standalone service listens on the

@@ -51,7 +51,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.38.0';
+const String tomSecretsServiceVersion = '0.38.1';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -7262,14 +7262,13 @@ final class _AdminSession {
           );
           return;
         }
-        if (!isApp) {
-          connection.sendError(id, 'denied', 'only the manager app', {
-            'reason': 'wrong_executable',
-          });
-          return;
-        }
         if (service.isLocked) {
           connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        // The app as it is; `tsm` (a server without the app) behind the
+        // master password, as `settings.set` (protocol.md 6.3).
+        if (!isApp && !await _passwordProven(id, 'history.resolve', m)) {
           return;
         }
         try {

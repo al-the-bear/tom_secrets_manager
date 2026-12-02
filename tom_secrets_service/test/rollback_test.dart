@@ -50,8 +50,13 @@ void main() {
       : TomSecretsTransport.unix;
   var now = DateTime.utc(2026, 12, 2, 10);
 
-  Future<void> start() async {
-    service = await demo.start(transport: transport, clock: () => now);
+  Future<void> start({Set<String>? adminExecutables}) async {
+    service = await demo.start(
+      transport: transport,
+      clock: () => now,
+      adminExecutables: adminExecutables,
+      authDelay: (_) => Duration.zero,
+    );
     admin = await TomSecretsAdminClient.connect(
       demo.runtime(transport),
       demo.adminKey,
@@ -156,6 +161,52 @@ void main() {
     expect(await get('team/Api/Token'), 'old token');
     await admin.request('reload');
     expect(storeStatus('team')['state'], 'current');
+  });
+
+  test('tsm (no app) answers a rolled-back store both ways with the master '
+      'password; without it, or with a wrong one, nothing changes', () async {
+    // This process administers as tsm does: not the app.
+    await start(adminExecutables: {tomSecretsProcessInfo(pid)!.exe});
+    Future<Map<String, Object?>> resolve(String take, {String? password}) =>
+        password == null
+        ? admin.request('history.resolve', {'store': 'team', 'take': take})
+        : admin.requestSealed(
+            'history.resolve',
+            fields: {'store': 'team', 'take': take},
+            sealed: {'password': utf8.encode(password)},
+          );
+    Future<void> rollBack() async {
+      await saveToken('old token');
+      final old = File(demo.teamPath).readAsBytesSync();
+      await saveToken('new token');
+      File(demo.teamPath).writeAsBytesSync(old);
+      await admin.request('reload');
+      expect(storeStatus('team')['state'], 'rolled_back');
+    }
+
+    await rollBack();
+    expect(
+      (await _refused(resolve('merge'))).details['reason'],
+      'password_needed',
+    );
+    expect(
+      (await _refused(
+        resolve('merge', password: 'not-the-password'),
+      )).details['reason'],
+      'bad_password',
+    );
+    expect(storeStatus('team')['state'], 'rolled_back');
+
+    // Keep this machine's copy.
+    await resolve('merge', password: primaryPassword);
+    expect(storeStatus('team')['state'], 'current');
+    expect(await get('team/Api/Token'), 'new token');
+
+    // Take the older file.
+    await rollBack();
+    await resolve('remote', password: primaryPassword);
+    expect(storeStatus('team')['state'], 'current');
+    expect(await get('team/Api/Token'), 'old token');
   });
 
   test('the versions known survive a restart: an older file found at the '

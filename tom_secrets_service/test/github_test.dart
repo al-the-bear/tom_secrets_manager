@@ -317,8 +317,10 @@ void main() {
     TomSecretsGitRemoteFor? remoteFor,
     TomSecretsCommitReaderFor? readerFor,
     bool offlineCache = false,
+    Set<String>? adminExecutables,
   }) async {
     final service = await demo.start(
+      adminExecutables: adminExecutables,
       githubRemoteFor: remoteFor,
       githubReaderFor: readerFor,
       transport: transport,
@@ -1968,6 +1970,31 @@ void main() {
       );
       expect(file['revision'], isNot(tomSecretsBlobId(held)));
       expect(stores(service)['team']!.containsKey('rewritten'), isFalse);
+    });
+
+    test('tsm (no app) resolves a rewritten branch with the master '
+        'password; without it nothing is resolved', () async {
+      // This process administers as tsm does: not the app.
+      final service = await start(
+        adminExecutables: {tomSecretsProcessInfo(pid)!.exe},
+      );
+      final held = onGitHub('team.kdbx');
+      final root = await forcePushed();
+      await refused(save(await editedToken(held, 'token-lost'), held));
+      expect(stores(service)['team']!['rewritten'], {'head': root});
+      final e = await refused(
+        admin.request('history.resolve', {'store': 'team', 'take': 'remote'}),
+      );
+      expect(e.details['reason'], 'password_needed');
+      expect(stores(service)['team']!['rewritten'], {'head': root});
+      final answer = await admin.requestSealed(
+        'history.resolve',
+        fields: {'store': 'team', 'take': 'remote'},
+        sealed: {'password': utf8.encode(primaryPassword)},
+      );
+      expect(answer['op'], 'ok');
+      expect(stores(service)['team']!.containsKey('rewritten'), isFalse);
+      expect(server.repos[_repo]!.refs['heads/main'], root);
     });
 
     test('GitHub unreachable or refusing the token during a save: refused '
