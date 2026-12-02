@@ -1,0 +1,36 @@
+# What the Tom Secrets Manager's packages need beyond Dart: the live checks against github.com and a wormhole
+# relay (by hand, against throwaway data), and GnuPG for the typed-key fixtures. Secrets are named, never
+# stored here.
+# Format: _agent_guidelines/prerequisites_yaml.md (root guidelines); schema: the Tom AI extension's
+# prerequisites.schema.json.
+formatVersion: 1
+sections:
+  - id: tom_secrets_core
+    title: tom_secrets_core's live checks and fixtures
+    description: >-
+      test/live_github_compaction_test.dart runs the vault compaction against a throwaway PRIVATE repository
+      (TSM_LIVE_GITHUB_REPO=owner/repo; the test rewrites its default branch); live_wormhole_server_test.dart
+      pairs through the wormhole relay TSM_WORMHOLE_SERVER names. Both skip without their variables.
+      typed_keys_test.dart compares with `gpg --with-colons` where gpg is on the PATH.
+    secrets:
+      - id: live_github_token
+        title: The token of the live compaction check
+        type: access_token
+        required: false
+        description: Without it (and TSM_LIVE_GITHUB_REPO) the live compaction check skips.
+        obtain: >-
+          `gh auth token` of a gh login, or a fine-grained token with Contents write on the throwaway repository
+          only; it is never printed.
+        options:
+          - via: env
+            name: TSM_LIVE_GITHUB_TOKEN
+          - via: cli_login
+            tool: gh
+            description: The source the test's own instructions use (`TSM_LIVE_GITHUB_TOKEN=$(gh auth token)`).
+    tools:
+      - id: gpg
+        title: GnuPG
+        command: gpg
+        required: false
+        description: Without it the GnuPG cross-checks of typed_keys_test skip.
+        obtain: "`brew install gnupg`, or the distribution's gnupg package."
