@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.49
+
+- `TomSecretsAdminLink.connectTo` and `tomSecretsReceiveRemoteAdminPairingAt`
+  open the TCP connection themselves: a service that refuses it (its
+  limits, an unpaired device) or cannot be reached throws the link's or the
+  pairing's exception, never an unhandled socket error.
+
 ## 0.2.48
 
 - Remote admin (protocol.md 6.9): `TomSecretsAdminLink` (`connect`,

@@ -29,7 +29,7 @@ import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityKeyLength;
 import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 
-import 'admin_link.dart' show tomSecretsRemotePairFrame;
+import 'admin_link.dart' show tomSecretsRemotePairFrame, tomSecretsRemoteSocket;
 import 'approval_link.dart';
 import 'outer.dart' show TomSecretsSlotPublicKey;
 import 'pairing_words.dart';
@@ -1315,6 +1315,36 @@ Future<TomSecretsRemoteAdminServicePaired> tomSecretsReceiveRemoteAdminPairing(
     await frames.cancel();
     await channel.close();
   }
+}
+
+/// [tomSecretsReceiveRemoteAdminPairing] over a new TCP connection to
+/// [host]:[port] (the address `tsm remote pair` printed). A connection that
+/// cannot be made throws [TomSecretsPairingException] (`closed`).
+Future<TomSecretsRemoteAdminServicePaired>
+tomSecretsReceiveRemoteAdminPairingAt(
+  String host,
+  int port, {
+  required TomSecretsPairingCode code,
+  required String device,
+  required TomSecretsLinkPublicKey linkKey,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final Socket socket;
+  try {
+    socket = await tomSecretsRemoteSocket(host, port, timeout);
+  } on TomSecretsLinkException catch (e) {
+    throw TomSecretsPairingException(
+      TomSecretsPairingFailure.closed,
+      e.message,
+    );
+  }
+  return tomSecretsReceiveRemoteAdminPairing(
+    TomSecretsSocketChannel(socket),
+    code: code,
+    device: device,
+    linkKey: linkKey,
+    timeout: timeout,
+  );
 }
 
 // ── The pairing window ──────────────────────────────────────────────────

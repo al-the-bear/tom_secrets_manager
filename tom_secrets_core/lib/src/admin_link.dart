@@ -15,6 +15,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
@@ -222,6 +223,28 @@ final class TomSecretsAdminLink implements TomSecretsByteChannel {
     }
   }
 
+  /// [connect] over a new TCP connection to [host]:[port] (the service's
+  /// `remoteAdmin` address). A connection that cannot be made, or that the
+  /// service ends (its limits, an unpaired device), throws
+  /// [TomSecretsLinkException].
+  static Future<TomSecretsAdminLink> connectTo(
+    String host,
+    int port, {
+    required TomSecretsLinkKey me,
+    required TomSecretsLinkPublicKey serviceKey,
+    required String device,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final socket = await tomSecretsRemoteSocket(host, port, timeout);
+    return connect(
+      TomSecretsSocketChannel(socket),
+      me: me,
+      serviceKey: serviceKey,
+      device: device,
+      timeout: timeout,
+    );
+  }
+
   /// The service's side, after the first frame ([tomSecretsRemoteAdminFrame])
   /// was read from [frames]: reads message 1 from one of the [devices]
   /// paired with it, answers as [service], and waits for `ready`. Throws
@@ -290,4 +313,25 @@ final class TomSecretsAdminLink implements TomSecretsByteChannel {
       rethrow;
     }
   }
+}
+
+/// A TCP connection to a service's `remoteAdmin` listener at [host]:[port]
+/// whose write errors end the channel instead of escaping (a service that
+/// refused the connection resets it). Throws [TomSecretsLinkException]
+/// when it cannot be made within [timeout].
+Future<Socket> tomSecretsRemoteSocket(
+  String host,
+  int port,
+  Duration timeout,
+) async {
+  final Socket socket;
+  try {
+    socket = await Socket.connect(host, port, timeout: timeout);
+  } on SocketException catch (e) {
+    throw TomSecretsLinkException(
+      'the service at $host:$port cannot be reached: ${e.message}',
+    );
+  }
+  unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
+  return socket;
 }
