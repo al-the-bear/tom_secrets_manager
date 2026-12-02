@@ -152,6 +152,7 @@ Manager).
 | `tsm.device-settings.<host>` | the device settings container's key (keychain mode) | the service |
 | `tsm.slot-key.<device>` | the device's slot secret (base64), which opens a format-2 vault file | the First run, the pairing (phone), the service |
 | `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app, `tsm` |
+| `tsm.remote-admin.link-key` | this app device's admin link key for remote services (protocol.md 6.9): its X25519 and ML-KEM-768 seeds, made at its first pairing with one | the desktop app |
 | `tsm.github-token.<owner>:<repo>`, `tsm.github-token-expiry.<owner>:<repo>` | a pasted GitHub token and its expiry (ISO 8601) | the First run, the service |
 | `tsm.github-app.session` | the GitHub App's access and refresh tokens | the service |
 | `tsm.relay-token.<relay>` | a relay server's instance token (`<relay>` base64url, unpadded) | the service |
@@ -703,4 +704,6 @@ Kept in `app-preferences.json` in the data directory.
 | `osUnlock.items` | — | which vaults the OS unlock keeps |
 | `osUnlock.quick` | on | `off`: Touch ID or Windows Hello does not undo a lock (the quick unlock's token is not kept) |
 | `relays.list`, `relays.pairing` | — | the relays and the one used for pairing |
+| `service.remembered`, `service.history` | — | the service chosen at the start (`inApp`, `local`, `remote:<id>`) and the ones used before |
+| `service.remotes` | — | the services on other machines paired for remote admin (protocol.md 6.9): id, name, address, when paired, this device's name there, the service's public identity and link keys |
 | `reminders.snoozed`, `reminders.notifiedOn` | — | the key reminders' state |
