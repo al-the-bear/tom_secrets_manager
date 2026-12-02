@@ -892,13 +892,17 @@ program it measured; otherwise the request is refused (`denied`, reason
   closed on exec on Linux and macOS), so a program that runs others keeps
   its connection to itself.
 
-A holder of another program is looked at again for up to about 1.3 s
-before the request is refused: a process the client is starting holds its
-descriptors between `fork` and `exec`, and on Linux its `/proc/<pid>/exe`
-names the new program a moment before close-on-exec runs; such a holder lets
-go at once, a sibling that holds the connection stays. A grant by path alone
-trusts whatever file is at that path: an executable the user can replace is
-better granted pinned (its hash), which no longer matches a replaced file.
+A holder of another program is looked at again for up to about 1.3 s before the
+request is refused: a process the client is starting holds its descriptors
+between `fork` and `exec`, and on Linux its `/proc/<pid>/exe` names the new
+program a moment before close-on-exec runs; such a holder lets go at once, a
+sibling that holds the connection stays. Between requests the service remembers
+the holders it found: another process can only come to hold the connection as a
+child of a holder, so while every holder still holds it, is still the program
+and has started no process, the next check looks at the holders alone; otherwise
+every process is looked at again. A grant by path alone trusts whatever file is
+at that path: an executable the user can replace is better granted pinned (its
+hash), which no longer matches a replaced file.
 (`service/peer_identity.dart`, `service/service.dart`, `service/agent.dart`.)
 
 **Grants.** The allow list of each host is in the primary vault, in

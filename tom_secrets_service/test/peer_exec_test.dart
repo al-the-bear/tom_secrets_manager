@@ -133,6 +133,25 @@ void main() {
   );
 
   test(
+    'served once, then a child of the program becomes another program '
+    'and keeps the socket: the next request is refused (the holders '
+    'remembered are looked at again in full)',
+    () async {
+      await grantFixture();
+      final answer = await attack('late');
+      expect(
+        RegExp('demo-api-token').allMatches(answer).length,
+        1,
+        reason: 'served once, before the child: $answer',
+      );
+      expect(answer, anyOf(contains('unidentifiable'), contains('closed')));
+    },
+    skip: Platform.isWindows || !_pythonThere()
+        ? 'no exec, or no python'
+        : false,
+  );
+
+  test(
     'the same with the socket kept across the exec: refused',
     () async {
       final answer = await attack('exec-inherit');

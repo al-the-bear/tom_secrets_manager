@@ -436,7 +436,11 @@ void main() {
       );
       expect(newKey, hasLength(32));
       expect(newKey, isNot(demo.adminKey));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // Closed as the claim is answered; waited for, so a loaded machine
+      // does not make it look as if it stayed.
+      for (var i = 0; i < 100 && !first.isClosed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
       expect(first.isClosed, isTrue, reason: 'the old key\'s admin dropped');
       await expectLater(
         TomSecretsAdminClient.connect(runtime, demo.adminKey),

@@ -14,6 +14,9 @@ client <token>; `-` for none). The process connects, then:
 - `fork`: forks a driver child and waits (no exec): the same program on
   both ends of the fork.
 - `self`: asks for <ref> itself (the control: nothing confused).
+- `late`: asks for <ref>, then starts a child that execs into <target>
+  keeping the socket, and asks again (the holders remembered between
+  requests are looked at in full once a holder started a process).
 - `handoff` (Windows): starts a copy of itself with the socket handle
   inherited and exits; the copy asks for <ref>.
 
@@ -39,7 +42,7 @@ def connect(endpoint):
     return s
 
 
-def drive(s, token, ref):
+def drive(s, token, ref, then=None):
     def send(m):
         b = json.dumps(m).encode()
         s.sendall(struct.pack('>I', len(b)) + b'\x00' + b)
@@ -69,6 +72,10 @@ def drive(s, token, ref):
         if answers[-1].get('op') == 'welcome':
             send({'op': 'get', 'id': 1, 'ref': ref})
             answers.append(recv())
+            if then is not None:
+                then()
+                send({'op': 'get', 'id': 2, 'ref': ref})
+                answers.append(recv())
     except (EOFError, OSError):
         answers.append('closed')
     print(json.dumps(answers), flush=True)
@@ -84,6 +91,17 @@ def main():
     s = connect(endpoint)
     if mode == 'self':
         drive(s, token, ref)
+        return
+    if mode == 'late':
+        # Served once; then a child of this program becomes <target> and
+        # keeps the socket, and this program asks again.
+        def start_target():
+            s.set_inheritable(True)
+            if os.fork() == 0:
+                os.execv(target, [target, '3'])
+            s.set_inheritable(False)
+            time.sleep(0.5)
+        drive(s, token, ref, then=start_target)
         return
     if mode == 'handoff':
         s.set_inheritable(True)

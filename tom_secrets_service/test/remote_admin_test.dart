@@ -188,15 +188,14 @@ void main() {
         ),
       ),
     );
-    // Turned off again: the listener goes.
-    final address = await enable();
+    // Turned off again: the listener goes. (Asked of the service, not by
+    // connecting: another test running beside this one may bind the port
+    // that was freed.)
+    await enable();
+    expect(service.remoteAdminServer, isNotNull);
     await setRemoteAdmin(null);
     expect(service.remoteAdminServer, isNull);
-    final at = tomSecretsSplitAddress(address)!;
-    await expectLater(
-      Socket.connect(at.host, at.port),
-      throwsA(isA<SocketException>()),
-    );
+    expect(service.statusReport()['remoteAdmin'], {'devices': 0});
   });
 
   test('pairs over the loopback: the app learns the service\'s identity and '

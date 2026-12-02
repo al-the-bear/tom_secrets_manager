@@ -919,6 +919,18 @@ TomSecretsProcessInfo? _windowsInfo(int pid) {
 
 // ── Pinning the peer to its connection ───────────────────────────────────
 
+/// [check]'s answer, with a failure to read what the OS shows answered as a
+/// refusal (`unreadable`), never thrown: what cannot be checked is not
+/// served, and a request's handling (the ssh-agent's queue) never breaks on
+/// it.
+Future<String?> _failClosed(Future<String?> Function() check) async {
+  try {
+    return await check();
+  } on Object {
+    return 'unreadable';
+  }
+}
+
 /// The program an identity names, as connections are compared by it: the
 /// kind, the executable and the script.
 String tomSecretsProgramKey(TomSecretsIdentity i) =>
@@ -969,15 +981,38 @@ final class _LinuxPeerBinding implements TomSecretsPeerBinding {
   final String program;
   final TomSecretsInterpreters interpreters;
   final TomSecretsFileHashes hashes;
+  final _HolderCache _cache = _HolderCache();
 
   @override
-  Future<String?> check() => _holdersAre(
+  Future<String?> check() => _failClosed(_check);
+
+  Future<String?> _check() => _rememberedHoldersAre(
+    _cache,
     () => tomSecretsLinuxSocketHolders(inode),
     (pid) => tomSecretsLinuxHolds(pid, inode),
+    tomSecretsLinuxChildren,
     program,
     interpreters,
     hashes,
   );
+}
+
+/// The children of process [pid] (`/proc/<pid>/task/<tid>/children`, every
+/// thread's), or null when they cannot be read.
+Set<int>? tomSecretsLinuxChildren(int pid) {
+  try {
+    final children = <int>{};
+    for (final task in Directory('/proc/$pid/task').listSync()) {
+      final text = File('${task.path}/children').readAsStringSync();
+      for (final word in text.split(' ')) {
+        final child = int.tryParse(word.trim());
+        if (child != null) children.add(child);
+      }
+    }
+    return children;
+  } on FileSystemException {
+    return null;
+  }
 }
 
 /// Whether process [pid] holds the socket of [inode].
@@ -1083,14 +1118,28 @@ int? tomSecretsLinuxPeerInode(int cookie) {
   }
 }
 
+/// The processes there are (`/proc`). Listing `/proc` fails now and then
+/// when a process ends while it is read: it is listed again, five times at
+/// most (then the failure is thrown, and the check refuses).
+List<int> _linuxPids() {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return [
+        for (final entry in Directory('/proc').listSync(followLinks: false))
+          ?int.tryParse(entry.path.substring(6)),
+      ];
+    } on FileSystemException {
+      if (attempt == 5) rethrow;
+    }
+  }
+}
+
 /// The processes holding the socket of [inode] (`/proc/<pid>/fd`), of those
 /// this user may read.
 List<int> tomSecretsLinuxSocketHolders(int inode) {
   final target = 'socket:[$inode]';
   final holders = <int>[];
-  for (final entry in Directory('/proc').listSync(followLinks: false)) {
-    final pid = int.tryParse(entry.path.substring(6));
-    if (pid == null) continue;
+  for (final pid in _linuxPids()) {
     try {
       for (final fd in Directory(
         '/proc/$pid/fd',
@@ -1122,7 +1171,9 @@ final class _WindowsPeerBinding implements TomSecretsPeerBinding {
   final int start;
 
   @override
-  Future<String?> check() async {
+  Future<String?> check() => _failClosed(_check);
+
+  Future<String?> _check() async {
     if (_windowsTcpPeer(clientPort, servicePort) != pid) return 'owner';
     // The owner still runs: a connection whose owner ended lives on in a
     // process it was handed to.
@@ -1267,21 +1318,138 @@ final class _MacPeerBinding implements TomSecretsPeerBinding {
   final String program;
   final TomSecretsInterpreters interpreters;
   final TomSecretsFileHashes hashes;
+  final _HolderCache _cache = _HolderCache();
+  int? _so;
 
   @override
-  Future<String?> check() async {
+  Future<String?> check() => _failClosed(_check);
+
+  Future<String?> _check() async {
     final now = tomSecretsMacPidVersion(pid);
     if (now != null && now != pidVersion) return 'exec';
-    final so = _macClientSocket(marker);
+    // The client's end does not change; its kernel id is looked up once.
+    final so = _so ??= _macClientSocket(marker);
     if (so == null) return 'no socket';
-    return _holdersAre(
+    return _rememberedHoldersAre(
+      _cache,
       () => _macSocketHolders(so),
       (p) => _macUnixSockets(p).any((s) => s.so == so),
+      _macChildren,
       program,
       interpreters,
       hashes,
     );
   }
+}
+
+final int Function(int, Pointer<Void>, int) _procListChildPids = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Pointer<Void>, Int32),
+      int Function(int, Pointer<Void>, int)
+    >('proc_listchildpids');
+
+/// The children of process [pid] (`proc_listchildpids`, which answers how
+/// many), or null when they cannot be read.
+Set<int>? _macChildren(int pid) {
+  const most = 4096;
+  final buf = calloc<Int32>(most);
+  try {
+    final n = _procListChildPids(pid, buf.cast(), most * 4);
+    if (n < 0 || n >= most) return null;
+    return {for (var i = 0; i < n; i++) buf[i]};
+  } finally {
+    calloc.free(buf);
+  }
+}
+
+/// Whether process [pid] is [program] (its start time read before and
+/// after, so a reused PID is not).
+bool _isProgram(
+  int pid,
+  String program,
+  TomSecretsInterpreters interpreters,
+  TomSecretsFileHashes hashes,
+) {
+  final before = tomSecretsStartTimeOf(pid);
+  final process = tomSecretsProcessInfo(pid);
+  if (process == null || before == null || process.startTime != before) {
+    return false;
+  }
+  final identity = tomSecretsIdentityOf(
+    process,
+    interpreters: interpreters,
+    hashes: hashes,
+  );
+  return tomSecretsProgramKey(identity) == program;
+}
+
+/// The holders of a connection found at the last full look, with the
+/// children each had then; null until a full look passed.
+final class _HolderCache {
+  Map<int, Set<int>>? children;
+}
+
+/// [_holdersAre], remembering the holders between checks while none of them
+/// started a process: another process can come to hold the client's end of
+/// a connection only as a child of a holder (or by a holder handing it on,
+/// or by debugging rights, the compromised session), so while every holder
+/// still holds it, is still the program and has no child it did not have at
+/// the last full look, the next check looks at the holders alone. A new
+/// child, a holder that is no longer the program, or no holder left brings
+/// the full look of every process back. A full look that finds a child
+/// already holding the socket (started between the look and the reading of
+/// the children) remembers nothing, so the next check looks again in full.
+Future<String?> _rememberedHoldersAre(
+  _HolderCache cache,
+  List<int> Function() holders,
+  bool Function(int pid) holds,
+  Set<int>? Function(int pid) childrenOf,
+  String program,
+  TomSecretsInterpreters interpreters,
+  TomSecretsFileHashes hashes,
+) async {
+  final known = cache.children;
+  if (known != null) {
+    final still = <int, Set<int>>{};
+    var quiet = true;
+    for (final MapEntry(key: pid, value: before) in known.entries) {
+      if (!holds(pid)) continue;
+      final now = childrenOf(pid);
+      if (now == null ||
+          now.difference(before).isNotEmpty ||
+          !_isProgram(pid, program, interpreters, hashes)) {
+        quiet = false;
+        break;
+      }
+      still[pid] = now;
+    }
+    if (quiet && still.isNotEmpty) {
+      cache.children = still;
+      return null;
+    }
+  }
+  cache.children = null;
+  final problem = await _holdersAre(
+    holders,
+    holds,
+    program,
+    interpreters,
+    hashes,
+  );
+  if (problem != null) return problem;
+  final now = holders();
+  final remembered = <int, Set<int>>{};
+  for (final pid in now) {
+    final children = childrenOf(pid);
+    if (children == null ||
+        children.any(holds) ||
+        !_isProgram(pid, program, interpreters, hashes)) {
+      return null;
+    }
+    remembered[pid] = children;
+  }
+  if (remembered.isNotEmpty) cache.children = remembered;
+  return null;
 }
 
 /// Null when the processes holding the client's end of a connection
@@ -1302,19 +1470,7 @@ Future<String?> _holdersAre(
   TomSecretsInterpreters interpreters,
   TomSecretsFileHashes hashes,
 ) async {
-  bool isProgram(int pid) {
-    final before = tomSecretsStartTimeOf(pid);
-    final process = tomSecretsProcessInfo(pid);
-    if (process == null || before == null || process.startTime != before) {
-      return false;
-    }
-    final identity = tomSecretsIdentityOf(
-      process,
-      interpreters: interpreters,
-      hashes: hashes,
-    );
-    return tomSecretsProgramKey(identity) == program;
-  }
+  bool isProgram(int pid) => _isProgram(pid, program, interpreters, hashes);
 
   final first = holders();
   var suspects = [

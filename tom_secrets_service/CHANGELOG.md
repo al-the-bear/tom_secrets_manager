@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.39.1
+
+- The connection's peer check remembers the holders between requests: while
+  every holder still holds the connection, is still the program measured
+  and has started no process (Linux `/proc/<pid>/task/<tid>/children`,
+  macOS `proc_listchildpids`), the next check looks at the holders alone
+  (about 0.4 ms in place of 4 ms on a desktop); a new child, a changed
+  holder or none left brings the look at every process back.
+- Linux: listing `/proc` fails now and then when a process ends while it
+  is read; it is listed again (five times at most). A peer check never
+  throws: what it cannot read is refused (`unidentifiable`), so a request
+  and the ssh-agent's queue never break on it.
+- Tests: the claim test waits for the old admin's connection to close, the
+  remote admin test asks the service whether it listens (a parallel test
+  may bind the freed port), the approval links' waits allow 15 s.
+
 ## 0.39.0
 
 - A connection's measured peer is pinned to the connection
