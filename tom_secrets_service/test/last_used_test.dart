@@ -93,7 +93,9 @@ void main() {
 
   test('kept in memory, written after the interval in one save, announced; '
       'grants.list shows it before', () async {
-    final grantId = await start(const Duration(milliseconds: 600));
+    // Long enough that the use and the first checks come before the write
+    // also on a loaded machine (a CI run).
+    final grantId = await start(const Duration(seconds: 3));
     await admin.request('subscribe');
     await use();
     expect(service.approvals!.unwrittenLastUse.keys, [grantId]);

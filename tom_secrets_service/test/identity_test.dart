@@ -333,8 +333,10 @@ void main() {
         sha256.convert(script.readAsBytesSync()).toString(),
       );
       expect(id.args, contains(address));
+      // Both as real paths: a drive mapped with subst (Windows) or a
+      // symlinked folder names the same directory.
       expect(
-        id.cwd.toLowerCase(),
+        Directory(id.cwd).resolveSymbolicLinksSync().toLowerCase(),
         Directory.current.resolveSymbolicLinksSync().toLowerCase(),
       );
       expect(id.uid, tomSecretsOwnUid());
