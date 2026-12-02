@@ -33,7 +33,8 @@
 ///   program holding the socket, is refused.
 /// - **Windows:** a new program is a new process (no `exec`): the
 ///   connection's owning PID and that process's start time must stay the
-///   same.
+///   same, and the process must still run (a socket handed to another
+///   process lives on after its owner ended).
 library;
 
 import 'dart:convert';
@@ -683,6 +684,27 @@ String? _windowsTokenSid(int pid) {
   }
 }
 
+/// Whether process [pid] is still running (`GetExitCodeProcess` answers
+/// `STILL_ACTIVE`): a process that ended stays readable while any handle
+/// to it is open.
+bool _windowsRunning(int pid) {
+  final handle = _openProcess(_processQueryLimitedInformation, pid);
+  if (handle == 0) return false;
+  final code = calloc<Uint32>();
+  try {
+    final getExitCode = _kernel32
+        .lookupFunction<
+          Int32 Function(IntPtr, Pointer<Uint32>),
+          int Function(int, Pointer<Uint32>)
+        >('GetExitCodeProcess');
+    const stillActive = 259;
+    return getExitCode(handle, code) != 0 && code.value == stillActive;
+  } finally {
+    calloc.free(code);
+    _closeHandle(handle);
+  }
+}
+
 int? _windowsStartTime(int pid) {
   final handle = _openProcess(_processQueryLimitedInformation, pid);
   if (handle == 0) return null;
@@ -949,14 +971,30 @@ final class _LinuxPeerBinding implements TomSecretsPeerBinding {
   final TomSecretsFileHashes hashes;
 
   @override
-  Future<String?> check() => _settled(
-    () => _sameProgram(
-      tomSecretsLinuxSocketHolders(inode),
-      program,
-      interpreters,
-      hashes,
-    ),
+  Future<String?> check() => _holdersAre(
+    () => tomSecretsLinuxSocketHolders(inode),
+    (pid) => tomSecretsLinuxHolds(pid, inode),
+    program,
+    interpreters,
+    hashes,
   );
+}
+
+/// Whether process [pid] holds the socket of [inode].
+bool tomSecretsLinuxHolds(int pid, int inode) {
+  final target = 'socket:[$inode]';
+  try {
+    for (final fd in Directory('/proc/$pid/fd').listSync(followLinks: false)) {
+      try {
+        if (Link(fd.path).targetSync() == target) return true;
+      } on FileSystemException {
+        // Closed meanwhile.
+      }
+    }
+  } on FileSystemException {
+    // Gone.
+  }
+  return false;
 }
 
 /// SO_COOKIE (SOL_SOCKET 1, option 57): the socket's 64-bit cookie, the one
@@ -1086,6 +1124,9 @@ final class _WindowsPeerBinding implements TomSecretsPeerBinding {
   @override
   Future<String?> check() async {
     if (_windowsTcpPeer(clientPort, servicePort) != pid) return 'owner';
+    // The owner still runs: a connection whose owner ended lives on in a
+    // process it was handed to.
+    if (!_windowsRunning(pid)) return 'owner';
     return tomSecretsStartTimeOf(pid) == start ? null : 'owner';
   }
 }
@@ -1233,47 +1274,66 @@ final class _MacPeerBinding implements TomSecretsPeerBinding {
     if (now != null && now != pidVersion) return 'exec';
     final so = _macClientSocket(marker);
     if (so == null) return 'no socket';
-    return _settled(
-      () => _sameProgram(_macSocketHolders(so), program, interpreters, hashes),
+    return _holdersAre(
+      () => _macSocketHolders(so),
+      (p) => _macUnixSockets(p).any((s) => s.so == so),
+      program,
+      interpreters,
+      hashes,
     );
   }
 }
 
-/// [check] once more while it finds a holder that is not the program
-/// measured, after 20, 40, 80 and 160 ms: a process the client is starting
-/// holds its descriptors between `fork` and `exec` (and keeps one that was
-/// not yet closed on exec until it ends), which settles within moments; a
-/// sibling that really holds the connection stays.
-Future<String?> _settled(String? Function() check) async {
-  var problem = check();
-  for (var wait = 20; problem == 'holder' && wait <= 160; wait *= 2) {
-    await Future<void>.delayed(Duration(milliseconds: wait));
-    problem = check();
-  }
-  return problem;
-}
-
-/// Null when [holders] is not empty and every one of them is [program];
-/// else why not.
-String? _sameProgram(
-  List<int> holders,
+/// Null when the processes holding the client's end of a connection
+/// ([holders]) are the program measured, and one holds it; else why not.
+///
+/// A holder that is another program is a suspect, looked at again (does it
+/// still hold the socket, is it still another program?) after 10, 20, ...
+/// 640 ms: a process the client is starting holds its descriptors between
+/// `fork` and `exec`, and its `/proc/<pid>/exe` names the new program a
+/// moment before close-on-exec runs; such a holder lets go within moments,
+/// a sibling that really holds the connection stays. Only the suspects of
+/// the first look are looked at again, so a client that keeps starting
+/// processes is not caught by a new one each time.
+Future<String?> _holdersAre(
+  List<int> Function() holders,
+  bool Function(int pid) holds,
   String program,
   TomSecretsInterpreters interpreters,
   TomSecretsFileHashes hashes,
-) {
-  if (holders.isEmpty) return 'no holder';
-  for (final pid in holders) {
+) async {
+  bool isProgram(int pid) {
     final before = tomSecretsStartTimeOf(pid);
     final process = tomSecretsProcessInfo(pid);
     if (process == null || before == null || process.startTime != before) {
-      return 'holder';
+      return false;
     }
     final identity = tomSecretsIdentityOf(
       process,
       interpreters: interpreters,
       hashes: hashes,
     );
-    if (tomSecretsProgramKey(identity) != program) return 'holder';
+    return tomSecretsProgramKey(identity) == program;
   }
-  return null;
+
+  final first = holders();
+  var suspects = [
+    for (final pid in first)
+      if (!isProgram(pid)) pid,
+  ];
+  for (var wait = 10; suspects.isNotEmpty && wait <= 640; wait *= 2) {
+    await Future<void>.delayed(Duration(milliseconds: wait));
+    suspects = [
+      for (final pid in suspects)
+        if (holds(pid) && !isProgram(pid)) pid,
+    ];
+  }
+  if (suspects.isNotEmpty) return 'holder';
+  if (first.any((pid) => holds(pid) && isProgram(pid))) {
+    return null;
+  }
+  // Every holder of the first look let go: look once more.
+  final again = holders();
+  if (again.isEmpty) return 'no holder';
+  return again.every(isProgram) ? null : 'holder';
 }

@@ -56,7 +56,11 @@ void main() {
   });
 
   /// A grant of the fixture's own scripts: only the controls have it.
-  Future<void> grantFixture() => grant('folder ${File(_fixture).parent.path}');
+  Future<void> grantFixture() => grant(
+    // The real path, as the service measures it (a drive mapped with
+    // subst on Windows names the same folder).
+    'folder ${File(File(_fixture).resolveSymbolicLinksSync()).parent.path}',
+  );
 
   final transport = Platform.isWindows
       ? TomSecretsTransport.tcp
@@ -112,7 +116,16 @@ void main() {
     () async {
       final answer = await attack('exec');
       expect(answer, isNot(contains('demo-api-token')));
-      expect(answer, anyOf(contains('unidentifiable'), contains('closed')));
+      // Refused, or (the driver measured before the exec, as itself) asked
+      // for an approval of its own program: never served under sleep's grant.
+      expect(
+        answer,
+        anyOf(
+          contains('unidentifiable'),
+          contains('closed'),
+          contains('"pending": "approval"'),
+        ),
+      );
     },
     skip: Platform.isWindows || !_pythonThere()
         ? 'no exec, or no python'
@@ -124,7 +137,16 @@ void main() {
     () async {
       final answer = await attack('exec-inherit');
       expect(answer, isNot(contains('demo-api-token')));
-      expect(answer, anyOf(contains('unidentifiable'), contains('closed')));
+      // Refused, or (the driver measured before the exec, as itself) asked
+      // for an approval of its own program: never served under sleep's grant.
+      expect(
+        answer,
+        anyOf(
+          contains('unidentifiable'),
+          contains('closed'),
+          contains('"pending": "approval"'),
+        ),
+      );
     },
     skip: Platform.isWindows || !_pythonThere()
         ? 'no exec, or no python'
