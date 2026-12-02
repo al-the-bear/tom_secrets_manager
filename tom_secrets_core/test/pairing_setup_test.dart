@@ -84,6 +84,10 @@ void main() {
             expires: DateTime.utc(2027, 2, 13),
           ),
         ],
+        vaultVersions: {
+          'file:$primaryPath': 12,
+          'github:al-the-bear/demo-vaults/team.kdbx.tsmx': 40,
+        },
       );
 
   Future<(TomSecretsPairingWindow, TomSecretsPairingCode)> window(
@@ -188,6 +192,11 @@ void main() {
       expect(approver.device, 'mbp');
       expect(approver.approverKey.keyId, giverKeys.approverKey!.keyId);
       expect(approver.tokenKey, given.tokenKey);
+      // The giver's known versions (protocol.md 6.8).
+      expect(container.knownVersions.all, {
+        'file:$primaryPath': 12,
+        'github:al-the-bear/demo-vaults/team.kdbx.tsmx': 40,
+      });
       final host = trust.hosts.single;
       expect(host.host, 'mbp');
       expect(host.address, '10.8.0.7:47731');

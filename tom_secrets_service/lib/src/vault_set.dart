@@ -1743,6 +1743,9 @@ final class TomSecretsVaultSet {
         source: primary.source,
         fetchedAt: primary.fetchedAt,
         revision: _revisionOf(primary),
+        rollback: primary.state == TomSecretsStoreState.rolledBack
+            ? _rollbacks[primary.locator]
+            : null,
       );
     _opened
       ..clear()

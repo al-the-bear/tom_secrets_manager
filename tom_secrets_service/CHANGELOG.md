@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.37.1
+
+- A primary opened `rolled_back` at the unlock names its `rollback`
+  (`known`, `found`) in `status` from the first report (the phone's
+  engine, which runs no second check).
+
 ## 0.37.0
 
 - Rollback protection (protocol.md 6.8): every store opened is checked
