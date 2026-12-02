@@ -472,12 +472,16 @@ stateDiagram-v2
 | `token_expired` | GitHub refused the repository's token | the copy held (memory or the offline cache) |
 | `needs_unlock` | its key changed since the unlock (another device re-keyed it) | its copy under the old key, read-only (when it has one) |
 | `unavailable` | it could not be fetched and has no copy (waiting for GitHub) | nothing |
-| `rolled_back` | its file is older than the version this machine has seen: someone who can write its repository or folder put an earlier file back | the copy held, read-only; an older file found first, flagged; nothing is written until the app's question is answered |
+| `rolled_back` | its file is older than the version this machine has seen: someone who can write its repository or folder put an earlier file back | the copy held, read-only; an older file found first, flagged; nothing is written until it is answered: the app's question, or `tsm resolve` on a machine without the app |
 
 Each change of a vault's state is an event the app shows (`store_state`).
 A vault whose branch on GitHub was rewritten without a compaction is
 marked `rewritten` beside its state and is not refreshed until the app
-answers the question it asks.
+answers the question it asks. On a machine without the app, `tsm resolve
+<vault> --keep` (keep this machine's copy: written back over an older
+file, merged over a rewritten branch) or `--take-remote` (take the file
+found) answers either, with the master password; `tsm status` names the
+command beside the vault.
 
 <!-- transcript status -->
 ```text
@@ -874,7 +878,7 @@ password carries it out.
 | a vault `offline` | GitHub cannot be reached | nothing: it serves its copy and fetches again by itself |
 | a vault `token_expired` | GitHub refused the repository's token | renew the token in the app's Keys screen or sign in again (`tsm login`), then `tsm reload` |
 | a vault `needs_unlock` | another device re-keyed it | wait for the primary to bring the new keys, or `tsm lock` and `tsm unlock` |
-| a vault `rolled_back` | its file is older than the version this machine has seen: an earlier file was put back (its repository's token may be in other hands) | answer the app's question: keep this machine's copy (written back) or take the older file; check who can write the repository and renew its tokens |
+| a vault `rolled_back` | its file is older than the version this machine has seen: an earlier file was put back (its repository's token may be in other hands) | answer the app's question, or `tsm resolve <vault> --keep` / `--take-remote` without the app: keep this machine's copy (written back) or take the older file; check who can write the repository and renew its tokens |
 | programs wait and never get an answer | the service is locked, or no approver is reachable | unlock it; answer the approval code (`tsm approvals`) |
 | `service.log` shows `refresh_failed` | a fetch failed | see the vault's state in `tsm status` |
 
