@@ -309,6 +309,7 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
   final TomSecretsSshAgent agent;
   final TomSecretsAgentChannel channel;
   TomSecretsIdentity? _identity;
+  TomSecretsPeerBinding? _binding;
   String? _refused;
 
   TomSecretsAgentHost get host => agent.host;
@@ -316,8 +317,9 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
   Future<void> start() async {
     final measurement = await channel.measure();
     switch (measurement) {
-      case TomSecretsPeerMeasured(:final identity):
+      case TomSecretsPeerMeasured(:final identity, :final binding):
         _identity = identity;
+        _binding = binding;
       case TomSecretsPeerRefused(:final reason, :final detail):
         _refused = reason;
         host.log.info('agent_refused', {'reason': reason, 'detail': ?detail});
@@ -337,6 +339,19 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
         }
         for (final m in messages) {
           queue = queue.then((_) async {
+            // Still the program measured before a key is listed or used
+            // (tsm_vuln2); otherwise the connection ends.
+            final changed = await _binding?.check();
+            if (changed != null) {
+              host.log.info('agent_refused', {
+                'reason': 'unidentifiable',
+                'detail': 'peer changed: $changed',
+              });
+              _identity = null;
+              _refused = 'unidentifiable';
+              unawaited(channel.close());
+              return;
+            }
             final Uint8List answer;
             try {
               answer = await connection.handle(m);

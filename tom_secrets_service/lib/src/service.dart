@@ -51,7 +51,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.38.1';
+const String tomSecretsServiceVersion = '0.39.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -4042,6 +4042,10 @@ final class _ClientSession {
   final TomSecretsService service;
   late final TomSecretsConnection connection;
   TomSecretsIdentity? _identity;
+  // What re-checks, before every request, that the connection is still the
+  // program measured (peer_identity.dart): null for a measurer that pins
+  // nothing (a test's).
+  TomSecretsPeerBinding? _binding;
   String? _clientTokenHash;
   bool _greeted = false;
 
@@ -4066,6 +4070,7 @@ final class _ClientSession {
         }
         _admitted = key;
         _identity = identity;
+        _binding = measurement.binding;
         service.log.debug('client_identity', {
           'kind': identity.kind,
           'exe': identity.exe,
@@ -4168,14 +4173,21 @@ final class _ClientSession {
         });
         return;
       }
-      final Future<void> work = switch (op) {
-        'match' => _match(id, m),
-        'propose' => _propose(id, m),
-        'passkeys' => _passkeys(id, m),
-        'passkeyGet' => _passkeyGet(id, m),
-        'passkeyCreate' => _passkeyCreate(id, m),
-        _ => _request(id, op, m),
-      };
+      // The connection is still the program measured, before any grant is
+      // matched or any value served (connect-then-exec, a sibling holding
+      // the socket: tsm_vuln2).
+      final Future<void> work = _stillThePeer(id).then(
+        (ok) => !ok
+            ? null
+            : switch (op) {
+                'match' => _match(id, m),
+                'propose' => _propose(id, m),
+                'passkeys' => _passkeys(id, m),
+                'passkeyGet' => _passkeyGet(id, m),
+                'passkeyCreate' => _passkeyCreate(id, m),
+                _ => _request(id, op, m),
+              },
+      );
       unawaited(
         work
             .catchError((Object e) {
@@ -4196,6 +4208,29 @@ final class _ClientSession {
       'unknown op $op',
       {'op': op},
     );
+  }
+
+  /// Whether the connection is still driven by the program measured at
+  /// accept ([_binding]); otherwise the request is refused (`denied`,
+  /// reason `unidentifiable`), logged, and the connection ends.
+  Future<bool> _stillThePeer(int id) async {
+    final binding = _binding;
+    if (binding == null) return true;
+    final problem = await binding.check();
+    if (problem == null) return true;
+    service.log.info('client_refused', {
+      'reason': 'unidentifiable',
+      'detail': 'peer changed: $problem',
+      'exe': ?_identity?.exe,
+    });
+    connection.sendError(
+      id,
+      'denied',
+      'the connection is no longer the program that opened it',
+      {'reason': 'unidentifiable'},
+    );
+    unawaited(connection.close());
+    return false;
   }
 
   void _hello(String op, Map<String, Object?> m) {
@@ -5525,8 +5560,25 @@ final class _AdminSession {
     switch (measurement) {
       case TomSecretsPeerRefused(reason: final r):
         reason = r;
-      case TomSecretsPeerMeasured(:final identity):
+      case TomSecretsPeerMeasured(:final identity, :final binding):
         _identity = identity;
+        // The executable is still the one measured: no process connected
+        // and then became the app or tsm (tsm_vuln2).
+        final changed = await binding?.check();
+        if (changed != null) {
+          service.log.info('admin_refused', {
+            'reason': 'unidentifiable',
+            'detail': 'peer changed: $changed',
+          });
+          connection.sendError(
+            null,
+            'denied',
+            'this program may not administer',
+            {'reason': 'unidentifiable'},
+          );
+          await connection.close();
+          return false;
+        }
         final allowed = service.config.adminExecutables;
         if (allowed == null ||
             allowed.contains(identity.exe) ||

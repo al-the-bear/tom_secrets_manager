@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.39.0
+
+- A connection's measured peer is pinned to the connection
+  (`TomSecretsPeerBinding`, protocol.md 7.1, decision 63) and checked at
+  accept and before every request on the client endpoint and the
+  ssh-agent, and at the admin endpoint's executable check: every process
+  holding the client's end must be the program measured (Linux: the socket
+  found by its cookie through `sock_diag`, its holders in `/proc`; macOS:
+  `proc_pidinfo` / `proc_pidfdinfo`), the connector's pid version from its
+  audit token must stand (macOS), the owning process must stay (Windows).
+  A process can no longer connect, exec into a program that holds a grant,
+  and have a sibling holding the socket served under it: refused with
+  `denied`, reason `unidentifiable`.
+
 ## 0.38.1
 
 - `history.resolve` (protocol.md 6.4, 6.8) is taken from `tsm` too, behind

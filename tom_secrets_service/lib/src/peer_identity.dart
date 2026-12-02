@@ -16,11 +16,30 @@
 /// The start time is read before and after the inspection; a process that
 /// changed under the measurement (PID reuse) is not identified. A peer of
 /// another OS user is refused outright.
+///
+/// A measurement is pinned to the connection ([TomSecretsPeerBinding]),
+/// checked when it is taken and again before every request is served, so a
+/// process cannot connect and then become another program (`exec` keeps its
+/// PID) while a sibling holding the same socket drives it:
+///
+/// - **macOS:** the audit token of the connection (`LOCAL_PEERTOKEN`) holds
+///   the peer's pid version as of `connect()`; `exec` raises it, so a peer
+///   whose pid version moved since is refused (`proc_pidinfo`
+///   `PROC_PIDUNIQIDENTIFIERINFO`).
+/// - **Linux:** every process holding the client's end of the connection
+///   (found by the socket's cookie through `sock_diag`, then in
+///   `/proc/<pid>/fd`) must be the program measured, and one must hold it;
+///   a connector that exec'd into another program, or a sibling of another
+///   program holding the socket, is refused.
+/// - **Windows:** a new program is a new process (no `exec`): the
+///   connection's owning PID and that process's start time must stay the
+///   same.
 library;
 
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -34,11 +53,24 @@ sealed class TomSecretsPeerMeasurement {
 
 /// The peer was measured.
 final class TomSecretsPeerMeasured extends TomSecretsPeerMeasurement {
-  /// The peer of [identity].
-  const TomSecretsPeerMeasured(this.identity);
+  /// The peer of [identity], pinned to its connection by [binding] (none:
+  /// a measurement nothing re-checks, e.g. a test's).
+  const TomSecretsPeerMeasured(this.identity, {this.binding});
 
   /// Its identity.
   final TomSecretsIdentity identity;
+
+  /// What re-checks that the connection is still this program's.
+  final TomSecretsPeerBinding? binding;
+}
+
+/// Pins a measured identity to its connection: [check] answers null while
+/// the connection is still driven by the program measured, else why not
+/// (`exec`, `holder`, `owner`, ...). The service checks it before every
+/// request it serves.
+abstract interface class TomSecretsPeerBinding {
+  /// Null while the connection is still the measured program's.
+  Future<String?> check();
 }
 
 /// The peer is refused: `other_user` (another OS user) or `unidentifiable`
@@ -86,7 +118,72 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
     if (peer == null) {
       return const TomSecretsPeerRefused('unidentifiable', 'no peer pid');
     }
-    return measureProcess(peer.pid, uid: peer.uid);
+    // macOS: the pid version as of connect(), before anything is read.
+    int? pidVersion;
+    if (Platform.isMacOS) {
+      final token = _macPeerToken(socket);
+      if (token == null || token.pid != peer.pid) {
+        return const TomSecretsPeerRefused('unidentifiable', 'audit token');
+      }
+      pidVersion = token.pidVersion;
+    }
+    final measured = measureProcess(peer.pid, uid: peer.uid);
+    if (measured is! TomSecretsPeerMeasured) return measured;
+    final TomSecretsPeerBinding? binding;
+    try {
+      binding = _bindingFor(socket, peer.pid, measured.identity, pidVersion);
+    } on Object catch (e) {
+      return TomSecretsPeerRefused(
+        'unidentifiable',
+        'binding: ${e.runtimeType}',
+      );
+    }
+    if (binding == null) {
+      return const TomSecretsPeerRefused('unidentifiable', 'binding');
+    }
+    final problem = await binding.check();
+    if (problem != null) {
+      return TomSecretsPeerRefused('unidentifiable', problem);
+    }
+    return TomSecretsPeerMeasured(measured.identity, binding: binding);
+  }
+
+  TomSecretsPeerBinding? _bindingFor(
+    Socket socket,
+    int pid,
+    TomSecretsIdentity identity,
+    int? pidVersion,
+  ) {
+    if (Platform.isMacOS) {
+      return _MacPeerBinding(
+        pid,
+        pidVersion!,
+        _macMark(socket),
+        tomSecretsProgramKey(identity),
+        interpreters,
+        hashes,
+      );
+    }
+    if (Platform.isLinux) {
+      final raw = socket.getRawOption(
+        RawSocketOption(1, _soCookie, Uint8List(8)),
+      );
+      final cookie = ByteData.sublistView(raw).getUint64(0, Endian.host);
+      final inode = tomSecretsLinuxPeerInode(cookie);
+      if (inode == null) return null;
+      return _LinuxPeerBinding(
+        inode,
+        tomSecretsProgramKey(identity),
+        interpreters,
+        hashes,
+      );
+    }
+    if (Platform.isWindows) {
+      final start = tomSecretsStartTimeOf(pid);
+      if (start == null) return null;
+      return _WindowsPeerBinding(socket.remotePort, socket.port, pid, start);
+    }
+    return null;
   }
 
   /// The measurement of process [pid] (a named pipe's client, Windows'
@@ -796,4 +893,387 @@ TomSecretsProcessInfo? _windowsInfo(int pid) {
   } finally {
     _closeHandle(handle);
   }
+}
+
+// ── Pinning the peer to its connection ───────────────────────────────────
+
+/// The program an identity names, as connections are compared by it: the
+/// kind, the executable and the script.
+String tomSecretsProgramKey(TomSecretsIdentity i) =>
+    '${i.kind}|${i.exe}|${i.script}';
+
+/// The pid and pid version of [socket]'s peer (its last user, the
+/// connector until another process used the socket): its audit
+/// token (`LOCAL_PEERTOKEN`, SOL_LOCAL 0, option 6; `audit_token_t`, eight
+/// 32-bit values, the PID at 5, the pid version at 7).
+({int pid, int pidVersion})? _macPeerToken(Socket socket) {
+  final raw = socket.getRawOption(RawSocketOption(0, 6, Uint8List(32)));
+  if (raw.length < 32) return null;
+  final data = ByteData.sublistView(raw);
+  return (
+    pid: data.getUint32(20, Endian.host),
+    pidVersion: data.getInt32(28, Endian.host),
+  );
+}
+
+const int _procPidUniqIdentifierInfo = 17;
+
+/// The pid version of process [pid] now (`proc_pidinfo`
+/// `PROC_PIDUNIQIDENTIFIERINFO`: uuid, unique id, parent's unique id, then
+/// the pid version at byte 32), or null when it cannot be read. `exec`
+/// raises it.
+int? tomSecretsMacPidVersion(int pid) {
+  const size = 56;
+  final buf = calloc<Uint8>(size);
+  try {
+    if (_procPidInfo(pid, _procPidUniqIdentifierInfo, 0, buf.cast(), size) !=
+        size) {
+      return null;
+    }
+    return ByteData.sublistView(
+      buf.asTypedList(size),
+    ).getInt32(32, Endian.host);
+  } finally {
+    calloc.free(buf);
+  }
+}
+
+/// Linux: every process holding the client's end of the connection must be
+/// the program measured, and one must hold it.
+final class _LinuxPeerBinding implements TomSecretsPeerBinding {
+  _LinuxPeerBinding(this.inode, this.program, this.interpreters, this.hashes);
+
+  final int inode;
+  final String program;
+  final TomSecretsInterpreters interpreters;
+  final TomSecretsFileHashes hashes;
+
+  @override
+  Future<String?> check() => _settled(
+    () => _sameProgram(
+      tomSecretsLinuxSocketHolders(inode),
+      program,
+      interpreters,
+      hashes,
+    ),
+  );
+}
+
+/// SO_COOKIE (SOL_SOCKET 1, option 57): the socket's 64-bit cookie, the one
+/// `sock_diag` reports.
+const int _soCookie = 57;
+
+/// The inode of the other end of the Unix socket whose cookie is [cookie]
+/// (netlink `sock_diag`, `UDIAG_SHOW_PEER`), or null.
+int? tomSecretsLinuxPeerInode(int cookie) {
+  final socketFn = _libc
+      .lookupFunction<
+        Int32 Function(Int32, Int32, Int32),
+        int Function(int, int, int)
+      >('socket');
+  final send = _libc
+      .lookupFunction<
+        IntPtr Function(Int32, Pointer<Uint8>, IntPtr, Int32),
+        int Function(int, Pointer<Uint8>, int, int)
+      >('send');
+  final recv = _libc
+      .lookupFunction<
+        IntPtr Function(Int32, Pointer<Uint8>, IntPtr, Int32),
+        int Function(int, Pointer<Uint8>, int, int)
+      >('recv');
+  final close = _libc.lookupFunction<Int32 Function(Int32), int Function(int)>(
+    'close',
+  );
+  const afNetlink = 16, sockRaw = 3, sockCloexec = 0x80000, sockDiag = 4;
+  final fd = socketFn(afNetlink, sockRaw | sockCloexec, sockDiag);
+  if (fd < 0) return null;
+  const bufSize = 1 << 16;
+  final req = calloc<Uint8>(40);
+  final buf = calloc<Uint8>(bufSize);
+  try {
+    final r = ByteData.sublistView(req.asTypedList(40));
+    // struct nlmsghdr: len, type SOCK_DIAG_BY_FAMILY (20), flags
+    // NLM_F_REQUEST | NLM_F_DUMP, seq, pid.
+    r.setUint32(0, 40, Endian.host);
+    r.setUint16(4, 20, Endian.host);
+    r.setUint16(6, 0x301, Endian.host);
+    r.setUint32(8, 1, Endian.host);
+    // struct unix_diag_req: family AF_UNIX, protocol, pad, every state, no
+    // inode, UDIAG_SHOW_PEER, no cookie.
+    r.setUint8(16, 1);
+    r.setUint32(20, 0xffffffff, Endian.host);
+    r.setUint32(28, 4, Endian.host);
+    r.setUint32(32, 0xffffffff, Endian.host);
+    r.setUint32(36, 0xffffffff, Endian.host);
+    if (send(fd, req, 40, 0) != 40) return null;
+    final lo = cookie & 0xffffffff;
+    final hi = (cookie >> 32) & 0xffffffff;
+    int? found;
+    while (true) {
+      final n = recv(fd, buf, bufSize, 0);
+      if (n <= 0) return found;
+      final data = ByteData.sublistView(buf.asTypedList(n));
+      var off = 0;
+      while (off + 16 <= n) {
+        final len = data.getUint32(off, Endian.host);
+        final type = data.getUint16(off + 4, Endian.host);
+        if (len < 16 || off + len > n) return found;
+        if (type == 3) return found; // NLMSG_DONE
+        if (type == 2) return null; // NLMSG_ERROR
+        // struct unix_diag_msg: family, type, state, pad, inode, cookie.
+        if (len >= 32 &&
+            data.getUint32(off + 24, Endian.host) == lo &&
+            data.getUint32(off + 28, Endian.host) == hi) {
+          var a = off + 32;
+          while (a + 4 <= off + len) {
+            final alen = data.getUint16(a, Endian.host);
+            final atype = data.getUint16(a + 2, Endian.host);
+            if (alen < 4) break;
+            if (atype == 2 && alen >= 8) {
+              found = data.getUint32(a + 4, Endian.host); // UNIX_DIAG_PEER
+            }
+            a += (alen + 3) & ~3;
+          }
+        }
+        off += (len + 3) & ~3;
+      }
+    }
+  } finally {
+    calloc.free(req);
+    calloc.free(buf);
+    close(fd);
+  }
+}
+
+/// The processes holding the socket of [inode] (`/proc/<pid>/fd`), of those
+/// this user may read.
+List<int> tomSecretsLinuxSocketHolders(int inode) {
+  final target = 'socket:[$inode]';
+  final holders = <int>[];
+  for (final entry in Directory('/proc').listSync(followLinks: false)) {
+    final pid = int.tryParse(entry.path.substring(6));
+    if (pid == null) continue;
+    try {
+      for (final fd in Directory(
+        '/proc/$pid/fd',
+      ).listSync(followLinks: false)) {
+        try {
+          if (Link(fd.path).targetSync() == target) {
+            holders.add(pid);
+            break;
+          }
+        } on FileSystemException {
+          // Closed meanwhile.
+        }
+      }
+    } on FileSystemException {
+      // Another user's process, or gone.
+    }
+  }
+  return holders;
+}
+
+/// Windows: the connection's owning process and its start time stay the
+/// same (a new program is a new process).
+final class _WindowsPeerBinding implements TomSecretsPeerBinding {
+  _WindowsPeerBinding(this.clientPort, this.servicePort, this.pid, this.start);
+
+  final int clientPort;
+  final int servicePort;
+  final int pid;
+  final int start;
+
+  @override
+  Future<String?> check() async {
+    if (_windowsTcpPeer(clientPort, servicePort) != pid) return 'owner';
+    return tomSecretsStartTimeOf(pid) == start ? null : 'owner';
+  }
+}
+
+/// macOS: where the markers of accepted sockets are drawn from.
+final Random _macMarkers = Random.secure();
+
+/// Marks [socket] (its send buffer size, `SO_SNDBUF`, SOL_SOCKET 0xffff,
+/// 0x1001, which `proc_pidfdinfo` shows) with a size no other socket of
+/// this process has, so the service finds its own end of the connection
+/// among its descriptors: Dart does not name a socket's fd. Answers the
+/// marker.
+int _macMark(Socket socket) {
+  final taken = {for (final s in _macUnixSockets(pid)) s.hiwat};
+  int marker;
+  do {
+    marker = 65536 + _macMarkers.nextInt(1 << 20) * 2;
+  } while (taken.contains(marker));
+  final raw = Uint8List(4);
+  ByteData.sublistView(raw).setInt32(0, marker, Endian.host);
+  socket.setRawOption(RawSocketOption(0xffff, 0x1001, raw));
+  return marker;
+}
+
+// struct socket_fdinfo (sys/proc_info.h), 792 bytes: psi.soi_so at 160,
+// psi.soi_family at 184, psi.soi_snd.sbi_hiwat at 236, for a Unix socket
+// psi.soi_proto.pri_un.unsi_conn_so at 264.
+const int _socketFdInfoSize = 792;
+const int _soiSo = 160;
+const int _soiFamily = 184;
+const int _soiSndHiwat = 236;
+const int _unsiConnSo = 264;
+const int _procPidListFds = 1;
+const int _procPidFdSocketInfo = 3;
+const int _proxFdTypeSocket = 2;
+const int _procUidOnly = 4;
+
+final int Function(int, int, int, Pointer<Void>, int) _procPidFdInfo = _libc
+    .lookupFunction<
+      Int32 Function(Int32, Int32, Int32, Pointer<Void>, Int32),
+      int Function(int, int, int, Pointer<Void>, int)
+    >('proc_pidfdinfo');
+
+final int Function(int, int, Pointer<Void>, int) _procListPids = _libc
+    .lookupFunction<
+      Int32 Function(Uint32, Uint32, Pointer<Void>, Int32),
+      int Function(int, int, Pointer<Void>, int)
+    >('proc_listpids');
+
+/// The Unix sockets of process [pid]: each socket's kernel id (`soi_so`,
+/// the same permuted value for every reader), its peer's (`unsi_conn_so`)
+/// and its send buffer size.
+List<({int so, int conn, int hiwat})> _macUnixSockets(int pid) {
+  const fdsSize = 8 * 8192;
+  final fds = calloc<Uint8>(fdsSize);
+  final info = calloc<Uint8>(_socketFdInfoSize);
+  try {
+    final n = _procPidInfo(pid, _procPidListFds, 0, fds.cast(), fdsSize);
+    if (n <= 0) return const [];
+    final list = ByteData.sublistView(fds.asTypedList(n));
+    final out = <({int so, int conn, int hiwat})>[];
+    for (var i = 0; i + 8 <= n; i += 8) {
+      // struct proc_fdinfo: the fd, its type.
+      if (list.getUint32(i + 4, Endian.host) != _proxFdTypeSocket) continue;
+      final fd = list.getInt32(i, Endian.host);
+      if (_procPidFdInfo(
+            pid,
+            fd,
+            _procPidFdSocketInfo,
+            info.cast(),
+            _socketFdInfoSize,
+          ) !=
+          _socketFdInfoSize) {
+        continue;
+      }
+      final s = ByteData.sublistView(info.asTypedList(_socketFdInfoSize));
+      if (s.getInt32(_soiFamily, Endian.host) != 1) continue; // AF_UNIX
+      out.add((
+        so: s.getUint64(_soiSo, Endian.host),
+        conn: s.getUint64(_unsiConnSo, Endian.host),
+        hiwat: s.getUint32(_soiSndHiwat, Endian.host),
+      ));
+    }
+    return out;
+  } finally {
+    calloc.free(fds);
+    calloc.free(info);
+  }
+}
+
+/// The client's end of the connection whose service end carries [marker]:
+/// its kernel id, or null when the service holds no such socket, or two.
+int? _macClientSocket(int marker) {
+  final own = [
+    for (final s in _macUnixSockets(pid))
+      if (s.hiwat == marker) s,
+  ];
+  if (own.length != 1 || own.single.conn == 0) return null;
+  return own.single.conn;
+}
+
+/// The processes of this user holding the socket [so].
+List<int> _macSocketHolders(int so) {
+  final uid = tomSecretsOwnUid();
+  if (uid is! int) return const [];
+  const size = 4 * 16384;
+  final buf = calloc<Uint8>(size);
+  try {
+    final n = _procListPids(_procUidOnly, uid, buf.cast(), size);
+    if (n <= 0) return const [];
+    final pids = ByteData.sublistView(buf.asTypedList(n));
+    return [
+      for (var i = 0; i + 4 <= n; i += 4)
+        if (pids.getInt32(i, Endian.host) case final p when p > 0)
+          if (_macUnixSockets(p).any((s) => s.so == so)) p,
+    ];
+  } finally {
+    calloc.free(buf);
+  }
+}
+
+/// macOS: the client's end of the connection (found through the marker of
+/// the service's end) is held only by the program measured, and the
+/// process that connected has not exec'd since.
+final class _MacPeerBinding implements TomSecretsPeerBinding {
+  _MacPeerBinding(
+    this.pid,
+    this.pidVersion,
+    this.marker,
+    this.program,
+    this.interpreters,
+    this.hashes,
+  );
+
+  final int pid;
+  final int pidVersion;
+  final int marker;
+  final String program;
+  final TomSecretsInterpreters interpreters;
+  final TomSecretsFileHashes hashes;
+
+  @override
+  Future<String?> check() async {
+    final now = tomSecretsMacPidVersion(pid);
+    if (now != null && now != pidVersion) return 'exec';
+    final so = _macClientSocket(marker);
+    if (so == null) return 'no socket';
+    return _settled(
+      () => _sameProgram(_macSocketHolders(so), program, interpreters, hashes),
+    );
+  }
+}
+
+/// [check] once more while it finds a holder that is not the program
+/// measured, after 20, 40, 80 and 160 ms: a process the client is starting
+/// holds its descriptors between `fork` and `exec` (and keeps one that was
+/// not yet closed on exec until it ends), which settles within moments; a
+/// sibling that really holds the connection stays.
+Future<String?> _settled(String? Function() check) async {
+  var problem = check();
+  for (var wait = 20; problem == 'holder' && wait <= 160; wait *= 2) {
+    await Future<void>.delayed(Duration(milliseconds: wait));
+    problem = check();
+  }
+  return problem;
+}
+
+/// Null when [holders] is not empty and every one of them is [program];
+/// else why not.
+String? _sameProgram(
+  List<int> holders,
+  String program,
+  TomSecretsInterpreters interpreters,
+  TomSecretsFileHashes hashes,
+) {
+  if (holders.isEmpty) return 'no holder';
+  for (final pid in holders) {
+    final before = tomSecretsStartTimeOf(pid);
+    final process = tomSecretsProcessInfo(pid);
+    if (process == null || before == null || process.startTime != before) {
+      return 'holder';
+    }
+    final identity = tomSecretsIdentityOf(
+      process,
+      interpreters: interpreters,
+      hashes: hashes,
+    );
+    if (tomSecretsProgramKey(identity) != program) return 'holder';
+  }
+  return null;
 }

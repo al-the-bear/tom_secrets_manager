@@ -863,6 +863,41 @@ Node.js, Bun, Deno, Dart, Java, Ruby, Perl, the shells, PowerShell) the
 identity is the script with its SHA-256. (`service/peer_identity.dart`,
 `service/identity.dart`.)
 
+**The measurement stays pinned to its connection.** A process could connect,
+then `exec` into a program that holds a grant (the PID stays), while a
+forked sibling holding the same socket sends the requests and reads the
+answers. So the service checks, when it measures a connection and again
+before every request it serves (on the client endpoint, the ssh-agent, and
+at the admin endpoint's executable check), that the connection is still the
+program it measured; otherwise the request is refused (`denied`, reason
+`unidentifiable`) and the connection ends:
+
+- **Linux:** the client's end of the connection is found by the socket's
+  cookie (`SO_COOKIE`, netlink `sock_diag`), and every process holding it
+  (`/proc/<pid>/fd`) must be the program measured: a connector that exec'd
+  into another program, or a sibling of another program holding the socket,
+  is refused. A fork of the same program passes.
+- **macOS:** the same rule over `proc_pidinfo` / `proc_pidfdinfo` (the
+  service finds its own end of the connection by a send-buffer size it gives
+  the socket), and the connector's pid version (`LOCAL_PEERTOKEN`, which
+  `exec` raises) must not have changed. `LOCAL_PEERPID` names the socket's
+  last user, so a sibling that spoke first is measured as itself.
+- **Windows:** there is no `exec`, so a new program is a new process: the
+  connection's owning process (`GetExtendedTcpTable`) and its start time
+  must stay the same, so a socket handed to another process whose owner has
+  left is refused. A same-user process that copies another's socket handle
+  (`DuplicateHandle`) could also write into that process's memory: that is
+  the compromised session below. The clients' sockets are not inherited by
+  the processes a program starts (and are closed on exec on Linux and
+  macOS), so a program that runs others keeps its connection to itself.
+
+A holder that does not fit is checked again a few times within about 300
+ms: a process the client is starting holds its descriptors for a moment
+between `fork` and `exec`. A grant by path alone trusts whatever file is at
+that path: an executable the user can replace is better granted pinned
+(its hash), which no longer matches a replaced file.
+(`service/peer_identity.dart`, `service/service.dart`, `service/agent.dart`.)
+
 **Grants.** The allow list of each host is in the primary vault, in
 `tsm.grants/<host>`. A grant counts only when an approver key this device
 recorded at pairing (or its own) signed it with **both** Ed25519 and
@@ -1275,6 +1310,7 @@ are held in memory.
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
 | A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
+| A process that connects, then execs into a granted program while a sibling drives the socket | Every process holding the connection must be the program measured (Linux, macOS), the connector's pid version must not have moved (macOS), and the owning process must stay (Windows), checked before every request |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
 | Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, the user and executable of the process answering, and the service's signature with the identity key it pinned; a failure sends nothing, and a claim's password is sealed to the service's one-time key |
 | Another user's process in the service's place, for a program reading a secret | Every client library checks the runtime directory, `client.sock` and the user of the process answering before it sends anything; a failure is `service_untrusted`, and no value is taken |
