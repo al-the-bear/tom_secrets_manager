@@ -885,19 +885,20 @@ program it measured; otherwise the request is refused (`denied`, reason
 - **Windows:** there is no `exec`, so a new program is a new process: the
   connection's owning process (`GetExtendedTcpTable`) and its start time
   must stay the same and it must still run, so a socket handed to another
-  process whose owner has left is refused. A same-user process that copies another's socket handle
-  (`DuplicateHandle`) could also write into that process's memory: that is
-  the compromised session below. The clients' sockets are not inherited by
-  the processes a program starts (and are closed on exec on Linux and
-  macOS), so a program that runs others keeps its connection to itself.
+  process whose owner has left is refused. A same-user process that copies
+  another's socket handle (`DuplicateHandle`) could also write into that
+  process's memory: that is the compromised session below. The clients'
+  sockets are not inherited by the processes a program starts (and are
+  closed on exec on Linux and macOS), so a program that runs others keeps
+  its connection to itself.
 
 A holder of another program is looked at again for up to about 1.3 s
 before the request is refused: a process the client is starting holds its
 descriptors between `fork` and `exec`, and on Linux its `/proc/<pid>/exe`
 names the new program a moment before close-on-exec runs; such a holder lets
-go at once, a sibling that holds the connection stays. A grant by path alone trusts whatever file is at
-that path: an executable the user can replace is better granted pinned
-(its hash), which no longer matches a replaced file.
+go at once, a sibling that holds the connection stays. A grant by path alone
+trusts whatever file is at that path: an executable the user can replace is
+better granted pinned (its hash), which no longer matches a replaced file.
 (`service/peer_identity.dart`, `service/service.dart`, `service/agent.dart`.)
 
 **Grants.** The allow list of each host is in the primary vault, in
