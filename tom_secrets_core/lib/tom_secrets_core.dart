@@ -44,6 +44,7 @@ export 'src/passkey.dart';
 export 'src/webauthn.dart';
 export 'src/password_generator.dart';
 export 'src/primary.dart';
+export 'src/keychain_stores.dart';
 export 'src/relay.dart';
 
 // The age format and the member keys (no vault format), re-exported.

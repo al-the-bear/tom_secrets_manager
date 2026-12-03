@@ -626,6 +626,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsFirstRunResult` | final class | What the first run did. | [→](api_summary_device.md#tomsecretsfirstrunresult) |
 | `TomSecretsFirstRun` | final class | The first run of a machine, writing into `dataDirectory` and `keychain`. | [→](api_summary_device.md#tomsecretsfirstrun) |
 | `TomSecretsDeviceKeyMode` | enum | Where the device settings container's key is kept. | [→](api_summary_device.md#tomsecretsdevicekeymode) |
+| `TomSecretsKeychainBundleStore` | final class | A program's one macOS keychain item as a secret store; the legacy items moved. | [→](api_summary_device.md#tomsecretskeychainbundlestore) |
+| `TomSecretsStagedSecretStore` | final class | The First run's secrets in memory, handed to the service. | [→](api_summary_device.md#tomsecretsstagedsecretstore) |
 | `TomSecretsLockMode` | enum | How a lock policy relocks. | [→](api_summary_device.md#tomsecretslockmode) |
 | `TomSecretsLockPolicy` | final class | A lock policy. | [→](api_summary_device.md#tomsecretslockpolicy) |
 | `TomSecretsDeviceKeyException` | final class | The device settings container's key could not be had. | [→](api_summary_device.md#tomsecretsdevicekeyexception) |
@@ -749,6 +751,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsKeyFile` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfile) |
 | `TomSecretsKeyFileException` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfileexception) |
 | `TomSecretsKeyStrength` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskeystrength) |
+| `TomSecretsKeychainBundleStore` | First Run and Device Settings | [→](api_summary_device.md#tomsecretskeychainbundlestore) |
 | `TomSecretsLinkCipher` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkcipher) |
 | `TomSecretsLinkException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkexception) |
 | `TomSecretsLinkFrameReader` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkframereader) |
@@ -856,6 +859,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSshKeyFormat` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshkeyformat) |
 | `TomSecretsSshKeyInfo` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshkeyinfo) |
 | `TomSecretsSshPrivateKey` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshprivatekey) |
+| `TomSecretsStagedSecretStore` | First Run and Device Settings | [→](api_summary_device.md#tomsecretsstagedsecretstore) |
 | `TomSecretsStorageRelayFolder` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsstoragerelayfolder) |
 | `TomSecretsStore` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsstore) |
 | `TomSecretsStoreLocation` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsstorelocation) |

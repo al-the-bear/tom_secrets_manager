@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.51
+
+- The keychain stores (tsm_vuln3): `TomSecretsKeychainBundleStore`, a
+  program's one macOS keychain item (made with `SecItemAdd`, trusting that
+  program alone) as a `TomSecretStore`, with `migrate` for the items an
+  older version made with the `security` command line;
+  `TomSecretsStagedSecretStore`, the First run's secrets held in memory for
+  the service.
+
 ## 0.2.50
 
 - The device setting `browserDevelopmentExtension`

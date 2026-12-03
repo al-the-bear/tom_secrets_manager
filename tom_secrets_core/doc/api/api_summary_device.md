@@ -18,6 +18,8 @@
   - [TomSecretsDeviceSettings](#tomsecretsdevicesettings)
   - [TomSecretsDeviceKeys](#tomsecretsdevicekeys)
   - [TomSecretsDeviceContainer](#tomsecretsdevicecontainer)
+  - [TomSecretsKeychainBundleStore](#tomsecretskeychainbundlestore)
+  - [TomSecretsStagedSecretStore](#tomsecretsstagedsecretstore)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -417,6 +419,27 @@ wrote.
 | `refresh()` | `Future<bool>` | Takes up what another service of this user wrote since this one last read or wrote the file (the trust into the object held, unless it is unchanged there); whether anything changed. |
 
 ---
+
+### TomSecretsKeychainBundleStore
+
+`TomSecretStore` (with `TomSecretStoreAvailability`) over a program's one
+macOS keychain item, `tom_secrets_client`'s `TomSecretsKeychainBundle`,
+whose access list trusts that program alone (configuration.md, The
+keychain): the service's and the manager app's stores on macOS.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsKeychainBundleStore(TomSecretsKeychainBundle bundle)` | constructor | The store over [bundle] |
+| `read` / `write` / `delete` / `isAvailable` | | As `TomSecretStore`; a failing call throws `TomSecretStoreException` |
+| `migrate(bool Function(String handle) owns, {TomSecretsLegacyKeychain legacy})` | `Future<List<String>>` | Moves the legacy `security`-made items [owns] picks into the item and deletes them; nothing when the keychain cannot be read now |
+
+### TomSecretsStagedSecretStore
+
+The secrets a First run makes in the manager app, held in memory and handed
+to the service over the admin connection (`keychain.take`, protocol.md 6.3),
+which keeps them in its own item: `entries`, `isEmpty`, `clear()`; reads and
+writes as `TomSecretStore`; `isAvailable` answers what the `available`
+callback says about the keychain the service will use.
 
 ## Global Functions and Constants
 
