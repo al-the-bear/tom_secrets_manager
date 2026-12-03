@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.41.0
+
+- macOS: every secret of the service (the primary's key file and repository
+  key and their next keys, the device settings container's key, the slot
+  key, the GitHub tokens and App session, the relay instance tokens) is in
+  one keychain item the service makes itself (`tsm.keys.service.<id>`,
+  `SecItemAdd`), whose access list trusts the service alone
+  (`tomSecretsServiceKeychain`, its pairing mode too). The items an older
+  version made with the `security` command line, which trusted
+  `/usr/bin/security`, are moved into it at the start and deleted, only on
+  the user's own data directory (tsm_vuln3).
+- `keychain.take` (protocol.md 6.3): the manager app hands the secrets its
+  First run made to the service before the unlock; app only, only while
+  locked, only the First run's handles.
+- One claimed admin key per admin program (protocol.md 6.2, decision 65):
+  a claim replaces the claiming program's earlier key and drops its
+  admins; the starter's key and the other program's stay.
+- The identity store uses `tom_secrets_client`'s `TomSecretsMacKeychain`.
+
 ## 0.40.0
 
 - The browser extensions admitted (tsm_vuln3, protocol.md 5.5, decision

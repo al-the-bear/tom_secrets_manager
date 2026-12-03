@@ -415,9 +415,12 @@ void main() {
     });
 
     test('claim: a wrong password is denied; the right one, locked or '
-        'unlocked, issues a new key and revokes the old', () async {
+        'unlocked, issues a key of the claiming program alone: the '
+        'starter\'s key and the other program\'s stay, its own earlier '
+        'claim is revoked', () async {
       final demo = await Demo.create();
-      final service = await demo.start();
+      final programs = ProgramPeerMeasurer('/opt/tsm/bin/tsm');
+      final service = await demo.start(peerMeasurer: programs);
       final runtime = demo.runtime();
       await expectLater(
         TomSecretsAdminClient.claim(runtime, password: 'wrong'),
@@ -429,33 +432,129 @@ void main() {
           ),
         ),
       );
-      final first = await TomSecretsAdminClient.connect(runtime, demo.adminKey);
-      final (claimer, newKey) = await TomSecretsAdminClient.claim(
+      // The manager app holds the starter's key.
+      programs.exe = '/Applications/Tom Secrets Manager.app/tom_secrets_app';
+      final app = await TomSecretsAdminClient.connect(runtime, demo.adminKey);
+      // tsm, which cannot read the app's keychain item, claims its own.
+      programs.exe = '/opt/tsm/bin/tsm';
+      final (claimer, tsmKey) = await TomSecretsAdminClient.claim(
         runtime,
         password: primaryPassword,
       );
-      expect(newKey, hasLength(32));
-      expect(newKey, isNot(demo.adminKey));
-      // Closed as the claim is answered; waited for, so a loaded machine
-      // does not make it look as if it stayed.
-      for (var i = 0; i < 100 && !first.isClosed; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      expect(first.isClosed, isTrue, reason: 'the old key\'s admin dropped');
-      await expectLater(
-        TomSecretsAdminClient.connect(runtime, demo.adminKey),
-        throwsA(isA<TomSecretsAdminException>()),
-        reason: 'the old key is revoked',
-      );
+      expect(tsmKey, hasLength(32));
+      expect(tsmKey, isNot(demo.adminKey));
       await claimer.unlock(primaryPassword);
       expect(service.isLocked, isFalse);
-      final again = await TomSecretsAdminClient.connect(runtime, newKey);
+      // The app's connection and key are untouched.
+      expect(app.isClosed, isFalse);
+      expect((await app.request('status'))['locked'], isFalse);
+      final tsmAgain = await TomSecretsAdminClient.connect(runtime, tsmKey);
+      // A key is the program's: the app cannot prove tsm's.
+      programs.exe = '/Applications/Tom Secrets Manager.app/tom_secrets_app';
+      await expectLater(
+        TomSecretsAdminClient.connect(runtime, tsmKey),
+        throwsA(isA<TomSecretsAdminException>()),
+      );
+      final appAgain = await TomSecretsAdminClient.connect(
+        runtime,
+        demo.adminKey,
+      );
+      // tsm claims again (unlocked too): its first claimed key is revoked
+      // and its admins dropped; the app's stay.
+      programs.exe = '/opt/tsm/bin/tsm';
       final (_, newer) = await TomSecretsAdminClient.claim(
         runtime,
         password: primaryPassword,
       );
-      expect(newer, isNot(newKey), reason: 'claimed while unlocked too');
-      await again.close();
+      expect(newer, isNot(tsmKey));
+      for (var i = 0; i < 100 && !tsmAgain.isClosed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(tsmAgain.isClosed, isTrue, reason: 'the old key\'s admin dropped');
+      await expectLater(
+        TomSecretsAdminClient.connect(runtime, tsmKey),
+        throwsA(isA<TomSecretsAdminException>()),
+        reason: 'tsm\'s old key is revoked',
+      );
+      expect(appAgain.isClosed, isFalse);
+      expect((await appAgain.request('status'))['locked'], isFalse);
+      await appAgain.close();
+      await app.close();
+    });
+
+    test('keychain.take: the First run\'s secrets, from the app only, while '
+        'locked, only the First run\'s handles', () async {
+      final demo = await Demo.create();
+      final keychain = TomInMemorySecretStore();
+      final programs = ProgramPeerMeasurer(
+        '/Applications/Tom Secrets Manager.app/tom_secrets_app',
+      );
+      await demo.start(peerMeasurer: programs, keychain: keychain);
+      final runtime = demo.runtime();
+      final app = await TomSecretsAdminClient.connect(runtime, demo.adminKey);
+      Future<String?> reason(Map<String, Object?> args) async {
+        try {
+          await app.request('keychain.take', args);
+          return null;
+        } on TomSecretsAdminException catch (e) {
+          return e.details['reason'] as String?;
+        }
+      }
+
+      expect(
+        await reason({
+          'secrets': {'tsm.github-app.session': 'demo'},
+        }),
+        'secrets',
+      );
+      expect(await reason({'secrets': {}}), 'secrets');
+      expect(
+        await reason({
+          'secrets': {
+            'tsm.key-file.0123456789abcdef': 'ZGVtby1rZXktZmlsZQ==',
+            'tsm.github-token.demo:vault': 'demo-token',
+            'tsm.device-settings.demo-host': 'demo-container-key',
+          },
+        }),
+        isNull,
+      );
+      expect(await keychain.read('tsm.github-token.demo:vault'), 'demo-token');
+      expect(
+        await keychain.read('tsm.device-settings.demo-host'),
+        'demo-container-key',
+      );
+      // tsm never hands secrets over.
+      programs.exe = '/opt/tsm/bin/tsm';
+      final (tsm, _) = await TomSecretsAdminClient.claim(
+        runtime,
+        password: primaryPassword,
+      );
+      await expectLater(
+        tsm.request('keychain.take', {
+          'secrets': {'tsm.key-file.0123456789abcdef': 'x'},
+        }),
+        throwsA(
+          isA<TomSecretsAdminException>().having(
+            (e) => e.details['reason'],
+            'reason',
+            'wrong_executable',
+          ),
+        ),
+      );
+      // Once unlocked, nothing is taken.
+      await app.unlock(primaryPassword);
+      expect(
+        await reason({
+          'secrets': {'tsm.key-file.0123456789abcdef': 'x'},
+        }),
+        'unlocked',
+      );
+      expect(
+        await keychain.read('tsm.key-file.0123456789abcdef'),
+        'ZGVtby1rZXktZmlsZQ==',
+      );
+      await tsm.close();
+      await app.close();
     });
 
     test('unlock: a wrong password denied; the right one opens the primary '

@@ -28,7 +28,11 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:ffi/ffi.dart';
-import 'package:tom_secrets_client/admin.dart' show tomSecretsKeychainService;
+import 'package:tom_secrets_client/admin.dart'
+    show
+        TomSecretsMacKeychain,
+        tomSecretsErrSecItemNotFound,
+        tomSecretsKeychainService;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 /// The identity key's store of this platform, or null where the file is
@@ -47,11 +51,9 @@ String tomSecretsIdentityKeychainAccount(File file) =>
 
 // ---------------------------------------------------------------- macOS
 
-const int _errSecItemNotFound = -25300;
 const int _errSecInteractionNotAllowed = -25308;
 const int _errSecUserCanceled = -128;
 const int _errSecAuthFailed = -25293;
-const int _kCFStringEncodingUTF8 = 0x08000100;
 
 /// The macOS keychain: a generic-password item the service makes itself,
 /// so its access list trusts the service's code signature alone.
@@ -70,10 +72,15 @@ final class TomSecretsKeychainIdentityStore
   @override
   Future<Map<String, Object?>> seal(Uint8List secret, File file) async {
     final account = tomSecretsIdentityKeychainAccount(file);
-    final mac = _Mac.instance;
+    final mac = TomSecretsMacKeychain.instance;
     // One item per key file: a rotated key replaces it.
     mac.delete(account, keychainPath);
-    final status = mac.add(account, secret, keychainPath);
+    final status = mac.add(
+      account,
+      secret,
+      'Tom Secrets Manager service identity',
+      keychainPath,
+    );
     if (status != 0) {
       throw TomSecretsIdentityKeyUnavailable(
         'the keychain did not take the identity key (OSStatus $status)',
@@ -90,10 +97,13 @@ final class TomSecretsKeychainIdentityStore
         'the identity key file names no keychain item',
       );
     }
-    final (status, bytes) = _Mac.instance.read(account, keychainPath);
+    final (status, bytes) = TomSecretsMacKeychain.instance.read(
+      account,
+      keychainPath,
+    );
     if (status == 0 && bytes != null) return bytes;
     throw TomSecretsIdentityKeyUnavailable(switch (status) {
-      _errSecItemNotFound =>
+      tomSecretsErrSecItemNotFound =>
         'the keychain item of the identity key is gone ($account)',
       _errSecInteractionNotAllowed =>
         'the keychain is locked, or asks for an approval this session '
@@ -108,264 +118,8 @@ final class TomSecretsKeychainIdentityStore
   @override
   Future<void> forget(Map<String, Object?> sealed, File file) async {
     final account = sealed['account'];
-    if (account is String) _Mac.instance.delete(account, keychainPath);
-  }
-}
-
-typedef _CFStringCreateN =
-    Pointer<Void> Function(Pointer<Void>, Pointer<Utf8>, Uint32);
-typedef _CFStringCreateD =
-    Pointer<Void> Function(Pointer<Void>, Pointer<Utf8>, int);
-typedef _CFDataCreateN =
-    Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, Long);
-typedef _CFDataCreateD =
-    Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int);
-typedef _CFDictionaryCreateN =
-    Pointer<Void> Function(
-      Pointer<Void>,
-      Pointer<Pointer<Void>>,
-      Pointer<Pointer<Void>>,
-      Long,
-      Pointer<Void>,
-      Pointer<Void>,
-    );
-typedef _CFDictionaryCreateD =
-    Pointer<Void> Function(
-      Pointer<Void>,
-      Pointer<Pointer<Void>>,
-      Pointer<Pointer<Void>>,
-      int,
-      Pointer<Void>,
-      Pointer<Void>,
-    );
-typedef _CFArrayCreateN =
-    Pointer<Void> Function(
-      Pointer<Void>,
-      Pointer<Pointer<Void>>,
-      Long,
-      Pointer<Void>,
-    );
-typedef _CFArrayCreateD =
-    Pointer<Void> Function(
-      Pointer<Void>,
-      Pointer<Pointer<Void>>,
-      int,
-      Pointer<Void>,
-    );
-typedef _SecQueryN = Int32 Function(Pointer<Void>, Pointer<Pointer<Void>>);
-typedef _SecQueryD = int Function(Pointer<Void>, Pointer<Pointer<Void>>);
-typedef _SecDeleteN = Int32 Function(Pointer<Void>);
-typedef _SecDeleteD = int Function(Pointer<Void>);
-typedef _SecKeychainOpenN =
-    Int32 Function(Pointer<Utf8>, Pointer<Pointer<Void>>);
-typedef _SecKeychainOpenD = int Function(Pointer<Utf8>, Pointer<Pointer<Void>>);
-
-/// The few CoreFoundation and Security calls the keychain store makes.
-final class _Mac {
-  _Mac._()
-    : _cf = DynamicLibrary.open(
-        '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation',
-      ),
-      _sec = DynamicLibrary.open(
-        '/System/Library/Frameworks/Security.framework/Security',
-      );
-
-  static final _Mac instance = _Mac._();
-
-  final DynamicLibrary _cf;
-  final DynamicLibrary _sec;
-
-  late final _stringCreate = _cf
-      .lookupFunction<_CFStringCreateN, _CFStringCreateD>(
-        'CFStringCreateWithCString',
-      );
-  late final _dataCreate = _cf.lookupFunction<_CFDataCreateN, _CFDataCreateD>(
-    'CFDataCreate',
-  );
-  late final _dictionaryCreate = _cf
-      .lookupFunction<_CFDictionaryCreateN, _CFDictionaryCreateD>(
-        'CFDictionaryCreate',
-      );
-  late final _arrayCreate = _cf
-      .lookupFunction<_CFArrayCreateN, _CFArrayCreateD>('CFArrayCreate');
-  late final _release = _cf
-      .lookupFunction<
-        Void Function(Pointer<Void>),
-        void Function(Pointer<Void>)
-      >('CFRelease');
-  late final _dataLength = _cf
-      .lookupFunction<
-        Long Function(Pointer<Void>),
-        int Function(Pointer<Void>)
-      >('CFDataGetLength');
-  late final _dataBytes = _cf
-      .lookupFunction<
-        Pointer<Uint8> Function(Pointer<Void>),
-        Pointer<Uint8> Function(Pointer<Void>)
-      >('CFDataGetBytePtr');
-  late final _itemAdd = _sec.lookupFunction<_SecQueryN, _SecQueryD>(
-    'SecItemAdd',
-  );
-  late final _itemCopyMatching = _sec.lookupFunction<_SecQueryN, _SecQueryD>(
-    'SecItemCopyMatching',
-  );
-  late final _itemDelete = _sec.lookupFunction<_SecDeleteN, _SecDeleteD>(
-    'SecItemDelete',
-  );
-  late final _keychainOpen = _sec
-      .lookupFunction<_SecKeychainOpenN, _SecKeychainOpenD>('SecKeychainOpen');
-
-  Pointer<Void> _constant(DynamicLibrary lib, String name) =>
-      lib.lookup<Pointer<Void>>(name).value;
-
-  Pointer<Void> _string(String text, List<Pointer<Void>> owned) {
-    final c = text.toNativeUtf8();
-    try {
-      final s = _stringCreate(nullptr, c, _kCFStringEncodingUTF8);
-      owned.add(s);
-      return s;
-    } finally {
-      calloc.free(c);
-    }
-  }
-
-  /// A query for the item of [account], with [extra] entries; every object
-  /// it made is in [owned], released by the caller.
-  Pointer<Void> _query(
-    String account,
-    String? keychainPath,
-    List<Pointer<Void>> owned, {
-    Map<Pointer<Void>, Pointer<Void>> extra = const {},
-    bool forAdd = false,
-  }) {
-    final entries = <Pointer<Void>, Pointer<Void>>{
-      _constant(_sec, 'kSecClass'): _constant(_sec, 'kSecClassGenericPassword'),
-      _constant(_sec, 'kSecAttrService'): _string(
-        tomSecretsKeychainService,
-        owned,
-      ),
-      _constant(_sec, 'kSecAttrAccount'): _string(account, owned),
-      ...extra,
-    };
-    if (keychainPath != null) {
-      final ref = calloc<Pointer<Void>>();
-      final path = keychainPath.toNativeUtf8();
-      try {
-        if (_keychainOpen(path, ref) == 0) {
-          owned.add(ref.value);
-          if (forAdd) {
-            entries[_constant(_sec, 'kSecUseKeychain')] = ref.value;
-          } else {
-            final list = calloc<Pointer<Void>>()..value = ref.value;
-            final array = _arrayCreate(
-              nullptr,
-              list,
-              1,
-              _cf.lookup<Void>('kCFTypeArrayCallBacks'),
-            );
-            calloc.free(list);
-            owned.add(array);
-            entries[_constant(_sec, 'kSecMatchSearchList')] = array;
-          }
-        }
-      } finally {
-        calloc
-          ..free(ref)
-          ..free(path);
-      }
-    }
-    final keys = calloc<Pointer<Void>>(entries.length);
-    final values = calloc<Pointer<Void>>(entries.length);
-    try {
-      var i = 0;
-      for (final MapEntry(:key, :value) in entries.entries) {
-        keys[i] = key;
-        values[i] = value;
-        i++;
-      }
-      final dictionary = _dictionaryCreate(
-        nullptr,
-        keys,
-        values,
-        entries.length,
-        _cf.lookup<Void>('kCFTypeDictionaryKeyCallBacks'),
-        _cf.lookup<Void>('kCFTypeDictionaryValueCallBacks'),
-      );
-      owned.add(dictionary);
-      return dictionary;
-    } finally {
-      calloc
-        ..free(keys)
-        ..free(values);
-    }
-  }
-
-  void _releaseAll(List<Pointer<Void>> owned) {
-    for (final o in owned.reversed) {
-      if (o != nullptr) _release(o);
-    }
-  }
-
-  int add(String account, Uint8List secret, String? keychainPath) {
-    final owned = <Pointer<Void>>[];
-    final bytes = calloc<Uint8>(secret.length);
-    try {
-      bytes.asTypedList(secret.length).setAll(0, secret);
-      final data = _dataCreate(nullptr, bytes, secret.length);
-      owned.add(data);
-      final label = _string('Tom Secrets Manager service identity', owned);
-      final query = _query(
-        account,
-        keychainPath,
-        owned,
-        forAdd: true,
-        extra: {
-          _constant(_sec, 'kSecValueData'): data,
-          _constant(_sec, 'kSecAttrLabel'): label,
-        },
-      );
-      return _itemAdd(query, nullptr);
-    } finally {
-      bytes.asTypedList(secret.length).fillRange(0, secret.length, 0);
-      calloc.free(bytes);
-      _releaseAll(owned);
-    }
-  }
-
-  (int, Uint8List?) read(String account, String? keychainPath) {
-    final owned = <Pointer<Void>>[];
-    final result = calloc<Pointer<Void>>();
-    try {
-      final query = _query(
-        account,
-        keychainPath,
-        owned,
-        extra: {
-          _constant(_sec, 'kSecReturnData'): _constant(_cf, 'kCFBooleanTrue'),
-          _constant(_sec, 'kSecMatchLimit'): _constant(
-            _sec,
-            'kSecMatchLimitOne',
-          ),
-        },
-      );
-      final status = _itemCopyMatching(query, result);
-      if (status != 0 || result.value == nullptr) return (status, null);
-      final data = result.value;
-      owned.add(data);
-      final length = _dataLength(data);
-      return (0, Uint8List.fromList(_dataBytes(data).asTypedList(length)));
-    } finally {
-      calloc.free(result);
-      _releaseAll(owned);
-    }
-  }
-
-  int delete(String account, String? keychainPath) {
-    final owned = <Pointer<Void>>[];
-    try {
-      return _itemDelete(_query(account, keychainPath, owned));
-    } finally {
-      _releaseAll(owned);
+    if (account is String) {
+      TomSecretsMacKeychain.instance.delete(account, keychainPath);
     }
   }
 }

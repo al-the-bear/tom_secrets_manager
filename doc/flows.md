@@ -42,8 +42,11 @@ sequenceDiagram
 -->
 
 The order matters: `bootstrap.yaml` is written last, so a machine whose
-first run broke off is not taken for set up. The key file and repository
-key go to the keychain, where the service takes them at every unlock.
+first run broke off is not taken for set up. The keys the first run makes
+(the key file, the repository key, the container key, the GitHub tokens,
+the slot key) stay in the app's memory: once the service runs, the app
+hands them over (`keychain.take`) before the unlock, and the service keeps
+them in its own keychain item, where it takes them at every unlock.
 
 Fails with: `alreadySetUp` (a `bootstrap.yaml` exists), `primaryExists`,
 `inconsistent` (a repository key and a plain file name, or the reverse),
@@ -166,7 +169,8 @@ sequenceDiagram
 -->
 
 The starter makes a fresh admin key, hands it over on standard input and
-keeps it in the keychain. The service says its identity key on its
+keeps it in its own keychain item (on macOS the other admin program cannot
+read it, and claims a key of its own). The service says its identity key on its
 standard output, and the starter pins it. On every connection the service
 then proves it holds that key before the admin sends its MAC; a claim's
 master password is encrypted to the one-time key the service signed. The

@@ -113,6 +113,41 @@ final class ArgsPeerMeasurer implements TomSecretsPeerMeasurer {
   }
 }
 
+/// This process (or the [inner] measurer's peer) measured as the program
+/// [exe] names, which the test changes between connections: the manager
+/// app and `tsm` as two admin programs (protocol.md 6.2).
+final class ProgramPeerMeasurer implements TomSecretsPeerMeasurer {
+  /// The measurer.
+  ProgramPeerMeasurer(this.exe, [TomSecretsPeerMeasurer? inner])
+    : inner = inner ?? TomSecretsSystemPeerMeasurer();
+
+  /// The executable the next connections are measured as.
+  String exe;
+
+  /// What measures the peer.
+  final TomSecretsPeerMeasurer inner;
+
+  @override
+  Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
+    final m = await inner.measure(socket);
+    if (m is! TomSecretsPeerMeasured) return m;
+    final i = m.identity;
+    return TomSecretsPeerMeasured(
+      TomSecretsIdentity(
+        kind: 'exe',
+        exe: exe,
+        args: i.args,
+        cwd: i.cwd,
+        uid: i.uid,
+        pid: i.pid,
+        parent: i.parent,
+        complete: i.complete,
+      ),
+      binding: m.binding,
+    );
+  }
+}
+
 /// An idle source the test sets.
 final class FakeIdle implements TomSecretsIdleSource {
   /// The idle time answered (null: headless).

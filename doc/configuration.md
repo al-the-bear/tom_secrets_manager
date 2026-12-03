@@ -144,19 +144,44 @@ The desktop keychain items use the service name `tom-secrets-manager` (the
 macOS login keychain, the Secret Service on Linux, the Windows Credential
 Manager).
 
-| Item | Holds | Written and read by |
+On macOS each program keeps its secrets in **one** item it makes itself
+(`SecItemAdd`), whose access list trusts that program alone: another
+program of the user gets the system's prompt, never a silent read, and an
+update of the ad-hoc signed program prompts once.
+
+| macOS item | Holds | Made and read by |
 | --- | --- | --- |
-| `tsm.key-file.<id>` | a vault's key file; `<id>` is the first 16 hex digits of SHA-256 over the vault's identity | the First run, the service |
-| `tsm.repository-key.<id>` | a repository key (a vault's outer encryption) | the First run, the service |
+| `tsm.keys.service.<id>` | every secret of the service below; `<id>` the first 16 hex digits of SHA-256 over its data directory's path | the service (its pairing mode too) |
+| `tsm.keys.app` | the app's admin keys and its remote-admin link key | the desktop app |
+| `tsm.keys.tsm` | `tsm`'s admin keys | `tsm` |
+| `tsm.service-identity.<id>` | the service's identity key; `<id>` the first 16 hex digits of SHA-256 over the key file's path | the service |
+
+The secrets, by handle (on Linux and Windows each is an item of its own):
+
+| Handle | Holds | Kept by |
+| --- | --- | --- |
+| `tsm.key-file.<id>` | a vault's key file; `<id>` is the first 16 hex digits of SHA-256 over the vault's identity | the service (a First run hands it over, `keychain.take`) |
+| `tsm.repository-key.<id>` | a repository key (a vault's outer encryption) | the service (from the First run too) |
 | `tsm.key-file.<id>.next`, `tsm.repository-key.<id>.next` | the next keys of a rotation | the service |
-| `tsm.device-settings.<host>` | the device settings container's key (keychain mode) | the service |
-| `tsm.slot-key.<device>` | the device's slot secret (base64), which opens a format-2 vault file | the First run, the pairing (phone), the service |
-| `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app, `tsm` |
-| `tsm.remote-admin.link-key` | this app device's admin link key for remote services (protocol.md 6.9): its X25519 and ML-KEM-768 seeds, made at its first pairing with one | the desktop app |
-| `tsm.github-token.<owner>:<repo>`, `tsm.github-token-expiry.<owner>:<repo>` | a pasted GitHub token and its expiry (ISO 8601) | the First run, the service |
+| `tsm.device-settings.<host>` | the device settings container's key (keychain mode) | the service (from the First run too) |
+| `tsm.slot-key.<device>` | the device's slot secret (base64), which opens a format-2 vault file | the service (from the First run and the pairing too) |
+| `tsm.github-token.<owner>:<repo>`, `tsm.github-token-expiry.<owner>:<repo>` | a pasted GitHub token and its expiry (ISO 8601) | the service (from the First run too) |
 | `tsm.github-app.session` | the GitHub App's access and refresh tokens | the service |
 | `tsm.relay-token.<relay>` | a relay server's instance token (`<relay>` base64url, unpadded) | the service |
-| `tsm.service-identity.<id>` (macOS) | the service's identity key, an item only the service's code signature reads; `<id>` the first 16 hex digits of SHA-256 over the key file's path | the service |
+| `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app and `tsm`, each its own (on macOS neither reads the other's: the one without a key claims its own, protocol.md 6.2) |
+| `tsm.remote-admin.link-key` | this app device's admin link key for remote services (protocol.md 6.9): its X25519 and ML-KEM-768 seeds, made at its first pairing with one | the desktop app |
+
+The First run makes the service's secrets in the app: it holds them in
+memory, starts the service and hands them over (`keychain.take`) before the
+unlock; the app keeps none of them.
+
+Items an older version made with the `security` command line (each handle
+its own item, trusting `/usr/bin/security`, so any program of the user read
+it without a prompt) are moved once into the new items and deleted: the
+service's at its start, the admin keys and the link key by the app or `tsm`
+(whichever runs first). Only a program on the user's own data directory
+moves them (not with `TSM_DATA_DIR`), so a test's service never takes the
+user's items.
 
 A Windows system install's service keeps the same items in a key store file
 of its data folder, `keys.json`, which only its account and SYSTEM read.

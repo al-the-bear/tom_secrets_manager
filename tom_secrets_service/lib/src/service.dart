@@ -45,13 +45,14 @@ import 'relay_links.dart';
 import 'remote_admin.dart';
 import 'rate_limits.dart';
 import 'secret_frame.dart';
+import 'service_keychain.dart' show tomSecretsFirstRunKeychainHandle;
 import 'settings_change.dart';
 import 'system_mode.dart' show TomSecretsWindowsSystemMode;
 import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.40.0';
+const String tomSecretsServiceVersion = '0.41.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -689,7 +690,15 @@ final class TomSecretsService
         now: now,
       );
 
-  Uint8List _adminKey;
+  /// The admin key the starter handed over (protocol.md 6.1): any admin
+  /// program proves it.
+  final Uint8List _adminKey;
+
+  /// The admin keys claimed (protocol.md 6.2), one per admin program (its
+  /// measured executable): a claim replaces that program's key alone, so
+  /// the manager app and `tsm` each keep their own (on macOS neither reads
+  /// the other's keychain item).
+  final Map<String, Uint8List> _claimedAdminKeys = {};
 
   /// The `github:` opener, when the service built its own.
   late final TomSecretsGitHubOpener? _github = config.opener == null
@@ -5614,8 +5623,22 @@ final class _AdminSession {
   // A remote session's admin key, derived from its handshake.
   final Uint8List? _remoteKey;
 
-  /// The admin key `auth` proves: the service's, or a remote session's own.
-  Uint8List get _sessionAdminKey => _remoteKey ?? service._adminKey;
+  /// The admin program this connection is, by its measured executable.
+  String get _program => _identity?.exe ?? '';
+
+  /// The admin keys `auth` may prove: a remote session's own; else this
+  /// program's claimed key and the starter's.
+  List<Uint8List> get _acceptedAdminKeys => [
+    if (_remoteKey case final remote?)
+      remote
+    else ...[
+      ?service._claimedAdminKeys[_program],
+      service._adminKey,
+    ],
+  ];
+
+  /// The admin key this connection proved (`auth`) or was given (`claim`).
+  Uint8List? _usedAdminKey;
 
   /// Whether this admin is `tsm` (which cannot answer a prompt, DP-19).
   bool get isTsm => remoteDevice == null && _exeName == 'tsm';
@@ -5804,30 +5827,31 @@ final class _AdminSession {
     if (adminNonce.length != tomSecretsKeyBytes) {
       return _fail('bad_mac', 'the admin nonce is not 32 bytes');
     }
-    final expected = tomSecretsChallengeMac(
-      _sessionAdminKey,
-      tomSecretsAdminLabel,
-      _serviceNonce,
-      adminNonce,
-      service.startedAt,
-    );
-    if (!tomSecretsConstantTimeEquals(mac, expected)) {
+    Uint8List? proved;
+    for (final key in _acceptedAdminKeys) {
+      final expected = tomSecretsChallengeMac(
+        key,
+        tomSecretsAdminLabel,
+        _serviceNonce,
+        adminNonce,
+        service.startedAt,
+      );
+      if (tomSecretsConstantTimeEquals(mac, expected)) proved = key;
+    }
+    if (proved == null) {
       return _fail('bad_mac', 'the authentication is wrong');
     }
+    _usedAdminKey = proved;
     service._authFailures = 0;
     authenticated = true;
     _agreeFeatures(m);
-    _bundleKey = tomSecretsBundleKey(
-      _sessionAdminKey,
-      _serviceNonce,
-      adminNonce,
-    );
+    _bundleKey = tomSecretsBundleKey(proved, _serviceNonce, adminNonce);
     service.log.info('admin_authed');
     connection.send({
       'op': 'authed',
       'mac2': base64.encode(
         tomSecretsChallengeMac(
-          _sessionAdminKey,
+          proved,
           tomSecretsServiceLabel,
           _serviceNonce,
           adminNonce,
@@ -5902,20 +5926,25 @@ final class _AdminSession {
     if (!ok) return _fail('bad_password', 'the master password is wrong');
     service.log.info('claim');
     service._authFailures = 0;
-    service._adminKey = tomSecretsRandomBytes();
-    // The old key is revoked: every admin authenticated with it is dropped.
-    for (final other in [...service._admins]) {
-      if (other != this && other.authenticated) {
-        await other.connection.close();
+    // This program's earlier claimed key is revoked, and every admin
+    // authenticated with it dropped; the other programs' keys and the
+    // starter's stay (protocol.md 6.2).
+    final old = service._claimedAdminKeys[_program];
+    final key = service._claimedAdminKeys[_program] = tomSecretsRandomBytes();
+    if (old != null) {
+      for (final other in [...service._admins]) {
+        if (other != this &&
+            other.authenticated &&
+            identical(other._usedAdminKey, old)) {
+          await other.connection.close();
+        }
       }
     }
+    _usedAdminKey = key;
     authenticated = true;
     claimed = true;
     _agreeFeatures(m);
-    connection.send({
-      'op': 'claimed',
-      'adminKey': base64.encode(service._adminKey),
-    });
+    connection.send({'op': 'claimed', 'adminKey': base64.encode(key)});
   }
 
   /// The approval and grant requests (protocol.md 6.3, 7.2 to 7.5).
@@ -6349,6 +6378,61 @@ final class _AdminSession {
   /// (part-relay): `relay.token.set {relay, token}` keeps one (an empty or
   /// absent token removes it), `relay.token.list {relays}` answers which of
   /// [relays] have one; a token is never answered.
+  /// `keychain.take` (protocol.md 6.3): the secrets the app's First run
+  /// made (the primary's and further vaults' key files and repository
+  /// keys, the device settings container's key, the GitHub tokens and their
+  /// expiry, the slot key), kept in the service's own keychain, which no
+  /// other program reads silently. Only while locked: the First run hands
+  /// them over between the start and the unlock.
+  Future<void> _keychainTake(int id, Map<String, Object?> m) async {
+    final secrets = m['secrets'];
+    if (secrets is! Map ||
+        secrets.isEmpty ||
+        secrets.entries.any(
+          (e) =>
+              e.key is! String ||
+              e.value is! String ||
+              !tomSecretsFirstRunKeychainHandle(e.key as String),
+        )) {
+      connection.sendError(
+        id,
+        'malformed',
+        'keychain.take carries the First run\'s secrets by handle',
+        {'reason': 'secrets'},
+      );
+      return;
+    }
+    if (!service.isLocked) {
+      connection.sendError(
+        id,
+        'denied',
+        'the First run hands its secrets over before the unlock',
+        {'reason': 'unlocked'},
+      );
+      return;
+    }
+    final keychain = service.config.keychain;
+    if (keychain == null) {
+      connection.sendError(id, 'unsupported', 'no keychain on this machine', {
+        'reason': 'no_keychain',
+      });
+      return;
+    }
+    try {
+      for (final MapEntry(:key, :value) in secrets.entries) {
+        await keychain.write(key as String, value as String);
+      }
+    } on TomSecretStoreException catch (e) {
+      connection.sendError(id, 'unavailable', 'the keychain: $e', {
+        'reason': 'keychain',
+      });
+      return;
+    }
+    // Counted, never named: the handles name vaults and repositories.
+    service.log.info('keychain_taken', {'items': secrets.length});
+    connection.send({'op': 'ok', 'id': id});
+  }
+
   Future<void> _relayTokens(int id, String op, Map<String, Object?> m) async {
     try {
       switch (op) {
@@ -7892,6 +7976,14 @@ final class _AdminSession {
           return;
         }
         await _relay(id, op, m);
+      case 'keychain.take':
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        await _keychainTake(id, m);
       case 'relay.token.set' || 'relay.token.list' || 'relay.put':
         if (!isApp) {
           connection.sendError(id, 'denied', 'only the manager app', {

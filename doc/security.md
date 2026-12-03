@@ -150,6 +150,25 @@ The keychain is the OS's: the macOS login keychain, the Secret Service
 (libsecret) on Linux, the Windows Credential Manager, under the service
 name `tom-secrets-manager` (`client/admin/keychain_names.dart`).
 
+**What the keychain stops on macOS.** Each program keeps its secrets in one
+login-keychain item it makes itself (`SecItemAdd`), so the item's access
+list trusts that program alone: the service's item (the primary's key file
+and repository key and their next keys, the container key, the slot key,
+the GitHub tokens and App session, the relay tokens), the app's (its admin
+keys, its remote-admin link key) and `tsm`'s (its admin keys). Another
+program of the user asking for an item gets the system's prompt, never a
+silent read; another user and a copied disk get nothing (the login
+keychain is encrypted with the user's password). It does not stop a user
+who answers the prompt with "Allow", nor code running inside the trusted
+program. The ad-hoc signature changes with every build, so each update
+prompts once per program; a team-signed build keeps it stable. No item of
+the product trusts `/usr/bin/security`: the items an older version made
+with it are moved and deleted. The First run hands the secrets it makes to
+the service (`keychain.take`); the app keeps none of the service's.
+On Linux and Windows the keychain is per user, not per program: the
+user's own programs read it. (`client/admin/mac_keychain.dart`,
+`service/service_keychain.dart`, configuration.md, The keychain.)
+
 This diagram shows which key opens which.
 
 ![Which key opens which](images/diagrams/security/3-key-graph.svg)
@@ -314,13 +333,17 @@ the other's settings or trust material. (`core/device_settings.dart`,
 Whoever starts the service (the app or `tsm start`) makes 32 random bytes
 and hands them over on the service's standard input; they never touch a
 file. The app and `tsm` keep the key in the keychain under
-`tsm.admin.<serviceStart>`. Each admin connection runs a challenge: the
+`tsm.admin.<serviceStart>`, each in its own item on macOS. Each admin
+connection runs a challenge: the
 service sends a 32-byte nonce and its start time, the admin answers
 HMAC-SHA-256 over `tsm-admin-v1`, both nonces and the start, and the
 service proves itself back under `tsm-service-v1`. A wrong answer is
-delayed 1, 2, 4 seconds and up to a minute. An admin that lost the key
-claims a new one with the master password (`claim`), which revokes the old
-one. Locking keeps the admin key. (`client/admin/admin_auth.dart`,
+delayed 1, 2, 4 seconds and up to a minute. An admin program without the
+key (`tsm`, which on macOS cannot read the app's item, or an app that lost
+it) claims one of its own with the master password (`claim`): the service
+keeps one claimed key per admin program, by its measured executable; a
+claim replaces that program's earlier key and drops its admins, and leaves
+the starter's key and the other program's. Locking keeps the admin keys. (`client/admin/admin_auth.dart`,
 `client/admin/starter.dart`, `protocol.md` 6.1, 6.2.)
 
 **Sealed fields.** A secret an admin sends on a connection that proved the

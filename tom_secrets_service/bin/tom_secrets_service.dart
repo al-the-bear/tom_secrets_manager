@@ -35,8 +35,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:tom_core_storage/io.dart' show TomDesktopSecretStore;
-import 'package:tom_core_storage/settings.dart' show TomSecretStore;
+import 'package:tom_core_storage/settings.dart'
+    show TomSecretStore, TomSecretStoreAvailability;
 import 'package:tom_secrets_core/tom_secrets_core.dart'
     show
         TomSecretsIdentityKeyUnavailable,
@@ -147,8 +147,14 @@ Future<void> main() async {
       if (pairing.keyStore case final file?) {
         keychain = TomSecretsFileSecretStore(file);
       } else {
-        final store = TomDesktopSecretStore(service: tomSecretsKeychainService);
-        keychain = await store.isAvailable() ? store : null;
+        // The service's own keychain item (macOS), the one the service
+        // started from this data directory reads.
+        final store = await tomSecretsServiceKeychain(pairing.dataDirectory);
+        final available = switch (store) {
+          final TomSecretStoreAvailability a => await a.isAvailable(),
+          _ => true,
+        };
+        keychain = available ? store : null;
       }
       final code = await tomSecretsRunPairingMode(
         pairing,
@@ -203,6 +209,15 @@ Future<void> main() async {
               ? TomSecretsTransport.tcp
               : TomSecretsTransport.unix,
         );
+  // The service's own keychain (macOS: one item trusting the service
+  // alone; the legacy items moved into it in the user's data directory).
+  var migrated = const <String>[];
+  final keychain =
+      windowsSystem?.keyStore ??
+      await tomSecretsServiceKeychain(
+        bootstrap.dataDirectory,
+        migrated: (handles) => migrated = handles,
+      );
   final lookup = tomSecretsLookupExecutables(Platform.resolvedExecutable);
   final measurer = TomSecretsSystemPeerMeasurer();
   final inApp = handover.inApp;
@@ -228,9 +243,7 @@ Future<void> main() async {
         // (not available in a session without one: `auto` then takes the
         // vault, `keychain` refuses the start), and the GitHub token of each
         // vault repository.
-        keychain:
-            windowsSystem?.keyStore ??
-            TomDesktopSecretStore(service: tomSecretsKeychainService),
+        keychain: keychain,
         harden: () => hardening,
         // Only tsm and the manager app administer it (protocol.md 6.1).
         adminExecutables: tomSecretsAdminExecutables(
@@ -299,6 +312,11 @@ Future<void> main() async {
       'code': 'identity',
       'message': e.message,
     }, 9);
+  }
+
+  if (migrated.isNotEmpty) {
+    // Counted, never named: the handles name vaults and repositories.
+    service.log.info('keychain_migrated', {'items': migrated.length});
   }
 
   // The starter pins the identity key this line names: it comes through
