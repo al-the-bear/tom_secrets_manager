@@ -21,7 +21,7 @@ import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 import 'package:tom_secrets_client/admin.dart';
 
 /// The file of the service's identity key in its data directory.
-const String tomSecretsServiceIdentityFile = 'service-identity.json';
+const String tomSecretsServiceIdentityFile = tomSecretsServiceIdentityFileName;
 
 /// How many key-change statements a service keeps and presents: a pin of a
 /// key that many rotations back still follows to the current one.

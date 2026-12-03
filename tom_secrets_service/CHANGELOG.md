@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.42.1
+
+- The identity key's keychain account is `tom_secrets_client`'s
+  `tomSecretsServiceIdentityKeychainAccount` (0.2.40); the service's own
+  `tomSecretsIdentityKeychainAccount` is gone.
+- The tests remove the keychain items of their scratch data directories:
+  the `Demo` installations call `tomSecretsDeleteDataDirectoryKeychainItems`
+  when they end, so a test that starts the real service leaves nothing in
+  the login keychain (tsm_test).
+
 ## 0.42.0
 
 - The browser itself (tsm_vuln3b, protocol.md 5.5, decision 64): the

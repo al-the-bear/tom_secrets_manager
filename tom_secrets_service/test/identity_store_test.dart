@@ -14,6 +14,8 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secrets_client/admin.dart'
+    show tomSecretsServiceIdentityKeychainAccount;
 import 'package:tom_secrets_service/src/identity_store.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart'
     show tomSecretsProcessInfo;
@@ -51,7 +53,7 @@ void main() {
       expect(json.containsKey('secretKey'), isFalse);
       final sealed = (json['secret']! as Map).cast<String, Object?>();
       expect(sealed['store'], 'keychain');
-      expect(sealed['account'], tomSecretsIdentityKeychainAccount(file));
+      expect(sealed['account'], tomSecretsServiceIdentityKeychainAccount(file));
 
       final again = await TomSecretsServiceIdentityKey.loadOrCreate(
         dir.path,

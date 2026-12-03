@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.52
+
+- `tomSecretsServiceIdentityFile` is `tom_secrets_client`'s
+  `tomSecretsServiceIdentityFileName` (0.2.40), which the client's
+  `tomSecretsDataDirectoryKeychainAccounts` derives the identity key's
+  keychain item from.
+
 ## 0.2.51
 
 - The keychain stores (tsm_vuln3): `TomSecretsKeychainBundleStore`, a

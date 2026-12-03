@@ -87,9 +87,9 @@ void main() {
     expect(json.containsKey('secretKey'), isFalse);
     final sealed = (json['secret']! as Map).cast<String, Object?>();
     expect(sealed['store'], 'tpm');
-    expect(sealed['key'], tomSecretsIdentityKeychainAccount(file));
+    expect(sealed['key'], tomSecretsServiceIdentityKeychainAccount(file));
     expect(sealed.keys, containsAll(['wrapped', 'nonce', 'sealed', 'mac']));
-    expect(tpm.made, [tomSecretsIdentityKeychainAccount(file)]);
+    expect(tpm.made, [tomSecretsServiceIdentityKeychainAccount(file)]);
 
     final again = await TomSecretsServiceIdentityKey.loadOrCreateFile(
       file,

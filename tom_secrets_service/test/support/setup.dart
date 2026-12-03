@@ -248,6 +248,10 @@ final class Demo {
     trustTestServices();
     final dir = Directory.systemTemp.createTempSync('tsm');
     addTearDown(() {
+      // A service started from this installation (the real binary too)
+      // kept its identity key and its own item in the login keychain
+      // (macOS): removed with it.
+      tomSecretsDeleteDataDirectoryKeychainItems('${dir.path}/data');
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     final demo = Demo._(dir.path);
@@ -287,6 +291,10 @@ final class Demo {
   static Demo sameFilesAs(Demo first) {
     final dir = Directory.systemTemp.createTempSync('tsm');
     addTearDown(() {
+      // A service started from this installation (the real binary too)
+      // kept its identity key and its own item in the login keychain
+      // (macOS): removed with it.
+      tomSecretsDeleteDataDirectoryKeychainItems('${dir.path}/data');
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     return Demo._(dir.path)

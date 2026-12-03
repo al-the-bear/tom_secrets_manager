@@ -25,7 +25,8 @@ import 'package:cryptography/cryptography.dart';
 import 'package:ffi/ffi.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
-import 'identity_store.dart' show tomSecretsIdentityKeychainAccount;
+import 'package:tom_secrets_client/admin.dart'
+    show tomSecretsServiceIdentityKeychainAccount;
 
 /// A key that wraps and unwraps small secrets on this machine only: the
 /// TPM's RSA key ([TomSecretsPlatformTpmKeys]), or a stand-in in tests.
@@ -60,7 +61,7 @@ final class TomSecretsTpmIdentityStore
 
   @override
   Future<Map<String, Object?>> seal(Uint8List secret, File file) async {
-    final keyName = tomSecretsIdentityKeychainAccount(file);
+    final keyName = tomSecretsServiceIdentityKeychainAccount(file);
     final random = Random.secure();
     final key = Uint8List.fromList(
       List.generate(32, (_) => random.nextInt(256)),

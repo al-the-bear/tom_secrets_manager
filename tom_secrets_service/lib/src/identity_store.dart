@@ -26,12 +26,12 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:ffi/ffi.dart';
 import 'package:tom_secrets_client/admin.dart'
     show
         TomSecretsMacKeychain,
         tomSecretsErrSecItemNotFound,
+        tomSecretsServiceIdentityKeychainAccount,
         tomSecretsKeychainService;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
@@ -42,12 +42,6 @@ TomSecretsIdentitySecretStore? tomSecretsPlatformIdentityStore() {
   if (Platform.isWindows) return const TomSecretsDpapiIdentityStore();
   return null;
 }
-
-/// The keychain account of the identity key in [file]: one per key file,
-/// so services with other data directories keep their own.
-String tomSecretsIdentityKeychainAccount(File file) =>
-    'tsm.service-identity.'
-    '${crypto.sha256.convert(utf8.encode(file.absolute.path)).toString().substring(0, 16)}';
 
 // ---------------------------------------------------------------- macOS
 
@@ -71,7 +65,7 @@ final class TomSecretsKeychainIdentityStore
 
   @override
   Future<Map<String, Object?>> seal(Uint8List secret, File file) async {
-    final account = tomSecretsIdentityKeychainAccount(file);
+    final account = tomSecretsServiceIdentityKeychainAccount(file);
     final mac = TomSecretsMacKeychain.instance;
     // One item per key file: a rotated key replaces it.
     mac.delete(account, keychainPath);
