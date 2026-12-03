@@ -179,7 +179,7 @@ Every entry at that logical path is a candidate. A candidate bound to another va
 
 ### Pairing a new device
 
-A new machine joins by **pairing** with one the user already has. The giving side opens a pairing window and shows a short code such as `7-guitar-orbit`; the user types it on the new machine (or a phone scans it as a QR code). The two run SPAKE2, a password-authenticated key exchange, with a post-quantum ML-KEM-768 exchange inside it, so the short code is enough and an eavesdropper learns nothing. The giving side then sends a bundle: the vaults, their keys, the tokens and the public keys of the approvers. The new device is recorded in the primary vault with its platform and its public keys, so every device can write it a key slot. The window closes after five minutes.
+A new machine joins by **pairing** with one the user already has. The giving side opens a pairing window and shows a short code such as `7-guitar-orbit` (through a relay three words, and on a relay server a join ticket after the number: `7kqfm-guitar-orbit-maple`); the user types it on the new machine (or a phone scans it as a QR code). The two run SPAKE2, a password-authenticated key exchange, with a post-quantum ML-KEM-768 exchange inside it, so the short code is enough and an eavesdropper learns nothing. The giving side then sends a bundle: the vaults, their keys, the tokens and the public keys of the approvers. The new device is recorded in the primary vault with its platform and its public keys, so every device can write it a key slot. The window closes after five minutes.
 
 This diagram shows pairing on the same network, where the code finds the other device by itself.
 
