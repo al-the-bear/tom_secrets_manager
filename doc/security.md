@@ -983,14 +983,27 @@ Browsers says so). Any other extension is refused at `hello` (`denied`,
 extension (`exe-from-extension`), so a grant given to the published
 extension never covers a side-loaded one in the same browser.
 
-What this does not cover: Firefox lets a temporary add-on (about:debugging,
-`web-ext run`) take any id, so a same-user attacker who starts Firefox with
-one carrying the product's id is the Firefox extension as far as the id
-tells; and a browser started with command-line options that run another
-program as its child (Chromium's `--renderer-cmd-prefix` and the like)
-starts it as the browser. Both need code running as the user already.
-(`service/service.dart`, `service/approvals.dart`, `protocol.md` 5.5,
-decision 64.)
+**The browser itself.** The service also reads the browser's command line,
+the measured parent of the browser host (on Windows the process above
+`cmd.exe`), and refuses a browser under remote control or with an option
+that runs another program in its place (`denied`, `browser_automation`):
+Firefox with `-marionette`, `--remote-debugging-port`,
+`-start-debugger-server`, `--remote-allow-hosts` or
+`--remote-allow-origins` (which `web-ext run` and Marionette load a
+temporary add-on through, with any id, the product's included); a Chromium
+browser with `--remote-debugging-port`, `--remote-debugging-pipe`,
+`--enable-automation`, or a command prefix or launcher
+(`--renderer-cmd-prefix`, `--utility-cmd-prefix`, `--gpu-launcher`,
+`--plugin-launcher`, `--ppapi-plugin-launcher`, `--zygote-cmd-prefix`,
+`--browser-subprocess-path`). A browser whose command line cannot be read
+is refused as well. (`service/browser_automation.dart`.)
+
+What this does not cover: a user who loads a temporary add-on with the
+product's id by hand (about:debugging, "Load Temporary Add-on"), in a
+Firefox started normally, is the Firefox extension as far as the id
+tells; it needs the user's own clicks. A browser binary replaced on disk
+starts as the browser: that needs write access to it. (`service/service.dart`,
+`service/approvals.dart`, `protocol.md` 5.5, decision 64.)
 
 **Tom servers** read their configuration's `secret:local:` references through
 `tom_secrets_provider`, a client like any other: the service measures the

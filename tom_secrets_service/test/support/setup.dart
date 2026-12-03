@@ -78,11 +78,22 @@ const List<String> firefoxHostArgs = [
 /// which name the calling extension (protocol.md 5.5).
 final class ArgsPeerMeasurer implements TomSecretsPeerMeasurer {
   /// The measurer.
-  ArgsPeerMeasurer(this.args, [TomSecretsPeerMeasurer? inner])
-    : inner = inner ?? TomSecretsSystemPeerMeasurer();
+  ArgsPeerMeasurer(
+    this.args, [
+    TomSecretsPeerMeasurer? inner,
+    this.parentArgs,
+    this.parentUnread = false,
+  ]) : inner = inner ?? TomSecretsSystemPeerMeasurer();
 
   /// The arguments answered.
   final List<String> args;
+
+  /// The parent's (the browser's) arguments answered instead of its own,
+  /// or null.
+  final List<String>? parentArgs;
+
+  /// Whether the parent's arguments are answered as unread.
+  final bool parentUnread;
 
   /// What measures the peer.
   final TomSecretsPeerMeasurer inner;
@@ -105,7 +116,14 @@ final class ArgsPeerMeasurer implements TomSecretsPeerMeasurer {
         script: i.script,
         scriptHash: i.scriptHash,
         packageRoot: i.packageRoot,
-        parent: i.parent,
+        parent: parentUnread
+            ? {'exe': i.parent?['exe'] ?? '/usr/bin/demo-browser'}
+            : parentArgs == null
+            ? i.parent
+            : {
+                'exe': i.parent?['exe'] ?? '/usr/bin/demo-browser',
+                'args': parentArgs,
+              },
         complete: i.complete,
       ),
       binding: m.binding,
@@ -340,6 +358,9 @@ final class Demo {
     // The arguments the measured peer is given: a browser host's, naming
     // its extension (null: its own).
     List<String>? peerArgs,
+    // The browser's (the peer's parent's) arguments, or none read.
+    List<String>? peerParentArgs,
+    bool peerParentUnread = false,
     bool developmentBuild = false,
   }) async {
     final measurer =
@@ -360,7 +381,12 @@ final class Demo {
         authDelay: authDelay ?? (n) => Duration(milliseconds: 10 * n),
         peerMeasurer: peerArgs == null
             ? measurer
-            : ArgsPeerMeasurer(peerArgs, measurer),
+            : ArgsPeerMeasurer(
+                peerArgs,
+                measurer,
+                peerParentArgs,
+                peerParentUnread,
+              ),
         adminExecutables: adminExecutables,
         browserHostExecutables: browserHostExecutables,
         developmentBuild: developmentBuild,

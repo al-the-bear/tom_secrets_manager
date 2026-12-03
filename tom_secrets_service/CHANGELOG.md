@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.42.0
+
+- The browser itself (tsm_vuln3b, protocol.md 5.5, decision 64): the
+  browser host is refused (`denied`, reason `browser_automation`) at
+  `hello` and on each request when its browser, the measured parent, runs
+  under remote control or with an option that runs another program in its
+  place (Firefox `-marionette`, `--remote-debugging-port`,
+  `-start-debugger-server`, `--remote-allow-hosts`,
+  `--remote-allow-origins`; Chromium `--remote-debugging-port`,
+  `--remote-debugging-pipe`, `--enable-automation`, the command prefixes
+  and launchers), or when its command line could not be read; audited.
+  The list is `tomSecretsBrowserAutomationOptions`, matched by
+  `tomSecretsBrowserAutomationOption`.
+
 ## 0.41.0
 
 - macOS: every secret of the service (the primary's key file and repository

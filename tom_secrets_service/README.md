@@ -266,7 +266,9 @@ service is unlocked, or `locked` when the approval timeout passes.
   (`TomSecretsServiceConfig.developmentBuild`, `-Dtsm.development=true`)
   the Chromium development build too while the device setting
   `browserDevelopmentExtension` is on. Any other is refused (`denied`,
-  reason `extension`).
+  reason `extension`). A browser host whose browser runs under remote
+  control or with a command prefix (or whose command line was not read) is
+  refused too (`browser_automation`, `tomSecretsBrowserAutomationOptions`).
 - `match` with `pick` (the helpers, git's credential lookup) answers one
   login of the host (the host rule): the one the client's grants cover; of
   several, the one an allow grant names by its reference; else the user

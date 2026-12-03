@@ -29,6 +29,7 @@ import 'approvals.dart';
 import 'approver_links.dart';
 import 'audit.dart';
 import 'bootstrap.dart';
+import 'browser_automation.dart';
 import 'connection.dart';
 import 'github_app.dart';
 import 'github_opener.dart';
@@ -52,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.41.0';
+const String tomSecretsServiceVersion = '0.42.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -4285,6 +4286,29 @@ final class _ClientSession {
   bool _browserExtensionAdmitted(int? id) {
     if (!_isBrowserHost) return true;
     final extension = TomSecretsBrowserExtension.fromArguments(_identity!.args);
+    // The browser itself: not under remote control, no program run in its
+    // place (decision 64); its command line unread is refused too.
+    if (extension != null) {
+      final problem = _browserLaunchProblem(extension.family);
+      if (problem != null) {
+        service.log.info('client_refused', {
+          'reason': 'browser_automation',
+          'detail': problem,
+        });
+        _auditLookup(
+          'browser ${extension.canonical} $problem',
+          'denied:browser_automation',
+        );
+        connection.sendError(
+          id,
+          'denied',
+          'the browser runs under automation or with a command prefix',
+          {'reason': 'browser_automation'},
+        );
+        unawaited(connection.close());
+        return false;
+      }
+    }
     final developmentPending =
         extension != null &&
         extension.isDevelopment &&
@@ -4318,6 +4342,18 @@ final class _ClientSession {
     );
     unawaited(connection.close());
     return false;
+  }
+
+  /// Why the browser that started the browser host is not served, or
+  /// null: an automation or launcher option in its measured command line
+  /// (`browser_automation.dart`), or `unreadable` when it could not be read.
+  String? _browserLaunchProblem(TomSecretsBrowserFamily family) {
+    if (!tomSecretsBrowserAutomationOptions.containsKey(family)) return null;
+    final args = _identity!.parent?['args'];
+    if (args is! List) return 'unreadable';
+    return tomSecretsBrowserAutomationOption(family, [
+      for (final a in args) '$a',
+    ]);
   }
 
   void _hello(String op, Map<String, Object?> m) {

@@ -249,7 +249,10 @@ void main() {
       'exe': hostExe,
       'args': firefoxHostArgs,
       'cwd': '/',
-      'parent': {'exe': firefox},
+      'parent': {
+        'exe': firefox,
+        'args': ['-profile', '/Users/demo/Firefox/demo'],
+      },
     });
     final needed = nextEvent('approval_needed');
     final c = await clientOnB();

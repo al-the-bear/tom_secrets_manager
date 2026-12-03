@@ -97,6 +97,8 @@ void main() {
     // The browser host's arguments (default: started by Firefox for the
     // product's extension).
     List<String>? hostArgs,
+    List<String>? browserArgs,
+    bool browserUnread = false,
     bool developmentBuild = false,
   }) async {
     final service = await demo.start(
@@ -107,6 +109,8 @@ void main() {
       peerArgs: browserHosts == null || browserHosts.isEmpty
           ? null
           : hostArgs ?? firefoxHostArgs,
+      peerParentArgs: browserArgs,
+      peerParentUnread: browserUnread,
       developmentBuild: developmentBuild,
     );
     admin = await TomSecretsAdminClient.connect(
@@ -953,6 +957,69 @@ void main() {
       // The product's Firefox extension is served.
       final firefox = await start(browserHosts: self);
       expect((await helloAs(firefox))['op'], 'welcome');
+    });
+
+    test('a browser under remote control or with a command prefix is '
+        'refused (browser_automation), and so is one whose command line was '
+        'not read; the same browser without them is served', () async {
+      Future<void> expectBrowser(
+        List<String> hostArgs,
+        List<String>? browserArgs, {
+        bool unread = false,
+        required bool served,
+      }) async {
+        final service = await start(
+          browserHosts: self,
+          hostArgs: hostArgs,
+          browserArgs: browserArgs,
+          browserUnread: unread,
+        );
+        final answer = await helloAs(service);
+        if (served) {
+          expect(answer['op'], 'welcome', reason: '$browserArgs');
+        } else {
+          expect(answer['kind'], 'denied', reason: '$browserArgs');
+          expect(
+            (answer['details']! as Map)['reason'],
+            'browser_automation',
+            reason: '$browserArgs',
+          );
+        }
+        await service.stop();
+      }
+
+      // Firefox: the product's id, but the browser under remote control.
+      for (final option in [
+        '-marionette',
+        '--marionette',
+        '--remote-debugging-port=9222',
+        '-start-debugger-server',
+        '--remote-allow-hosts=localhost',
+      ]) {
+        await expectBrowser(firefoxHostArgs, [
+          '-profile',
+          '/tmp/p',
+          option,
+        ], served: false);
+      }
+      await expectBrowser(firefoxHostArgs, [
+        '-profile',
+        '/home/demo/.mozilla/firefox/demo',
+      ], served: true);
+      // Chromium: a command prefix or DevTools (the browser is checked
+      // before the extension).
+      final chromium = chromiumHostArgs(tomSecretsChromiumDevelopmentId);
+      for (final option in [
+        '--renderer-cmd-prefix=/tmp/evil',
+        '--utility-cmd-prefix=/tmp/evil',
+        '--gpu-launcher=/tmp/evil',
+        '--remote-debugging-pipe',
+        '--REMOTE-DEBUGGING-PORT=0',
+      ]) {
+        await expectBrowser(chromium, [option], served: false);
+      }
+      // The browser's command line unread.
+      await expectBrowser(firefoxHostArgs, null, unread: true, served: false);
     });
 
     test('a development build admits the development extension only once '
