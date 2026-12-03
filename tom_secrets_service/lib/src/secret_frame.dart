@@ -16,7 +16,6 @@ import 'package:tom_secrets_client/admin.dart' show tomSecretsRandomBytes;
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
-
 /// Reads a secret's bytes for the duration of a callback, zeroing them after.
 typedef TomSecretsBytesReader = T Function<T>(T Function(Uint8List bytes) use);
 

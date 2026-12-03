@@ -112,6 +112,8 @@ void main() {
       browserHostExecutables: browserHosts ?? self,
       helperExecutables: const {},
       passkeyPluginExecutables: passkeyPlugins,
+      // The browser host as Firefox starts it for the product's extension.
+      peerArgs: (browserHosts ?? self).isEmpty ? null : firefoxHostArgs,
     );
     admin = await TomSecretsAdminClient.connect(
       demo.runtime(transport),

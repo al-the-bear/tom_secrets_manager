@@ -65,7 +65,34 @@ final class TomSecretsIdentity {
     this.packageRoot,
     this.parent,
     this.complete = true,
+    this.browserExtension,
   });
+
+  /// The browser extension the browser host serves (protocol.md 5.5, 7.1):
+  /// `<family>:<id>` as the browser named it in the host's measured
+  /// arguments; set by the service on the browser host's connection once
+  /// the extension is admitted, null for every other client. A browser grant
+  /// names it (`exe-from-extension`, decision 64).
+  final String? browserExtension;
+
+  /// The same identity serving [extension] (`<family>:<id>`).
+  TomSecretsIdentity withBrowserExtension(String extension) =>
+      TomSecretsIdentity(
+        kind: kind,
+        exe: exe,
+        args: args,
+        cwd: cwd,
+        uid: uid,
+        pid: pid,
+        exeHash: exeHash,
+        interpreter: interpreter,
+        script: script,
+        scriptHash: scriptHash,
+        packageRoot: packageRoot,
+        parent: parent,
+        complete: complete,
+        browserExtension: extension,
+      );
 
   /// Whether the arguments and the working directory could be read (an
   /// elevated Windows process may hide them): a grant that needs them is
@@ -124,6 +151,7 @@ final class TomSecretsIdentity {
     packageRoot: packageRoot,
     parent: parent,
     complete: complete,
+    browserExtension: browserExtension,
   );
 
   /// An identity as [toJson] wrote it (a paired host's prompt, read by the
@@ -149,6 +177,7 @@ final class TomSecretsIdentity {
       scriptHash: json['scriptHash'] as String?,
       packageRoot: json['packageRoot'] as String?,
       parent: (json['parent'] as Map?)?.cast<String, Object?>(),
+      browserExtension: json['browserExtension'] as String?,
     );
   }
 
@@ -165,6 +194,7 @@ final class TomSecretsIdentity {
     'cwd': cwd,
     'parent': ?parent,
     'uid': uid,
+    'browserExtension': ?browserExtension,
   };
 
   @override

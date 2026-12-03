@@ -51,7 +51,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.39.1';
+const String tomSecretsServiceVersion = '0.40.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -80,6 +80,7 @@ final class TomSecretsServiceConfig {
     TomSecretsPeerMeasurer? peerMeasurer,
     this.adminExecutables,
     this.browserHostExecutables,
+    this.developmentBuild = tomSecretsDevelopmentBuild,
     this.helperExecutables,
     this.passkeyPluginExecutables,
     this.groupClientSocket,
@@ -187,6 +188,13 @@ final class TomSecretsServiceConfig {
   /// `match` and `propose` answer (protocol.md 5.5); null (an in-process
   /// service in tests): any executable of that file name.
   final Set<String>? browserHostExecutables;
+
+  /// Whether this service is a development build (`-Dtsm.development=true`,
+  /// [tomSecretsDevelopmentBuild]): only then may the device setting
+  /// `browserDevelopmentExtension` admit the browser extension's development
+  /// build, whose key is public (protocol.md 5.5). A release build admits
+  /// the published extensions alone.
+  final bool developmentBuild;
 
   /// **[C]** The real paths of the Windows passkey plugin
   /// (`tsm-passkey-plugin`), which the passkey requests answer as the
@@ -790,6 +798,11 @@ final class TomSecretsService
   /// Whether the service is locked.
   @override
   bool get isLocked => !_vaults.isUnlocked;
+
+  /// Whether the browser extension's development build is admitted: a
+  /// development build whose user turned on `browserDevelopmentExtension`.
+  bool get admitsDevelopmentExtension =>
+      config.developmentBuild && settings.browserDevelopmentExtension;
 
   /// The device settings (defaults while locked).
   @override
@@ -2268,6 +2281,13 @@ final class TomSecretsService
     if (!isLocked) 'links': _linkStates.report,
     // Remote admin (protocol.md 6.9): where it listens, how many devices.
     if (!config.inApp) 'remoteAdmin': remoteAdminReport(),
+    // The browser extensions admitted (protocol.md 5.5): a development
+    // build says so, and whether it admits the development extension.
+    if (config.developmentBuild)
+      'browser': {
+        'developmentBuild': true,
+        'developmentExtension': admitsDevelopmentExtension,
+      },
     'admins': _admins.where((a) => a.authenticated).length,
     'hardening': _hardening,
     // The offline cache this start deleted when it applied the in-memory
@@ -3692,6 +3712,19 @@ final class TomSecretsService
     final value = TomSecretsDeviceSettings.fromJson(
       map,
     ).withQuickUnlockPin(settings.quickUnlockPin);
+    // The browser extension's development build is admitted by a development
+    // build only (protocol.md 5.5): a release build says so rather than keep
+    // a switch it never honours.
+    if (value.browserDevelopmentExtension &&
+        !settings.browserDevelopmentExtension &&
+        !config.developmentBuild) {
+      throw const TomSecretsSettingsRefused(
+        'denied',
+        'release_build',
+        'a release build never admits the browser extension\'s development '
+            'build; use a development build (-Dtsm.development=true)',
+      );
+    }
     final changed = [
       for (final k in {...old.keys, ...value.toJson().keys})
         if (k != 'memoryOnlyApplied' &&
@@ -4177,7 +4210,7 @@ final class _ClientSession {
       // matched or any value served (connect-then-exec, a sibling holding
       // the socket: tsm_vuln2).
       final Future<void> work = _stillThePeer(id).then(
-        (ok) => !ok
+        (ok) => !ok || !_browserExtensionAdmitted(id)
             ? null
             : switch (op) {
                 'match' => _match(id, m),
@@ -4233,6 +4266,51 @@ final class _ClientSession {
     return false;
   }
 
+  /// Whether the browser host's extension is admitted (protocol.md 5.5,
+  /// decision 64); true for every other client. At hello ([id] null) a
+  /// development build lets its development extension through while locked;
+  /// a request then is answered `locked` until the unlock tells whether the
+  /// device setting `browserDevelopmentExtension` is on. A refused extension
+  /// is answered `denied` (reason `extension`), audited, and the connection
+  /// ends.
+  bool _browserExtensionAdmitted(int? id) {
+    if (!_isBrowserHost) return true;
+    final extension = TomSecretsBrowserExtension.fromArguments(_identity!.args);
+    final developmentPending =
+        extension != null &&
+        extension.isDevelopment &&
+        service.config.developmentBuild &&
+        service.isLocked;
+    if (developmentPending) {
+      if (id != null) {
+        connection.sendError(id, 'locked', 'the service is locked');
+        return false;
+      }
+      _identity = _identity!.withBrowserExtension(extension.canonical);
+      return true;
+    }
+    if (extension != null &&
+        extension.admitted(development: service.admitsDevelopmentExtension)) {
+      _identity = _identity!.withBrowserExtension(extension.canonical);
+      return true;
+    }
+    final named = extension?.canonical ?? 'none';
+    service.log.info('client_refused', {
+      'reason': 'extension',
+      'detail': named,
+    });
+    _auditLookup('extension $named', 'denied:extension');
+    connection.sendError(
+      id,
+      'denied',
+      'this browser extension is not '
+          'admitted',
+      {'reason': 'extension'},
+    );
+    unawaited(connection.close());
+    return false;
+  }
+
   void _hello(String op, Map<String, Object?> m) {
     if (op != 'hello') {
       connection.sendError(null, 'malformed', 'the first frame is hello', {
@@ -4267,6 +4345,13 @@ final class _ClientSession {
         return;
       }
     }
+    // The browser host serves the extension the browser started it for,
+    // named in the arguments measured of its process: only the product's
+    // published extensions, the development build's only where admitted
+    // (protocol.md 5.5, decision 64). While locked the device setting is
+    // not known yet: a development build lets its development extension
+    // greet, and each request decides.
+    if (!_browserExtensionAdmitted(null)) return;
     _greeted = true;
     // A client token from an earlier `always` (protocol.md 7.4): only its
     // hash is kept; an unreadable one is no token (the bare executable).
@@ -5970,7 +6055,8 @@ final class _AdminSession {
             (!RegExp(
                   r'^(exe|script|interpreter|folder|tsm-command) \S',
                 ).hasMatch(subject) &&
-                !RegExp(r'^exe-from \S.* => \S').hasMatch(subject)) ||
+                !RegExp(r'^exe-from \S.* => \S').hasMatch(subject) &&
+                !_extensionSubject(subject)) ||
             secret is! String ||
             (secret.startsWith(TomSecretsSshGrantSecret.prefix)
                 ? ssh == null || !ssh.valid || !target(ssh.target)
@@ -6054,6 +6140,15 @@ final class _AdminSession {
       t == 'all' || t.startsWith('store ')
       ? t
       : TomSecretReference.parse(t).canonical;
+
+  /// Whether [subject] is a browser grant's
+  /// `exe-from-extension <family>:<id> <browser> => <host>`.
+  static bool _extensionSubject(String subject) {
+    final m = RegExp(
+      r'^exe-from-extension (\S+) \S.* => \S',
+    ).firstMatch(subject);
+    return m != null && TomSecretsBrowserExtension.parse(m[1]!) != null;
+  }
 
   static bool _parses(String ref) {
     try {

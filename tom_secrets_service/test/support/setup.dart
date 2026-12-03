@@ -62,6 +62,57 @@ final class SelfPeerMeasurer implements TomSecretsPeerMeasurer {
       TomSecretsPeerMeasured(tomSecretsIdentityOf(tomSecretsProcessInfo(pid)!));
 }
 
+/// The arguments a Chromium browser starts the browser host with for the
+/// extension [id].
+List<String> chromiumHostArgs(String id) => ['chrome-extension://$id/'];
+
+/// The arguments Firefox starts the browser host with for the product's
+/// extension.
+const List<String> firefoxHostArgs = [
+  '/home/demo/.mozilla/native-messaging-hosts/net.tom.secrets.json',
+  tomSecretsFirefoxExtensionId,
+];
+
+/// This process (or the [inner] measurer's peer) measured with [args] in
+/// place of its own: the arguments a browser starts the browser host with,
+/// which name the calling extension (protocol.md 5.5).
+final class ArgsPeerMeasurer implements TomSecretsPeerMeasurer {
+  /// The measurer.
+  ArgsPeerMeasurer(this.args, [TomSecretsPeerMeasurer? inner])
+    : inner = inner ?? TomSecretsSystemPeerMeasurer();
+
+  /// The arguments answered.
+  final List<String> args;
+
+  /// What measures the peer.
+  final TomSecretsPeerMeasurer inner;
+
+  @override
+  Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
+    final m = await inner.measure(socket);
+    if (m is! TomSecretsPeerMeasured) return m;
+    final i = m.identity;
+    return TomSecretsPeerMeasured(
+      TomSecretsIdentity(
+        kind: i.kind,
+        exe: i.exe,
+        args: args,
+        cwd: i.cwd,
+        uid: i.uid,
+        pid: i.pid,
+        exeHash: i.exeHash,
+        interpreter: i.interpreter,
+        script: i.script,
+        scriptHash: i.scriptHash,
+        packageRoot: i.packageRoot,
+        parent: i.parent,
+        complete: i.complete,
+      ),
+      binding: m.binding,
+    );
+  }
+}
+
 /// An idle source the test sets.
 final class FakeIdle implements TomSecretsIdleSource {
   /// The idle time answered (null: headless).
@@ -251,7 +302,16 @@ final class Demo {
       memoryKiB: 256,
       iterations: 1,
     ),
+    // The arguments the measured peer is given: a browser host's, naming
+    // its extension (null: its own).
+    List<String>? peerArgs,
+    bool developmentBuild = false,
   }) async {
+    final measurer =
+        peerMeasurer ??
+        (transport == TomSecretsTransport.tcp && !Platform.isWindows
+            ? const SelfPeerMeasurer()
+            : null);
     final service = await TomSecretsService.launch(
       TomSecretsServiceConfig(
         runtime: runtime(transport ?? demoTransport),
@@ -263,13 +323,12 @@ final class Demo {
         host: host,
         lockCheckInterval: const Duration(milliseconds: 20),
         authDelay: authDelay ?? (n) => Duration(milliseconds: 10 * n),
-        peerMeasurer:
-            peerMeasurer ??
-            (transport == TomSecretsTransport.tcp && !Platform.isWindows
-                ? const SelfPeerMeasurer()
-                : null),
+        peerMeasurer: peerArgs == null
+            ? measurer
+            : ArgsPeerMeasurer(peerArgs, measurer),
         adminExecutables: adminExecutables,
         browserHostExecutables: browserHostExecutables,
+        developmentBuild: developmentBuild,
         helperExecutables: helperExecutables,
         passkeyPluginExecutables: passkeyPluginExecutables,
         groupClientSocket: groupClientSocket,

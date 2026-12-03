@@ -94,12 +94,20 @@ void main() {
     Set<String>? helpers,
     TomSecretsAccessPolicy? policy = const AllowAllPolicy(),
     bool subscribe = true,
+    // The browser host's arguments (default: started by Firefox for the
+    // product's extension).
+    List<String>? hostArgs,
+    bool developmentBuild = false,
   }) async {
     final service = await demo.start(
       transport: transport,
       policy: policy,
       browserHostExecutables: browserHosts ?? const {},
       helperExecutables: helpers ?? const {},
+      peerArgs: browserHosts == null || browserHosts.isEmpty
+          ? null
+          : hostArgs ?? firefoxHostArgs,
+      developmentBuild: developmentBuild,
     );
     admin = await TomSecretsAdminClient.connect(
       demo.runtime(transport),
@@ -111,33 +119,36 @@ void main() {
     return service;
   }
 
-  test('welcome offers binary, getFile, match, propose and passkey; getFile streams '
-      'an attachment in chunks with its name, size and sha256', () async {
-    final service = await start();
-    final raw = await RawClient.open(demo, transport);
-    final welcome = await raw.hello(service);
-    expect(welcome['features'], [
-      'binary',
-      'getFile',
-      'match',
-      'propose',
-      'passkey',
-    ]);
+  test(
+    'welcome offers binary, getFile, match, propose and passkey; getFile streams '
+    'an attachment in chunks with its name, size and sha256',
+    () async {
+      final service = await start();
+      final raw = await RawClient.open(demo, transport);
+      final welcome = await raw.hello(service);
+      expect(welcome['features'], [
+        'binary',
+        'getFile',
+        'match',
+        'propose',
+        'passkey',
+      ]);
 
-    final client = await TomSecretsClient.connect(
-      clientName: 'demo-agent',
-      environment: demo.clientEnvironment(),
-    );
-    addTearDown(client.close);
-    final file = await client.getFile(
-      'team/Deploy',
-      field: 'attachment:id_ed25519',
-    );
-    expect(file.name, 'id_ed25519');
-    expect(file.bytes, attachment);
-    // More than one chunk: 300 KiB over 256 KiB chunks.
-    expect(attachment.length, greaterThan(tomSecretsFileChunkSize));
-  });
+      final client = await TomSecretsClient.connect(
+        clientName: 'demo-agent',
+        environment: demo.clientEnvironment(),
+      );
+      addTearDown(client.close);
+      final file = await client.getFile(
+        'team/Deploy',
+        field: 'attachment:id_ed25519',
+      );
+      expect(file.name, 'id_ed25519');
+      expect(file.bytes, attachment);
+      // More than one chunk: 300 KiB over 256 KiB chunks.
+      expect(attachment.length, greaterThan(tomSecretsFileChunkSize));
+    },
+  );
 
   test('getFile without the features binary and getFile in hello is '
       'unsupported; an unknown entry is not_found', () async {
@@ -808,23 +819,49 @@ void main() {
       expect(none['candidates'], isEmpty);
     });
 
-    test('the browser host\'s lasting grants name its browser', () {
+    test('the browser host\'s lasting grants name its browser and its '
+        'extension; only such a grant names the browser host', () {
       const always = TomSecretsApprovalAnswer(
         decision: 'always',
         secret: 'all',
         approver: 'demo',
       );
+      const chrome = '/opt/google/chrome/chrome';
+      const exe = '/opt/tsm/bin/tsm-browser-host';
       final host = TomSecretsIdentity.fromJson({
         'kind': 'exe',
-        'exe': '/opt/tsm/bin/tsm-browser-host',
-        'args': ['chrome-extension://lcejninmlbnhfnpedlgjjfeelhbgmach/'],
+        'exe': exe,
+        'args': chromiumHostArgs(tomSecretsChromiumDevelopmentId),
         'cwd': '/',
-        'parent': {'exe': '/opt/google/chrome/chrome'},
+        'parent': {'exe': chrome},
+        'browserExtension': 'chromium:$tomSecretsChromiumDevelopmentId',
       });
+      final subject = tomSecretsGrantSubject(host, always, browser: true);
       expect(
-        tomSecretsGrantSubject(host, always, browser: true),
-        'exe-from /opt/google/chrome/chrome => /opt/tsm/bin/tsm-browser-host',
+        subject,
+        'exe-from-extension chromium:$tomSecretsChromiumDevelopmentId '
+        '$chrome => $exe',
       );
+      expect(TomSecretsApprovals.subjectMatches(subject, host), isTrue);
+      // The same browser and host for another extension: not named.
+      final sideLoaded = TomSecretsIdentity.fromJson({
+        ...host.toJson(),
+        'browserExtension': 'chromium:abcdefghijklmnopabcdefghijklmnop',
+      });
+      expect(TomSecretsApprovals.subjectMatches(subject, sideLoaded), isFalse);
+      // A grant of the browser alone, or of the host's executable, never
+      // names the browser host.
+      expect(
+        TomSecretsApprovals.subjectMatches('exe-from $chrome => $exe', host),
+        isFalse,
+      );
+      expect(TomSecretsApprovals.subjectMatches('exe $exe', host), isFalse);
+      // Another browser starting the host for that extension: not named.
+      final firefox = TomSecretsIdentity.fromJson({
+        ...host.toJson(),
+        'parent': {'exe': '/usr/lib/firefox/firefox'},
+      });
+      expect(TomSecretsApprovals.subjectMatches(subject, firefox), isFalse);
       expect(
         tomSecretsGrantSubject(host, always),
         'exe /opt/tsm/bin/tsm-browser-host',
@@ -865,6 +902,186 @@ void main() {
       final tsm = info(13, r'C:\tsm\bin\tsm.exe', 11);
       expect(tomSecretsLauncherOf(tsm, cmd, (p) => processes[p]), cmd);
       expect(tomSecretsLauncherOf(host, null, (p) => processes[p]), isNull);
+    });
+  });
+
+  group('the browser extensions admitted (tsm_vuln3, protocol.md 5.5)', () {
+    Future<Map<String, Object?>> helloAs(TomSecretsService service) async {
+      final raw = await RawClient.open(demo, transport);
+      return raw.hello(service);
+    }
+
+    void expectRefused(Map<String, Object?> answer) {
+      expect(answer['kind'], 'denied');
+      expect((answer['details']! as Map)['reason'], 'extension');
+    }
+
+    test('a release build refuses the development extension, whose key is '
+        'public, and any other unpacked extension; the device setting is '
+        'refused too', () async {
+      final service = await start(
+        browserHosts: self,
+        hostArgs: chromiumHostArgs(tomSecretsChromiumDevelopmentId),
+      );
+      expectRefused(await helloAs(service));
+      await expectLater(
+        admin.request('settings.set', {
+          'device': {
+            ...service.settings.toJson(),
+            'browserDevelopmentExtension': true,
+          },
+        }),
+        throwsA(
+          isA<TomSecretsAdminException>().having(
+            (e) => e.details['reason'],
+            'reason',
+            'release_build',
+          ),
+        ),
+      );
+      await service.stop();
+      final other = await start(
+        browserHosts: self,
+        hostArgs: chromiumHostArgs('abcdefghijklmnopabcdefghijklmnop'),
+      );
+      expectRefused(await helloAs(other));
+      await other.stop();
+      // A browser host naming no extension at all.
+      final none = await start(browserHosts: self, hostArgs: const []);
+      expectRefused(await helloAs(none));
+      await none.stop();
+      // The product's Firefox extension is served.
+      final firefox = await start(browserHosts: self);
+      expect((await helloAs(firefox))['op'], 'welcome');
+    });
+
+    test('a development build admits the development extension only once '
+        'its user turned it on; status says so', () async {
+      final service = await start(
+        browserHosts: self,
+        hostArgs: chromiumHostArgs(tomSecretsChromiumDevelopmentId),
+        developmentBuild: true,
+      );
+      expect(service.statusReport()['browser'], {
+        'developmentBuild': true,
+        'developmentExtension': false,
+      });
+      expectRefused(await helloAs(service));
+      await admin.request('settings.set', {
+        'device': {
+          ...service.settings.toJson(),
+          'browserDevelopmentExtension': true,
+        },
+      });
+      expect(
+        (service.statusReport()['browser']! as Map)['developmentExtension'],
+        isTrue,
+      );
+      final raw = await RawClient.open(demo, transport);
+      expect((await raw.hello(service))['op'], 'welcome');
+      final answer = await raw.ask({
+        'op': 'match',
+        'id': 1,
+        'url': 'https://mail.example.com/inbox',
+      });
+      expect(answer['op'], 'matches');
+      // Locked, the device setting is not known: the development extension
+      // greets, and its requests are answered `locked` until the unlock.
+      await admin.request('lock');
+      final locked = await RawClient.open(demo, transport);
+      expect((await locked.hello(service))['op'], 'welcome');
+      final waiting = await locked.ask({
+        'op': 'match',
+        'id': 1,
+        'url': 'https://mail.example.com/inbox',
+      });
+      expect(waiting['kind'], 'locked');
+      await admin.unlock(primaryPassword);
+      // Turned off again: the next request of that connection is refused.
+      await admin.request('settings.set', {
+        'device': {
+          ...service.settings.toJson(),
+          'browserDevelopmentExtension': false,
+        },
+      });
+      expectRefused(
+        await raw.ask({
+          'op': 'match',
+          'id': 2,
+          'url': 'https://mail.example.com/inbox',
+        }),
+      );
+    });
+
+    test('the browser grant names the extension: a grant for the product\'s '
+        'extension does not cover another extension in the same browser, '
+        'nor does a grant of the browser alone', () async {
+      // This process and the program that started it, as the service
+      // measures them.
+      final info = tomSecretsProcessInfo(pid)!;
+      final me = tomSecretsIdentityOf(
+        info,
+        parent: tomSecretsProcessInfo(info.parentPid!),
+      );
+      final parent = me.parent!['exe']! as String;
+      final service = await start(
+        browserHosts: self,
+        hostArgs: chromiumHostArgs(tomSecretsChromiumDevelopmentId),
+        developmentBuild: true,
+        policy: null,
+      );
+      await admin.request('settings.set', {
+        'device': {
+          ...service.settings.toJson(),
+          'browserDevelopmentExtension': true,
+        },
+      });
+      for (final subject in [
+        'exe-from-extension firefox:tom-secrets@enterprise-flutter.dev '
+            '$parent => ${me.exe}',
+        'exe-from $parent => ${me.exe}',
+      ]) {
+        await admin.request('grants.add', {
+          'grant': {
+            'host': 'demo-host',
+            'subject': subject,
+            'secret': 'all',
+            'decision': 'allow',
+            'pin': 'off',
+          },
+        });
+      }
+      final raw = await RawClient.open(demo, transport);
+      await raw.hello(service);
+      final needed = admin.events.firstWhere(
+        (e) => e['op'] == 'approval_needed',
+      );
+      raw.send({'op': 'match', 'id': 1, 'url': 'https://mail.example.com/'});
+      // Neither grant covers the development extension: the user is asked,
+      // and the prompt names the extension.
+      final event = await needed;
+      expect(event['browser'], isTrue);
+      expect(
+        (event['identity']! as Map)['browserExtension'],
+        'chromium:$tomSecretsChromiumDevelopmentId',
+      );
+      await admin.request('approve', {
+        'approvalId': event['approvalId'],
+        'decision': 'always',
+        'secret': 'all',
+        'pin': 'off',
+      });
+      // The grant written names the same browser and host as the two above
+      // (so they failed by the extension alone) and this extension.
+      final grants = ((await admin.request('grants.list'))['grants']! as List)
+          .cast<Map>();
+      expect(
+        [for (final g in grants) g['subject']],
+        contains(
+          'exe-from-extension chromium:$tomSecretsChromiumDevelopmentId '
+          '$parent => ${me.exe}',
+        ),
+      );
     });
   });
 

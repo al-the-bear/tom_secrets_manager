@@ -944,6 +944,30 @@ plugin may use passkeys, and the passkey plugin nothing else. A system vault's
 value never reaches the browser host. (`service/service.dart`, `protocol.md`
 5.5, 5.8.)
 
+**The browser extensions admitted.** The browser names the extension that
+started the browser host in the host's command line, and the service reads
+it from the arguments it measured of the host's process. A release build
+admits only the published extensions: the Chromium extension by its store
+ids (each fixed by a key only the store holds), the Firefox extension and
+the Safari extension signed with the app. The Chromium development
+build's key is in the repository, so anyone can load an unpacked extension
+with its id into the user's own browser; only a development build of the
+service (`-Dtsm.development=true`) admits it, and only while the device
+setting `browserDevelopmentExtension` is on (Settings › Integrations ›
+Browsers says so). Any other extension is refused at `hello` (`denied`,
+`extension`) and audited. A browser grant names the browser and the
+extension (`exe-from-extension`), so a grant given to the published
+extension never covers a side-loaded one in the same browser.
+
+What this does not cover: Firefox lets a temporary add-on (about:debugging,
+`web-ext run`) take any id, so a same-user attacker who starts Firefox with
+one carrying the product's id is the Firefox extension as far as the id
+tells; and a browser started with command-line options that run another
+program as its child (Chromium's `--renderer-cmd-prefix` and the like)
+starts it as the browser. Both need code running as the user already.
+(`service/service.dart`, `service/approvals.dart`, `protocol.md` 5.5,
+decision 64.)
+
 **Tom servers** read their configuration's `secret:local:` references through
 `tom_secrets_provider`, a client like any other: the service measures the
 server's process and answers by its grants, and the first request of a new

@@ -239,18 +239,17 @@ void main() {
   });
 
   test('a browser prompt on bigbeast answered always on mbp: the grant names '
-      'the browser that started the browser host', () async {
-    const chrome =
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+      'the browser that started the browser host and its extension', () async {
+    const firefox = '/Applications/Firefox.app/Contents/MacOS/firefox';
     const hostExe =
         '/Applications/Tom Secrets Manager.app/tsm/bin/'
         'tsm-browser-host';
     measurerB.next = TomSecretsIdentity.fromJson({
       'kind': 'exe',
       'exe': hostExe,
-      'args': ['chrome-extension://lcejninmlbnhfnpedlgjjfeelhbgmach/'],
+      'args': firefoxHostArgs,
       'cwd': '/',
-      'parent': {'exe': chrome},
+      'parent': {'exe': firefox},
     });
     final needed = nextEvent('approval_needed');
     final c = await clientOnB();
@@ -269,7 +268,11 @@ void main() {
     final grants = await adminA.request('grants.list', {'host': 'bigbeast'});
     final grant = (grants['grants']! as List).cast<Map>().single;
     expect(grant['approver'], 'mbp');
-    expect(grant['subject'], 'exe-from $chrome => $hostExe');
+    expect(
+      grant['subject'],
+      'exe-from-extension firefox:$tomSecretsFirefoxExtensionId '
+      '$firefox => $hostExe',
+    );
     expect(grant['secret'], 'all');
   });
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.40.0
+
+- The browser extensions admitted (tsm_vuln3, protocol.md 5.5, decision
+  64): the service reads the extension that started the browser host from
+  the arguments it measured of the host's process and admits only the
+  published Chromium extension, the Firefox extension and the Safari
+  extension. The development build's id, whose key is public, is admitted
+  only by a development build (`TomSecretsServiceConfig.developmentBuild`,
+  default `-Dtsm.development=true`) while the device setting
+  `browserDevelopmentExtension` is on; a release build refuses to turn it
+  on (`release_build`). Any other extension is refused at `hello` and on
+  each request (`denied`, reason `extension`), audited.
+- Browser grants name the extension: `exe-from-extension <family>:<id>
+  <browser> => <host>`. The browser host is named by such a grant of its
+  own extension only, never by a grant of its browser or its executable
+  (so the `exe-from` browser grants written before are asked again once).
+  `grants.add` takes the new subject; the identity carries
+  `browserExtension`.
+- `status.browser` (a development build): whether it admits the
+  development extension now.
+
 ## 0.39.1
 
 - The connection's peer check remembers the holders between requests: while

@@ -15,6 +15,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:tom_secrets_client/admin.dart' show TomSecretsBrowserExtension;
 import 'package:tom_secrets_client/tom_secrets_client.dart'
     show TomSecretReference;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -232,8 +233,10 @@ bool _remote(TomSecretsIdentity identity) =>
 /// `folder` decision its folder (with the interpreter), a `tsm run` its
 /// command line, else the script, the interpreter or the executable. The
 /// browser host's grants ([browser], a browser prompt) always name the
-/// browser that started it (`exe-from`, DP-44: one grant per browser), as
-/// do the helpers' and an answer [TomSecretsApprovalAnswer.withParent].
+/// browser that started it and the extension that called it
+/// (`exe-from-extension`, DP-44 and protocol.md decision 64: one grant per
+/// browser and extension); the helpers' and an answer
+/// [TomSecretsApprovalAnswer.withParent] name the parent (`exe-from`).
 String tomSecretsGrantSubject(
   TomSecretsIdentity i,
   TomSecretsApprovalAnswer a, {
@@ -248,6 +251,10 @@ String tomSecretsGrantSubject(
     return 'tsm-command ${i.args.join(' ')}';
   }
   final parent = i.parent?['exe'];
+  final extension = tomSecretsBrowserExtensionOf(i);
+  if (browser && extension != null && parent is String) {
+    return 'exe-from-extension ${extension.canonical} $parent => ${i.exe}';
+  }
   if ((a.withParent || browser || tomSecretsIsHelperCall(i)) &&
       i.kind == 'exe' &&
       parent is String) {
@@ -259,6 +266,20 @@ String tomSecretsGrantSubject(
     _ => 'exe ${i.exe}',
   };
 }
+
+/// Whether [i] is the browser host serving an admitted extension
+/// ([TomSecretsIdentity.browserExtension], set by the service).
+bool tomSecretsIsBrowserHostIdentity(TomSecretsIdentity i) =>
+    i.browserExtension != null;
+
+/// The browser extension the browser host [i] serves, or null for any other
+/// client.
+TomSecretsBrowserExtension? tomSecretsBrowserExtensionOf(
+  TomSecretsIdentity i,
+) => switch (i.browserExtension) {
+  final String e => TomSecretsBrowserExtension.parse(e),
+  null => null,
+};
 
 /// Whether [i] is a developer-tool helper's call (`git-credential-tsm get`,
 /// `docker-credential-tsm list`, ...): `tsm` or one of its multi-call names
@@ -495,12 +516,29 @@ final class TomSecretsApprovals
   }
 
   static int _subjectRank(String subject) => switch (subject.split(' ').first) {
+    'exe-from-extension' => 5,
     'exe-from' => 4,
     'exe' || 'script' || 'exe-token' || 'tsm-command' => 3,
     'folder' => 2,
     'interpreter' => 1,
     _ => 0,
   };
+
+  /// Whether `<parent> => <exe>` ([rest] of an `exe-from` subject) names
+  /// [identity]: the executable started by that parent (of kind `exe`
+  /// unless [anyKind]: the browser host's grant names its executable
+  /// whatever runs it).
+  static bool _exeFromMatches(
+    String rest,
+    TomSecretsIdentity identity, {
+    bool anyKind = false,
+  }) {
+    final cut = rest.indexOf(' => ');
+    return cut > 0 &&
+        (anyKind || identity.kind == 'exe') &&
+        identity.exe == rest.substring(cut + 4) &&
+        identity.parent?['exe'] == rest.substring(0, cut);
+  }
 
   static bool _under(String path, String folder) {
     final f = folder.endsWith('/') || folder.endsWith(r'\')
@@ -510,7 +548,10 @@ final class TomSecretsApprovals
   }
 
   /// Whether [subject] names [identity]; [complete] identities only for
-  /// anything but a plain executable.
+  /// anything but a plain executable. The browser host is named only by a
+  /// grant of its extension (`exe-from-extension`): a grant of the browser
+  /// alone, or of the host's executable, never covers an extension
+  /// (protocol.md decision 64).
   static bool subjectMatches(
     String subject,
     TomSecretsIdentity identity, {
@@ -520,17 +561,24 @@ final class TomSecretsApprovals
     if (space < 0) return false;
     final kind = subject.substring(0, space);
     final rest = subject.substring(space + 1);
+    if (tomSecretsIsBrowserHostIdentity(identity) &&
+        kind != 'exe-from-extension') {
+      return false;
+    }
     switch (kind) {
+      case 'exe-from-extension':
+        // `exe-from-extension <extension> <parent> => <exe>`: the browser
+        // host started by that browser for that extension.
+        final cut = rest.indexOf(' ');
+        if (cut <= 0) return false;
+        final named = TomSecretsBrowserExtension.parse(rest.substring(0, cut));
+        return named != null &&
+            named == tomSecretsBrowserExtensionOf(identity) &&
+            _exeFromMatches(rest.substring(cut + 1), identity, anyKind: true);
       case 'exe':
         return identity.kind == 'exe' && identity.exe == rest;
       case 'exe-from':
-        // `exe-from <parent> => <exe>`: the executable started by that
-        // parent.
-        final cut = rest.indexOf(' => ');
-        return cut > 0 &&
-            identity.kind == 'exe' &&
-            identity.exe == rest.substring(cut + 4) &&
-            identity.parent?['exe'] == rest.substring(0, cut);
+        return _exeFromMatches(rest, identity);
       case 'script':
         return identity.kind == 'script' &&
             rest == '${identity.interpreter} ${identity.script}';

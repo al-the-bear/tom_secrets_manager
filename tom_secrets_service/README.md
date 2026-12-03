@@ -254,11 +254,19 @@ service is unlocked, or `locked` when the approval timeout passes.
   covers asks the approvers for the page's logins in the personal and
   shared vaults (`approval_needed` with `browser` and `url`; no prompt
   without an approver). `always` and `never` write grants for the browser
-  host as started by its browser (`exe-from <browser> => <host>`), one per
-  browser; `once` lets that browser's host list the logins and read each
-  once for 10 minutes, from any connection. On Windows the measured parent
+  host as started by its browser for its extension
+  (`exe-from-extension <family>:<id> <browser> => <host>`), one per browser
+  and extension; `once` lets that browser's host list the logins and read
+  each once for 10 minutes, from any connection. On Windows the measured parent
   of a host started through `cmd.exe` is the shell's parent
   (`tomSecretsLauncherOf`).
+- The browser extensions admitted (protocol.md 5.5): the extension the
+  browser named in the host's measured arguments; a release build admits
+  the published extensions only, a development build
+  (`TomSecretsServiceConfig.developmentBuild`, `-Dtsm.development=true`)
+  the Chromium development build too while the device setting
+  `browserDevelopmentExtension` is on. Any other is refused (`denied`,
+  reason `extension`).
 - `match` with `pick` (the helpers, git's credential lookup) answers one
   login of the host (the host rule): the one the client's grants cover; of
   several, the one an allow grant names by its reference; else the user

@@ -232,6 +232,7 @@ e.g. `serviceLock.idleSeconds`.
 | `primaryKeyAgeMonths` | int, 1..120 | 24 | rotation age a new key file or repository key of the primary gets |
 | `vaultKeyAgeMonths` | int, 1..120 | 12 | rotation age a new key file or repository key of every other vault gets |
 | `memberKeyAgeMonths` | int, 1..120 | 24 | rotation age of the member key |
+| `browserDevelopmentExtension` | bool | `false` | a development build (`-Dtsm.development=true`) admits the browser extension's development build, whose key is public; a release build refuses to turn it on (`release_build`) |
 | `quickUnlockPin` | bool | `false` | quick unlock with a PIN is on; set by `quickUnlock.set` and `.remove`, never by `settings.set`, and not listed by `tsm settings`. The PIN (6 characters or more, letters allowed) and the keys it seals live in the service's memory only |
 
 A lock policy holds:
