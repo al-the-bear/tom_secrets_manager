@@ -3,8 +3,8 @@
 # is compiled into the binaries folder of each platform, so it is on PATH on
 # every machine after the next binaries build.
 
-project_id: TIC
-name: tsm_import_cleaner
+project_id: SCRIC
+natures: [tom-framework]
 description: >-
   Cleans a password manager's export for testing the Tom Secrets Manager
   import.
