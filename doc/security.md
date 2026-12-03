@@ -750,15 +750,44 @@ only. (`core/passkey.dart`, `core/webauthn.dart`.)
 
 On macOS the app writes the logins for the AutoFill provider into a
 snapshot file in the App Group container, sealed with AES-256-GCM under a
-32-byte key made at each unlock and forgotten at the lock. The key is a
-data-protection keychain item in the shared access group, readable only
-while the Mac is unlocked, on this device only, and only after Touch ID
-(`biometryCurrentSet`; user presence on a Mac without Touch ID). A new
-fingerprint removes it, and the app writes a new one. Passkeys the provider
-creates wait in a pending file under a separate key until the app saves
-them into a vault. (`ui/state/autofill.dart`,
-`tom_secrets_desktop`'s `TomSecretsAutofillChannel.swift`,
-`TomSecretsAutofillKit`.)
+32-byte key made at each unlock. The key is a data-protection keychain item
+in the shared access group, readable only while the Mac is unlocked, on
+this device only, and only after Touch ID (`biometryCurrentSet`; user
+presence, the Mac's login password, on a Mac without Touch ID). A new
+fingerprint removes it, and the app writes a new one.
+
+The lock deletes the snapshot file, its keychain item and the QuickType
+identities, and so does an app that starts locked (a snapshot an earlier
+run left when it quit unlocked). AutoFill then offers nothing until the
+next unlock, as on the phone: Touch ID or the login password alone never
+opens the logins, TOTP secrets or passkey keys without the master
+password. Passkeys the provider creates wait in a pending file under a
+separate key until the next unlock saves them into a vault.
+(`ui/state/autofill.dart`, `tom_secrets_desktop`'s
+`TomSecretsAutofillChannel.swift`, `TomSecretsAutofillKit`.)
+
+### Filling only the target it was matched for
+
+**Auto-type** matches an entry on the active window's title, which any page
+or program sets. So it binds to the window's identity at the match: the
+window's id on the desktop (macOS its window number, Windows its handle,
+X11 its window id) and the process that owns it, shown in the quick-access
+popup with its program. Before every key it checks that this very window
+is still the active one; another window, or the same title in another
+window or process, stops it, and a window whose identity cannot be read
+gets nothing. (`ui/state/auto_type.dart`, `tom_secrets_desktop`'s
+`keyboard_*.dart`.)
+
+**Android autofill** takes a page's domain only from a browser on the
+privileged-browser allow-list (its package and signing certificate, the
+list the passkey provider uses): any other app can put any `webDomain`
+into its views, and its request is for the app itself. An app gets a login
+only when the Digital Asset Links of the entry's site list it with its
+signing certificate; an app they do not verify gets nothing. The domain
+is the focused field's frame, and only that frame's login fields are
+filled, so a frame of another site does not receive the top page's login.
+(`tom_secrets_mobile`'s `AutofillTarget.kt`, `AutofillFields.kt`,
+`mobile_autofill.dart`.)
 
 ### The relay instance token
 
