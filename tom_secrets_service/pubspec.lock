@@ -575,7 +575,7 @@ packages:
       path: "../tom_secrets_age"
       relative: true
     source: path
-    version: "0.1.0"
+    version: "0.1.1"
   tom_secrets_client:
     dependency: "direct main"
     description:
@@ -590,7 +590,7 @@ packages:
       path: "../tom_secrets_core"
       relative: true
     source: path
-    version: "0.2.53"
+    version: "0.2.54"
   typed_data:
     dependency: transitive
     description:
