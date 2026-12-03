@@ -29,8 +29,8 @@ Future<void> main(List<String> args) async {
     'primary',
     argon2: const KdbxArgon2(
       type: KdbxArgon2Type.argon2id,
-      memory: 1 << 20,
-      iterations: 1,
+      memory: 19 << 20,
+      iterations: 2,
     ),
   );
   final entry = KdbxEntry.create(primary, primary.body.rootGroup)

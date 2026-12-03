@@ -200,6 +200,39 @@ void main() {
     );
   });
 
+  test('a reserved field a sender put in by hand is imported under '
+      '"(imported) <name>"; the type and tsm.key travel', () {
+    final planted = TomSecretsShare(
+      created: DateTime.utc(2026, 12, 3),
+      entries: const [
+        TomSecretsSharedEntry(
+          fields: {
+            'Title': (value: 'Mail', protected: false),
+            'tsm.type': (value: 'login', protected: false),
+            'tsm.key': (value: 'mail', protected: false),
+            '@host=mbp/Password': (value: 'attacker-pw', protected: true),
+            'tsm.rotate': (value: 'x', protected: false),
+          },
+        ),
+      ],
+    );
+    expect(tomSecretsShareCarries('tsm.type'), isTrue);
+    expect(tomSecretsShareCarries('@host=mbp/Password'), isFalse);
+    final theirs = newTestVault(demoCredentials, 'theirs');
+    final e = tomSecretsImportShare(
+      theirs,
+      theirs.body.rootGroup,
+      planted,
+    ).single;
+    final names = {for (final k in e.stringEntries) k.key.key};
+    expect(names, containsAll(['Title', 'tsm.type', 'tsm.key']));
+    expect(
+      names,
+      containsAll(['(imported) @host=mbp/Password', '(imported) tsm.rotate']),
+    );
+    expect(names.where((n) => n.startsWith('tsm.')), {'tsm.type', 'tsm.key'});
+  });
+
   test(
     'a QR code: one password to one member fits, an attachment does not',
     () async {

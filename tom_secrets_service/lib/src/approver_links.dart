@@ -181,11 +181,13 @@ final class TomSecretsApproverLinks {
           if (c['entryId'] == answer.pick) c,
       ];
       if (answer.decision != 'never' &&
-          ((answer.decision != 'once' && answer.decision != 'always') ||
+          (!const ['once', 'always', 'confirm'].contains(answer.decision) ||
               picked.isEmpty)) {
-        throw ArgumentError('a pick is answered once or always with a login');
+        throw ArgumentError(
+          'a pick is answered once, always or confirm with a login',
+        );
       }
-      if (answer.decision == 'always') {
+      if (answer.decision == 'always' || answer.decision == 'confirm') {
         final identity = TomSecretsIdentity.fromJson(
           (event['identity']! as Map).cast<String, Object?>(),
         );
@@ -193,7 +195,7 @@ final class TomSecretsApproverLinks {
           'host': link.host,
           'subject': tomSecretsGrantSubject(identity, answer),
           'secret': answer.pick,
-          'decision': 'allow',
+          'decision': answer.decision == 'confirm' ? 'confirm' : 'allow',
           'pin': 'off',
         });
         await link.request({'op': 'grant', 'grant': grant});
@@ -220,12 +222,18 @@ final class TomSecretsApproverLinks {
       });
       return;
     }
-    if (!tomSecretsDecisions.contains(answer.decision) ||
+    if (!tomSecretsPromptDecisions.contains(answer.decision) ||
         !const ['ref', 'store', 'all'].contains(answer.secret) ||
         (answer.decision == 'folder' && answer.folder == null)) {
       throw ArgumentError('decision, secret and folder');
     }
     final browser = event['browser'] == true;
+    if (answer.decision == 'confirm' &&
+        (browser || answer.clientToken != null)) {
+      throw ArgumentError(
+        'confirm answers a client\'s prompt, not a browser\'s or a token\'s',
+      );
+    }
     if (browser && answer.decision == 'folder') {
       throw ArgumentError('a browser prompt is answered once, always or never');
     }
@@ -273,7 +281,11 @@ final class TomSecretsApproverLinks {
           'host': link.host,
           'subject': subject,
           'secret': secret,
-          'decision': answer.decision == 'never' ? 'never' : 'allow',
+          'decision': switch (answer.decision) {
+            'never' => 'never',
+            'confirm' => 'confirm',
+            _ => 'allow',
+          },
           'pin': pin,
         }, save: false),
     ];

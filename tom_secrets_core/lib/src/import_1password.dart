@@ -87,14 +87,49 @@ tomSecretsOnePasswordCategories = {
   '115': (TomSecretsImportKind.other, 'Crypto Wallets'),
 };
 
-/// Reads a 1PUX export ([zip], the file's bytes) in memory.
-TomSecretsImportSource tomSecretsRead1Pux(Uint8List zip) {
+/// The most a 1PUX export may unpack to: 256 MiB in all, so a ZIP file that
+/// decompresses to far more than it is (a ZIP bomb) is refused before it
+/// takes the device's memory.
+const int tomSecretsImportMaxUnpacked = 256 << 20;
+
+/// Reads a 1PUX export ([zip], the file's bytes) in memory. Throws
+/// [TomSecretsImportFormatException] for a file that is no 1PUX export or
+/// unpacks to more than [maxUnpacked] bytes.
+TomSecretsImportSource tomSecretsRead1Pux(
+  Uint8List zip, {
+  int maxUnpacked = tomSecretsImportMaxUnpacked,
+}) {
   final Archive archive;
   try {
     archive = ZipDecoder().decodeBytes(zip);
   } on Object catch (e) {
     throw TomSecretsImportFormatException('not a ZIP file ($e)');
   }
+  var declared = 0;
+  for (final f in archive.files) {
+    if (f.isFile) declared += f.size;
+  }
+  if (declared > maxUnpacked) {
+    throw TomSecretsImportFormatException(
+      'it unpacks to $declared bytes, more than an export may '
+      '($maxUnpacked bytes)',
+    );
+  }
+  var unpacked = 0;
+
+  /// [f]'s bytes, counted against the cap (a file that unpacks to more
+  /// than it declared is refused).
+  List<int> contentOf(ArchiveFile f) {
+    final content = f.content;
+    unpacked += content.length;
+    if (content.length > f.size || unpacked > maxUnpacked) {
+      throw TomSecretsImportFormatException(
+        '${f.name} unpacks to more than the export declares',
+      );
+    }
+    return content;
+  }
+
   ArchiveFile? data;
   final files = <String, ArchiveFile>{};
   for (final f in archive.files) {
@@ -107,7 +142,7 @@ TomSecretsImportSource tomSecretsRead1Pux(Uint8List zip) {
   }
   final Object? json;
   try {
-    json = jsonDecode(utf8.decode(data.content));
+    json = jsonDecode(utf8.decode(contentOf(data)));
   } on FormatException catch (e) {
     throw TomSecretsImportFormatException('export.data is not JSON ($e)');
   }
@@ -119,7 +154,7 @@ TomSecretsImportSource tomSecretsRead1Pux(Uint8List zip) {
     if (documentId == null) return null;
     for (final MapEntry(:key, :value) in files.entries) {
       if (key == '${documentId}__$name' || key.startsWith('${documentId}__')) {
-        return Uint8List.fromList(value.content);
+        return Uint8List.fromList(contentOf(value));
       }
     }
     return null;

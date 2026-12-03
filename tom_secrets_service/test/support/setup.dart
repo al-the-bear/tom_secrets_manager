@@ -23,11 +23,12 @@ const primaryPassword = 'primary-demo-pw';
 /// The team vault's demo password.
 const teamPassword = 'team-demo-pw';
 
-/// A light Argon2id, so a test opens a vault in milliseconds.
+/// The floor's Argon2id (`tomSecretsKdfFloor`), the lightest a vault may
+/// have, so a test opens a vault quickly.
 const testArgon2 = KdbxArgon2(
   type: KdbxArgon2Type.argon2id,
-  memory: 1 << 20,
-  iterations: 1,
+  memory: 19 << 20,
+  iterations: 2,
 );
 
 /// Allows every value (the tests of the endpoint, not of the allow list).

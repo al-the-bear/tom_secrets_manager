@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'kdf_policy.dart';
 import 'key_file.dart';
 import 'locator.dart';
 import 'outer.dart';
@@ -220,7 +221,7 @@ Future<KdbxFile> tomSecretsDecodeStored(
     outerKey,
     slots: slots,
   );
-  return KdbxFormat().read(
+  return tomSecretsReadVault(
     codec == null ? stored : await codec.decode(stored),
     credentials,
   );

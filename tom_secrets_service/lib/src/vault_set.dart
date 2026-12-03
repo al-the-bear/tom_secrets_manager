@@ -4040,7 +4040,7 @@ final class TomSecretsVaultSet {
       if (primary != null) {
         final codec = primary.locator.endsWith(tomSecretsOuterSuffix);
         if (!codec) {
-          await KdbxFormat().read(primary.stored, credentials);
+          await tomSecretsReadVault(primary.stored, credentials);
           return true;
         }
       }

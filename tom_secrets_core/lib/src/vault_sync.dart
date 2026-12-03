@@ -25,6 +25,7 @@ import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
 import 'compaction.dart' show TomSecretsCompactionResult;
 import 'history.dart';
+import 'kdf_policy.dart';
 import 'locator.dart';
 import 'offline_cache.dart';
 import 'vault_merge.dart';
@@ -173,7 +174,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
       offline = error;
       (stored, head) = (cached.bytes, cached.head);
     }
-    final file = await KdbxFormat().read(
+    final file = await tomSecretsReadVault(
       await codec.decode(stored),
       credentials,
     );
@@ -243,7 +244,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
       cache: cache,
       history: history,
       clock: clock,
-      working: await KdbxFormat().read(
+      working: await tomSecretsReadVault(
         await codec.decode(stored),
         file.credentials,
       ),
@@ -373,7 +374,7 @@ final class TomSecretsVaultUnit implements TomSyncUnit {
   Uint8List? _replacedStored;
 
   Future<KdbxFile> _read(Uint8List stored) async =>
-      KdbxFormat().read(await codec.decode(stored), credentials);
+      tomSecretsReadVault(await codec.decode(stored), credentials);
 
   @override
   Future<List<TomSyncConflict>> pull(String remoteHead) async {

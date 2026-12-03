@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- The scrypt work factor is capped at 20 (1 GiB of memory) for reading and
+  writing, not 22 (4 GiB): a passphrase file from a stranger cannot make
+  the reader take 4 GiB (tsm_vuln6). The product writes 18, as `age`.
+
 ## 0.1.0
 
 - The `age` v1 format (hybrid `mlkem768x25519`, classical `X25519`,

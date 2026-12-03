@@ -571,6 +571,151 @@ void main() {
       });
       expect(tomSecretsIsHelperCall(shell), isFalse);
     });
+
+    test('a helper call whose launcher was read: the grant names who started '
+        'the tool too; the tool run by another program is not covered, nor '
+        'by a grant of the tool alone (tsm_vuln6)', () {
+      TomSecretsIdentity call(String launcher, {List<String>? args}) =>
+          TomSecretsIdentity.fromJson({
+            'kind': 'exe',
+            'exe': '/opt/tsm/bin/tsm',
+            'args': args ?? ['get'],
+            'cwd': '/home/demo/work',
+            'parent': {
+              'exe': '/usr/bin/git',
+              'parent': {'exe': launcher},
+            },
+          });
+      const always = TomSecretsApprovalAnswer(
+        decision: 'always',
+        secret: 'ref',
+        approver: 'demo',
+      );
+      final terminal = call('/bin/zsh');
+      expect(terminal.launcherExe, '/bin/zsh');
+      final subject = tomSecretsGrantSubject(terminal, always);
+      expect(
+        subject,
+        'exe-from-chain /bin/zsh => /usr/bin/git => /opt/tsm/bin/tsm',
+      );
+      expect(TomSecretsApprovals.subjectMatches(subject, terminal), isTrue);
+      // git run by an IDE or a script: another chain, asked on its own.
+      final ide = call('/Applications/Editor.app/Contents/MacOS/Editor');
+      expect(TomSecretsApprovals.subjectMatches(subject, ide), isFalse);
+      // A grant of the tool alone (written before) covers no call whose
+      // launcher is known, only one whose launcher could not be read.
+      const old = 'exe-from /usr/bin/git => /opt/tsm/bin/tsm';
+      expect(TomSecretsApprovals.subjectMatches(old, terminal), isFalse);
+      final unread = TomSecretsIdentity.fromJson({
+        'kind': 'exe',
+        'exe': '/opt/tsm/bin/tsm',
+        'args': ['get'],
+        'cwd': '/home/demo/work',
+        'parent': {'exe': '/usr/bin/git'},
+      });
+      expect(TomSecretsApprovals.subjectMatches(old, unread), isTrue);
+      // AWS's credential_process and kubectl's exec plugin are helper
+      // calls too; `tsm get <ref>` typed in a shell is not.
+      expect(
+        tomSecretsIsHelperCall(
+          call('/bin/zsh', args: ['aws-credentials', 'a']),
+        ),
+        isTrue,
+      );
+      expect(
+        tomSecretsIsHelperCall(
+          call('/bin/zsh', args: ['kube-credential', 'k']),
+        ),
+        isTrue,
+      );
+      expect(
+        tomSecretsIsHelperCall(call('/bin/zsh', args: ['get', 'a'])),
+        isFalse,
+      );
+    });
+
+    test(
+      'always, but confirm each use: the grant picks the login without '
+      'asking; the value read right after the pick is not asked twice; '
+      'every later read asks for a one-click confirmation (tsm_vuln6)',
+      () async {
+        final work = await secondMailLogin();
+        final service = await start(helpers: self, policy: null);
+        final raw = await RawClient.open(demo, transport);
+        await raw.hello(service);
+        var needed = admin.events.firstWhere(
+          (e) => e['op'] == 'approval_needed',
+        );
+        final matched = answer(raw, {
+          'op': 'match',
+          'id': 1,
+          'url': 'https://mail.example.com/',
+          'pick': true,
+        });
+        final event = await needed;
+        await admin.request('approve', {
+          'approvalId': event['approvalId'],
+          'decision': 'confirm',
+          'secret': 'ref',
+          'pick': work,
+        });
+        expect(
+          [
+            for (final c in (await matched)['candidates']! as List)
+              c['entryId'],
+          ],
+          [work],
+        );
+        final grants = ((await admin.request('grants.list'))['grants']! as List)
+            .cast<Map>();
+        expect(grants.single['decision'], 'confirm');
+        var prompts = 0;
+        final sub = admin.events.listen((e) {
+          if (e['op'] == 'approval_needed') prompts++;
+        });
+        // Right after the pick: read without another prompt.
+        expect(
+          (await answer(raw, {'op': 'get', 'id': 2, 'ref': work}))['op'],
+          'value',
+        );
+        expect(prompts, 0);
+        // The next use: a confirmation.
+        needed = admin.events.firstWhere((e) => e['op'] == 'approval_needed');
+        final second = answer(raw, {'op': 'get', 'id': 3, 'ref': work});
+        final confirm = await needed;
+        expect(confirm['confirmOnly'], isTrue);
+        await admin.request('approve', {
+          'approvalId': confirm['approvalId'],
+          'decision': 'once',
+          'secret': 'ref',
+        });
+        expect((await second)['op'], 'value');
+        // Refused at the confirmation: no value, the grant stays.
+        needed = admin.events.firstWhere((e) => e['op'] == 'approval_needed');
+        final third = answer(raw, {'op': 'get', 'id': 4, 'ref': work});
+        await admin.request('approve', {
+          'approvalId': (await needed)['approvalId'],
+          'decision': 'never',
+          'secret': 'ref',
+        });
+        expect((await third)['op'], 'error');
+        // The match itself asks nothing: the grant decides the login.
+        final before = prompts;
+        final again = await answer(raw, {
+          'op': 'match',
+          'id': 5,
+          'url': 'https://mail.example.com/',
+          'pick': true,
+        });
+        expect(
+          [for (final c in again['candidates']! as List) c['entryId']],
+          [work],
+        );
+        expect(prompts, before);
+        expect((await admin.request('grants.list'))['grants'], hasLength(1));
+        await sub.cancel();
+      },
+    );
   });
 
   group('match for the browser host without a grant (DP-44)', () {

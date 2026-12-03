@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.42.1';
+const String tomSecretsServiceVersion = '0.43.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -6121,12 +6121,15 @@ final class _AdminSession {
                   r'^(exe|script|interpreter|folder|tsm-command) \S',
                 ).hasMatch(subject) &&
                 !RegExp(r'^exe-from \S.* => \S').hasMatch(subject) &&
+                !RegExp(
+                  r'^exe-from-chain \S.* => \S.* => \S',
+                ).hasMatch(subject) &&
                 !_extensionSubject(subject)) ||
             secret is! String ||
             (secret.startsWith(TomSecretsSshGrantSecret.prefix)
                 ? ssh == null || !ssh.valid || !target(ssh.target)
                 : !target(secret)) ||
-            !const ['allow', 'never'].contains(spec['decision'])) {
+            !const ['allow', 'never', 'confirm'].contains(spec['decision'])) {
           return malformed('grant');
         }
         final pin = spec['pin'];

@@ -34,6 +34,7 @@ export 'src/locator.dart';
 export 'src/mapping.dart';
 export 'src/member_keys.dart';
 export 'src/metadata.dart';
+export 'src/kdf_policy.dart';
 export 'src/new_vault.dart';
 export 'src/offline_cache.dart';
 export 'src/outer.dart';

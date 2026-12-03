@@ -15,7 +15,8 @@
 ///   factor log2 N, r = 8, p = 1; the key from scrypt over the salt
 ///   `age-encryption.org/v1/scrypt` || salt), alone in its file; symmetric,
 ///   so a quantum computer does not weaken it. The reader refuses a work
-///   factor above 22, as `age` does.
+///   factor above 20 (scrypt's memory, 128 r N bytes, is then 1 GiB), so a
+///   file from a stranger cannot make it take 4 GiB (`age` allows 22).
 /// - **The file:** the header (`age-encryption.org/v1`, one stanza per
 ///   recipient, the HMAC-SHA256 under a key derived from the 16-byte file
 ///   key), then a 16-byte nonce and the payload in 64 KiB ChaCha20-Poly1305
@@ -144,18 +145,24 @@ Uint8List _randomBytes(int n) =>
 /// (about a second on a desktop).
 const tomSecretsAgeDefaultWorkFactor = 18;
 
-/// The highest work factor (log2 N) the reader computes, as `age`.
-const tomSecretsAgeMaxWorkFactor = 22;
+/// The highest work factor (log2 N) the reader computes and the writer
+/// writes: 20, 1 GiB of scrypt memory (`age` allows 22, 4 GiB; it writes
+/// 18, as [tomSecretsAgeDefaultWorkFactor]).
+const tomSecretsAgeMaxWorkFactor = 20;
 
 /// [plaintext] encrypted under [passphrase] as an `age` v1 file with the
-/// one `scrypt` recipient, [workFactor] its log2 N (1 to 22).
+/// one `scrypt` recipient, [workFactor] its log2 N (1 to 20).
 Future<Uint8List> tomSecretsAgeEncryptPassphrase(
   List<int> plaintext,
   String passphrase, {
   int workFactor = tomSecretsAgeDefaultWorkFactor,
 }) async {
   if (workFactor < 1 || workFactor > tomSecretsAgeMaxWorkFactor) {
-    throw ArgumentError.value(workFactor, 'workFactor', 'not 1 to 22');
+    throw ArgumentError.value(
+      workFactor,
+      'workFactor',
+      'not 1 to $tomSecretsAgeMaxWorkFactor',
+    );
   }
   final salt = _randomBytes(16);
   return _encrypt(plaintext, (fileKey) async {

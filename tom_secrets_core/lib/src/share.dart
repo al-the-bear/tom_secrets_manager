@@ -265,12 +265,10 @@ TomSecretsShare tomSecretsShareOf(
   TomSecretsShareSender? from,
   DateTime? now,
 }) {
-  const kept = {'tsm.type', 'tsm.key'};
   TomSecretsSharedEntry one(KdbxEntry e) => TomSecretsSharedEntry(
     fields: {
       for (final MapEntry(:key, :value) in e.stringEntries)
-        if (value != null &&
-            (!tomSecretsIsReservedName(key.key) || kept.contains(key.key)))
+        if (value != null && tomSecretsShareCarries(key.key))
           key.key: (
             value: value.getText() ?? '',
             protected: value is ProtectedValue,
@@ -299,8 +297,21 @@ TomSecretsShare tomSecretsShareOf(
   );
 }
 
+/// Whether a share carries the field [name]: every field but the product's
+/// reserved ones (`tsm.*`, overlay fields), of which only the entry's type
+/// and `tsm.key` travel.
+bool tomSecretsShareCarries(String name) =>
+    !tomSecretsIsReservedName(name) || _sharedReserved.contains(name);
+
+const _sharedReserved = {'tsm.type', 'tsm.key'};
+
 /// The entries of [share] added to [group] of [file] as new entries (new
 /// UUIDs, so a share imported twice does not collide). Answers them.
+///
+/// A field a share does not carry ([tomSecretsShareCarries]: a `tsm.*` or
+/// overlay field a sender put in by hand) is kept as `(imported) <name>`,
+/// as the other importers keep it, so a share never sets what only the
+/// product writes (an overlay, a grant's marks, a rotation's tag).
 List<KdbxEntry> tomSecretsImportShare(
   KdbxFile file,
   KdbxGroup group,
@@ -313,7 +324,7 @@ List<KdbxEntry> tomSecretsImportShare(
     entry.modify(() {
       for (final MapEntry(:key, :value) in s.fields.entries) {
         entry.setString(
-          KdbxKey(key),
+          KdbxKey(tomSecretsShareCarries(key) ? key : '(imported) $key'),
           value.protected
               ? ProtectedValue.fromString(value.value)
               : PlainValue(value.value),

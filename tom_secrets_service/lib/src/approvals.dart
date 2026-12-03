@@ -202,6 +202,9 @@ final class _Waiting {
     if (wantsToken) 'wantClientToken': true,
     if (batch.ssh case final ssh?) 'ssh': ssh.toJson(),
     if (confirmOnly) 'confirmOnly': true,
+    // A helper's call: its lasting grant names the tool and who started it
+    // (`exe-from-chain`, tsm_vuln6).
+    if (tomSecretsIsHelperCall(batch.identity)) 'helper': true,
     'pick': ?pick,
     'url': ?url,
     if (browser) 'browser': true,
@@ -235,8 +238,11 @@ bool _remote(TomSecretsIdentity identity) =>
 /// browser host's grants ([browser], a browser prompt) always name the
 /// browser that started it and the extension that called it
 /// (`exe-from-extension`, DP-44 and protocol.md decision 64: one grant per
-/// browser and extension); the helpers' and an answer
-/// [TomSecretsApprovalAnswer.withParent] name the parent (`exe-from`).
+/// browser and extension); a helper's names the tool that started it and
+/// who started the tool (`exe-from-chain <launcher> => <tool> => <exe>`,
+/// tsm_vuln6: git run from the terminal, not git run by any other program),
+/// or the tool alone when its launcher could not be read; an answer
+/// [TomSecretsApprovalAnswer.withParent] names the parent (`exe-from`).
 String tomSecretsGrantSubject(
   TomSecretsIdentity i,
   TomSecretsApprovalAnswer a, {
@@ -254,6 +260,13 @@ String tomSecretsGrantSubject(
   final extension = tomSecretsBrowserExtensionOf(i);
   if (browser && extension != null && parent is String) {
     return 'exe-from-extension ${extension.canonical} $parent => ${i.exe}';
+  }
+  final launcher = i.launcherExe;
+  if (tomSecretsIsHelperCall(i) &&
+      i.kind == 'exe' &&
+      parent is String &&
+      launcher != null) {
+    return 'exe-from-chain $launcher => $parent => ${i.exe}';
   }
   if ((a.withParent || browser || tomSecretsIsHelperCall(i)) &&
       i.kind == 'exe' &&
@@ -281,19 +294,28 @@ TomSecretsBrowserExtension? tomSecretsBrowserExtensionOf(
   null => null,
 };
 
-/// Whether [i] is a developer-tool helper's call (`git-credential-tsm get`,
-/// `docker-credential-tsm list`, ...): `tsm` or one of its multi-call names
-/// with one helper verb. Its lasting grants name the tool that started it
-/// (`exe-from git => tsm`, part-os-integration: "one grant covers git"), so
-/// they never cover `tsm get` typed in a shell.
-bool tomSecretsIsHelperCall(TomSecretsIdentity i) =>
-    const {
-      'tsm',
-      'git-credential-tsm',
-      'docker-credential-tsm',
-    }.contains(_base(i.exe)) &&
-    i.args.length == 1 &&
-    const {'get', 'store', 'erase', 'list'}.contains(i.args.single);
+/// Whether [i] is a developer-tool helper's call: `git-credential-tsm get`,
+/// `docker-credential-tsm list`, ... (`tsm` or one of its multi-call names
+/// with one helper verb), or `tsm aws-credentials <ref>` and
+/// `tsm kube-credential <ref>` (AWS's `credential_process`, kubectl's exec
+/// plugin). Its lasting grants name the tool that started it and who
+/// started the tool (`exe-from-chain`), so they never cover `tsm get` typed
+/// in a shell, nor the tool run by another program.
+bool tomSecretsIsHelperCall(TomSecretsIdentity i) {
+  final name = _base(i.exe);
+  if (const {
+        'tsm',
+        'git-credential-tsm',
+        'docker-credential-tsm',
+      }.contains(name) &&
+      i.args.length == 1 &&
+      const {'get', 'store', 'erase', 'list'}.contains(i.args.single)) {
+    return true;
+  }
+  return name == 'tsm' &&
+      i.args.length == 2 &&
+      const {'aws-credentials', 'kube-credential'}.contains(i.args.first);
+}
 
 /// The secrets a lasting answer [a] writes grants for: of a value request
 /// with [refs] (canonical) resolved in [stores], its references, stores or
@@ -341,8 +363,13 @@ final class TomSecretsGrant {
   /// A canonical reference, `store <name>` or `all`.
   String get secret => object['secret']! as String;
 
-  /// `allow` or `never`.
+  /// `allow`, `never` or `confirm` (allowed, with a one-click
+  /// confirmation at each use).
   String get decision => object['decision']! as String;
+
+  /// Whether the grant lets the client have the secret: `allow`, or
+  /// `confirm` once confirmed.
+  bool get allows => decision == 'allow' || decision == 'confirm';
 
   /// Its pin.
   TomSecretsPin get pin => object['pin'] == null
@@ -516,7 +543,7 @@ final class TomSecretsApprovals
   }
 
   static int _subjectRank(String subject) => switch (subject.split(' ').first) {
-    'exe-from-extension' => 5,
+    'exe-from-extension' || 'exe-from-chain' => 5,
     'exe-from' => 4,
     'exe' || 'script' || 'exe-token' || 'tsm-command' => 3,
     'folder' => 2,
@@ -578,7 +605,19 @@ final class TomSecretsApprovals
       case 'exe':
         return identity.kind == 'exe' && identity.exe == rest;
       case 'exe-from':
+        // A helper call whose launcher was read is named only with it
+        // (`exe-from-chain`): a grant of the tool alone, written before,
+        // would cover the tool run by any program.
+        if (tomSecretsIsHelperCall(identity) && identity.launcherExe != null) {
+          return false;
+        }
         return _exeFromMatches(rest, identity);
+      case 'exe-from-chain':
+        // `exe-from-chain <launcher> => <parent> => <exe>`.
+        final cut = rest.indexOf(' => ');
+        return cut > 0 &&
+            identity.launcherExe == rest.substring(0, cut) &&
+            _exeFromMatches(rest.substring(cut + 4), identity);
       case 'script':
         return identity.kind == 'script' &&
             rest == '${identity.interpreter} ${identity.script}';
@@ -655,7 +694,7 @@ final class TomSecretsApprovals
           (rank == bestRank &&
               g.decision == 'never' &&
               best?.decision != 'never')) {
-        if (g.decision == 'allow' && !await _pinHolds(g, identity)) continue;
+        if (g.allows && !await _pinHolds(g, identity)) continue;
         best = g;
         bestRank = rank;
       }
@@ -691,7 +730,7 @@ final class TomSecretsApprovals
           !secret.hosts.contains(ssh.hostKeyFingerprint)) {
         continue;
       }
-      if (ssh.forwarded && g.decision == 'allow' && !secret.forward) continue;
+      if (ssh.forwarded && g.allows && !secret.forward) continue;
       final rank =
           _subjectRank(g.subject) * 100 +
           secretRank * 10 +
@@ -700,7 +739,7 @@ final class TomSecretsApprovals
           (rank == bestRank &&
               g.decision == 'never' &&
               best?.decision != 'never')) {
-        if (g.decision == 'allow' && !await _pinHolds(g, identity)) continue;
+        if (g.allows && !await _pinHolds(g, identity)) continue;
         best = g;
         bestRank = rank;
       }
@@ -733,7 +772,7 @@ final class TomSecretsApprovals
       if (!subjectMatches(g.subject, identity, clientTokenId: tokenId)) {
         continue;
       }
-      if (g.decision == 'allow' && !await _pinHolds(g, identity)) continue;
+      if (g.allows && !await _pinHolds(g, identity)) continue;
       final secret = g.secret;
       final named = secret == 'all' || secret.startsWith('store ')
           ? null
@@ -765,18 +804,18 @@ final class TomSecretsApprovals
     }
 
     bool covers(String store, String uuid) =>
-        decide(store, uuid).$1?.decision == 'allow';
+        decide(store, uuid).$1?.allows ?? false;
 
     // An allow grant naming the entry by its reference decides it.
     bool named(String store, String uuid) {
       final (best, rank) = decide(store, uuid);
-      return best?.decision == 'allow' && rank % 10 == 3;
+      return (best?.allows ?? false) && rank % 10 == 3;
     }
 
     return TomSecretsCoverage(
       covers: covers,
       named: named,
-      hasAllowGrant: mine.any((m) => m.$1.decision == 'allow'),
+      hasAllowGrant: mine.any((m) => m.$1.allows),
     );
   }
 
@@ -811,6 +850,8 @@ final class TomSecretsApprovals
     final clientTokenId = await _clientTokenOf(batch);
     final decisions = List<TomSecretsAccess?>.filled(batch.items.length, null);
     final open = <int>[];
+    final confirm = <int>[];
+    String? confirmGrant;
     for (var i = 0; i < batch.items.length; i++) {
       final grant = await match(
         identity,
@@ -821,7 +862,14 @@ final class TomSecretsApprovals
         open.add(i);
       } else {
         _lastUsed[grant.id] = DateTime.now().toUtc();
-        decisions[i] = grant.decision == 'allow'
+        if (grant.decision == 'confirm') {
+          // Allowed, but confirmed at each use (tsm_vuln6); the value read
+          // right after a pick is the pick's (the service's own once).
+          confirm.add(i);
+          confirmGrant ??= grant.id;
+          continue;
+        }
+        decisions[i] = grant.allows
             ? TomSecretsAccessAllowed(grantId: grant.id)
             : TomSecretsAccessDenied('never', grantId: grant.id);
       }
@@ -830,6 +878,17 @@ final class TomSecretsApprovals
       final answers = await _ask(batch, [for (final i in open) batch.items[i]]);
       for (var k = 0; k < open.length; k++) {
         decisions[open[k]] = answers[k];
+      }
+    }
+    if (confirm.isNotEmpty) {
+      final answers = await _ask(
+        batch,
+        [for (final i in confirm) batch.items[i]],
+        confirmOnly: true,
+        grantId: confirmGrant,
+      );
+      for (var k = 0; k < confirm.length; k++) {
+        decisions[confirm[k]] = answers[k];
       }
     }
     final result = decisions.cast<TomSecretsAccess>();
@@ -857,7 +916,10 @@ final class TomSecretsApprovals
       decision = TomSecretsAccessDenied('never', grantId: grant!.id);
     } else if (ssh.forwarded && grant == null) {
       decision = const TomSecretsAccessDenied('forwarding');
-    } else if (grant != null && !ssh.forwarded && !ssh.confirm) {
+    } else if (grant != null &&
+        !ssh.forwarded &&
+        !ssh.confirm &&
+        grant.decision != 'confirm') {
       decision = TomSecretsAccessAllowed(grantId: grant.id);
     } else {
       decision = (await _ask(
@@ -1206,10 +1268,16 @@ final class TomSecretsApprovals
       _answer(w, answer);
       return;
     }
-    if (!tomSecretsDecisions.contains(answer.decision) ||
+    if (!tomSecretsPromptDecisions.contains(answer.decision) ||
         !const ['ref', 'store', 'all'].contains(answer.secret) ||
         (answer.decision == 'folder' && answer.folder == null)) {
       throw ArgumentError('decision, secret and folder');
+    }
+    if (answer.decision == 'confirm' &&
+        (w.browser || answer.clientToken != null)) {
+      throw ArgumentError(
+        'confirm answers a client\'s prompt, not a browser\'s or a token\'s',
+      );
     }
     if (w.browser && answer.decision == 'folder') {
       throw ArgumentError('a browser prompt is answered once, always or never');
@@ -1246,17 +1314,19 @@ final class TomSecretsApprovals
       return;
     }
     final index = w.pick!.indexWhere((c) => c['entryId'] == answer.pick);
-    if ((answer.decision != 'once' && answer.decision != 'always') ||
+    if (!const ['once', 'always', 'confirm'].contains(answer.decision) ||
         index < 0) {
-      throw ArgumentError('a pick is answered once or always with a login');
+      throw ArgumentError(
+        'a pick is answered once, always or confirm with a login',
+      );
     }
-    if (lasting && answer.decision == 'always') {
-      final item = w.items[index];
+    final item = w.items[index];
+    if (lasting && answer.decision != 'once') {
       await addGrant({
         'host': service.host,
         'subject': tomSecretsGrantSubject(w.batch.identity, answer),
         'secret': _canonical(item.reference),
-        'decision': 'allow',
+        'decision': answer.decision == 'confirm' ? 'confirm' : 'allow',
         'pin': 'off',
       });
     }
@@ -1362,7 +1432,11 @@ final class TomSecretsApprovals
         'host': service.host,
         'subject': subject,
         'secret': secret,
-        'decision': a.decision == 'never' ? 'never' : 'allow',
+        'decision': switch (a.decision) {
+          'never' => 'never',
+          'confirm' => 'confirm',
+          _ => 'allow',
+        },
         'pin': pin,
       }, save: false);
       if (pin != 'off') {

@@ -214,10 +214,17 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
           : tomSecretsProcessInfo(process.parentPid!),
       tomSecretsProcessInfo,
     );
+    // Who started the parent: a helper's grant names it too (git run from
+    // the terminal, not from any other program; tsm_vuln6).
+    final above = parent?.parentPid;
+    final launcher = above == null || above == 0
+        ? null
+        : tomSecretsProcessInfo(above);
     return TomSecretsPeerMeasured(
       tomSecretsIdentityOf(
         process,
         parent: parent,
+        launcher: launcher,
         interpreters: interpreters,
         hashes: hashes,
       ),

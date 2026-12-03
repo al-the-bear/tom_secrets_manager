@@ -98,6 +98,44 @@ void main() {
       );
     });
 
+    test('an export that unpacks to more than the cap, or to more than it '
+        'declares (a ZIP bomb), is refused', () {
+      final zip = onePux();
+      expect(tomSecretsImportMaxUnpacked, 256 << 20);
+      expect(
+        () => tomSecretsRead1Pux(zip, maxUnpacked: 1000),
+        throwsA(
+          isA<TomSecretsImportFormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('more than an export may'),
+          ),
+        ),
+      );
+      // export.data declaring 10 bytes in both ZIP headers, unpacking to
+      // more.
+      final lying = Uint8List.fromList(
+        ZipEncoder().encodeBytes(
+          Archive()..add(
+            ArchiveFile.bytes(
+              'export.data',
+              utf8.encode('{"accounts": []}' * 64),
+            ),
+          ),
+        ),
+      );
+      final view = ByteData.sublistView(lying);
+      for (var i = 0; i + 4 <= lying.length; i++) {
+        final sig = view.getUint32(i, Endian.little);
+        if (sig == 0x04034b50) view.setUint32(i + 22, 10, Endian.little);
+        if (sig == 0x02014b50) view.setUint32(i + 24, 10, Endian.little);
+      }
+      expect(
+        () => tomSecretsRead1Pux(lying),
+        throwsA(isA<TomSecretsImportFormatException>()),
+      );
+    });
+
     test('not a 1PUX, or not readable: refused', () {
       expect(
         () => tomSecretsRead1Pux(Uint8List.fromList([1, 2, 3])),

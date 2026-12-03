@@ -87,6 +87,7 @@
   - [TomSecretsHealthReport](#tomsecretshealthreport)
   - [TomSecretsBreachCheck](#tomsecretsbreachcheck)
   - [TomSecretsBreachCheckException](#tomsecretsbreachcheckexception)
+  - [TomSecretsKdf](#tomsecretskdf)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -95,7 +96,7 @@
 
 The vaults and resolution module covers what a vault is to the product and how a secret reference resolves: the shared configuration `tsm.config` with its dimensions and stores, vault locators (`file:`, `github:`, `git:`), the metadata entry `.tom-secrets`, the product's conventions on standard KDBX fields (flat key, entry type, attachments, passkey fields), new vaults keyed through Argon2id, stores indexed with their overlays, the resolver with its rank vectors and its explanation, TOTP codes in the three KDBX conventions, the password generator, the health report with its breach check, auto-type's sequences and window matching, and the primary vault's list of further vaults.
 
-Source files: `lib/src/config.dart`, `lib/src/locator.dart`, `lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`, `lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`, `lib/src/password_generator.dart`, `lib/src/primary.dart`, `lib/src/url_match.dart`, `lib/src/ssh_key.dart`, `lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`, `lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`.
+Source files: `lib/src/config.dart`, `lib/src/locator.dart`, `lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`, `lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`, `lib/src/password_generator.dart`, `lib/src/primary.dart`, `lib/src/url_match.dart`, `lib/src/ssh_key.dart`, `lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`, `lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`, `lib/src/kdf_policy.dart`.
 
 ---
 
@@ -160,7 +161,8 @@ Object
 │   ├── TomSecretsAutoTypeDelay
 │   └── TomSecretsAutoTypeKeyDelay
 ├── TomSecretsAutoTypeException
-└── TomSecretsAutoTypeCandidate
+├── TomSecretsAutoTypeCandidate
+└── TomSecretsKdf
 ```
 
 ---
@@ -1795,6 +1797,30 @@ An entry auto-type may type into a window, and why.
 
 ---
 
+### TomSecretsKdf
+
+The key derivation a KDBX file's header names, read before the key is derived (`tomSecretsKdfOf`); checked against the floor and the ceiling every vault open holds (`tomSecretsReadVault`).
+
+**Kind:** `final class`
+
+#### Constructors
+
+| Constructor | Kind | Description |
+| --- | --- | --- |
+| `TomSecretsKdf({kind, memory = 0, iterations = 0, parallelism = 0, rounds = 0})` | const | A derivation of `kind` with Argon2's `memory` (bytes), `iterations` and `parallelism` (zero for AES-KDF), or AES-KDF's `rounds`. |
+
+#### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `kind` | `String` | `argon2id`, `argon2d`, `aes` or `unknown`. |
+| `memory` | `int` | Argon2's memory in bytes. |
+| `iterations` | `int` | Argon2's passes. |
+| `parallelism` | `int` | Argon2's lanes. |
+| `rounds` | `int` | AES-KDF's rounds. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -1810,6 +1836,8 @@ An entry auto-type may type into a window, and why.
 | `tomSecretsSharingGroup` | `String` | The group of the primary vault holding the member key and the directory of members (part-sharing); never a place references resolve into, never exported. |
 | `tomSecretsOverlayPrefix` | `String` | The first character of an overlay group's name. |
 | `tomSecretsFavoriteTag` | `String` | The tag that marks a favourite. |
+| `tomSecretsKdfFloor` | `TomSecretsKdf` | The weakest derivation a vault may have: Argon2id, 19 MiB, 2 passes (OWASP's first Argon2id setting). |
+| `tomSecretsKdfCeiling` | `TomSecretsKdf` | The most a header may ask for: 1 GiB, 32 passes, 16 lanes. |
 | `tomSecretsDefaultArgon2` | `KdbxArgon2` | The key derivation of a new vault: Argon2id over 64 MiB, 4 iterations, 1 lane, the same on every device (about a second to unlock on a phone, a third of one on a desktop); a vault keeps the parameters it was made with. |
 | `tomSecretsAmbiguousCharacters` | `String` | The characters `TomSecretsPasswordPolicy.excludeAmbiguous` leaves out, because they are easily confused when read or typed. |
 | `tomSecretsProductGroup` | `String` | The root group holding the product's own groups (never resolved into). |
@@ -1845,7 +1873,11 @@ An entry auto-type may type into a window, and why.
 | `tomSecretsIsReservedName` | `bool tomSecretsIsReservedName(String name)` | Whether `name` is reserved for the product (`tsm.` names, `@` groups). |
 | `tomSecretsUuidHex` | `String tomSecretsUuidHex(KdbxUuid uuid)` | The 32 lower-case hex digits of `uuid`, as `~uuid` references write it. |
 | `tomSecretsUuidFromHex` | `KdbxUuid tomSecretsUuidFromHex(String hex)` | The `KdbxUuid` of 32 hex digits. |
-| `tomSecretsNewVault` | `KdbxFile tomSecretsNewVault(Credentials credentials, String name, {KdbxArgon2 argon2 = tomSecretsDefaultArgon2})` | A new, empty vault named `name`, opened with `credentials` (a password, a key file or both): KDBX 4.1, its key derived through `argon2`, which must be Argon2id, and the product's format version in its custom data. A primary vault is such a vault holding `.tom-secrets/vaults` (`TomSecretsPrimaryVaults`). |
+| `tomSecretsNewVault` | `KdbxFile tomSecretsNewVault(Credentials credentials, String name, {KdbxArgon2 argon2 = tomSecretsDefaultArgon2})` | A new, empty vault named `name`, opened with `credentials` (a password, a key file or both): KDBX 4.1, its key derived through `argon2`, which must be Argon2id within the floor and the ceiling every open checks, and the product's format version in its custom data. A primary vault is such a vault holding `.tom-secrets/vaults` (`TomSecretsPrimaryVaults`). |
+| `tomSecretsKdfOf` | `TomSecretsKdf tomSecretsKdfOf(Uint8List kdbx)` | The key derivation the header of the KDBX file `kdbx` names. Throws `KdbxFormatException` for bytes that are no KDBX file. |
+| `tomSecretsKdfRefusal` | `String? tomSecretsKdfRefusal(TomSecretsKdf kdf, {bool floor = true})` | Why `kdf` may not be opened as a vault, or null when it may: below the floor (unless `floor` is false: a file imported, not served) or above the ceiling. |
+| `tomSecretsReadVault` | `Future<KdbxFile> tomSecretsReadVault(Uint8List kdbx, Credentials credentials)` | The vault `kdbx` opened with `credentials`, once its header's key derivation passed the floor and the ceiling. Throws `KdbxFormatException` for a derivation it refuses (before deriving the key) and whatever `KdbxFormat.read` throws. |
+| `tomSecretsReadForeignKdbx` | `Future<KdbxFile> tomSecretsReadForeignKdbx(Uint8List kdbx, Credentials credentials)` | A KDBX file imported (not served as a vault) opened with `credentials`, once its header passed the ceiling. |
 | `tomSecretsOverlayBinding` | `(String, String)? tomSecretsOverlayBinding(String name)` | The binding an overlay group's `name` stands for (`@host:build-01`), or null when the name is not one. |
 | `tomSecretsBase32Encode` | `String tomSecretsBase32Encode(List<int> bytes)` | RFC 4648 base32 without padding. |
 | `tomSecretsBase32Decode` | `Uint8List? tomSecretsBase32Decode(String text)` | RFC 4648 base32, any case, spaces, dashes and padding ignored; null when it is not base32. |

@@ -129,6 +129,26 @@ void main() {
       );
       expect(m('http://192.168.1.20:8080', 'http://192.168.1.20:9090'), isNull);
       expect(m('http://localhost:3000', 'http://localhost:4000'), isNull);
+      // The port counts under the domain and host rules too: a login of
+      // the site is not offered on another port of it, nor the other way.
+      expect(m('https://example.com', 'https://example.com:8443'), isNull);
+      expect(m('https://example.com:8443', 'https://example.com'), isNull);
+      expect(
+        m('https://example.com', 'https://login.example.com:8443'),
+        isNull,
+      );
+      expect(
+        m('https://example.com', 'https://example.com:8443/x', host),
+        isNull,
+      );
+      expect(
+        m('https://example.com:8443', 'https://login.example.com:8443'),
+        TomSecretsUrlMatchLevel.domain,
+      );
+      expect(
+        m('https://example.com:443', 'https://example.com'),
+        TomSecretsUrlMatchLevel.exactHost,
+      );
       expect(TomSecretsUrlMatchRule.of(' HOST '), TomSecretsUrlMatchRule.host);
       expect(
         TomSecretsUrlMatchRule.of('nonsense'),

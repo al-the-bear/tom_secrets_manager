@@ -18,6 +18,18 @@ import 'signed_objects.dart';
 /// The decisions a prompt or a token carries.
 const List<String> tomSecretsDecisions = ['once', 'always', 'folder', 'never'];
 
+/// The decisions a prompt is answered with: [tomSecretsDecisions] and
+/// `confirm` ("Always, but confirm each use"): a grant that decides which
+/// login a client gets and asks for a one-click confirmation at each use
+/// (protocol.md 7.3). An approval code carries no `confirm`.
+const List<String> tomSecretsPromptDecisions = [
+  'once',
+  'always',
+  'confirm',
+  'folder',
+  'never',
+];
+
 const String _alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 /// RFC 4648 base32 of [bytes], upper case, without padding.

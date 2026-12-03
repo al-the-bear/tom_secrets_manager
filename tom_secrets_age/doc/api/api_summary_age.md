@@ -271,7 +271,7 @@ A passphrase as an `age` identity: opens a file written with the `scrypt` recipi
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsAgePassphraseIdentity(passphrase, {maxWorkFactor = 22})` | const | `passphrase` as an identity. |
+| `TomSecretsAgePassphraseIdentity(passphrase, {maxWorkFactor = 20})` | const | `passphrase` as an identity. |
 | `passphrase` | `String` | The passphrase. |
 | `maxWorkFactor` | `int` | The highest work factor (log2 N) it computes. |
 
@@ -282,7 +282,7 @@ A passphrase as an `age` identity: opens a file written with the `scrypt` recipi
 | Constant | Type | Description |
 | --- | --- | --- |
 | `tomSecretsAgeDefaultWorkFactor` | `int` | The work factor (log2 N) a passphrase file is written with: 18, `age`'s own. |
-| `tomSecretsAgeMaxWorkFactor` | `int` | The highest work factor (log2 N) the reader computes: 22, as `age`. |
+| `tomSecretsAgeMaxWorkFactor` | `int` | The highest work factor (log2 N) the reader computes and the writer writes: 20, 1 GiB of scrypt memory (`age` allows 22). |
 
 ## Functions
 
@@ -299,5 +299,5 @@ A passphrase as an `age` identity: opens a file written with the `scrypt` recipi
 | `tomSecretsAgeDearmor` | `Uint8List tomSecretsAgeDearmor(List<int> text)` | The binary file inside the armoured `text` (white space around it and CRLF allowed); throws `TomSecretsAgeException` (`armor`). |
 | `tomSecretsAgeClassicalSecret` | `Uint8List tomSecretsAgeClassicalSecret(String identity)` | The 32-byte secret of a classical `AGE-SECRET-KEY-1…` identity. |
 | `tomSecretsBech32Data` | `Uint8List tomSecretsBech32Data(String hrp, String text, int length)` | The data of the Bech32 string `text` whose prefix must be `hrp` and whose data must be `length` bytes (age's Bech32: no length limit, either case). |
-| `tomSecretsAgeEncryptPassphrase` | `Future<Uint8List> tomSecretsAgeEncryptPassphrase(List<int> plaintext, String passphrase, {int workFactor = tomSecretsAgeDefaultWorkFactor})` | `plaintext` as an `age` v1 file under `passphrase`: one `scrypt` stanza, `workFactor` its log2 N (1 to 22, `ArgumentError` otherwise); scrypt runs in another isolate. |
+| `tomSecretsAgeEncryptPassphrase` | `Future<Uint8List> tomSecretsAgeEncryptPassphrase(List<int> plaintext, String passphrase, {int workFactor = tomSecretsAgeDefaultWorkFactor})` | `plaintext` as an `age` v1 file under `passphrase`: one `scrypt` stanza, `workFactor` its log2 N (1 to 20, `ArgumentError` otherwise); scrypt runs in another isolate. |
 | `tomSecretsAgeIsPassphrase` | `bool tomSecretsAgeIsPassphrase(List<int> file)` | Whether the `age` file `file` (binary or armoured) is written under a passphrase, so a reader asks for one. |

@@ -202,7 +202,7 @@ final class TomSecretsGitHubOpener
     final cached = await cache?.get(locator);
     if (cached == null) return null;
     try {
-      final file = await KdbxFormat().read(
+      final file = await tomSecretsReadVault(
         await _codec(vault, outerKey).decode(cached.bytes),
         credentials,
       );
@@ -248,7 +248,7 @@ final class TomSecretsGitHubOpener
     Uint8List stored,
     Credentials credentials, {
     String? outerKey,
-  }) async => KdbxFormat().read(
+  }) async => tomSecretsReadVault(
     await _codec(_parse(locator), outerKey).decode(stored),
     credentials,
   );

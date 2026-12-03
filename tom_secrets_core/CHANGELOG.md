@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.54
+
+- The key derivation every vault open checks (tsm_vuln6,
+  `kdf_policy.dart`): `tomSecretsReadVault` reads the header
+  (`tomSecretsKdfOf`) and refuses, before deriving the key, anything below
+  Argon2id 19 MiB / 2 passes (`tomSecretsKdfFloor`) or above 1 GiB / 32
+  passes / 16 lanes (`tomSecretsKdfCeiling`); every vault read site uses
+  it, and `tomSecretsNewVault` holds a new vault to the same.
+  `tomSecretsReadForeignKdbx` holds an imported KDBX file to the ceiling
+  alone.
+- `tomSecretsRead1Pux` refuses an export that unpacks to more than 256 MiB
+  (`tomSecretsImportMaxUnpacked`, `maxUnpacked`) or to more than it
+  declares.
+- `tomSecretsImportShare` keeps a field a share does not carry
+  (`tomSecretsShareCarries`: a `tsm.*` or overlay field other than the type
+  and `tsm.key`) as `(imported) <name>`.
+- URL matching counts the port under every rule: an entry and a page on
+  different ports do not match.
+- `tomSecretsPromptDecisions`: the decisions a prompt is answered with,
+  `tomSecretsDecisions` and `confirm`.
+- On `tom_secrets_age` 0.1.1 (the scrypt work factor capped at 20).
+
 ## 0.2.53
 
 - Relay pairing codes (tsm_vuln5): a window that also waits on a relay

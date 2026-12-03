@@ -127,8 +127,16 @@ final class TomSecretsIdentity {
   /// The working directory ('' when it could not be read).
   final String cwd;
 
-  /// The parent process: `{exe, args?}`.
+  /// The parent process: `{exe, args?, parent?: {exe}}`, its own parent
+  /// (the launcher) when it could be read.
   final Map<String, Object?>? parent;
+
+  /// The executable that started the parent (the parent's `parent.exe`),
+  /// or null.
+  String? get launcherExe => switch (parent?['parent']) {
+    {'exe': final String exe} => exe,
+    _ => null,
+  };
 
   /// The OS user: a number, or a SID string on Windows.
   final Object uid;
@@ -449,11 +457,14 @@ TomSecretsProcessInfo? tomSecretsLauncherOf(
   return infoOf(above) ?? parent;
 }
 
-/// The identity of [process] (the client) with its [parent], classified by
-/// [interpreters]; a script's hash from [hashes].
+/// The identity of [process] (the client) with its [parent] and the
+/// parent's own parent [launcher] (who started the tool a helper serves:
+/// `parent.parent`, named by a helper's grant, `exe-from-chain`),
+/// classified by [interpreters]; a script's hash from [hashes].
 TomSecretsIdentity tomSecretsIdentityOf(
   TomSecretsProcessInfo process, {
   TomSecretsProcessInfo? parent,
+  TomSecretsProcessInfo? launcher,
   TomSecretsInterpreters interpreters = const TomSecretsInterpreters(),
   TomSecretsFileHashes? hashes,
 }) {
@@ -461,7 +472,11 @@ TomSecretsIdentity tomSecretsIdentityOf(
   final complete = process.args != null && process.cwd != null;
   final parentJson = parent == null
       ? null
-      : {'exe': parent.exe, 'args': ?parent.args};
+      : {
+          'exe': parent.exe,
+          'args': ?parent.args,
+          if (launcher != null) 'parent': {'exe': launcher.exe},
+        };
   final rule = interpreters.ruleFor(process.exe);
   if (rule == null) {
     return TomSecretsIdentity(

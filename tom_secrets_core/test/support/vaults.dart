@@ -25,12 +25,12 @@ Directory scratch(String name) {
 /// The demo key every test file is written with.
 final demoCredentials = Credentials(ProtectedValue.fromString('demo-key'));
 
-/// The Argon2id the tests' vaults are keyed with: light, so a test opens a
-/// vault in milliseconds (the product's is `tomSecretsDefaultArgon2`).
+/// The Argon2id the tests' vaults are keyed with: the floor every open
+/// checks (`tomSecretsKdfFloor`), so a test opens a vault quickly (the product's is `tomSecretsDefaultArgon2`).
 const testArgon2 = KdbxArgon2(
   type: KdbxArgon2Type.argon2id,
-  memory: 1 << 20,
-  iterations: 1,
+  memory: 19 << 20,
+  iterations: 2,
 );
 
 /// A new vault as the product creates one, keyed with [testArgon2].

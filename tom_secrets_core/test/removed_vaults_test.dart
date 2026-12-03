@@ -27,8 +27,8 @@ void main() {
       'primary',
       argon2: const KdbxArgon2(
         type: KdbxArgon2Type.argon2id,
-        memory: 1 << 20,
-        iterations: 1,
+        memory: 19 << 20,
+        iterations: 2,
       ),
     );
     final list = TomSecretsPrimaryVaults(primary)
@@ -58,8 +58,8 @@ void main() {
         'primary',
         argon2: const KdbxArgon2(
           type: KdbxArgon2Type.argon2id,
-          memory: 1 << 20,
-          iterations: 1,
+          memory: 19 << 20,
+          iterations: 2,
         ),
       );
       final list = TomSecretsPrimaryVaults(primary)..put(keysOf('team'));

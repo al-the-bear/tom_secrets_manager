@@ -71,6 +71,7 @@ way.
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
+| `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
 
 `remote-admin.json` goes with `service-identity.json`: it opens only under
 the key derived from that identity key, so a service that made a new
@@ -330,6 +331,13 @@ Every vault the product makes, the primary and every further one, is KDBX
 lane: the same on every device, nothing tunes it per device. A vault keeps
 the parameters it was made with. Made by `tomSecretsNewVault`
 (`tom_secrets_core`).
+
+**The key derivation every open checks** (`tomSecretsReadVault`; nothing
+sets it): Argon2id with at least 19 MiB and 2 passes (the floor,
+`tomSecretsKdfFloor`) and at most 1 GiB, 32 passes and 16 lanes (the
+ceiling, `tomSecretsKdfCeiling`). A vault outside them is refused, read
+from the header before the key is derived; a KDBX file imported is held to
+the ceiling alone. A new vault is held to both.
 
 ### Fields the user sets on an entry
 

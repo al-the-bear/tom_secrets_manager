@@ -209,6 +209,25 @@ of its own. A lost master password cannot be recovered; the vaults are lost
 with it. (`core/primary.dart`, `core/rotation.dart`,
 `core/device_settings.dart`.)
 
+### The vault's key derivation
+
+Every vault's key is derived from its password and key file through
+Argon2id. Every open checks the derivation the file's header names, before
+the key is derived, not only when a vault is made:
+
+- **The floor:** Argon2id with at least 19 MiB and 2 passes (OWASP's first
+  Argon2id setting). A vault someone re-saved with AES-KDF, Argon2d, less
+  memory or fewer passes (a member of a shared vault, another program) is
+  refused with the reason. No device keeps using a key that is cheap to
+  guess. Open it in KeePassXC, set the key derivation and save it again.
+- **The ceiling:** at most 1 GiB and 32 passes. A header asking for more,
+  which a repository writer without the key can change, is refused before
+  the derivation would take the device's memory or minutes of its time. A
+  KDBX file imported (not served as a vault) is held to the ceiling alone.
+
+The product's own vaults are made at 64 MiB and 4 passes, well above the
+floor. (`core/kdf_policy.dart`, `tomSecretsReadVault`.)
+
 ### The key file
 
 A KeePass 2.0 XML key file holding 32 random bytes, which adds to the
@@ -372,6 +391,24 @@ it; both are this device, with one identity key and one device record. A
 local service the app did not start is pinned by comparing its words.
 (`client/admin/starter.dart`, `client/admin/byte_channel.dart`,
 `service/service.dart`.)
+
+### The one-instance channel
+
+A second launch of the desktop app (or the browser host's "open the app at
+this entry") tells the running app to come to the front over a localhost
+port. The port and a token made at each start are in `app.port` in the
+data directory, which is the user's alone, and the two sides prove the
+token without sending it:
+
+1. the launch sends a nonce;
+2. the running app answers an HMAC-SHA256 of it under the token and a nonce
+   of its own;
+3. the launch answers an HMAC of that nonce and the entry it names.
+
+Another user's process reaches the port but not the token: it can neither
+raise the window nor send it to an entry. Whatever answers on a stale port
+cannot prove the token either, so the launch starts as the app instead of
+ending. (`desktop/single_instance.dart`.)
 
 ### Remote admin: the admin link and its keys
 
@@ -968,6 +1005,29 @@ store before everything), and `never` beats `allow` at the same rank. A
 pinned grant holds only while the file's hash is the one recorded.
 (`service/approvals.dart`, `core/grants.dart`, `protocol.md` 7.3.)
 
+**The helpers' grants.** A credential helper hands the secret to whatever
+runs its tool: git's `credential fill`, `docker-credential-tsm get`, AWS's
+`credential_process` (`tsm aws-credentials`) and kubectl's exec plugin
+(`tsm kube-credential`) answer the program that started git, Docker, the
+AWS CLI or kubectl, as every OS credential helper does. So a helper's grant
+is scoped to the tool *and* to who started it:
+`exe-from-chain <launcher> => <tool> => tsm`.
+
+- git run from your terminal (`zsh => git`) is covered.
+- git run by an editor, a build script or a package's install script is
+  another chain and asks on its own.
+- A grant of the tool alone, from before, covers no helper call whose
+  launcher could be read.
+- A program the terminal runs (`zsh => git` again) is still covered: the
+  chain narrows who rides a grant, it does not tell scripts apart.
+
+For a secret that should never go out silently, the prompt offers "Always,
+confirm each use" (the grant's decision `confirm`): the grant decides which
+login a helper gets, and every use asks for a one-click confirmation in the
+app, as a forwarded ssh-agent signature does. An older service, which knows
+only `allow` and `never`, refuses such a grant rather than serving it.
+(`service/approvals.dart`, `protocol.md` 7.3.)
+
 **Approvals.** A request no grant answers goes to the approvers: the app on
 this machine and the paired approvers over the approval link; the first
 answer wins. A lasting answer becomes a grant signed by the approving
@@ -1276,7 +1336,11 @@ the mailbox for one request within 5 minutes. The relay counts challenges
 per asking address, so a stranger who knows a member's key cannot use up
 the member's. One sender (an instance token, in open mode an address)
 leaves at most 50 items or 10 MB in a mailbox, so it cannot fill it for
-the others. (`core/share.dart`, `core/server_relay.dart`,
+the others. An imported share sets none of the product's own fields: a
+`tsm.*` or overlay field a sender put in (other than the entry's type and
+`tsm.key`, which shares carry) is kept as `(imported) <name>`, as every
+importer keeps it. A passphrase share's scrypt work factor is at most 20
+(1 GiB) on reading. (`core/share.dart`, `core/server_relay.dart`,
 `tom_secrets_relay/lib/src/mailbox.dart`.)
 
 **Rotation with a migration period.** A rotation of a vault's keys, a
@@ -1414,7 +1478,7 @@ it does:
 | `file:` vaults | the user keeps the vault as a file | encrypted as stored; written through a `.tmp` file renamed over it |
 | the macOS AutoFill snapshot | AutoFill fills while the app is closed | AES-256-GCM under a key made for each unlock, the key behind Touch ID; deleted when AutoFill is turned off |
 | the passkey pending file | a passkey made in the AutoFill provider waits for the app | sealed under the pending key; cleared at the app's next sync |
-| `tsm run --file` | a command reads a key file | mode 600 in a 700 directory, overwritten and deleted when the command ends |
+| `tsm run --file` | a command reads a key file | mode 600 in a 700 directory (on Linux in `/dev/shm`, memory), overwritten and deleted when the command ends; SIGINT, SIGTERM and SIGHUP are passed to the command, so `tsm` outlives it and cleans up; a folder a `tsm` killed with SIGKILL left is removed by the next `tsm run`, which finds its owner gone. The file has a path because the command opens it by name. |
 | an attachment sent to the share sheet (phone) | the system shares a file | the app's temporary folder, deleted after |
 | exports, and import files the user chose | the user asked for the file | the export warns that CSV and JSON are plain text; the Import screen offers to delete the file |
 
@@ -1429,7 +1493,9 @@ are held in memory.
 | --- | --- |
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
-| A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys |
+| A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time |
+| A member of a shared vault, or a repository writer, weakening a vault's key derivation or making it exhausting | Every open checks the header's derivation before deriving the key: below Argon2id 19 MiB, 2 passes, or above 1 GiB, 32 passes, it is refused |
+| Another user's process at the desktop app's one-instance port | It cannot prove `app.port`'s token, so the app ignores it; a launch that finds no proof starts the app instead of ending |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
 | A process that connects, then execs into a granted program while a sibling drives the socket | Every process holding the connection must be the program measured (Linux, macOS), the connector's pid version must not have moved (macOS), and the owning process must stay (Windows), checked before every request |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |

@@ -128,8 +128,11 @@ final class TomSecretsSiteUrl {
 
 /// The level at which an entry URL [entry] matches the page [page] under
 /// [rule], or null when it does not. An entry saved for `https` is not
-/// offered on an `http` page. An address or `localhost` matches by host
-/// and port exactly, whatever the rule.
+/// offered on an `http` page. The port counts under every rule: an entry
+/// and a page on different ports do not match (the scheme's default port
+/// counts as none, so an `http` entry still matches its `https` page). An
+/// address or `localhost` matches by host and port exactly, whatever the
+/// rule.
 TomSecretsUrlMatchLevel? tomSecretsMatchSiteUrl(
   TomSecretsSiteUrl entry,
   TomSecretsSiteUrl page, {
@@ -137,6 +140,9 @@ TomSecretsUrlMatchLevel? tomSecretsMatchSiteUrl(
 }) {
   if (rule == TomSecretsUrlMatchRule.never) return null;
   if (entry.scheme == 'https' && page.scheme == 'http') return null;
+  // Why: `host:8443` is another service than `host` (a test instance, an
+  // admin console); its login is not offered there, nor the other way.
+  if (entry.port != page.port) return null;
   final sameHost = entry.host == page.host;
   if (entry.isAddressOrLocalhost || page.isAddressOrLocalhost) {
     return sameHost && entry.port == page.port

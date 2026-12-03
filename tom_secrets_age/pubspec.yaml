@@ -3,7 +3,7 @@ description: >-
   The age v1 file format (hybrid ML-KEM-768 + X25519, X25519 and scrypt
   recipients, the armour) and the member keys of the Tom Secrets Manager,
   without any vault format.
-version: 0.1.0
+version: 0.1.1
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 

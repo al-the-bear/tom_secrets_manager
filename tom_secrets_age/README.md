@@ -47,8 +47,8 @@ key.dispose();
 
 - No plugin recipients and no SSH recipients; a classical identity is read,
   never made.
-- A passphrase file's work factor is at most 22 (as `age`); scrypt runs in
-  another isolate.
+- A passphrase file's work factor is at most 20, 1 GiB of scrypt memory
+  (`age` allows 22, 4 GiB); scrypt runs in another isolate.
 
 ## More
 

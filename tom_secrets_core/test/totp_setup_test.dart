@@ -35,8 +35,8 @@ KdbxEntry _entry(Map<KdbxKey, String> strings) {
     'demo',
     argon2: const KdbxArgon2(
       type: KdbxArgon2Type.argon2id,
-      memory: 1 << 20,
-      iterations: 1,
+      memory: 19 << 20,
+      iterations: 2,
     ),
   );
   final entry = KdbxEntry.create(file, file.body.rootGroup);

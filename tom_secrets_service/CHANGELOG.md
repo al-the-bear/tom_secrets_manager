@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.43.0
+
+- Helpers' grants (tsm_vuln6): `tsm aws-credentials` and `tsm
+  kube-credential` are helper calls; the service measures the tool's
+  launcher (`parent.parent`), and a helper's lasting grant names it
+  (`exe-from-chain <launcher> => <tool> => tsm`); an `exe-from` grant no
+  longer covers a helper call whose launcher was read. `approval_needed`
+  marks a helper's call (`helper`).
+- Confirm each use: a prompt answered `confirm` writes a grant with
+  decision `confirm`; a value it decides is confirmed at each use
+  (`approval_needed` with `confirmOnly`, answered `once` or `never`); a pick
+  answered `confirm` and an approver's answer over the link likewise;
+  `grants.add` takes it.
+- Every vault read checks the key derivation (`tomSecretsReadVault`,
+  tom_secrets_core 0.2.54).
+
 ## 0.42.1
 
 - The identity key's keychain account is `tom_secrets_client`'s

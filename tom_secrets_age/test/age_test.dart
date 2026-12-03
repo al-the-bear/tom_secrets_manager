@@ -303,6 +303,16 @@ void _writer() {
         () => tomSecretsAgeEncryptPassphrase(const [1], 'p', workFactor: 23),
         throwsArgumentError,
       );
+      // 21 and 22, which `age` reads, are refused here: 2 and 4 GiB.
+      expect(tomSecretsAgeMaxWorkFactor, 20);
+      expect(
+        const TomSecretsAgePassphraseIdentity('p').maxWorkFactor,
+        tomSecretsAgeMaxWorkFactor,
+      );
+      expect(
+        () => tomSecretsAgeEncryptPassphrase(const [1], 'p', workFactor: 21),
+        throwsArgumentError,
+      );
     });
 
     test('a passphrase file at the default work factor (18)', () async {
