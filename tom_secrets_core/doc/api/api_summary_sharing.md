@@ -793,7 +793,7 @@ An established approval link: JSON messages both ways, encrypted per direction, 
 
 ### TomSecretsPairingCode
 
-A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomSecretsPairingWords`.
+A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomSecretsPairingWords`. Through a relay three words, and on a relay server the relay's join ticket after the number (`7kqfm-guitar-orbit-maple`).
 
 **Kind:** `final class`
 
@@ -801,8 +801,9 @@ A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsPairingCode(number, words)` | — | The code of `number` and `words`. |
-| `TomSecretsPairingCode.generate({random})` | factory | A fresh random code. |
+| `TomSecretsPairingCode(number, words, {ticket})` | — | The code of `number`, `words` (two, or three for a relay) and the relay server's join `ticket`, if any. |
+| `TomSecretsPairingCode.generate({random})` | factory | A fresh random code for a window on the LAN alone (two words). |
+| `TomSecretsPairingCode.relayed(nameplate, {random})` | factory | A fresh random code for a window that also waits on a relay under `nameplate` (the number, and on a relay server the join ticket after it): three words. Throws `FormatException` for a nameplate that is neither. |
 | `TomSecretsPairingCode.parse(text)` | factory | The code typed as `text`: spaces and case do not matter; throws `FormatException` for anything else. |
 
 #### Properties
@@ -810,8 +811,10 @@ A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..
 | Property | Type | Description |
 | --- | --- | --- |
 | `number` | `int` | The number. |
-| `words` | `List<String>` | The two words. |
-| `text` | `String` | `<number>-<word>-<word>`. |
+| `words` | `List<String>` | The words: two, or three for a window that also waits on a relay. |
+| `ticket` | `String?` | The relay server's join ticket, or null. |
+| `relayNameplate` | `String` | The nameplate the relay knows the pairing by: the number, and the join ticket after it. |
+| `text` | `String` | `<number>[<ticket>]-<word>-<word>[-<word>]`. |
 | `w` | `BigInt` | SPAKE2's w: HKDF-SHA-256 over `text` (salt `tsm-pair-code-v1`), 40 bytes (64 bits more than the group order's), reduced mod the order (RFC 9382 §3.2). The code is one-time and an attacker gets one guess at it, so no memory-hard function is needed. |
 
 ---
@@ -1298,7 +1301,7 @@ A pairing received by a machine being set up, held in memory until the setup: th
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsServerRelay(id, {token, httpClient, connect, clock, pacer, timeout})` | — | The relay `id` with the instance `token` (null: none; pairing needs none); requests through `httpClient`, WebSockets through `connect` (default `tomSecretsRelayWebSocket`), each in its turn on `pacer` (default `TomSecretsRelayPacer.of(id.address)`). |
+| `TomSecretsServerRelay(id, {token, httpClient, connect, pacer, timeout})` | — | The relay `id` with the instance `token` (null: none; pairing needs none); requests through `httpClient`, WebSockets through `connect` (default `tomSecretsRelayWebSocket`), each in its turn on `pacer` (default `TomSecretsRelayPacer.of(id.address)`). |
 | `token` | `String?` | The instance token. |
 | `pacer` | `TomSecretsRelayPacer` | Where the requests wait for their turn. |
 | `timeout` | `Duration` | How long a request may take (30 seconds). |
@@ -1795,6 +1798,7 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsPairingAad` | `String` | SPAKE2's associated data: the protocol and its version, so both sides agree on them (RFC 9382 §3.2, against a downgrade). |
 | `tomSecretsPairingWindow` | `Duration` | How long the giving side's pairing window stays open. |
 | `tomSecretsPairingWords` | `List<String>` | The 256 words of a pairing code, in their fixed order. |
+| `tomSecretsPairingTicketLetters` | `String` | The letters of a relay server's join ticket: the alphabet without i, l and o. |
 | `tomSecretsDevicesGroup` | `String` | The subgroup of the product group holding the device records. |
 | `tomSecretsSharedVaultKeysFormat` | `String` | The format of a recipients file's plaintext: `tsm-shared-vault-keys/1`. |
 | `tomSecretsRecipientsSuffix` | `String` | The suffix of a recipients file, after the vault's name: `.keys.age`. |
@@ -1849,6 +1853,7 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsPairingAddresses` | `Future<List<InternetAddress>> tomSecretsPairingAddresses()` | This machine's LAN and VPN addresses (`tomSecretsIsPairingAddress`). |
 | `tomSecretsReceivePairingAt` | `Future<TomSecretsPairingReceived> tomSecretsReceivePairingAt(String address, int port, {required TomSecretsPairingCode code, required String device, required Future<TomSecretsPairingPeerKeys> Function(String giver, TomSecretsPairingBundle bundle) keysFor, Duration connectTimeout = const Duration(seconds: 10)})` | The receiving side connecting to a pairing window at `address`:`port` (`tomSecretsReceivePairing` over TCP). Throws `TomSecretsPairingException` (`closed` when nothing answers there). |
 | `tomSecretsReceivePairingVia` | `Future<TomSecretsPairingReceived> tomSecretsReceivePairingVia(TomSecretsRelay relay, {required TomSecretsPairingCode code, required String device, required Future<TomSecretsPairingPeerKeys> Function(String giver, TomSecretsPairingBundle bundle) keysFor, Duration timeout = const Duration(minutes: 5)})` | **[C]** The receiving side through a relay: joins the pairing hosted under the code's number and runs `tomSecretsReceivePairing` over the channel. Throws `TomSecretsRelayException` naming the relay when it fails. |
+| `tomSecretsRelayProofToken` | `String? tomSecretsRelayProofToken(String text, {required String relay, required String recipient})` | **[C]** The token of a relay proof's `text` (`tsm-relay-proof-v1 <relay> <recipient> <token>`) when it names the relay reached at the authority `relay` and the mailbox `recipient`, else null. |
 | `tomSecretsRelayWebSocket` | `Future<WebSocket> tomSecretsRelayWebSocket(Uri url, Map<String, String> headers)` | **[C]** Opens the WebSocket `url` with `headers`, doing the handshake itself so a refusal keeps its status, the relay's message and its `Retry-After` (`TomSecretsRelayUpgradeRefused`). |
 | `tomSecretsHashcashStamp` | `String tomSecretsHashcashStamp(int bits, String resource, {DateTime? now, Random? random})` | **[C]** A Hashcash v1 stamp of `bits` for `resource` (the mailbox protocol's `submit-permissions`): `1:<bits>:<YYMMDD>:<resource>::<rand>:<counter>`, whose SHA-1 starts with `bits` zero bits; a resource holding a colon throws `ArgumentError`. |
 | `tomSecretsHashcashBits` | `int tomSecretsHashcashBits(String stamp)` | **[C]** How many leading zero bits the SHA-1 of `stamp` has. |

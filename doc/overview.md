@@ -572,8 +572,9 @@ overlay editor shows each step for any host, platform and environment.
 
 A new machine joins by **pairing** with one the user already has. The giving
 side opens a pairing window and shows a short code such as
-`7-guitar-orbit`; the user types it on the new machine (or a phone scans
-it as a QR code). The two run SPAKE2, a password-authenticated key
+`7-guitar-orbit` (through a relay three words, and on a relay server a join
+ticket after the number: `7kqfm-guitar-orbit-maple`); the user types it on
+the new machine (or a phone scans it as a QR code). The two run SPAKE2, a password-authenticated key
 exchange, with a post-quantum ML-KEM-768 exchange inside it, so the short
 code is enough and an eavesdropper learns nothing. The giving side then
 sends a bundle: the vaults, their keys, the tokens and the public keys of

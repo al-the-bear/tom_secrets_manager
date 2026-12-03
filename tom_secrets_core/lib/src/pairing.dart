@@ -40,6 +40,10 @@ import 'vault_version.dart';
 /// The pairing protocol's version (each side's first message carries it).
 const int tomSecretsPairingVersion = 1;
 
+/// The letters of a relay server's join ticket: the alphabet without i, l
+/// and o, which read like 1 and 0.
+const String tomSecretsPairingTicketLetters = 'abcdefghjkmnpqrstuvwxyz';
+
 /// SPAKE2's associated data: the protocol and its version, so both sides
 /// agree on them (RFC 9382 §3.2, against a downgrade).
 const String tomSecretsPairingAad = 'tsm-pair-v1';
@@ -52,19 +56,45 @@ const Duration tomSecretsPairingWindow = Duration(minutes: 5);
 /// A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the
 /// number 1..999 (it finds the giving side, e.g. in its mDNS record), the
 /// words from [tomSecretsPairingWords].
+///
+/// A window that also waits on a relay shows three words (24 bits, so a
+/// stranger who reaches the relay first has a 1 in 16.7 million guess),
+/// and on a relay server the number carries the relay's join ticket, four
+/// letters the relay checks before it lets a device onto the nameplate
+/// ([ticket], e.g. `7kqfm-guitar-orbit-maple`): without the code no one
+/// joins, guesses or takes the window ([TomSecretsPairingCode.relayed]).
 final class TomSecretsPairingCode {
-  /// The code of [number] and [words].
-  TomSecretsPairingCode(this.number, this.words)
+  /// The code of [number], [words] (two, or three for a relay) and the
+  /// relay server's join [ticket] (four letters of
+  /// [tomSecretsPairingTicketLetters]), if any.
+  TomSecretsPairingCode(this.number, this.words, {this.ticket})
     : assert(number >= 1 && number <= 999),
-      assert(words.length == 2);
+      assert(words.length == 2 || words.length == 3),
+      assert(ticket == null || _ticketPattern.hasMatch(ticket));
 
-  /// A fresh random code.
+  /// A fresh random code for a window on the LAN alone (two words).
   factory TomSecretsPairingCode.generate({Random? random}) {
     final r = random ?? Random.secure();
     return TomSecretsPairingCode(1 + r.nextInt(999), [
       tomSecretsPairingWords[r.nextInt(256)],
       tomSecretsPairingWords[r.nextInt(256)],
     ]);
+  }
+
+  /// A fresh random code for a window that also waits on a relay under
+  /// [nameplate] (as `TomSecretsRelay.host` answered it: the number, and on
+  /// a relay server the join ticket after it): three words. Throws
+  /// [FormatException] for a nameplate that is neither.
+  factory TomSecretsPairingCode.relayed(String nameplate, {Random? random}) {
+    final m = _nameplatePattern.firstMatch(nameplate);
+    final number = m == null ? null : int.parse(m[1]!);
+    if (number == null || number < 1 || number > 999) {
+      throw FormatException('not a pairing nameplate: $nameplate');
+    }
+    final r = random ?? Random.secure();
+    return TomSecretsPairingCode(number, [
+      for (var i = 0; i < 3; i++) tomSecretsPairingWords[r.nextInt(256)],
+    ], ticket: m![2]);
   }
 
   /// The code typed as [text]: spaces and case do not matter; throws
@@ -76,26 +106,42 @@ final class TomSecretsPairingCode {
         .split(RegExp(r'[\s-]+'))
         .where((p) => p.isNotEmpty)
         .toList();
-    final number = parts.isEmpty ? null : int.tryParse(parts.first);
-    if (parts.length != 3 ||
-        number == null ||
+    final m = parts.isEmpty ? null : _nameplatePattern.firstMatch(parts.first);
+    final number = m == null ? null : int.parse(m[1]!);
+    final words = parts.skip(1).toList();
+    if (number == null ||
         number < 1 ||
         number > 999 ||
-        !tomSecretsPairingWords.contains(parts[1]) ||
-        !tomSecretsPairingWords.contains(parts[2])) {
+        words.length < 2 ||
+        words.length > 3 ||
+        !words.every(tomSecretsPairingWords.contains)) {
       throw FormatException('not a pairing code: $text');
     }
-    return TomSecretsPairingCode(number, [parts[1], parts[2]]);
+    return TomSecretsPairingCode(number, words, ticket: m![2]);
   }
+
+  static final _nameplatePattern = RegExp(
+    '^([0-9]{1,3})([$tomSecretsPairingTicketLetters]{4})?\$',
+  );
+  static final _ticketPattern = RegExp(
+    '^[$tomSecretsPairingTicketLetters]{4}\$',
+  );
 
   /// The number.
   final int number;
 
-  /// The two words.
+  /// The words: two, or three for a window that also waits on a relay.
   final List<String> words;
 
-  /// `<number>-<word>-<word>`.
-  String get text => '$number-${words[0]}-${words[1]}';
+  /// The relay server's join ticket, or null.
+  final String? ticket;
+
+  /// The nameplate the relay knows the pairing by: the number, and the
+  /// join ticket after it.
+  String get relayNameplate => '$number${ticket ?? ''}';
+
+  /// `<number>[<ticket>]-<word>-<word>[-<word>]`.
+  String get text => '$relayNameplate-${words.join('-')}';
 
   /// SPAKE2's w: HKDF-SHA-256 over [text] (salt `tsm-pair-code-v1`), 40
   /// bytes (64 bits more than the group order's), reduced mod the order
@@ -1429,11 +1475,11 @@ final class TomSecretsPairingWindow {
     if (addresses.isEmpty && relayChannel == null) {
       throw ArgumentError.value(addresses, 'addresses', 'none to listen on');
     }
-    if (relayChannel != null && relayChannel.nameplate != '${code.number}') {
+    if (relayChannel != null && relayChannel.nameplate != code.relayNameplate) {
       throw ArgumentError.value(
         relayChannel.nameplate,
         'relayChannel',
-        'not hosted under the code\'s number ${code.number}',
+        'not hosted under the code\'s nameplate ${code.relayNameplate}',
       );
     }
     for (final a in addresses) {
@@ -1600,7 +1646,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingVia(
   keysFor,
   Duration timeout = const Duration(minutes: 5),
 }) async {
-  final channel = await relay.join('${code.number}');
+  final channel = await relay.join(code.relayNameplate);
   return tomSecretsReceivePairing(
     channel,
     code: code,

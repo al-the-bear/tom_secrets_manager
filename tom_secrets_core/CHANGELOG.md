@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.53
+
+- Relay pairing codes (tsm_vuln5): a window that also waits on a relay
+  shows three words (`TomSecretsPairingCode.relayed`), and on a relay server
+  the number carries the relay's join ticket, four letters of
+  `tomSecretsPairingTicketLetters` (`7kqfm-guitar-orbit-maple`;
+  `TomSecretsPairingCode.ticket`, `relayNameplate`). `parse` reads two or
+  three words and the ticket; the window checks the relay channel against
+  `relayNameplate`, and joining a relay names it. `TomSecretsServerRelay`
+  hosts under `<number><ticket>` from the relay's `{nameplate, ticket}` and
+  joins only a ticketed nameplate.
+- The mailbox proof (tsm_vuln5): `TomSecretsServerRelay` asks a fresh proof
+  for every mailbox request and sends its token only when the challenge's
+  text `tsm-relay-proof-v1 <relay> <recipient> <token>` names the relay it
+  reached and the mailbox it asked (`tomSecretsRelayProofToken`), so a relay
+  passing on another relay's challenge gets nothing. The constructor's
+  unused `clock` is gone.
+
 ## 0.2.52
 
 - `tomSecretsServiceIdentityFile` is `tom_secrets_client`'s

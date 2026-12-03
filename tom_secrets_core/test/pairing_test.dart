@@ -158,6 +158,53 @@ void main() {
       }
       expect(tomSecretsPairingWords.toSet(), hasLength(256));
       expect(code.w, isNot(TomSecretsPairingCode.parse('7-guitar-orbit').w));
+      expect(code.ticket, isNull);
+      expect(code.relayNameplate, '${code.number}');
+    });
+
+    test('a relay\'s code: three words, and a relay server\'s join ticket '
+        'after the number', () {
+      final served = TomSecretsPairingCode.relayed('42kqfm', random: Random(3));
+      expect(served.number, 42);
+      expect(served.ticket, 'kqfm');
+      expect(served.words, hasLength(3));
+      expect(served.relayNameplate, '42kqfm');
+      expect(served.text, matches(RegExp(r'^42kqfm-[a-z]+-[a-z]+-[a-z]+$')));
+      expect(TomSecretsPairingCode.parse(served.text).text, served.text);
+      expect(
+        TomSecretsPairingCode.parse('42KQFM guitar orbit maple').ticket,
+        'kqfm',
+      );
+      // A relay without tickets (GitHub, magic-wormhole): three words.
+      final wormhole = TomSecretsPairingCode.relayed('42', random: Random(3));
+      expect(wormhole.ticket, isNull);
+      expect(wormhole.words, hasLength(3));
+      expect(wormhole.relayNameplate, '42');
+      // The ticket is part of what SPAKE2 checks.
+      expect(
+        TomSecretsPairingCode.parse('42kqfm-guitar-orbit-maple').w,
+        isNot(TomSecretsPairingCode.parse('42kqfn-guitar-orbit-maple').w),
+      );
+      for (final bad in [
+        '42kqf-guitar-orbit-maple',
+        '42kqfmm-guitar-orbit-maple',
+        '42kqil-guitar-orbit-maple',
+        '42kqfm-guitar-orbit-maple-guitar',
+        '42kqfm-guitar',
+      ]) {
+        expect(
+          () => TomSecretsPairingCode.parse(bad),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+      for (final bad in ['', 'kqfm', '1000', '42kq', '0kqfm']) {
+        expect(
+          () => TomSecretsPairingCode.relayed(bad),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
     });
   });
 

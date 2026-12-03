@@ -343,7 +343,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSocketChannel` | final class | A channel over a TCP `Socket`. | [→](api_summary_sharing.md#tomsecretssocketchannel) |
 | `TomSecretsLinkFrameReader` | final class | The frames of a channel read one by one (`next`), for the protocols that share the approval link's framing (pairing): a frame over 1 MiB, or the channel's end, ends it. | [→](api_summary_sharing.md#tomsecretslinkframereader) |
 | `TomSecretsLinkSession` | final class | An established approval link: JSON messages both ways, encrypted per direction, `rekey` handled, closed on any failure. | [→](api_summary_sharing.md#tomsecretslinksession) |
-| `TomSecretsPairingCode` | final class | A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomSecretsPairingWords`. | [→](api_summary_sharing.md#tomsecretspairingcode) |
+| `TomSecretsPairingCode` | final class | A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomSecretsPairingWords`. Through a relay three words, and on a relay server the relay's join ticket after the number (`7kqfm-guitar-orbit-maple`). | [→](api_summary_sharing.md#tomsecretspairingcode) |
 | `TomSecretsSpake2Keys` | final class | What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs. | [→](api_summary_sharing.md#tomsecretsspake2keys) |
 | `TomSecretsSpake2` | final class | One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (the receiving side, uses M) or B (the giving side, uses N). | [→](api_summary_sharing.md#tomsecretsspake2) |
 | `TomSecretsPairingVault` | final class | One vault the bundle hands over: its locator and the keys a device needs beyond the master password. | [→](api_summary_sharing.md#tomsecretspairingvault) |
@@ -430,6 +430,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPairingAddresses` | This machine's LAN and VPN addresses (`tomSecretsIsPairingAddress`). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingAt` | The receiving side connecting to a pairing window at `address`:`port` (`tomSecretsReceivePairing` over TCP). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingVia` | The receiving side through a relay. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRelayProofToken` | The token of a relay proof when it names this relay and mailbox. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayWebSocket` | Opens a WebSocket to a relay, keeping a refusal's status and message. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRetryAfter` | A `Retry-After` header's delay, or null. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHashcashStamp` | A Hashcash v1 stamp for a mailbox server's proof of work. | [→](api_summary_sharing.md#functions) |
@@ -1043,6 +1044,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsRegistrableDomain` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsRelayFor` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayNeedsToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRelayProofToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayWebSocket` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRepositoryKeyHandle` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsRequestDigest` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |

@@ -626,22 +626,26 @@ relay's own keys are under `relay:`.
 | `deny`, `allow` | CIDR lists | empty | addresses refused; with `allow` set, only those admitted |
 | `trustedProxies` | list | `127.0.0.1`, `::1` | proxies whose `X-Forwarded-For` is believed |
 | `storage` | path | `relay-data` | the mailbox and the block list |
+| `publicUrl` | URL | none | the address devices reach the relay at, named in every proof challenge; unset: the trusted proxy's `X-Forwarded-Host`, else `Host` |
 | `dos.perSecond`, `dos.perMinute`, `dos.perDay` | int | 10, 120, 2000 | requests per address |
 | `dos.blockHours` | list of hours | `[24, 48, 168]` | the blocks; each further one doubles |
 | `dos.rememberDays` | int | 90 | how long a block is remembered |
 | `pairing.nameplatesPerHour` | int | 10 | nameplates per address |
+| `pairing.joinsPerHour` | int | 20 | pairing connections per address per hour, refused or not |
 | `pairing.minutes` | int | 10 | a nameplate's lifetime |
 | `pairing.frameBytes`, `pairing.channelBytes` | int | 65536, 1048576 | frame and channel limits |
 | `link.perToken` | int | 10 | links per instance token |
+| `link.opensPerHour` | int | 120 | link connections per address per hour, refused or not |
 | `link.frameBytes` | int | 65536 | the link's frame limit |
 | `link.aloneHours` | int | 24 | how long one side waits alone |
 | `link.pingSeconds` | int | 30 | how often the relay sends a keepalive frame (the text `ping`, which clients ignore) on every pairing channel and approval link, so a reverse proxy's idle timeout does not close it; 0: never |
 | `mailbox.putsPerHour` | int | 30 | puts per instance token (in open mode per address) |
 | `mailbox.itemBytes` | int | 1048576 | an item's size limit |
 | `mailbox.itemsPerRecipient`, `mailbox.bytesPerRecipient` | int | 200, 52428800 | a recipient's limits |
+| `mailbox.itemsPerSender`, `mailbox.bytesPerSender` | int | 50, 10485760 | what one sender (an instance token; open mode: an address) leaves for one recipient |
 | `mailbox.maxExpiryDays` | int | 30 | an item's longest life |
-| `proof.challengesPerHour` | int | 20 | proof challenges per recipient |
-| `proof.minutes` | int | 5 | a proof's lifetime |
+| `proof.challengesPerHour` | int | 120 | proof challenges per caller address (each mailbox request takes one) |
+| `proof.minutes` | int | 5 | a proof's lifetime; it is good for one request |
 | `expiryMinutes` | int | 10 | how often expired items are removed |
 
 ```yaml

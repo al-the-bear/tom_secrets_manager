@@ -1076,7 +1076,23 @@ list of 256) is the password of SPAKE2 as RFC 9382 defines it, on P-256
 with SHA-256 and HKDF, the protocol's name `tsm-pair-v1` as associated
 data. An eavesdropper learns nothing about the code, and an active
 attacker gets one guess: the window takes the first connection only and
-burns the code whether it was right or wrong. A wrong code fails the key
+burns the code whether it was right or wrong.
+
+A window that also waits on a relay is reachable from the internet, so its
+code is longer. It has three words (a guess is 1 in 16.7 million), and on
+a relay server the number carries the relay's join ticket
+(`7kqfm-guitar-orbit-maple`). The ticket is four letters the relay made
+with the nameplate, and the relay lets no connection onto the nameplate
+without it:
+
+- a stranger cannot take the window, so cannot burn it or guess at it;
+- a connection to an unknown, expired, taken or wrongly ticketed nameplate
+  gets one and the same answer, so no one learns which pairings are open;
+- every pairing connection counts against its address's 20 an hour.
+
+A magic-wormhole server checks no ticket; there the three words stand
+alone. (`core/pairing.dart` `TomSecretsPairingCode.relayed`,
+`tom_secrets_relay/lib/src/rendezvous.dart`.) A wrong code fails the key
 confirmation. Inside the channel the two run an ML-KEM-768 exchange, and
 the session key is derived from both secrets, so breaking either one alone
 does not open the bundle. The frames are XChaCha20-Poly1305. The window
@@ -1252,7 +1268,15 @@ report lists. (`core/shared_vault.dart`, `ui/state/session_state.dart`.)
 hybrid keys, to a passphrase (`age`'s scrypt, work factor 18), or to
 classical keys alone. An inbox package expires after 30 days; a relay
 server gives a mailbox's items only to a client that answers a challenge
-encrypted to the member key, valid 5 minutes. (`core/share.dart`,
+encrypted to the member key. The challenge's text names the relay as the
+client reached it (`tsm-relay-proof-v1 <relay> <recipient> <token>`). The
+client sends the token back only to that relay, so a relay that passes on
+another relay's challenge gets nothing it could use there. A token opens
+the mailbox for one request within 5 minutes. The relay counts challenges
+per asking address, so a stranger who knows a member's key cannot use up
+the member's. One sender (an instance token, in open mode an address)
+leaves at most 50 items or 10 MB in a mailbox, so it cannot fill it for
+the others. (`core/share.dart`, `core/server_relay.dart`,
 `tom_secrets_relay/lib/src/mailbox.dart`.)
 
 **Rotation with a migration period.** A rotation of a vault's keys, a
@@ -1411,7 +1435,8 @@ are held in memory.
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
 | Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, the user and executable of the process answering, and the service's signature with the identity key it pinned; a failure sends nothing, and a claim's password is sealed to the service's one-time key |
 | Another user's process in the service's place, for a program reading a secret | Every client library checks the runtime directory, `client.sock` and the user of the process answering before it sends anything; a failure is `service_untrusted`, and no value is taken |
-| A malicious relay | It carries only encrypted frames; pairing is authenticated by the code, the link by keys from pairing, mailbox items are `age` files, and a mailbox opens only to its member key's proof |
+| A malicious relay | It carries only encrypted frames; pairing is authenticated by the code, the link by keys from pairing, mailbox items are `age` files, and a mailbox opens only to its member key's proof, sent back only to the relay the proof's challenge names |
+| A stranger on the internet at a relay server | A pairing nameplate admits only a connection with the code's join ticket, and every unknown, taken or wrongly ticketed one answers alike; pairing and link connections are limited per address; proof challenges are counted per asking address; one sender fills no mailbox |
 | A lost phone | Its vaults are in memory only while unlocked; the unlock needs the master password, the PIN or the biometric; another trusted device approves its revocation (or the master password does), the format-2 vaults are written without its slot, and its GitHub access is withdrawn |
 | An eavesdropper recording today for a quantum computer | Every exchange between devices is hybrid |
 | A guessed pairing code | One guess per window, then the code is burnt |

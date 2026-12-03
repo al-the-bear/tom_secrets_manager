@@ -6,14 +6,21 @@
 /// services.
 ///
 /// - **Pairing:** `POST /v1/pair` allocates the nameplate (the pairing
-///   code's number); both sides open the WebSocket `/v1/pair/<nameplate>`,
-///   whose binary frames the relay forwards.
+///   code's number) and its join ticket (four letters); both sides open the
+///   WebSocket `/v1/pair/<number><ticket>`, whose binary frames the relay
+///   forwards. The channel's nameplate is `<number><ticket>`, the start of
+///   the pairing code (`TomSecretsPairingCode.relayed`); a connection
+///   without the ticket gets nowhere.
 /// - **Link:** the WebSocket `/v1/link/<link-id>`, with the instance token
 ///   when the relay runs in token mode.
 /// - **Mailbox:** `PUT /v1/mailbox/<recipient>/<item-id>` with the instance
-///   token and `Tsm-Expires`; listing, fetching and deleting with the
-///   recipient's proof (a token the relay encrypts to the member key with
-///   `age`, decrypted here, valid 5 minutes).
+///   token and `Tsm-Expires`; listing, fetching and deleting each with a
+///   fresh recipient's proof: the relay encrypts
+///   `tsm-relay-proof-v1 <relay> <recipient> <token>` to the member key with
+///   `age`; decrypted here, the token is sent back only when the text names
+///   this relay and this mailbox ([tomSecretsRelayProofToken]), and it is
+///   good for that one request. A relay that handed on another relay's
+///   challenge gets nothing it could use there.
 ///
 /// Every request and every WebSocket opened waits for its turn on the
 /// relay's [TomSecretsRelayPacer] (shared by every client of that relay in
@@ -37,6 +44,7 @@ import 'package:http/http.dart' as http;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'github_relay.dart';
+import 'pairing.dart' show tomSecretsPairingTicketLetters;
 import 'relay.dart';
 import 'relay_pacer.dart';
 import 'share.dart';
@@ -55,12 +63,10 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     this.token,
     http.Client? httpClient,
     Future<WebSocket> Function(Uri url, Map<String, String> headers)? connect,
-    DateTime Function()? clock,
     TomSecretsRelayPacer? pacer,
     this.timeout = const Duration(seconds: 30),
   }) : _http = httpClient ?? http.Client(),
        _connect = connect ?? tomSecretsRelayWebSocket,
-       _clock = clock ?? DateTime.now,
        pacer = pacer ?? TomSecretsRelayPacer.of(id.address) {
     if (id.kind != TomSecretsRelayKind.server) {
       throw ArgumentError.value(id, 'id', 'not a relay server');
@@ -82,10 +88,6 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
   final http.Client _http;
   final Future<WebSocket> Function(Uri url, Map<String, String> headers)
   _connect;
-  final DateTime Function() _clock;
-
-  /// Proofs by recipient: (token, valid until).
-  final Map<String, (String, DateTime)> _proofs = {};
 
   @override
   Set<TomSecretsRelayService> get services => id.services;
@@ -231,8 +233,9 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
             'the token to the relay in the relay settings',
       403 => said ?? 'it does not serve this address',
       404 =>
-        'no pairing is open under $nameplate: is the code from a pairing '
-            'opened on this relay, and still open?',
+        'no pairing waits under $nameplate: is the code from a pairing '
+            'opened on this relay, still open, and no other device came '
+            'first?',
       409 => said ?? 'two devices are connected to $nameplate already',
       429 => said ?? 'its limits are reached; try again later',
       _ => said ?? 'it refused the connection (HTTP ${e.status})',
@@ -247,20 +250,32 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     }
     final String nameplate;
     try {
-      nameplate = (jsonDecode(r.body) as Map)['nameplate'] as String;
+      final json = jsonDecode(r.body) as Map;
+      nameplate = '${json['nameplate'] as String}${json['ticket'] as String}';
     } on Object {
-      throw _failure('it answered no nameplate');
+      throw _failure('it answered no nameplate and join ticket');
+    }
+    if (!_ticketed.hasMatch(nameplate)) {
+      throw _failure('it answered no nameplate with a join ticket');
     }
     return _open('/v1/pair/$nameplate', nameplate, const {});
   }
 
+  /// A relay server's nameplate: the number and the join ticket.
+  static final _ticketed = RegExp(
+    '^[1-9][0-9]{0,2}[$tomSecretsPairingTicketLetters]{4}\$',
+  );
+
   @override
   Future<TomSecretsPairingChannel> join(String nameplate) {
-    final n = int.tryParse(nameplate);
-    if (n == null || n < 1 || n > 999) {
-      throw _failure('not a nameplate: $nameplate');
+    if (!_ticketed.hasMatch(nameplate)) {
+      throw _failure(
+        'the code has no join ticket for a relay server (a pairing opened '
+        'on a relay server shows a code like 7kqfm-guitar-orbit-maple): '
+        'is it from a pairing opened on this relay?',
+      );
     }
-    return _open('/v1/pair/$n', '$n', const {});
+    return _open('/v1/pair/$nameplate', nameplate, const {});
   }
 
   @override
@@ -294,11 +309,10 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     }
   }
 
-  /// The proof of [me] (cached while it holds): the challenge answered.
+  /// A fresh proof of [me] for one request: the challenge answered, its
+  /// text checked to name this relay and [me]'s mailbox.
   Future<String> _proof(TomSecretsMemberKey me) async {
     final recipient = me.recipient.fingerprint;
-    final cached = _proofs[recipient];
-    if (cached != null && cached.$2.isAfter(_clock())) return cached.$1;
     final r = await _send(
       'POST',
       '/v1/mailbox/$recipient/challenge',
@@ -307,24 +321,35 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     if (r.statusCode != 200) {
       throw _failure('it gave no proof challenge: ${_reason(r)}');
     }
-    final String proof;
+    final String text;
     try {
-      proof = utf8.decode(
+      text = utf8.decode(
         await tomSecretsAgeDecrypt(r.bodyBytes, [
           TomSecretsAgeHybridIdentity(me),
         ]),
       );
     } on TomSecretsAgeException catch (e) {
       throw _failure('its proof challenge does not open: ${e.message}');
+    } on FormatException {
+      throw _failure('its proof challenge is no text');
     }
-    // A little under the relay's 5 minutes, so a proof is never used as it
-    // runs out.
-    _proofs[recipient] = (proof, _clock().add(const Duration(minutes: 4)));
+    final proof = tomSecretsRelayProofToken(
+      text,
+      relay: _base.authority,
+      recipient: recipient,
+    );
+    if (proof == null) {
+      throw _failure(
+        'its proof challenge is not this relay\'s for this mailbox: nothing '
+        'was sent back (a relay passing on another relay\'s challenge, or a '
+        'relay older than this app)',
+      );
+    }
     return proof;
   }
 
-  /// A mailbox request of [me] with the proof, asked again once with a
-  /// fresh proof when the relay no longer takes the cached one.
+  /// A mailbox request of [me] with a fresh proof (each is good for one
+  /// request), asked again once with another when the relay refuses it.
   Future<http.Response> _proven(
     TomSecretsMemberKey me,
     String method,
@@ -338,7 +363,6 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
         headers: {'authorization': 'Bearer $proof'},
       );
       if (r.statusCode != 401 || attempt > 0) return r;
-      _proofs.remove(me.recipient.fingerprint);
     }
   }
 
@@ -482,6 +506,30 @@ final class TomSecretsRelayUpgradeRefused implements Exception {
 
   @override
   String toString() => 'TomSecretsRelayUpgradeRefused($status): $message';
+}
+
+/// The token of a relay proof's [text]
+/// (`tsm-relay-proof-v1 <relay> <recipient> <token>`) when it names the
+/// relay reached at the authority [relay] and the mailbox [recipient],
+/// else null. Authorities compare without case and without the port 80 or
+/// 443, as the relay writes them.
+String? tomSecretsRelayProofToken(
+  String text, {
+  required String relay,
+  required String recipient,
+}) {
+  final words = text.split(' ');
+  if (words.length != 4 || words[0] != 'tsm-relay-proof-v1') return null;
+  if (words[1] != _authority(relay) || words[2] != recipient) return null;
+  return words[3].isEmpty ? null : words[3];
+}
+
+String _authority(String authority) {
+  var a = authority.trim().toLowerCase();
+  for (final port in const [':443', ':80']) {
+    if (a.endsWith(port)) a = a.substring(0, a.length - port.length);
+  }
+  return a;
 }
 
 /// Opens the WebSocket [url] (`ws:` or `wss:`) with [headers], doing the

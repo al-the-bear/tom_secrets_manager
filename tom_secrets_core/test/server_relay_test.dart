@@ -34,6 +34,20 @@ final class _FakeRelay {
   String? nameplate;
   int challenges = 0;
 
+  /// The relay the next challenges name instead of the one reached (a
+  /// relay passing on another relay's challenge).
+  String? namesRelay;
+
+  /// The next challenges' text is the bare token (a relay before the
+  /// bound proof).
+  bool bareProof = false;
+
+  /// The next challenge's token is not taken (a relay that restarted).
+  bool forgetNextProof = false;
+
+  /// The tokens sent back.
+  final List<String> bearers = [];
+
   /// How many of the next requests answer 429 with `Retry-After: 2`.
   int busy = 0;
 
@@ -63,8 +77,12 @@ final class _FakeRelay {
     }
 
     if (path == '/relay/v1/pair' && request.method == 'POST') {
-      nameplate = '42';
-      return answer(200, {'nameplate': '42', 'expires': '2026-11-23T12:10Z'});
+      nameplate = '42kqfm';
+      return answer(200, {
+        'nameplate': '42',
+        'ticket': 'kqfm',
+        'expires': '2026-11-23T12:10Z',
+      });
     }
     final ws = RegExp(r'^/relay/v1/(pair|link)/(.+)$').firstMatch(path);
     if (ws != null && WebSocketTransformer.isUpgradeRequest(request)) {
@@ -104,8 +122,18 @@ final class _FakeRelay {
         final r = TomSecretsAgeRecipient.parse(utf8.decode(body));
         if (r.fingerprint != recipient) return answer(400, {'error': 'hash'});
         final proof = 'proof-$challenges';
-        proofs.add(proof);
-        final file = await tomSecretsAgeEncrypt(utf8.encode(proof), [r]);
+        if (forgetNextProof) {
+          forgetNextProof = false;
+        } else {
+          proofs.add(proof);
+        }
+        final relay = namesRelay ?? request.headers.host!;
+        final port = request.headers.port;
+        final text = bareProof
+            ? proof
+            : 'tsm-relay-proof-v1 $relay${namesRelay == null ? ':$port' : ''} '
+                  '$recipient $proof';
+        final file = await tomSecretsAgeEncrypt(utf8.encode(text), [r]);
         res.headers.contentType = ContentType.binary;
         res.add(file);
         return res.close();
@@ -119,7 +147,10 @@ final class _FakeRelay {
         return answer(201, {'id': item});
       }
       final auth = request.headers.value('authorization') ?? '';
-      if (!proofs.contains(auth.replaceFirst('Bearer ', ''))) {
+      final bearer = auth.replaceFirst('Bearer ', '');
+      bearers.add(bearer);
+      // Each proof is good for one request.
+      if (!proofs.remove(bearer)) {
         return answer(401, {'error': 'proof'});
       }
       if (item == null) {
@@ -178,10 +209,11 @@ void main() {
     'a pairing: the host allocates, the joiner joins, frames flow',
     () async {
       final host = await relay.host();
-      expect(host.nameplate, '42');
+      // The nameplate carries the join ticket: the code's start.
+      expect(host.nameplate, '42kqfm');
       final joiner = await TomSecretsServerRelay(
         TomSecretsRelayId.parse('tsm:${fake.base}'),
-      ).join('42');
+      ).join('42kqfm');
       final atHost = StreamIterator(host.incoming);
       final atJoiner = StreamIterator(joiner.incoming);
       joiner.send([1, 2, 3]);
@@ -199,14 +231,26 @@ void main() {
 
   test('joining a nameplate that is not open names the relay', () async {
     await expectLater(
-      relay.join('7'),
+      relay.join('7abcd'),
       throwsA(
         isA<TomSecretsRelayException>()
             .having((e) => e.relay, 'relay', 'tsm:${fake.base}')
-            .having((e) => e.message, 'message', contains('no pairing')),
+            .having((e) => e.message, 'message', contains('no pairing waits')),
       ),
     );
     expect(() => relay.join('1000'), throwsA(isA<TomSecretsRelayException>()));
+    // A code without a join ticket is not sent to a relay server at all.
+    expect(
+      () => relay.join('7'),
+      throwsA(
+        isA<TomSecretsRelayException>().having(
+          (e) => e.message,
+          'message',
+          contains('no join ticket'),
+        ),
+      ),
+    );
+    expect(fake.requests.where((r) => r.uri.path.endsWith('/pair/7')), isEmpty);
   });
 
   test('a link carries the instance token', () async {
@@ -256,15 +300,40 @@ void main() {
       expect(await relay.fetch(me, '2026-11-23-0123456789abcdef.age'), [5, 6]);
       await relay.delete(me, '2026-11-23-0123456789abcdef.age');
       expect(await relay.list(me), isEmpty);
-      // One challenge served the four calls.
-      expect(fake.challenges, 1);
+      // A fresh proof for each of the four reads, each sent once.
+      expect(fake.challenges, 4);
+      expect(fake.bearers.toSet(), hasLength(4));
     });
 
     test('a proof the relay no longer takes is asked for again', () async {
-      await relay.list(me);
-      fake.proofs.clear();
+      fake.forgetNextProof = true;
       expect(await relay.list(me), isEmpty);
       expect(fake.challenges, 2);
+    });
+
+    test('a challenge naming another relay is refused, its token never sent '
+        '(a relay passing on another relay\'s challenge)', () async {
+      fake.namesRelay = 'tsmrelay.example';
+      await expectLater(
+        relay.list(me),
+        throwsA(
+          isA<TomSecretsRelayException>().having(
+            (e) => e.message,
+            'message',
+            contains('not this relay\'s'),
+          ),
+        ),
+      );
+      expect(fake.bearers, isEmpty);
+    });
+
+    test('a bare token (a relay before the bound proof) is not sent', () async {
+      fake.bareProof = true;
+      await expectLater(
+        relay.list(me),
+        throwsA(isA<TomSecretsRelayException>()),
+      );
+      expect(fake.bearers, isEmpty);
     });
 
     test('a put without a token says what is missing', () async {
@@ -289,6 +358,41 @@ void main() {
         ),
       );
     });
+  });
+
+  test('tomSecretsRelayProofToken takes the token only for this relay and '
+      'mailbox', () {
+    final r = 'a' * 52;
+    expect(
+      tomSecretsRelayProofToken(
+        'tsm-relay-proof-v1 relay.example $r tok',
+        relay: 'Relay.Example:443',
+        recipient: r,
+      ),
+      'tok',
+    );
+    expect(
+      tomSecretsRelayProofToken(
+        'tsm-relay-proof-v1 127.0.0.1:8080 $r tok',
+        relay: '127.0.0.1:8080',
+        recipient: r,
+      ),
+      'tok',
+    );
+    for (final text in [
+      'tsm-relay-proof-v1 other.example $r tok',
+      'tsm-relay-proof-v1 relay.example ${'b' * 52} tok',
+      'tsm-relay-proof-v2 relay.example $r tok',
+      'tsm-relay-proof-v1 relay.example $r',
+      'tsm-relay-proof-v1 relay.example $r tok extra',
+      'tok',
+    ]) {
+      expect(
+        tomSecretsRelayProofToken(text, relay: 'relay.example', recipient: r),
+        isNull,
+        reason: text,
+      );
+    }
   });
 
   test('tomSecretsRelayFor builds each kind', () {
