@@ -145,7 +145,8 @@ macOS login keychain, the Secret Service on Linux, the Windows Credential
 Manager).
 
 On macOS each program keeps its secrets in **one** item it makes itself
-(`SecItemAdd`), whose access list trusts that program alone: another
+(`SecItemAdd`; the accounts beginning `tsm.keys.`, never migrated), whose
+access list trusts that program alone: another
 program of the user gets the system's prompt, never a silent read, and an
 update of the ad-hoc signed program prompts once.
 

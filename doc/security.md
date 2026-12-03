@@ -343,8 +343,9 @@ key (`tsm`, which on macOS cannot read the app's item, or an app that lost
 it) claims one of its own with the master password (`claim`): the service
 keeps one claimed key per admin program, by its measured executable; a
 claim replaces that program's earlier key and drops its admins, and leaves
-the starter's key and the other program's. Locking keeps the admin keys. (`client/admin/admin_auth.dart`,
-`client/admin/starter.dart`, `protocol.md` 6.1, 6.2.)
+the starter's key and the other program's. Locking keeps the admin keys.
+(`client/admin/admin_auth.dart`, `client/admin/starter.dart`,
+`protocol.md` 6.1, 6.2.)
 
 **Sealed fields.** A secret an admin sends on a connection that proved the
 admin key (the PIN, the biometric's token, a master password `tsm` types)
