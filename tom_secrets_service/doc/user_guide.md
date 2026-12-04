@@ -334,9 +334,16 @@ modes. Locking drops every vault from memory; the service keeps running.
 In every mode a longest unlocked time can be set besides. The idle time is
 read from the desktop session (CoreGraphics on macOS, `GetLastInputInfo`
 on Windows, logind on Linux). **On a server without a desktop session the
-service never locks itself**, the longest unlocked time included: lock it
-with `tsm lock` or stop it. Mode (c) without the app, and on Linux, acts
-as (b).
+service never locks on idle**: it locks after the longest unlocked time
+when one is set (`serviceLock.maxUnlockedSeconds`, not set by default),
+else only when locked with `tsm lock` or stopped. A locked server's
+programs wait or fail until it is unlocked again, so set it only where
+someone unlocks it. Mode (c) without the app, and on Linux, acts as (b).
+
+**An unattended start** reads the master password with `tsm
+--password-stdin`; on Linux keep it as a systemd credential sealed to the
+TPM or the host key, as the `tsm` user guide shows:
+[`tsm start`](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-start)
 
 **The quick unlock.** After an unlock with the master password the app can
 have the service keep the primary's keys sealed in its memory, under a PIN

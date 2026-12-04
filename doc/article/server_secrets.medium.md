@@ -148,8 +148,8 @@ tsm --password-stdin start --unlock < /run/credentials/tsm-master
 **Security at this step.**
 
 - `tsm` sends the master password only after the service proved the identity key it pinned, sealed to a **one-time key** only that service process opens.
-- A server has no desktop session, so the service does not lock itself on idle; a hard maximum unlocked time can be set (`tsm settings set serviceLock.maxUnlockedSeconds=86400`).
-- An unattended unlock is exactly as safe as the file or pipe the password comes from: give it to the service user alone, in memory where the init system allows.
+- A server has no desktop session, so the service does not lock itself on idle and stays unlocked for months, as servers must. A longest unlocked time can be set for a very sensitive server (`tsm settings set serviceLock.maxUnlockedSeconds=86400`); it then locks and its programs wait until someone unlocks it.
+- An unattended unlock is exactly as safe as the file or pipe the password comes from, and the master password opens every vault from anywhere. On Linux keep it as a systemd credential sealed to the TPM or the host key (`systemd-creds encrypt`, `LoadCredentialEncrypted=`): a copied disk or backup does not open it, and systemd hands it only to the unit, in memory. A server that unlocks with its own device key alone, holding only its own vaults' keys, is planned.
 
 ### Approving from your desktop
 

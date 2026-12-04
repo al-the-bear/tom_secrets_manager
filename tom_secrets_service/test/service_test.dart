@@ -909,7 +909,7 @@ void main() {
 
   group('lock modes (DP-14)', () {
     test('the policy: (a) never relocks, (b) after the idle period, the '
-        'maximum unlocked time, headless never', () {
+        'maximum unlocked time, headless only by the maximum time', () {
       const never = TomSecretsLockPolicy(mode: TomSecretsLockMode.never);
       const idle = TomSecretsLockPolicy(idle: Duration(minutes: 5));
       const capped = TomSecretsLockPolicy(
@@ -938,8 +938,13 @@ void main() {
       );
       expect(
         capped.shouldLock(idle: null, unlockedFor: const Duration(days: 9)),
+        isTrue,
+        reason: 'headless: the maximum time still holds (tsm_vuln11)',
+      );
+      expect(
+        idle.shouldLock(idle: null, unlockedFor: const Duration(days: 9)),
         isFalse,
-        reason: 'headless never locks automatically',
+        reason: 'headless never locks on idle',
       );
       expect(
         TomSecretsLockPolicy.fromJson(capped.toJson()).maxUnlocked,
@@ -974,6 +979,35 @@ void main() {
       demo.idle.idle = const Duration(seconds: 1);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(service.isLocked, isTrue, reason: 'idle past the period');
+    });
+
+    test('a headless service locks after the longest unlocked time '
+        '(tsm_vuln11)', () async {
+      final demo = await Demo.create();
+      final service = await demo.start();
+      final admin = await TomSecretsAdminClient.connect(
+        demo.runtime(),
+        demo.adminKey,
+      );
+      addTearDown(admin.close);
+      await admin.unlock(primaryPassword);
+      await service.deviceContainer!.write(
+        const TomSecretsDeviceSettings(
+          serviceLock: TomSecretsLockPolicy(
+            mode: TomSecretsLockMode.never,
+            maxUnlocked: Duration(seconds: 2),
+          ),
+        ),
+      );
+      await admin.request('lock');
+      demo.idle.idle = null; // headless
+      await admin.unlock(primaryPassword);
+      expect(service.isLocked, isFalse);
+      final end = DateTime.now().add(const Duration(seconds: 10));
+      while (!service.isLocked && DateTime.now().isBefore(end)) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(service.isLocked, isTrue, reason: 'the maximum time reached');
     });
 
     test(

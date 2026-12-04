@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.48.0
+
+- A service without a desktop session (a server) locks after
+  `serviceLock.maxUnlockedSeconds` when it is set; it still never locks on
+  idle, and the setting stays unset by default.
+- Needs `tom_secrets_core` 0.2.58.
+
 ## 0.47.0
 
 - The device setting `servePrimary` (on by default): off, the primary's

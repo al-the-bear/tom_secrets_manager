@@ -270,7 +270,7 @@ A lock policy holds:
 | --- | --- | --- | --- |
 | `mode` | `never`, `idle`, `osUnlock` | `idle` | (a) never relock; (b) relock after the idle time; (c) relock when idle or at the screen lock, unlock with Touch ID or Windows Hello |
 | `idleSeconds` | int, 60..604800 | 1800 (service), 600 (app) | the input idle time |
-| `maxUnlockedSeconds` | int, 60..604800, may be cleared | not set | the longest unlocked time, whatever the input |
+| `maxUnlockedSeconds` | int, 60..604800, may be cleared | not set | the longest unlocked time, whatever the input; on a server too |
 | `lockOnSleep` | bool | `false` | the app locks the service (`serviceLock`) or itself (`appLock`) when the system sleeps |
 
 The container also holds `memoryOnlyApplied`, a marker the service keeps

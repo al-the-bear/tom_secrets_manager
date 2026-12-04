@@ -7,11 +7,11 @@
 /// system sleep is the app's to sense: it sends `lock` when the service's
 /// policy says so. Client inactivity is never a trigger.
 ///
-/// **Headless never locks automatically**: where the input idle time cannot
-/// be measured (a Linux server reached over SSH, no desktop session; a
-/// Windows service in session 0, which sees no user's input) the
-/// service ignores the mode, the idle time and the maximum time, and locks
-/// only on an explicit `lock`, `stop` or shutdown. Times are measured with a
+/// **Headless never locks on idle**: where the input idle time cannot be
+/// measured (a Linux server reached over SSH, no desktop session; a Windows
+/// service in session 0, which sees no user's input) the service ignores
+/// the mode and the idle time; the maximum time, when set, still holds.
+/// Otherwise it locks only on an explicit `lock`, `stop` or shutdown. Times are measured with a
 /// monotonic stopwatch, so a jumping clock changes nothing.
 library;
 
@@ -213,9 +213,7 @@ final class TomSecretsLockTimer {
           _policy.shouldLock(idle: idle, unlockedFor: unlockedFor)) {
         stop();
         await lock(
-          idle != null &&
-                  _policy.maxUnlocked != null &&
-                  unlockedFor >= _policy.maxUnlocked!
+          _policy.maxUnlocked != null && unlockedFor >= _policy.maxUnlocked!
               ? 'maximum unlocked time'
               : 'idle',
         );
