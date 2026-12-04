@@ -45,14 +45,14 @@ This diagram shows a command started with secrets in its environment.
 tsm run --env-file deploy.tsm.env -- ./deploy.sh
 ```
 
-`deploy.tsm.env` holds `VAR=reference` lines and no secret, so it can be committed beside the project. `--file VAR=ref` hands a key or a certificate as a temporary file instead.
+`deploy.tsm.env` holds `VAR=reference` lines and no secret, so it can be committed beside the project. `--file VAR=ref` hands a key or a certificate as a temporary file instead, and `--pipe VAR=ref` (Linux, macOS) as a named pipe the command reads once.
 
 **Security at this step.**
 
 - Every reference is fetched in **one request**, so the approver sees one prompt, and the command starts only when all were answered.
 - `tsm` finds the command as the OS would, names its real path in the request and starts that very file. A grant holds only for that command, started in that folder with those arguments, and, pinned, only while its file is unchanged. A `tsm get` grant names the program that called it and who started that program.
 - Nothing is written to disk by `--map`. A `--file` is mode 600 in a 700 directory (in memory under `/dev/shm` on Linux), overwritten and deleted when the command ends, also on Ctrl-C, SIGTERM and SIGHUP.
-- What a command keeps in its environment, every process of the same user can read, as for any environment variable. A program that should hold a secret only while it uses it asks the service itself, through a client library.
+- A value in a command's environment is readable by every process of the same user while the command runs (`/proc/<pid>/environ`, `ps eww`, the process's memory on Windows), without asking the service, and every program the command starts inherits it. A `--file` keeps it out of the environment, but the user's programs can read the file. A `--pipe` is removed as soon as the command opens it; the value then lives in the command's memory, which on Linux and macOS another program of the user cannot read. A program that should hold a secret only while it uses it asks the service itself, through a client library.
 
 ### A program with a client library
 

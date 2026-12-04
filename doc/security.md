@@ -1557,6 +1557,8 @@ it does:
 | `file:` vaults | the user keeps the vault as a file | encrypted as stored; written through a `.tmp` file renamed over it |
 | the macOS AutoFill snapshot | AutoFill fills while the app is closed | AES-256-GCM under a key made for each unlock, the key behind Touch ID; deleted when AutoFill is turned off |
 | the passkey pending file | a passkey made in the AutoFill provider waits for the app | sealed under the pending key; cleared at the app's next sync |
+| `tsm run --map` | a command reads its secrets from its environment | nothing reaches the disk; the value is in the command's environment, which every process of the same user reads while it runs and every child inherits (the threat model's residual risks) |
+| `tsm run --pipe` | a command reads a value once by name (Linux, macOS) | a named pipe, mode 600 in the 700 directory of `--file`; removed as soon as the command opens it, then the value is written into the pipe: nobody opens it a second time, and a program that opened it first leaves the command without it, so it fails visibly; removed with the directory when the command ends unread |
 | `tsm run --file` | a command reads a key file | mode 600 in a 700 directory (on Linux in `/dev/shm`, memory), overwritten and deleted when the command ends; SIGINT, SIGTERM and SIGHUP are passed to the command, so `tsm` outlives it and cleans up; a folder a `tsm` killed with SIGKILL left is removed by the next `tsm run`, which finds its owner gone. The file has a path because the command opens it by name. |
 | an attachment sent to the share sheet (phone) | the system shares a file | the app's temporary folder, deleted after |
 | exports, and import files the user chose | the user asked for the file | the export warns that CSV and JSON are plain text; the Import screen offers to delete the file |
@@ -1572,7 +1574,7 @@ are held in memory.
 | --- | --- |
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
-| A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time. Through `tsm` it reaches only what a grant of its own command (`tsm run`) or of itself as the caller (`tsm get`) covers; a program of its own named `tsm` is not the service's `tsm` |
+| A malicious program of the same user | It is measured and gets nothing from the service without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time. Through `tsm` it reaches only what a grant of its own command (`tsm run`) or of itself as the caller (`tsm get`) covers; a program of its own named `tsm` is not the service's `tsm`. What a granted program was handed is outside this: a value `tsm run --map` put into a command's environment, or a `--file`, it reads while the command runs (residual risks below) |
 | A program of the same user starting a granted program with an environment that runs its own code inside it (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, ...) | The service reads the start environment and refuses a request carrying an injection variable the device does not allow (except for Apple's own programs, whose environment macOS hides) |
 | A module or library planted beside a granted program | A pinned grant pins every file of the program's folder where the user can write it |
 | A member of a shared vault, or a repository writer, weakening a vault's key derivation or making it exhausting | Every open checks the header's derivation before deriving the key: below Argon2id 19 MiB, 2 passes, or above 1 GiB, 32 passes, it is refused |
@@ -1612,6 +1614,18 @@ are held in memory.
   the rotation offer covers the rest.
 
 **Residual risks the code names:**
+
+- a value `tsm run --map` puts into a command's environment: every
+  process of the same user reads it while the command runs (Linux
+  `/proc/<pid>/environ`, macOS `ps eww` and `KERN_PROCARGS2`, Windows the
+  process's memory), and every program the command starts inherits it; a
+  `tsm run --file` is readable by the user's programs too, though not
+  inherited. `tsm run --pipe` (Linux, macOS) serves a value once through
+  a named pipe removed as the command opens it, after which it lives in
+  the command's memory, which another program of the user cannot read on
+  Linux (`ptrace_scope` 1) and macOS; a client library keeps it there from
+  the start. On Windows the user's programs read any of the user's
+  processes' memory;
 
 - the plain clipboard on Linux, and on Windows a clipboard manager that
   ignores the exclusion formats;
