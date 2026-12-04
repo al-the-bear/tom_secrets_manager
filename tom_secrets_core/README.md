@@ -585,16 +585,22 @@ A person's **member key** (phase C) is a hybrid `age` v1.3 identity,
 `AGE-SECRET-KEY-PQ-1…`, whose public key is the recipient `age1pq1…`
 (X25519 + ML-KEM-768 through `tom_pqc`, about 1,960 characters). Both work
 with the `age` command line from v1.3.0 on. People compare the
-fingerprint, the base32 SHA-256 of the recipient:
+fingerprint, the base32 SHA-256 of the recipient, or, for a published key
+with a signing key, of the recipient and the signing key's id:
 
 ```dart
 final key = await TomSecretsMemberKey.generate();
 print(key.recipient.shortFingerprint); // e.g. wgel hhnt 6gbn ci7u taaz
-final published = tomSecretsMemberKeyFile(key.recipient, name: 'Alice');
-tomSecretsAddMemberKey(primary, key); // the member-key entry, tsm.sharing
+final entry = tomSecretsAddMemberKey(primary, key); // in tsm.sharing
+final signing = await tomSecretsRecordOwnSigningKey(entry, key);
+final published = tomSecretsMemberCard(key.recipient,
+    name: 'Alice', signingKeyId: signing); // names the signing key
 
-final [received] = tomSecretsReadMemberKeys(textFromBob);
-await tomSecretsAddMember(primary, name: 'Bob', recipient: received.recipient);
+final [received] = tomSecretsReadMemberCards(textFromBob);
+await tomSecretsAddMember(primary,
+    name: 'Bob',
+    recipient: received.recipient,
+    signingKey: received.signingKey);
 key.dispose();
 ```
 
@@ -659,14 +665,27 @@ alone:
 ```dart
 final share = tomSecretsShareOf([entry],
     from: (name: 'Alice', fingerprint: alice.recipient.fingerprint));
-final file = await tomSecretsWriteShare(share, recipients: [bob.recipient]);
+final file = await tomSecretsWriteShare(share,
+    recipients: [bob.recipient],
+    signer: await tomSecretsMemberSigningKey(alice));
 final text = tomSecretsAgeArmor(file); // paste into a message
-final qr = tomSecretsShareFitsQr(file); // one password to one member fits
 
 final read = await tomSecretsReadShare(utf8.encode(text),
     [TomSecretsAgeHybridIdentity(bob)]);
-tomSecretsImportShare(theirVault, group, read); // new entries
+final (:trust, :member) = tomSecretsShareTrust(read,
+    members: tomSecretsMembers(bobsPrimary), ownIds: {bob.recipient.fingerprint});
+if (!tomSecretsShareRefused(trust)) {
+  tomSecretsImportShare(theirVault, group, read); // new entries
+}
 ```
+
+A share is signed by its sender's member signing key (Ed25519 and
+ML-DSA-65, `tsm-share-v2`); `tomSecretsShareTrust` says whether it comes
+from the member it names (`verified`), was passed on (`forwarded`), is not
+signed, names a member recorded without a signing key, or is forged
+(`wrongSigningKey`, `badSignature`: refused). A signed share does not fit a
+QR code (`tomSecretsShareFitsQr`); an unsigned one with one password for
+one member does.
 
 A shared vault's repository carries packages in `inbox/<member>/` folders
 beside the vault (`tomSecretsInboxPath`, the member id the recipient's
