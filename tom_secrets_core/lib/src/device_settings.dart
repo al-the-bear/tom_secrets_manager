@@ -163,6 +163,7 @@ final class TomSecretsDeviceSettings {
     this.appLock = const TomSecretsLockPolicy(idle: Duration(minutes: 10)),
     this.defaultEnvironment,
     this.servedStores,
+    this.servePrimary = true,
     this.refreshMinutes = 5,
     this.offlineCache = false,
     this.memoryOnlyApplied = true,
@@ -201,6 +202,7 @@ final class TomSecretsDeviceSettings {
           : d.appLock,
       defaultEnvironment: json['defaultEnvironment'] as String?,
       servedStores: (json['servedStores'] as List?)?.cast<String>(),
+      servePrimary: json['servePrimary'] != false,
       refreshMinutes: intOf('refreshMinutes', d.refreshMinutes),
       offlineCache: json['offlineCache'] is bool
           ? json['offlineCache']! as bool
@@ -263,8 +265,15 @@ final class TomSecretsDeviceSettings {
   /// The machine's default environment (`env`), or null.
   final String? defaultEnvironment;
 
-  /// The stores this machine serves, or null for every one.
+  /// The vaults beside the primary this machine serves, or null for every
+  /// one; the primary itself follows [servePrimary].
   final List<String>? servedStores;
+
+  /// Whether this machine serves the primary vault's own entries to its
+  /// clients (on by default). A server turns it off: it still unlocks the
+  /// primary for its grants and vault keys, but serves only the vaults
+  /// [servedStores] names (applied at the next unlock).
+  final bool servePrimary;
 
   /// The refresh interval in minutes; 0 switches it off.
   final int refreshMinutes;
@@ -339,6 +348,7 @@ final class TomSecretsDeviceSettings {
     'appLock': appLock.toJson(),
     'defaultEnvironment': ?defaultEnvironment,
     'servedStores': ?servedStores,
+    'servePrimary': ?(servePrimary ? null : false),
     'refreshMinutes': refreshMinutes,
     'offlineCache': offlineCache,
     'memoryOnlyApplied': memoryOnlyApplied,

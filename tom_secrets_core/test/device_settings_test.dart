@@ -41,6 +41,25 @@ void main() {
     expect(old.vaultKeyAgeMonths, 12);
   });
 
+  test('the primary is served unless servePrimary is off; settings '
+      'written before it serve it', () {
+    expect(const TomSecretsDeviceSettings().servePrimary, isTrue);
+    expect(
+      const TomSecretsDeviceSettings().toJson().containsKey('servePrimary'),
+      isFalse,
+    );
+    final off = TomSecretsDeviceSettings.fromJson(
+      const TomSecretsDeviceSettings(servePrimary: false).toJson(),
+    );
+    expect(off.servePrimary, isFalse);
+    expect(
+      TomSecretsDeviceSettings.fromJson({
+        'servedStores': ['team'],
+      }).servePrimary,
+      isTrue,
+    );
+  });
+
   test('lock mode (c) relocks on idle like (b), keeps its name across a '
       'round trip, and headless never locks', () {
     const c = TomSecretsLockPolicy(

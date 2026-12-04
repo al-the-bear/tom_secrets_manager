@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.57
+
+- The device setting `servePrimary` (`TomSecretsDeviceSettings.servePrimary`,
+  on by default): off, a machine serves only the vaults `servedStores`
+  names, not the primary's own entries. Settings written before it serve
+  the primary.
+
 ## 0.2.56
 
 - The waiting requests a host publishes for its approvers (protocol.md 7.5,

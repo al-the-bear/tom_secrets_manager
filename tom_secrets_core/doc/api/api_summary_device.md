@@ -312,7 +312,7 @@ What the device settings hold. The keys of later parts (approver and approval-li
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, remoteAdmin, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension, allowedInjectionVariables})` | const | Settings with the defaults for every value not given. |
+| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, servePrimary, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, remoteAdmin, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension, allowedInjectionVariables})` | const | Settings with the defaults for every value not given. |
 | `TomSecretsDeviceSettings.fromJson(json)` | factory | From the stored JSON; a value missing takes its default. |
 
 #### Properties
@@ -322,7 +322,8 @@ What the device settings hold. The keys of later parts (approver and approval-li
 | `serviceLock` | `TomSecretsLockPolicy` | The service's lock mode. |
 | `appLock` | `TomSecretsLockPolicy` | The app's lock mode, kept here for the app. |
 | `defaultEnvironment` | `String?` | The machine's default environment (`env`), or null. |
-| `servedStores` | `List<String>?` | The stores this machine serves, or null for every one. |
+| `servedStores` | `List<String>?` | The vaults beside the primary this machine serves, or null for every one; the primary itself follows `servePrimary`. |
+| `servePrimary` | `bool` | Whether this machine serves the primary vault's own entries to its clients (on by default); a server turns it off. |
 | `refreshMinutes` | `int` | The refresh interval in minutes; 0 switches it off. |
 | `offlineCache` | `bool` | Whether the offline cache is kept (default false: the vaults are kept in memory only). |
 | `keyExpiryWarningDays` | `int` | How many days before a key expires the reminders start. |
