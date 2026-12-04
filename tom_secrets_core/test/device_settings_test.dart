@@ -93,6 +93,26 @@ void main() {
     expect(on.refreshMinutes, d.refreshMinutes);
   });
 
+  test('the allowed injection variables: none by default and left out of '
+      'the JSON while none, kept when named (tsm_vuln8)', () {
+    const d = TomSecretsDeviceSettings();
+    expect(d.allowedInjectionVariables, isEmpty);
+    expect(d.toJson().containsKey('allowedInjectionVariables'), isFalse);
+    final named = TomSecretsDeviceSettings.fromJson({
+      ...d.toJson(),
+      'allowedInjectionVariables': ['PYTHONPATH', 'NODE_OPTIONS', 3],
+    });
+    expect(named.allowedInjectionVariables, ['PYTHONPATH', 'NODE_OPTIONS']);
+    expect(named.toJson()['allowedInjectionVariables'], [
+      'PYTHONPATH',
+      'NODE_OPTIONS',
+    ]);
+    expect(
+      named.withQuickUnlockPin(true).allowedInjectionVariables,
+      named.allowedInjectionVariables,
+    );
+  });
+
   test('the browser development extension: off by default and left out of '
       'the JSON while off, kept when on', () {
     const d = TomSecretsDeviceSettings();

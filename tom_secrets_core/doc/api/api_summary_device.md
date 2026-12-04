@@ -312,7 +312,7 @@ What the device settings hold. The keys of later parts (approver and approval-li
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, remoteAdmin, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension})` | const | Settings with the defaults for every value not given. |
+| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, remoteAdmin, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension, allowedInjectionVariables})` | const | Settings with the defaults for every value not given. |
 | `TomSecretsDeviceSettings.fromJson(json)` | factory | From the stored JSON; a value missing takes its default. |
 
 #### Properties
@@ -337,6 +337,7 @@ What the device settings hold. The keys of later parts (approver and approval-li
 | `memberKeyAgeMonths` | `int` | **[C]** The rotation age of the user's member key, in months (default 24), counted from its entry's creation. |
 | `quickUnlockPin` | `bool` | Whether quick unlock with a PIN is on (default off): the only thing kept about the PIN; the PIN and the keys it seals live in the running service's memory. |
 | `browserDevelopmentExtension` | `bool` | Whether the browser extension's development build, whose key is public, is admitted (default off); only a development build of the service and the browser host (`-Dtsm.development=true`) honours it. |
+| `allowedInjectionVariables` | `List<String>` | The injection variables (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS`, ...) a requesting process may carry on this device (protocol.md 7.1): by default none, so a request from a process started with one is refused (`denied`, reason `injected`); a name listed here is allowed, whatever its value. |
 | `memoryOnlyApplied` | `bool` | Whether these settings took the in-memory default (true for settings made now; false for settings stored without the marker, which the service turns to the default once). |
 
 #### Methods

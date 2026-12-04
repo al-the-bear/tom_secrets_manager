@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.55
+
+- The device setting `allowedInjectionVariables`: the injection variables
+  (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS`, ...) a requesting process
+  may carry on this device; none by default (protocol.md 7.1).
+
 ## 0.2.54
 
 - The key derivation every vault open checks (tsm_vuln6,

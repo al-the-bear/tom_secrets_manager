@@ -178,6 +178,7 @@ final class TomSecretsDeviceSettings {
     this.memberKeyAgeMonths = 24,
     this.quickUnlockPin = false,
     this.browserDevelopmentExtension = false,
+    this.allowedInjectionVariables = const [],
   });
 
   /// From the stored JSON; a value missing takes its default, and a key
@@ -226,6 +227,11 @@ final class TomSecretsDeviceSettings {
       memberKeyAgeMonths: intOf('memberKeyAgeMonths', d.memberKeyAgeMonths),
       quickUnlockPin: json['quickUnlockPin'] == true,
       browserDevelopmentExtension: json['browserDevelopmentExtension'] == true,
+      allowedInjectionVariables: [
+        for (final v
+            in (json['allowedInjectionVariables'] as List?) ?? const [])
+          if (v is String) v,
+      ],
     );
   }
 
@@ -240,6 +246,13 @@ final class TomSecretsDeviceSettings {
   /// the service and the browser host (`-Dtsm.development=true`); a release
   /// build ignores it. Off by default.
   final bool browserDevelopmentExtension;
+
+  /// The injection variables (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS`,
+  /// ...) a requesting process may carry on this device (protocol.md 7.1):
+  /// by default none, so a request from a process started with one is
+  /// refused (`denied`, reason `injected`); a name listed here is allowed,
+  /// whatever its value.
+  final List<String> allowedInjectionVariables;
 
   /// The service's lock mode (DP-14).
   final TomSecretsLockPolicy serviceLock;
@@ -341,6 +354,8 @@ final class TomSecretsDeviceSettings {
     'vaultKeyAgeMonths': vaultKeyAgeMonths,
     'memberKeyAgeMonths': memberKeyAgeMonths,
     'browserDevelopmentExtension': ?(browserDevelopmentExtension ? true : null),
+    if (allowedInjectionVariables.isNotEmpty)
+      'allowedInjectionVariables': allowedInjectionVariables,
   };
 }
 
