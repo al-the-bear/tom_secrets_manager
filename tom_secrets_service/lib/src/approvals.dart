@@ -233,8 +233,11 @@ bool _remote(TomSecretsIdentity identity) =>
     _base((identity.parent?['exe'] as String?) ?? '') == 'sshd';
 
 /// The subject a lasting answer [a] to a request of [i] is granted for: a
-/// `folder` decision its folder (with the interpreter), a `tsm run` its
-/// command line, else the script, the interpreter or the executable. The
+/// `folder` decision its folder (with the interpreter); the service's own
+/// `tsm` ([TomSecretsIdentity.productTsm]) the program it hands the values
+/// to (tsm_vuln7): `tsm run` its folder, the command it starts and its
+/// arguments (`tsm-run`), `tsm get` its caller and who started the caller
+/// (`tsm-get`); else the script, the interpreter or the executable. The
 /// browser host's grants ([browser], a browser prompt) always name the
 /// browser that started it and the extension that called it
 /// (`exe-from-extension`, DP-44 and protocol.md decision 64: one grant per
@@ -253,9 +256,8 @@ String tomSecretsGrantSubject(
         ? 'folder ${a.folder}'
         : 'folder ${a.folder} ${i.interpreter}';
   }
-  if (_base(i.exe) == 'tsm' && i.args.isNotEmpty && i.args.first == 'run') {
-    return 'tsm-command ${i.args.join(' ')}';
-  }
+  final tsm = tomSecretsTsmSubject(i);
+  if (tsm != null) return tsm;
   final parent = i.parent?['exe'];
   final extension = tomSecretsBrowserExtensionOf(i);
   if (browser && extension != null && parent is String) {
@@ -278,6 +280,33 @@ String tomSecretsGrantSubject(
     'interpreter' => 'interpreter ${i.exe}',
     _ => 'exe ${i.exe}',
   };
+}
+
+/// The `tsm-run` or `tsm-get` subject of a call of the service's own `tsm`
+/// (protocol.md 7.3), or null for any other client, a helper's call
+/// (`exe-from-chain`), or a call that names no program receiving the
+/// values (`tsm run` without its command, `tsm get` without its caller):
+///
+/// - `tsm-run <tsm> => <cwd> => <command> => <arguments>`: `tsm` in that
+///   working directory, starting that command with those arguments;
+/// - `tsm-get <launcher> => <caller> => <tsm>`: `tsm get` called by that
+///   program (its script for an interpreter), which that launcher started
+///   (`-` when it could not be read).
+String? tomSecretsTsmSubject(TomSecretsIdentity i) {
+  if (!i.productTsm || i.args.isEmpty || tomSecretsIsHelperCall(i)) {
+    return null;
+  }
+  switch (i.args.first) {
+    case 'run':
+      final command = i.command;
+      if (command == null || i.cwd.isEmpty) return null;
+      return 'tsm-run ${i.exe} => ${i.cwd} => $command => ${i.args.join(' ')}';
+    case 'get':
+      final caller = i.caller;
+      if (caller == null) return null;
+      return 'tsm-get ${i.launcherExe ?? '-'} => $caller => ${i.exe}';
+  }
+  return null;
 }
 
 /// Whether [i] is the browser host serving an admitted extension
@@ -545,7 +574,8 @@ final class TomSecretsApprovals
   static int _subjectRank(String subject) => switch (subject.split(' ').first) {
     'exe-from-extension' || 'exe-from-chain' => 5,
     'exe-from' => 4,
-    'exe' || 'script' || 'exe-token' || 'tsm-command' => 3,
+    'tsm-run' || 'tsm-get' => 5,
+    'exe' || 'script' || 'exe-token' => 3,
     'folder' => 2,
     'interpreter' => 1,
     _ => 0,
@@ -592,7 +622,36 @@ final class TomSecretsApprovals
         kind != 'exe-from-extension') {
       return false;
     }
+    // The service's own tsm hands the values on: only a grant naming who
+    // receives them covers it, never one of tsm itself, its folder or its
+    // parent (tsm_vuln7); a helper's call only a helper's grant.
+    if (identity.productTsm &&
+        !(tomSecretsIsHelperCall(identity)
+            ? const {'exe-from-chain', 'exe-from'}.contains(kind)
+            : const {'tsm-run', 'tsm-get'}.contains(kind))) {
+      return false;
+    }
     switch (kind) {
+      case 'tsm-run':
+        // `tsm-run <tsm> => <cwd> => <command> => <arguments>`.
+        final parts = rest.split(' => ');
+        if (parts.length < 4 || !identity.productTsm) return false;
+        return identity.args.isNotEmpty &&
+            identity.args.first == 'run' &&
+            identity.exe == parts[0] &&
+            identity.cwd == parts[1] &&
+            identity.command == parts[2] &&
+            identity.args.join(' ') == parts.sublist(3).join(' => ');
+      case 'tsm-get':
+        // `tsm-get <launcher> => <caller> => <tsm>`.
+        final parts = rest.split(' => ');
+        if (parts.length != 3 || !identity.productTsm) return false;
+        return identity.args.isNotEmpty &&
+            identity.args.first == 'get' &&
+            !tomSecretsIsHelperCall(identity) &&
+            (identity.launcherExe ?? '-') == parts[0] &&
+            identity.caller == parts[1] &&
+            identity.exe == parts[2];
       case 'exe-from-extension':
         // `exe-from-extension <extension> <parent> => <exe>`: the browser
         // host started by that browser for that extension.
@@ -634,8 +693,6 @@ final class TomSecretsApprovals
           if (_under(target, folder)) return true;
         }
         return _under(target, rest);
-      case 'tsm-command':
-        return _base(identity.exe) == 'tsm' && identity.args.join(' ') == rest;
       case 'exe-token':
         // The grant's executable and the token the connection's hello
         // carried; without the token it is the bare executable.
@@ -657,10 +714,13 @@ final class TomSecretsApprovals
     return _canonical(item.reference) == secret ? 3 : 0;
   }
 
-  /// The file a pin of [subject] names for [identity].
+  /// The file a pin of [subject] names for [identity]: for `tsm run` the
+  /// command it starts, for `tsm get` its caller (tsm_vuln7).
   static String _pinnedFile(String subject, TomSecretsIdentity identity) =>
       switch (subject.split(' ').first) {
         'script' || 'folder' => identity.script ?? identity.exe,
+        'tsm-run' => identity.command ?? identity.exe,
+        'tsm-get' => identity.caller ?? identity.exe,
         _ => identity.exe,
       };
 

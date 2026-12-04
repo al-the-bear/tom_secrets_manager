@@ -66,7 +66,30 @@ final class TomSecretsIdentity {
     this.parent,
     this.complete = true,
     this.browserExtension,
+    this.productTsm = false,
+    this.command,
   });
+
+  /// Whether the client is the service's own `tsm` (an executable the
+  /// service admits as an admin, protocol.md 6.1), as the service measured
+  /// it: only then does a `tsm-run` or `tsm-get` grant name it, and no
+  /// other grant does (protocol.md 7.3). Set by the service.
+  final bool productTsm;
+
+  /// The real path of the program `tsm run` starts with the values, as the
+  /// service's own `tsm` reported it in its request (`command`, protocol.md
+  /// 5.2); null for every other client. Set by the service per request.
+  final String? command;
+
+  /// The same identity with [productTsm] and [command] as given.
+  TomSecretsIdentity withTsm({required bool productTsm, String? command}) =>
+      _copy(productTsm: productTsm, command: command);
+
+  /// The caller of `tsm get`: the parent's script when it is an interpreter
+  /// running one (`bash deploy.sh`), else the parent's executable; null
+  /// when the parent could not be read.
+  String? get caller =>
+      (parent?['script'] as String?) ?? (parent?['exe'] as String?);
 
   /// The browser extension the browser host serves (protocol.md 5.5, 7.1):
   /// `<family>:<id>` as the browser named it in the host's measured
@@ -77,22 +100,31 @@ final class TomSecretsIdentity {
 
   /// The same identity serving [extension] (`<family>:<id>`).
   TomSecretsIdentity withBrowserExtension(String extension) =>
-      TomSecretsIdentity(
-        kind: kind,
-        exe: exe,
-        args: args,
-        cwd: cwd,
-        uid: uid,
-        pid: pid,
-        exeHash: exeHash,
-        interpreter: interpreter,
-        script: script,
-        scriptHash: scriptHash,
-        packageRoot: packageRoot,
-        parent: parent,
-        complete: complete,
-        browserExtension: extension,
-      );
+      _copy(browserExtension: extension);
+
+  TomSecretsIdentity _copy({
+    String? exeHash,
+    String? browserExtension,
+    bool? productTsm,
+    String? command,
+  }) => TomSecretsIdentity(
+    kind: kind,
+    exe: exe,
+    args: args,
+    cwd: cwd,
+    uid: uid,
+    pid: pid,
+    exeHash: exeHash ?? this.exeHash,
+    interpreter: interpreter,
+    script: script,
+    scriptHash: scriptHash,
+    packageRoot: packageRoot,
+    parent: parent,
+    complete: complete,
+    browserExtension: browserExtension ?? this.browserExtension,
+    productTsm: productTsm ?? this.productTsm,
+    command: productTsm == null ? this.command : command,
+  );
 
   /// Whether the arguments and the working directory could be read (an
   /// elevated Windows process may hide them): a grant that needs them is
@@ -127,8 +159,9 @@ final class TomSecretsIdentity {
   /// The working directory ('' when it could not be read).
   final String cwd;
 
-  /// The parent process: `{exe, args?, parent?: {exe}}`, its own parent
-  /// (the launcher) when it could be read.
+  /// The parent process: `{exe, args?, script?, parent?: {exe}}`: its
+  /// script (a real path) when it is an interpreter running one, its own
+  /// parent (the launcher) when it could be read.
   final Map<String, Object?>? parent;
 
   /// The executable that started the parent (the parent's `parent.exe`),
@@ -145,22 +178,7 @@ final class TomSecretsIdentity {
   final int? pid;
 
   /// The same identity with [exeHash].
-  TomSecretsIdentity withExeHash(String exeHash) => TomSecretsIdentity(
-    kind: kind,
-    exe: exe,
-    args: args,
-    cwd: cwd,
-    uid: uid,
-    pid: pid,
-    exeHash: exeHash,
-    interpreter: interpreter,
-    script: script,
-    scriptHash: scriptHash,
-    packageRoot: packageRoot,
-    parent: parent,
-    complete: complete,
-    browserExtension: browserExtension,
-  );
+  TomSecretsIdentity withExeHash(String exeHash) => _copy(exeHash: exeHash);
 
   /// An identity as [toJson] wrote it (a paired host's prompt, read by the
   /// approving device). Throws [FormatException] for a record that is not
@@ -186,6 +204,8 @@ final class TomSecretsIdentity {
       packageRoot: json['packageRoot'] as String?,
       parent: (json['parent'] as Map?)?.cast<String, Object?>(),
       browserExtension: json['browserExtension'] as String?,
+      productTsm: json['tsm'] == true,
+      command: json['command'] as String?,
     );
   }
 
@@ -203,6 +223,8 @@ final class TomSecretsIdentity {
     'parent': ?parent,
     'uid': uid,
     'browserExtension': ?browserExtension,
+    if (productTsm) 'tsm': true,
+    'command': ?command,
   };
 
   @override
@@ -475,6 +497,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
       : {
           'exe': parent.exe,
           'args': ?parent.args,
+          'script': ?_scriptOf(parent, interpreters),
           if (launcher != null) 'parent': {'exe': launcher.exe},
         };
   final rule = interpreters.ruleFor(process.exe);
@@ -522,6 +545,20 @@ TomSecretsIdentity tomSecretsIdentityOf(
     parent: parentJson,
     complete: complete,
   );
+}
+
+/// The script [process] runs when it is an interpreter running a file (a
+/// real path), else null: the caller a `tsm get` grant names.
+String? _scriptOf(
+  TomSecretsProcessInfo process,
+  TomSecretsInterpreters interpreters,
+) {
+  final rule = interpreters.ruleFor(process.exe);
+  final args = process.args;
+  if (rule == null || args == null) return null;
+  final target = _target(rule, args, process.cwd);
+  if (target.script == null || !target.isPath) return null;
+  return tomSecretsRealPath(target.script!, process.cwd);
 }
 
 // ── Hashes (DP-18) ───────────────────────────────────────────────────────

@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.43.1';
+const String tomSecretsServiceVersion = '0.44.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -4113,6 +4113,9 @@ final class _ClientSession {
         }
         _admitted = key;
         _identity = identity;
+        // The service's own tsm hands the values on: its grants name who
+        // receives them (protocol.md 7.3, tsm_vuln7).
+        _identity = identity.withTsm(productTsm: _isOwnTsm);
         _binding = measurement.binding;
         service.log.debug('client_identity', {
           'kind': identity.kind,
@@ -4167,6 +4170,31 @@ final class _ClientSession {
     return allowed == null
         ? _exeName == tomSecretsPasskeyPluginName
         : _admitsLookup(allowed, _identity?.exe);
+  }
+
+  /// Whether the client is the service's own `tsm`: named `tsm` and, with
+  /// an executable check configured, one of the admitted admin executables
+  /// (protocol.md 6.1). Another program named `tsm` is not.
+  bool get _isOwnTsm {
+    if (_exeName != 'tsm') return false;
+    final allowed = service.config.adminExecutables;
+    return allowed == null || _admitsLookup(allowed, _identity?.exe);
+  }
+
+  /// The identity one value request is decided for: the service's own
+  /// `tsm` with the command its `tsm run` reports it starts (the request's
+  /// `command`, a real path; protocol.md 5.2, 7.3), believed from no other
+  /// client.
+  TomSecretsIdentity _requestIdentity(Map<String, Object?> m) {
+    final identity = _identity!;
+    final command = m['command'];
+    if (!identity.productTsm || command is! String || command.isEmpty) {
+      return identity;
+    }
+    return identity.withTsm(
+      productTsm: true,
+      command: tomSecretsRealPath(command, identity.cwd),
+    );
   }
 
   /// Whether the client is a developer-tool helper (protocol.md 5.5).
@@ -4507,7 +4535,10 @@ final class _ClientSession {
     // and are zeroed right after.
     final held = <TomSecretsFieldValue>[];
     try {
-      final resolved = [for (final item in items) _resolve(item, held)];
+      final identity = _requestIdentity(m);
+      final resolved = [
+        for (final item in items) _resolve(item, held, identity: identity),
+      ];
       final requests = [
         for (final r in resolved)
           if (r case (final TomSecretsAccessRequest request, null)) request,
@@ -4551,7 +4582,7 @@ final class _ClientSession {
           ? const <TomSecretsAccess>[]
           : await (service.config.policy ?? service.approvals!).check(
               TomSecretsAccessBatch(
-                identity: _identity!,
+                identity: identity,
                 client: _client,
                 items: batch,
                 timeout: switch (m['timeoutMs']) {
@@ -5393,8 +5424,9 @@ final class _ClientSession {
   /// to [held] for the caller to dispose once the frame is written.
   (TomSecretsAccessRequest?, Map<String, Object?>?) _resolve(
     Map<String, Object?> item,
-    List<TomSecretsFieldValue> held,
-  ) {
+    List<TomSecretsFieldValue> held, {
+    required TomSecretsIdentity identity,
+  }) {
     (TomSecretsAccessRequest?, Map<String, Object?>?) fail(
       Map<String, Object?> error,
     ) => (null, error);
@@ -5493,7 +5525,7 @@ final class _ClientSession {
         reference: ref,
         resolution: resolution,
         client: _client,
-        identity: _identity!,
+        identity: identity,
         wantClientToken: item['wantClientToken'] == true,
       ),
       null,

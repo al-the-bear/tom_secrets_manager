@@ -1028,6 +1028,26 @@ app, as a forwarded ssh-agent signature does. An older service, which knows
 only `allow` and `never`, refuses such a grant rather than serving it.
 (`service/approvals.dart`, `protocol.md` 7.3.)
 
+**`tsm`'s grants.** `tsm` hands the values on: `tsm run` to the command it
+starts, `tsm get` to the program that called it. So a grant of the
+service's own `tsm` (named `tsm` and one of the admin executables the
+service admits) names who receives them:
+
+- `tsm run`: `tsm-run <tsm> => <working directory> => <command> =>
+  <arguments>`. `tsm` finds the command as the OS would, names its real
+  path in the request, and starts that very file; the service believes the
+  path only from its own `tsm`, and a pinned grant pins the command's file.
+- `tsm get`: `tsm-get <launcher> => <caller> => <tsm>`, the caller being
+  its script for an interpreter (`bash deploy.sh`), else its executable,
+  and the launcher who started it.
+
+No grant of `tsm` itself, its folder or its parent covers its own `tsm`,
+so another program named `tsm`, the real `tsm` run with the same arguments
+in another folder, or another program calling `tsm get` asks on its own. A
+`tsm run` that names no command, or a `tsm get` whose caller could not be
+read, is answered this time only. (`service/approvals.dart`,
+`tsm/command_path.dart`, `protocol.md` 7.3, decision 67.)
+
 **Approvals.** A request no grant answers goes to the approvers: the app on
 this machine and the paired approvers over the approval link; the first
 answer wins. A lasting answer becomes a grant signed by the approving
@@ -1493,7 +1513,7 @@ are held in memory.
 | --- | --- |
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
-| A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time |
+| A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time. Through `tsm` it reaches only what a grant of its own command (`tsm run`) or of itself as the caller (`tsm get`) covers; a program of its own named `tsm` is not the service's `tsm` |
 | A member of a shared vault, or a repository writer, weakening a vault's key derivation or making it exhausting | Every open checks the header's derivation before deriving the key: below Argon2id 19 MiB, 2 passes, or above 1 GiB, 32 passes, it is refused |
 | Another user's process at the desktop app's one-instance port | It cannot prove `app.port`'s token, so the app ignores it; a launch that finds no proof starts the app instead of ending |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |

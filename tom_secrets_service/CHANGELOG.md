@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.44.0
+
+- A grant of the service's own `tsm` names the program it hands the values
+  to (protocol.md 7.3, decision 67): `tsm run` its working directory, the
+  command it starts (the request's `command`, believed only from the
+  service's own `tsm`) and its arguments (`tsm-run`), pinned to the
+  command's file; `tsm get` its caller (its script for an interpreter) and
+  who started the caller (`tsm-get`). Another program named `tsm`, the real
+  `tsm` with the same arguments in another folder, and another caller of
+  `tsm get` ask on their own. Grants written before (`tsm-command`, `exe`
+  of `tsm`, its folder or its parent) cover the service's own `tsm` no
+  more: the next use asks once.
+- The identity carries `tsm` and `command`, and its parent the script it
+  runs (`parent.script`).
+
 ## 0.43.1
 
 - macOS: with `TSM_KEYCHAIN`, a service of a data directory other than the

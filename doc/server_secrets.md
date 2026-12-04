@@ -116,8 +116,8 @@ sequenceDiagram
   participant S as Secrets service
   participant C as ./deploy.sh
   Y-&gt;&gt;T: tsm run --env-file deploy.tsm.env -- ./deploy.sh
-  T-&gt;&gt;S: getMany (every reference at once)
-  Note over S: measure tsm and its command line,<br/&gt;check the grants
+  T-&gt;&gt;S: getMany (every reference at once,<br/&gt;the command it starts)
+  Note over S: measure tsm, its folder and arguments,<br/&gt;check the grants of that command
   S--&gt;&gt;T: the values
   T-&gt;&gt;C: start it with the values<br/&gt;in its environment
   C--&gt;&gt;T: exit code
@@ -140,6 +140,11 @@ certificate as a temporary file instead.
 
 - Every reference is fetched in **one request**, so the approver sees one
   prompt, and the command starts only when all were answered.
+- `tsm` finds the command as the OS would, names its real path in the
+  request and starts that very file. A grant holds only for that command,
+  started in that folder with those arguments, and, pinned, only while its
+  file is unchanged. A `tsm get` grant names the program that called it
+  and who started that program.
 - Nothing is written to disk by `--map`. A `--file` is mode 600 in a 700
   directory (in memory under `/dev/shm` on Linux), overwritten and
   deleted when the command ends, also on Ctrl-C, SIGTERM and SIGHUP.
