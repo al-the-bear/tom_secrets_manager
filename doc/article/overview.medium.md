@@ -1,4 +1,4 @@
-<!-- Generated from doc/overview.md by tom_secrets_build/tool/export_article.mjs: edit the overview and export again. -->
+<!-- Generated from doc/overview.md by tom_secrets_build/tool/export_article.mjs: edit the document and export again. -->
 
 # Tom Secrets Manager
 
@@ -12,11 +12,16 @@ The same person also has a password manager for the websites, a commercial one w
 
 Tom Secrets Manager puts both into one place. The same files hold a person's logins and a machine's API keys, the same app edits both, and the same rules decide who may read them: a person unlocks them, and a program must be allowed before it gets a value.
 
+This overview tells the whole story. Two companion articles go deeper, and name the security feature at work in every step:
+
+- [Tom Secrets Manager as your password manager](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md): the logins, passkeys and one-time codes of a person, on the desktop, the phone and in the browser;
+- [Tom Secrets Manager for developers and servers](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md): the API keys and tokens of programs, on a developer's machine and on production servers approved from the desktop.
+
 ## The idea in one picture
 
 This diagram shows the main pieces: people and programs on each machine, one service per machine, and the vaults in private GitHub repositories.
 
-![Tom Secrets Manager in one picture](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/1-big-picture.png)
+![Tom Secrets Manager in one picture](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/1-big-picture.png)
 
 The secrets live in **vaults**: KDBX files, the format of KeePass, so any KeePass app can still open them. Each vault sits in a private GitHub repository (or in a local folder), encrypted before it leaves the machine.
 
@@ -47,7 +52,7 @@ Every component, where it runs, and what it is for:
 
 This diagram shows the service's three local endpoints and what it reaches.
 
-![The secrets service and its endpoints](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/2-service.png)
+![The secrets service and its endpoints](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/2-service.png)
 
 One service runs per user on a desktop or server. It has no window of its own. Programs connect to its **client endpoint**, a Unix socket only the user can open (a localhost port with a per-start token on Windows). The manager app and `tsm` start, unlock and administer it over a second, authenticated **admin endpoint**. A third endpoint is an **ssh-agent**: ssh signs with keys kept in the vaults, without the key ever leaving the service.
 
@@ -55,13 +60,15 @@ By default the app runs a service of its own: the service it carries, as its chi
 
 Before the app or `tsm` sends anything to the admin endpoint, it checks who answers: the runtime directory and the socket are the user's alone, and the process at the other end runs as the user and is the expected service executable. The service then proves itself with its own identity key (ML-DSA-65 with Ed25519). Its fingerprint is shown as eight words, and each admin pins it, as SSH pins a host key (`tsm trust <words>`). A service that fails a check is refused as untrusted, and one with another key than the one pinned as changed, before any password is typed. The master password of a first claim is sealed to a one-time key that only that service process opens.
 
-The service never takes a program's word for who it is: it asks the operating system which process is on the other end of the socket, and reads that process's executable (or, for a Python or Node.js program, the script it runs). Every value it hands out is written to an encrypted audit log, without the value itself. It locks itself after 30 minutes without input by default. A lock keeps only the primary's keys, sealed in the service's memory, for a quick unlock with a PIN or the fingerprint; "Lock completely", a restart, five wrong PINs or seven days after the last unlock with the master password forget them too.
+The service never takes a program's word for who it is: it asks the operating system which process is on the other end of the socket, and reads that process's executable (or, for a Python or Node.js program, the script it runs). The measurement stays with the connection: before every request the service checks that every process holding it is still the program it measured, so a process cannot connect and then turn into a granted program while another drives the socket. Every value it hands out is written to an encrypted audit log, without the value itself. It locks itself after 30 minutes without input by default. A lock keeps only the primary's keys, sealed in the service's memory, for a quick unlock with a PIN or the fingerprint; "Lock completely", a restart, five wrong PINs or seven days after the last unlock with the master password forget them too.
+
+A service running on its own can also be administered from the manager app on another machine. `tsm remote enable` makes it listen on an address the user names, and `tsm remote pair` shows a one-time code that pairs one app device with it. The app then administers it over the **admin link**, the approval link's hybrid handshake under its own name: only a device paired by the code completes it, and failed handshakes block the address. Programs still reach the service only on the machine itself.
 
 ### The desktop app
 
 This diagram shows the desktop app between the user, the service and the operating system.
 
-![The desktop app](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/3-desktop-app.png)
+![The desktop app](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/3-desktop-app.png)
 
 The desktop app is a full password manager: a vault browser, an entry editor with a password generator and one-time codes, typed entries for SSH keys, certificates and PGP keys, imports from 1Password, Enpass, Bitwarden and the browsers, a health report, auto-type and a quick-access popup. One-time codes are read from a QR code in an image file, a picture on the clipboard or a capture of the screen, from Google Authenticator's export and from hex secrets. Attachments are shown in the entry editor from memory. The vault browser hides the app's own groups, which "Show the app's own groups" shows read-only. On Windows a copied secret stays out of the clipboard history and the cloud clipboard.
 
@@ -71,7 +78,7 @@ The app is also where everything else is decided: which program may read which s
 
 This diagram shows the phone app opening the vaults itself.
 
-![The mobile app](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/4-mobile-app.png)
+![The mobile app](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/4-mobile-app.png)
 
 A phone runs no background service, so the mobile app carries the service's engine inside it. At the unlock it fetches the vaults from GitHub and holds them in memory only; at the lock they are gone. While it is open it refreshes them, writes an edit at once, and merges what other devices changed. A phone is set up by pairing with the desktop app, usually by scanning a QR code, and after the first unlock Face ID, Touch ID or the fingerprint opens it. On Android it is also the system's Autofill service and passkey provider. System vaults, the ones meant for programs, are read-only on the phone.
 
@@ -79,7 +86,7 @@ A phone runs no background service, so the mobile app carries the service's engi
 
 This diagram shows `tsm` between a shell or script and the service.
 
-![The command line tsm](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/5-tsm.png)
+![The command line tsm](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/5-tsm.png)
 
 `tsm` is the command line. `tsm get db.main` prints a value; `tsm run --map DB_PASSWORD=db.main -- ./deploy.sh` starts a command with secrets in its environment instead of keeping them in a shell profile. On a server without a screen, `tsm` starts and unlocks the service, pairs the machine with the user's desktop, shows the status and the keys that are due, and handles approvals by code. `tsm install` sets the service up to run on its own, `tsm trust` pins a service's identity by its words, and `tsm settings get` and `set` read and change the device settings. Under other names it is git's and Docker's credential helper, and it answers AWS's and kubectl's credential requests.
 
@@ -87,7 +94,7 @@ This diagram shows `tsm` between a shell or script and the service.
 
 This diagram shows a program asking the service through a client library.
 
-![A program and its client library](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/6-clients.png)
+![A program and its client library](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/6-clients.png)
 
 A program that wants its secrets directly, instead of in its environment, uses a client library: for Dart, TypeScript and JavaScript (one npm package), Python, Go, Rust, Java, C and C++. All of them speak one documented protocol: length-prefixed JSON frames over the local socket, a `get` for one value, a `getMany` for several, a `getFile` for a key file or an attachment. A shared conformance suite runs every library against the same tables of cases, so they behave alike. The libraries keep a value masked when it is printed or logged, and overwrite it when it is closed.
 
@@ -95,15 +102,17 @@ A program that wants its secrets directly, instead of in its environment, uses a
 
 This diagram shows how a web page's login reaches the vaults, and that the extension never sees anything the user did not choose.
 
-![The browser extension and its host](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/7-browser.png)
+![The browser extension and its host](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/7-browser.png)
 
 The extension, for the Chromium browsers and Firefox, finds the login fields of a page and puts a small shield in them. A click, a shortcut or the toolbar button opens the page's logins in the extension's own list, drawn where the page cannot read it; nothing is filled by itself. The extension talks to `tsm-browser-host`, a small program the browser starts, which asks the service like any other client: the service decides which logins match the page's site and hands over only the one the user picked. The first time a browser asks, the app asks the user to approve it. When the user signs in with a login the vaults do not hold, or changes a password, the extension offers to save it, and the app takes it as a proposal. The extension also answers a site's passkey requests with passkeys from the vaults. Logins of system vaults never reach a browser.
+
+The service admits only the published extensions, which it reads from the browser host's command line; a development build of the extension only a development build of the service admits. It also reads the browser's own command line and refuses a browser under remote control (DevTools, Marionette, automation flags). A browser's approval names the browser and the extension, so it never covers another extension in the same browser.
 
 ### Safari
 
 This diagram shows the Safari extension's longer way to the service.
 
-![The Safari extension](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/8-safari.png)
+![The Safari extension](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/8-safari.png)
 
 Safari runs extensions only inside a signed app. The same extension code is built for Safari and shipped inside the macOS app, whose native handler starts the browser host. Both are sandboxed, so the service also offers its client socket in the app's shared container, where they may reach it. Passkeys in Safari go through the macOS AutoFill provider instead.
 
@@ -111,13 +120,15 @@ Safari runs extensions only inside a signed app. The same extension code is buil
 
 This diagram shows the developer tools that ask the service.
 
-![The developer tools and the service](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/9-tools.png)
+![The developer tools and the service](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/9-tools.png)
 
 The developer tools already have ways to ask for credentials, and the product answers each of them. The service is an **ssh-agent**: ssh signs with the vaults' SSH keys, per destination host, and a forwarded agent gets a key only when the user allowed forwarding. `tsm` is **git**'s and **Docker**'s credential helper, **AWS**'s `credential_process` and **kubectl**'s exec plugin. `tsm integrations` and the app's settings write the lines these tools need into their configuration files.
 
+A credential helper hands its answer to whatever ran the tool, so a helper's grant names the tool and who started it: git run from the user's terminal is covered, git run by a build script asks again. "Always, confirm each use" makes every use of a sensitive login ask a one-click confirmation.
+
 This diagram shows the operating systems' own autofill and passkey dialogs.
 
-![The operating systems' autofill](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/10-os-autofill.png)
+![The operating systems' autofill](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/10-os-autofill.png)
 
 On **macOS** an AutoFill provider fills logins, one-time codes and passkeys in every app. It reads a snapshot the desktop app writes after each unlock, sealed under a key the keychain releases only to Touch ID (or the login password on a Mac without it), and never sees a system vault. On **Android** the mobile app is the Autofill service and the passkey provider. On **Windows 11** a passkey plugin answers Windows' own passkey dialog, in any browser or app, by asking the service to sign; the key never leaves the service.
 
@@ -125,7 +136,7 @@ On **macOS** an AutoFill provider fills logins, one-time codes and passkeys in e
 
 This diagram shows a relay between two devices that cannot reach each other.
 
-![A relay between two devices](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/11-relay.png)
+![A relay between two devices](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/11-relay.png)
 
 Most of the time the user's devices find each other on the same network or over a VPN. When they cannot, a **relay** carries what they send: a pairing, the approval link, a share for another person. Everything it carries is encrypted end to end, so the relay learns only that two devices talked. The product has its own relay server, which anyone can host; a GitHub repository the devices can both reach serves as one too, and so does a public magic-wormhole server, for pairing only.
 
@@ -133,7 +144,7 @@ Most of the time the user's devices find each other on the same network or over 
 
 This diagram shows what a vault repository holds and who writes it.
 
-![A vault repository](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/12-vault-repository.png)
+![A vault repository](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/12-vault-repository.png)
 
 A vault repository is an ordinary private GitHub repository. The devices read and commit through GitHub's REST API, without a clone. Every save is a commit, so the history is a backup; but the history also keeps old states of the vaults, encrypted under old keys. A small workflow in each vault repository therefore cuts the history at the retention the user chose (90 days by default), and the app cuts it at once after every key change, so an old key cannot open anything that is still kept. The workflow holds no key: it only rewrites commits.
 
@@ -141,7 +152,7 @@ A vault repository is an ordinary private GitHub repository. The devices read an
 
 This diagram shows a program's first request for a secret no grant covers yet, approved once and then for good.
 
-![How a program gets a secret](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/13-get-secret.png)
+![How a program gets a secret](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/13-get-secret.png)
 
 A **reference** names a secret: a path (`fleet/Cloud/AWS/root`), an entry's flat key (`db.main`) or its id, a field (`#UserName`; the password by default) and, in brackets, the values of dimensions such as the environment (`[env:prod]`). The program sends it and waits; it never sees the vault.
 
@@ -155,7 +166,7 @@ The [flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flo
 
 This diagram shows the ways a person reaches the same vaults.
 
-![The ways a person reaches the vaults](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/14-person.png)
+![The ways a person reaches the vaults](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/14-person.png)
 
 For a person, Tom Secrets Manager is a password manager. On the desktop the app browses and edits the vaults, generates passwords, shows one-time codes, types a login into any window, and warns about weak, reused, old or breached passwords; a breach check sends only the first characters of a password's hash to Have I Been Pwned. On the phone the same screens work in a phone or tablet layout. In the browser the extension fills logins, suggests new passwords and offers to save new ones. Where the operating system has its own autofill or passkey dialog, the product answers it.
 
@@ -171,7 +182,7 @@ The shared configuration declares the **dimensions** a value may depend on: the 
 
 This diagram shows how the service picks the value for `fleet/Db/main`, asked with `env` set to `prod` on the host `build-01`.
 
-![Resolving a reference with overlays](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/15-resolution.png)
+![Resolving a reference with overlays](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/15-resolution.png)
 
 Every entry at that logical path is a candidate. A candidate bound to another value of a dimension is dropped. The others are ranked dimension by dimension, in the configured order (host before platform before environment): bound to the asked value beats bound to the default, which beats unbound. The best one serves the request. When two rank equal, the service refuses the request as ambiguous rather than guess; the app's overlay editor shows each step for any host, platform and environment.
 
@@ -183,15 +194,15 @@ A new machine joins by **pairing** with one the user already has. The giving sid
 
 This diagram shows pairing on the same network, where the code finds the other device by itself.
 
-![Pairing on the LAN](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/16-pair-lan.png)
+![Pairing on the LAN](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/16-pair-lan.png)
 
 This diagram shows pairing over a VPN, where the user types the giving side's address.
 
-![Pairing over a VPN](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/17-pair-vpn.png)
+![Pairing over a VPN](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/17-pair-vpn.png)
 
 This diagram shows pairing through a relay, for devices with no way to each other.
 
-![Pairing through a relay](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/18-pair-relay.png)
+![Pairing through a relay](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/18-pair-relay.png)
 
 The relay carries the same exchange, frame by frame, and sees only encrypted bytes. The code's number names the slot on the relay; the relay itself is chosen on both sides, or read from the QR code.
 
@@ -201,7 +212,7 @@ Each route is drawn step by step in the [flows](https://github.com/al-the-bear/t
 
 This diagram shows a server's approval prompt reaching the user's desktop.
 
-![The approval link](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/19-approval-link.png)
+![The approval link](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/19-approval-link.png)
 
 Paired machines keep an **approval link**: while the user's desktop is unlocked, its service holds an encrypted connection to every paired host it approves for, directly or through a relay server. When a program on a server asks for a secret no grant covers, the prompt appears in the desktop app, and the answer goes back the same way. The link is a Noise KK handshake, which both sides authenticate with keys exchanged at pairing, with an ML-KEM-768 exchange beside every Diffie-Hellman.
 
@@ -211,7 +222,7 @@ The same link carries the device settings of a paired host, which the desktop re
 
 This diagram shows a shared vault and the file that lets each member open it.
 
-![A shared vault and its members](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/20-sharing.png)
+![A shared vault and its members](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/20-sharing.png)
 
 Each person has a **member key**, a hybrid `age` key (X25519 and ML-KEM-768) kept in their primary vault, and shares its public half as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key; the standard `age` tool can open it too. Adding a member writes that file again; removing one re-keys the vault and offers to rotate the secrets they saw.
 
@@ -219,15 +230,21 @@ A single entry can be shared without a shared vault: as an encrypted **share** f
 
 ## Security in brief
 
+This diagram shows the security features a secret passes on its way from the vault on GitHub to a program.
+
+![The protections along one request](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/21-protections.png)
+
+The vault arrives encrypted twice: the outer encryption and the KDBX file itself, whose key needs the master password through Argon2id; its version must not be older than the one the device has seen. The service opens it in memory only. A program reaches the service only over a socket of the user's, after its library has checked that the user's own service answers; the service measures the program through the operating system, not by its word, and keeps the measurement pinned to the connection. It answers only under a grant that a recorded approver signed with two signature schemes, or after the user approved, and writes every answer to an encrypted audit log.
+
 This diagram shows the layers around a vault as it lies on GitHub.
 
-![The layers of a stored vault](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/21-layers.png)
+![The layers of a stored vault](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/22-layers.png)
 
-A vault is a KDBX 4.1 file. Its key comes from the master password (and a key file, if the vault has one) through Argon2id with 64 MiB and 4 iterations, so each guess at the password costs an attacker real work. A vault in a repository can also be wrapped in an **outer** encryption: one random file key, wrapped in key slots. The slots are either one for the repository key every device holds, or one per device (each device's own MLKEM768-X25519 key pair) and one for a **recovery key** that only the emergency sheet holds. With a slot per device, a revoked device opens nothing written after its revocation. GitHub and anyone with access to the repository see only an encrypted blob.
+A vault is a KDBX 4.1 file. Its key comes from the master password (and a key file, if the vault has one) through Argon2id with 64 MiB and 4 iterations, so each guess at the password costs an attacker real work. Every open checks a vault's key derivation first and refuses one below Argon2id with 19 MiB and 2 passes, or one so heavy it would exhaust the device, so whoever can write the repository cannot weaken it. A vault in a repository can also be wrapped in an **outer** encryption: one random file key, wrapped in key slots. The slots are either one for the repository key every device holds, or one per device (each device's own MLKEM768-X25519 key pair) and one for a **recovery key** that only the emergency sheet holds. With a slot per device, a revoked device opens nothing written after its revocation. GitHub and anyone with access to the repository see only an encrypted blob.
 
 This diagram shows who holds which key.
 
-![Who holds which key](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/22-keys.png)
+![Who holds which key](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/23-keys.png)
 
 The **master password** is only in the user's head. After an unlock with it, the service keeps the primary's keys sealed in its memory, so a PIN (six characters or more) or Touch ID, Face ID or Windows Hello undoes an idle or screen lock; five wrong PINs, "Lock completely", a re-keyed primary, a restart or seven days end it. This quick unlock is set in the app, not in `tsm`. The app can also keep the primary's key, never the password, behind Touch ID or Windows Hello to skip the password after a restart. The **key files** and **repository keys** are in each device's OS keychain and on a printed **emergency sheet** as QR codes; a vault with a slot per device has a recovery key that only the emergency sheet holds. Each device has its own key pairs for approving, for the approval link and for its key slot in vault files, kept in its device settings under a key in the keychain, and never synced. The primary vault holds the keys of every other vault, so one unlock opens them all.
 
@@ -246,11 +263,13 @@ The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/mai
 
 This diagram shows a save that meets another device's change on GitHub.
 
-![A save merged with another device's change](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/23-sync.png)
+![A save merged with another device's change](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/24-sync.png)
 
 The devices never talk to a server of the product's own to sync: GitHub is the store. A save is a commit on top of the version the device last read. When another device saved first, the device reads the new version, merges the two **entry by entry** and commits again. A field only one side changed takes that side; a real conflict keeps the newer value, puts the other into the entry's history and shows it in the app's Conflicts view until the user settles it.
 
 The vaults are kept **in memory only** by default. A service holds the last file it fetched of every vault, still encrypted, while it runs, and serves it through an outage; an edit waits in memory and is written when GitHub is back, as on the phone. A restarted service waits for GitHub: an unlock that cannot fetch the primary and has no copy of it says so, and is tried again once GitHub answers. A desktop may keep an encrypted copy of each vault in an **offline cache** on its disk, so it starts without a network. The cache is a device setting, off by default; turning it off deletes the copies. The service refreshes the vaults every five minutes by default, at the cost of one small request when nothing moved.
+
+Every vault carries a **version** inside the encrypted file, which only a key holder can raise, and each device remembers the highest it has seen. A file older than that, put back on GitHub by someone who can write the repository, is never taken as current: the device keeps serving its copy, refuses to write, and asks the user which to keep.
 
 The **history compaction** keeps the repository from holding old keys' files forever; a history that was rewritten any other way is shown to the user, who decides which side wins.
 
@@ -274,6 +293,8 @@ Releases are built for macOS, Windows and Linux.
 
 ## Where to go next
 
+- [Tom Secrets Manager as your password manager](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md): the person's side, step by step, with the security of each step.
+- [Tom Secrets Manager for developers and servers](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md): the programs' side, from a laptop to a production server.
 - [The configuration reference](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/configuration.md): every file, setting, field and environment variable.
 - [The flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md): every flow of the product step by step, with its failures.
 - [The security model](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md): the encryption layers, every key and its lifecycle, trust, and the threat model.

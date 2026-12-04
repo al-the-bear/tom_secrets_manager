@@ -72,8 +72,10 @@ Each package's suite runs with `testkit :test` from its folder.
 
 The product as a whole (how the parts fit together, how secrets are kept
 safe, the main flows) is explained in the documentation set,
-[`doc/`](doc/README.md); start with the [overview](doc/overview.md). Each
-part's own documents:
+[`doc/`](doc/README.md); start with the [overview](doc/overview.md), then
+the articles on the [password manager](doc/password_manager.md) and on
+[developer and server secrets](doc/server_secrets.md). Each part's own
+documents:
 
 | Topic | Document |
 | --- | --- |

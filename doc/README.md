@@ -10,6 +10,8 @@ explain each part in detail; these documents tie them together.
 | Document | What it explains |
 | --- | --- |
 | [Overview](overview.md) | What Tom Secrets Manager is, its components, and how it works, for a reader who has never seen the code |
+| [The password manager](password_manager.md) | The product for a person, from the first start to sharing, with the security feature of each step |
+| [Developers and servers](server_secrets.md) | The product for programs, from a developer's machine to a production server approved from the desktop, with the security feature of each step |
 | [Configuration reference](configuration.md) | Every file and folder, `bootstrap.yaml`, the device settings, `tsm.config`, the vaults' fields, the environment variables, the integrations' files, `relay.yaml`, the build's settings and the apps' preferences; a check holds it to the code |
 | [Flows](flows.md) | Every flow step by step: first run, unlock, a client's request, pairing on every route, the approval link, sync, sharing, rotation, GitHub access, the browser, passkeys, the tools, import and export |
 | [Security model](security.md) | The encryption layers, every key with its lifecycle, unlocking, trust between programs, machines and people, post-quantum protection, rotation, memory hygiene, the threat model, and how it is verified |
@@ -149,34 +151,45 @@ when the export falls short. Its comment then reads
 The drawing's `data-tsm-source` attribute holds its source's hash (from
 `--hash`), so the check still notices a changed source.
 
-## The overview as an article
+## The articles
 
-The overview is written to become an article on Medium: it tells one
-story, each section reads on its own, and it names no repository internals
-outside its closing links. The article is generated from it:
-[`article/overview.medium.md`](article/overview.medium.md), with the
-diagrams' PNGs in `article/images/`. From `tom_secrets_build`:
+Three documents are written to become articles on Medium: each tells one
+story, each section reads on its own, and each names no repository
+internals outside its closing links.
+
+| Document | Article |
+| --- | --- |
+| [Overview](overview.md) | [`article/overview.medium.md`](article/overview.medium.md) |
+| [The password manager](password_manager.md) | [`article/password_manager.medium.md`](article/password_manager.medium.md) |
+| [Developers and servers](server_secrets.md) | [`article/server_secrets.medium.md`](article/server_secrets.medium.md) |
+
+The two companion articles follow one flow each and name the security
+feature at work in every step, under a paragraph headed **Security at this
+step**. Each article's diagrams' PNGs are in `article/images/<document>/`.
+From `tom_secrets_build`:
 
 ```text
 node tool/render_diagrams.mjs ../../tom_secrets_manager/doc
 node tool/export_article.mjs ../../tom_secrets_manager/doc
 ```
 
-The export differs from the overview in four ways:
+The export differs from its document in four ways:
 
 - each diagram's SVG image is replaced by its PNG, addressed on
   `raw.githubusercontent.com` (Medium fetches images by URL), and the
   diagram's HTML comment is left out;
 - each relative link becomes an absolute GitHub address in the
-  `tom_secrets_manager` repository, a link to a heading of the overview the
-  overview on GitHub;
+  `tom_secrets_manager` repository, a link to a heading of the document
+  the document on GitHub;
 - each paragraph and list item is on one line, as Medium's editor takes
   pasted text;
-- a comment on the first line says the file is generated.
+- a comment on the first line says the file is generated, and from which
+  document.
 
 The text in italics under the title is the article's subtitle. Never edit
-the article: edit the overview and export again. `ci.sh :docs` fails while
-the article is older than the overview (`export_article.mjs --check`); the
+an article: edit its document and export again. `ci.sh :docs` fails while
+an article is older than its document, or while `article/` holds anything
+that belongs to no article (`export_article.mjs --check`); the
 documentation check leaves the `article/` folder out, its lines being
 Medium's.
 

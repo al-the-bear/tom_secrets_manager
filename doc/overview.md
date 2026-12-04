@@ -24,6 +24,16 @@ person's logins and a machine's API keys, the same app edits both, and the
 same rules decide who may read them: a person unlocks them, and a program
 must be allowed before it gets a value.
 
+This overview tells the whole story. Two companion articles go deeper,
+and name the security feature at work in every step:
+
+- [Tom Secrets Manager as your password manager](password_manager.md):
+  the logins, passkeys and one-time codes of a person, on the desktop,
+  the phone and in the browser;
+- [Tom Secrets Manager for developers and servers](server_secrets.md):
+  the API keys and tokens of programs, on a developer's machine and on
+  production servers approved from the desktop.
+
 ## The idea in one picture
 
 This diagram shows the main pieces: people and programs on each machine, one
@@ -146,12 +156,23 @@ opens.
 The service never takes a program's word for who it is: it asks the
 operating system which process is on the other end of the socket, and reads
 that process's executable (or, for a Python or Node.js program, the script
-it runs). Every value it hands out is written to an encrypted audit log,
-without the value itself. It locks itself after 30 minutes without input by
-default. A lock keeps only the primary's keys, sealed in the service's
-memory, for a quick unlock with a PIN or the fingerprint; "Lock
-completely", a restart, five wrong PINs or seven days after the last unlock
-with the master password forget them too.
+it runs). The measurement stays with the connection: before every request
+the service checks that every process holding it is still the program it
+measured, so a process cannot connect and then turn into a granted program
+while another drives the socket. Every value it hands out is written to an
+encrypted audit log, without the value itself. It locks itself after 30
+minutes without input by default. A lock keeps only the primary's keys,
+sealed in the service's memory, for a quick unlock with a PIN or the
+fingerprint; "Lock completely", a restart, five wrong PINs or seven days
+after the last unlock with the master password forget them too.
+
+A service running on its own can also be administered from the manager app
+on another machine. `tsm remote enable` makes it listen on an address the
+user names, and `tsm remote pair` shows a one-time code that pairs one app
+device with it. The app then administers it over the **admin link**, the
+approval link's hybrid handshake under its own name: only a device paired by
+the code completes it, and failed handshakes block the address. Programs
+still reach the service only on the machine itself.
 
 ### The desktop app
 
@@ -306,6 +327,13 @@ the extension offers to save it, and the app takes it as a proposal. The
 extension also answers a site's passkey requests with passkeys from the
 vaults. Logins of system vaults never reach a browser.
 
+The service admits only the published extensions, which it reads from the
+browser host's command line; a development build of the extension only a
+development build of the service admits. It also reads the browser's own
+command line and refuses a browser under remote control (DevTools,
+Marionette, automation flags). A browser's approval names the browser and
+the extension, so it never covers another extension in the same browser.
+
 ### Safari
 
 This diagram shows the Safari extension's longer way to the service.
@@ -363,6 +391,12 @@ a key only when the user allowed forwarding. `tsm` is **git**'s and
 **Docker**'s credential helper, **AWS**'s `credential_process` and
 **kubectl**'s exec plugin. `tsm integrations` and the app's settings write
 the lines these tools need into their configuration files.
+
+A credential helper hands its answer to whatever ran the tool, so a
+helper's grant names the tool and who started it: git run from the user's
+terminal is covered, git run by a build script asks again. "Always, confirm
+each use" makes every use of a sensitive login ask a one-click
+confirmation.
 
 This diagram shows the operating systems' own autofill and passkey dialogs.
 
@@ -702,11 +736,47 @@ vault or a relay server's mailbox, where it expires after 30 days.
 
 ## Security in brief
 
+This diagram shows the security features a secret passes on its way from
+the vault on GitHub to a program.
+
+![The protections along one request](images/diagrams/overview/21-protections.svg)
+
+<!-- diagram 21-protections
+```mermaid
+flowchart LR
+  subgraph gh["GitHub"]
+    file[("Vault file")]:::vault
+  end
+  subgraph dev["The user's machine"]
+    svc("Secrets service"):::program
+    prog["Program"]:::client
+  end
+  approver("Approver: the app<br/&gt;here or on a paired desktop"):::program
+  file -- "TLS, a token for this repository,<br/&gt;outer encryption, KDBX,<br/&gt;version checked" --&gt; svc
+  svc -- "user-only socket,<br/&gt;the client checks who answers" --&gt; prog
+  prog -. "measured by the OS,<br/&gt;pinned to the connection" .-&gt; svc
+  approver -. "grant signed with<br/&gt;Ed25519 and ML-DSA-65" .-&gt; svc
+  class gh zoneRemote
+  class dev zoneDevice
+```
+-->
+
+The vault arrives encrypted twice: the outer encryption and the KDBX file
+itself, whose key needs the master password through Argon2id; its version
+must not be older than the one the device has seen. The service opens it
+in memory only. A program reaches the service only over a socket of the
+user's, after its library has checked that the user's own service
+answers; the service measures the program through the operating system,
+not by its word, and keeps the measurement pinned to the connection. It
+answers only under a grant that a recorded approver signed with two
+signature schemes, or after the user approved, and writes every answer to
+an encrypted audit log.
+
 This diagram shows the layers around a vault as it lies on GitHub.
 
-![The layers of a stored vault](images/diagrams/overview/21-layers.svg)
+![The layers of a stored vault](images/diagrams/overview/22-layers.svg)
 
-<!-- diagram 21-layers
+<!-- diagram 22-layers
 ```mermaid
 flowchart LR
   e["Entries:<br/&gt;logins, keys, tokens"]:::file
@@ -721,7 +791,10 @@ flowchart LR
 
 A vault is a KDBX 4.1 file. Its key comes from the master password (and a
 key file, if the vault has one) through Argon2id with 64 MiB and 4
-iterations, so each guess at the password costs an attacker real work. A vault
+iterations, so each guess at the password costs an attacker real work.
+Every open checks a vault's key derivation first and refuses one below
+Argon2id with 19 MiB and 2 passes, or one so heavy it would exhaust the
+device, so whoever can write the repository cannot weaken it. A vault
 in a repository can also be wrapped in an **outer** encryption: one random
 file key, wrapped in key slots. The slots are either one for the repository
 key every device holds, or one per device (each device's own MLKEM768-X25519
@@ -732,9 +805,9 @@ encrypted blob.
 
 This diagram shows who holds which key.
 
-![Who holds which key](images/diagrams/overview/22-keys.svg)
+![Who holds which key](images/diagrams/overview/23-keys.svg)
 
-<!-- diagram 22-keys
+<!-- diagram 23-keys
 ```mermaid
 flowchart LR
   person(["The user"]):::person --&gt; mp{{"Master password"}}:::key
@@ -795,9 +868,9 @@ between programs and machines, and the threat model in depth.
 
 This diagram shows a save that meets another device's change on GitHub.
 
-![A save merged with another device's change](images/diagrams/overview/23-sync.svg)
+![A save merged with another device's change](images/diagrams/overview/24-sync.svg)
 
-<!-- diagram 23-sync
+<!-- diagram 24-sync
 ```mermaid
 sequenceDiagram
   participant C as Offline cache
@@ -830,6 +903,12 @@ each vault in an **offline cache** on its disk, so it starts without a
 network. The cache is a device setting, off by default; turning it off
 deletes the copies. The service refreshes the vaults every five minutes by
 default, at the cost of one small request when nothing moved.
+
+Every vault carries a **version** inside the encrypted file, which only a
+key holder can raise, and each device remembers the highest it has seen. A
+file older than that, put back on GitHub by someone who can write the
+repository, is never taken as current: the device keeps serving its copy,
+refuses to write, and asks the user which to keep.
 
 The **history compaction** keeps the repository from holding old keys' files
 forever; a history that was rewritten any other way is shown to the user, who
@@ -872,6 +951,10 @@ Releases are built for macOS, Windows and Linux.
 
 ## Where to go next
 
+- [Tom Secrets Manager as your password manager](password_manager.md):
+  the person's side, step by step, with the security of each step.
+- [Tom Secrets Manager for developers and servers](server_secrets.md):
+  the programs' side, from a laptop to a production server.
 - [The configuration reference](configuration.md): every file, setting,
   field and environment variable.
 - [The flows](flows.md): every flow of the product step by step, with

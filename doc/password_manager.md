@@ -1,0 +1,556 @@
+# Tom Secrets Manager as your password manager
+
+*Your logins, passkeys and one-time codes in KeePass files that you own,
+kept in a private GitHub repository, filled in the browser, on the phone
+and in the operating system's own dialogs, with post-quantum protection
+between your devices. This article follows one person from the first
+start to the daily use, and names the security feature at work in each
+step.*
+
+## Why another password manager
+
+A commercial password manager keeps your vault in its own cloud, in its
+own format, behind its own account. Tom Secrets Manager keeps it in files
+you own: KDBX files, the format of KeePass, in a private GitHub repository
+of yours or in a folder on your disk. Any KeePass app can still open
+them. GitHub stores the encrypted files and keeps their history; there is
+no server of the product's own that holds your data.
+
+The same files can also hold the API keys and tokens of your programs,
+which the [article on developer and server secrets](server_secrets.md)
+describes. This article is about the person: the logins, passkeys, notes,
+one-time codes and keys you use every day.
+
+## The pieces you use
+
+This diagram shows the ways you reach your vaults, and the one service on
+each computer that holds them.
+
+![The ways you reach your vaults](images/diagrams/password_manager/1-pieces.svg)
+
+<!-- diagram 1-pieces
+```mermaid
+flowchart LR
+  you(["You"]):::person
+  subgraph desk["Your computer"]
+    app("Desktop app"):::program
+    ext["Browser extension"]:::client
+    os["OS autofill and<br/&gt;passkey dialogs"]:::client
+    svc("Secrets service"):::program
+  end
+  subgraph phone["Your phone"]
+    mob("Mobile app<br/&gt;with its own engine"):::program
+  end
+  subgraph gh["GitHub"]
+    repo[("Your vaults:<br/&gt;encrypted KDBX files")]:::vault
+  end
+  you --&gt; app
+  you --&gt; ext
+  you --&gt; os
+  you --&gt; mob
+  app -- admin endpoint --&gt; svc
+  ext -- browser host --&gt; svc
+  os -- provider --&gt; svc
+  svc -- fetch, commit --&gt; repo
+  mob -- fetch, commit --&gt; repo
+  class desk zoneDevice
+  class phone zoneDevice
+  class gh zoneRemote
+```
+-->
+
+On a computer, a **secrets service** runs in the background and holds the
+unlocked vaults in memory. Everything else asks it: the **desktop app**,
+where you browse and edit; the **browser extension**, which fills web
+pages; the operating system's own **autofill and passkey dialogs**. On a
+phone, which runs no background service, the **mobile app** carries the
+same engine inside itself.
+
+**Security at this step.**
+
+- The vaults are encrypted before they leave the device. GitHub sees only
+  encrypted files, their names, sizes and times.
+- The service's endpoints are the user's alone: another account on the
+  computer cannot connect.
+- The app checks which process answers before it sends anything. The
+  service then proves itself with its own identity key (ML-DSA-65 with
+  Ed25519), shown as eight words that you compare once, as SSH compares
+  a host key.
+
+## The first start
+
+This diagram shows what the First run wizard sets up.
+
+![What the first start sets up](images/diagrams/password_manager/2-first-run.svg)
+
+<!-- diagram 2-first-run
+```mermaid
+flowchart LR
+  you(["You"]):::person
+  wiz("First run wizard"):::program
+  subgraph keys["The keys"]
+    pw{{"Master password:<br/&gt;in your head only"}}:::key
+    kf{{"Key file<br/&gt;optional"}}:::key
+    rk{{"Repository key<br/&gt;optional"}}:::key
+  end
+  subgraph kept["Kept for the unlock and for emergencies"]
+    kc["OS keychain"]:::file
+    sheet["Emergency sheet"]:::file
+  end
+  prim[("Primary vault")]:::vault
+  repo["Private GitHub<br/&gt;repository"]:::external
+  svc("Secrets service"):::program
+  you --&gt; wiz
+  wiz -- creates --&gt; keys
+  keys -. "Argon2id, key file,<br/&gt;outer encryption" .-&gt; prim
+  prim -- one commit --&gt; repo
+  keys -- "key file,<br/&gt;repository key" --&gt; kept
+  kc -- at the unlock --&gt; svc
+```
+-->
+
+The wizard creates your **primary vault**: the one vault you unlock, which
+lists every other vault with its keys. You choose where it lives (a new or
+an existing private GitHub repository, or a file) and a **master
+password**. It can generate a **key file**, which adds to the master
+password, and a **repository key** for the outer encryption around the
+file on GitHub; both are recommended. It keeps them in the operating
+system's keychain, where the service takes them at each unlock, and offers
+the **emergency sheet**:
+a printout with every key as a QR code and a blank line for the master
+password, which you write by hand.
+
+**Security at this step.**
+
+- **Argon2id** turns the master password into the vault's key with 64 MiB
+  of memory and 4 passes, so every guess costs an attacker real work.
+  Every open checks a vault's key derivation first and refuses one below
+  19 MiB and 2 passes, so nobody who can write the repository can weaken
+  it.
+- The **key file** means a guessed password alone opens nothing.
+- The **outer encryption** wraps the KDBX file once more: GitHub sees an
+  encrypted blob, not even a KDBX header.
+- The keychain item trusts the service alone. On macOS another program
+  gets the system's prompt before it reads it.
+- The data directory is made the user's alone (0700 on macOS and Linux,
+  the user-only access list on Windows).
+- The **GitHub access** is a fine-grained token for that one repository,
+  or a sign-in with the product's GitHub App, whose token lasts eight
+  hours and is renewed by the service.
+
+## Unlocking, every day
+
+This diagram shows the first unlock of the day and a quick unlock after an
+idle lock.
+
+![Unlocking with the password, then with a PIN](images/diagrams/password_manager/3-unlock.svg)
+
+<!-- diagram 3-unlock
+```mermaid
+sequenceDiagram
+  participant Y as You
+  participant A as Desktop app
+  participant S as Secrets service
+  participant G as GitHub
+  Y-&gt;&gt;A: master password
+  A-&gt;&gt;S: unlock (sealed for this connection)
+  S-&gt;&gt;G: fetch the primary and the vaults
+  G--&gt;&gt;S: encrypted files
+  Note over S: open them in memory,<br/&gt;seal the primary's keys under your PIN
+  S--&gt;&gt;A: unlocked
+  Note over S: idle for 30 minutes: locked
+  Y-&gt;&gt;A: PIN or Touch ID
+  A-&gt;&gt;S: quick unlock
+  S-&gt;&gt;G: fetch again
+  S--&gt;&gt;A: unlocked
+```
+-->
+
+You type the master password once. The service fetches the vaults, opens
+them in memory and keeps the primary's keys sealed under a **PIN** of your
+choice (six characters or more) and a token the app keeps behind **Touch
+ID** or **Windows Hello**. After an idle or screen lock, the PIN or the
+fingerprint unlocks again; the vaults are fetched anew.
+
+**Security at this step.**
+
+- The master password is never stored anywhere. The app hands it to the
+  service sealed under a key of that one connection.
+- The vaults are in **memory only** by default: a lock drops them, and a
+  stolen laptop holds no copy. The offline cache, which keeps encrypted
+  copies on the disk, is a setting and off by default.
+- The PIN's sealed keys exist only in the running service's memory, under
+  Argon2id with a secret that is never written. Five wrong PINs, "Lock
+  completely", a restart or seven days after the last master-password
+  unlock end them.
+- The **lock modes**: after an idle time (30 minutes by default), at the
+  screen lock as well, or by hand only. A hard maximum unlocked time can
+  be set on top.
+- On macOS and Windows the app's window is excluded from screen capture.
+
+## Moving in
+
+This diagram shows an import from another password manager.
+
+![Importing from another password manager](images/diagrams/password_manager/4-import.svg)
+
+<!-- diagram 4-import
+```mermaid
+flowchart LR
+  old["Export file:<br/&gt;1Password, Enpass,<br/&gt;Bitwarden, a browser"]:::file
+  imp("Import screen"):::program
+  prev["Preview:<br/&gt;vaults, groups, types"]:::step
+  vault[("Your vaults")]:::vault
+  del["Delete the export"]:::step
+  old --&gt; imp
+  imp --&gt; prev
+  prev -- you confirm --&gt; vault
+  imp -- offered --&gt; del
+```
+-->
+
+The Import screen reads 1Password's 1PUX and CSV, Enpass's CSV,
+Bitwarden's JSON (plain or password-protected), the browsers' CSV
+exports and other KDBX files. You map what it found into new or existing
+vaults, check the preview, and import. Logins, cards, identities, notes,
+SSH keys and one-time-code secrets arrive as typed entries. Export works
+the other way: a vault or group as KDBX under a new password, as CSV or as
+Bitwarden JSON.
+
+**Security at this step.**
+
+- The export is read in memory. Afterwards the app offers to delete the
+  file, which holds every password in the clear.
+- A password-protected Bitwarden export is decrypted with its own key
+  derivation; an account-restricted one is refused.
+- Every export in CSV or JSON warns that it is plain text.
+
+## Signing in on a website
+
+This diagram shows a login filled by the browser extension.
+
+![Filling a login in the browser](images/diagrams/password_manager/5-browser-fill.svg)
+
+<!-- diagram 5-browser-fill
+```mermaid
+sequenceDiagram
+  participant Y as You
+  participant P as Web page
+  participant E as Extension
+  participant H as Browser host
+  participant S as Secrets service
+  Y-&gt;&gt;E: click the shield or Ctrl+Shift+L
+  E-&gt;&gt;H: match (the frame's address<br/&gt;as the browser reports it)
+  H-&gt;&gt;S: match
+  Note over S: measure the host, the browser<br/&gt;and the extension, check the grant
+  S--&gt;&gt;H: names of the matching logins
+  H--&gt;&gt;E: names, never a value
+  E--&gt;&gt;Y: the list, in the extension's own page
+  Y-&gt;&gt;E: pick one
+  E-&gt;&gt;H: fill this entry
+  H-&gt;&gt;S: get it
+  S--&gt;&gt;H: user name, password, code
+  H--&gt;&gt;E: the values
+  E-&gt;&gt;P: fill that one frame
+```
+-->
+
+A small shield appears in the login fields. A click on it, the shortcut
+Ctrl+Shift+L (Command+Shift+L on a Mac), the context menu or the toolbar
+button opens the page's logins. You pick one, and the extension fills the
+user name, the password and, when the form asks for one, the one-time
+code. Nothing is filled by itself. The first time a browser asks, the app
+asks you to approve that browser; "Always in this browser" remembers it.
+
+**Security at this step.**
+
+- The site is the address **the browser reports** for the frame, never
+  what the page says about itself. URL matching uses the Public Suffix
+  List, so `example.co.uk` never matches another `co.uk` site.
+- The list is drawn in the extension's own page inside a **closed shadow
+  root**, where the page's scripts cannot read it. The page gets only
+  the values of the login you picked, and only into that one frame.
+- The **browser host** is a separate program that the browser starts. The
+  service measures it, the browser above it and the extension that
+  started it. A release admits only the published extensions; a browser
+  under remote control (DevTools, Marionette, automation flags) is
+  refused.
+- A **browser grant** names the browser and the extension, so one
+  extension's approval never covers another in the same browser.
+- **System vaults**, the ones meant for programs, never reach a browser.
+
+## Saving a new login
+
+This diagram shows a new login offered for saving.
+
+![Saving a new login as a proposal](images/diagrams/password_manager/6-proposal.svg)
+
+<!-- diagram 6-proposal
+```mermaid
+flowchart LR
+  form["You sign in<br/&gt;with a new login"]:::step
+  ext["Extension:<br/&gt;Save in Tom Secrets Manager?"]:::client
+  chk{"Known<br/&gt;already?"}:::decision
+  prop["Proposal"]:::file
+  app("Desktop app:<br/&gt;Proposals screen"):::program
+  vault[("A vault you choose")]:::vault
+  form --&gt; ext
+  ext -- check, no value back --&gt; chk
+  chk -- no --&gt; prop
+  prop --&gt; app
+  app -- save or update --&gt; vault
+```
+-->
+
+When you sign in with a login the vaults do not hold, or change a
+password, the extension asks whether to save it. Save sends it to the app
+as a **proposal**; the Proposals screen lets you save it as a new login,
+update the one you had (the old password goes to its history) or drop it.
+At a new-password field the shield suggests a generated password.
+
+**Security at this step.**
+
+- The check whether a login is known compares inside the service and
+  answers yes or no, never a stored value.
+- The extension holds the new password only until you answer, the tab
+  closes or two minutes pass.
+- Proposals live in the app's memory; a lock forgets them. Nothing is
+  written to a vault until you decide.
+
+## Passkeys
+
+This diagram shows a sign-in with a passkey kept in your vault.
+
+![Signing in with a passkey](images/diagrams/password_manager/7-passkey.svg)
+
+<!-- diagram 7-passkey
+```mermaid
+sequenceDiagram
+  participant P as Web page
+  participant B as Browser or OS dialog
+  participant S as Secrets service
+  P-&gt;&gt;B: navigator.credentials.get
+  B-&gt;&gt;S: the site's passkeys
+  Note over S: the site checked against<br/&gt;the passkey's relying party
+  S--&gt;&gt;B: names and credential ids
+  B-&gt;&gt;S: sign with this one
+  Note over S: the private key stays here
+  S--&gt;&gt;B: the signature
+  B--&gt;&gt;P: the assertion
+```
+-->
+
+Passkeys are kept in the login of their site, in the fields KeePassXC
+uses, so they are synced and backed up like everything else. The browser
+extension answers a site's passkey requests; on macOS the AutoFill
+provider does, on Android the mobile app, and on Windows 11 a passkey
+plugin answers Windows' own dialog in any browser or app.
+
+**Security at this step.**
+
+- The private key **never leaves** the service (on the Mac, the AutoFill
+  snapshot sealed under a key behind Touch ID). The browser, the
+  extension and the plugin get signatures only.
+- The site is checked against the passkey's relying party before
+  anything is listed.
+- A new passkey is saved into the site's login only after you confirm
+  it in the app.
+
+## One-time codes, auto-type and quick access
+
+The entry editor shows the current one-time code. It takes the secret as
+an `otpauth://` link, as base32 or hex, from Google Authenticator's export,
+or from a QR code read from an image, the clipboard or a screen capture.
+
+**Auto-type** types a login into any window: the quick-access popup
+(Ctrl+Shift+Space, Command+Shift+Space on a Mac) finds an entry, Enter
+copies the password, and Alt+Enter types it. A second hotkey types the
+entry associated with the active window.
+
+**Security at this step.**
+
+- Auto-type is bound to the **window and process** it matched. Another
+  window taking the focus stops it, and so does macOS's secure input.
+- A copied password is cleared from the clipboard after 30 seconds. On
+  Windows it is kept out of the clipboard history and the cloud
+  clipboard.
+- The QR code of a screen capture is decoded in memory and never saved.
+
+## On your phone
+
+This diagram shows a phone set up by pairing with your desktop.
+
+![Setting up the phone by pairing](images/diagrams/password_manager/8-phone.svg)
+
+<!-- diagram 8-phone
+```mermaid
+sequenceDiagram
+  participant D as Desktop app
+  participant M as Mobile app
+  participant G as GitHub
+  D-&gt;&gt;D: open a pairing window,<br/&gt;show a code and its QR code
+  M-&gt;&gt;D: scan the QR code, connect
+  Note over D,M: SPAKE2 on the code,<br/&gt;with ML-KEM-768 inside
+  D--&gt;&gt;M: the bundle: chosen vaults,<br/&gt;their keys, the tokens
+  Note over M: keys into the keychain or Keystore
+  M-&gt;&gt;G: fetch the vaults at each unlock
+  Note over M: in memory only,<br/&gt;Face ID or fingerprint after the first unlock
+```
+-->
+
+A phone joins by **pairing** with the desktop app: the app shows a short
+code such as `7-guitar-orbit` and its QR code, and the phone scans it. On
+the same network the phone finds the desktop by itself; across networks a
+relay carries the exchange. After the first unlock with the master
+password, Face ID, Touch ID or the fingerprint opens the app. It refreshes
+while open, writes an edit at once and merges what other devices changed.
+On Android it is the system's Autofill service and passkey provider.
+
+**Security at this step.**
+
+- **SPAKE2** turns the short code into a strong key, with an
+  **ML-KEM-768** exchange inside, so a recording of the pairing stays
+  unreadable even to a future quantum computer. One wrong guess burns the
+  code; the window closes after five minutes.
+- The bundle never carries a private key, the master password or the
+  allow list.
+- The vaults are fetched at each unlock and held **in memory only**; the
+  app locks 30 seconds after it goes to the background.
+- On Android the app's screens cannot be captured; on iOS a cover hides
+  them when the app leaves the foreground. A copied value goes to the
+  local clipboard, marked sensitive, never to other devices.
+- Android Autofill fills a web form only from browsers on an allow-list
+  and only the focused frame; an app is served only when the site's
+  Digital Asset Links name it.
+
+## Every device in sync
+
+This diagram shows two devices saving at the same time.
+
+![Two saves merged entry by entry](images/diagrams/password_manager/9-sync.svg)
+
+<!-- diagram 9-sync
+```mermaid
+sequenceDiagram
+  participant L as Laptop
+  participant G as GitHub
+  participant P as Phone
+  L-&gt;&gt;G: commit version 12
+  P-&gt;&gt;G: commit on version 11
+  G--&gt;&gt;P: refused: the branch moved
+  P-&gt;&gt;G: fetch version 12
+  Note over P: merge entry by entry,<br/&gt;check it is not older
+  P-&gt;&gt;G: commit version 13
+  L-&gt;&gt;G: refresh: version 13
+```
+-->
+
+Every save is a commit on top of the version the device last read. When
+another device saved first, the two are merged **entry by entry**: a field
+only one side changed takes that side, and a real conflict keeps the
+newer value, puts the other into the entry's history and shows it in the
+Conflicts view.
+
+**Security at this step.**
+
+- Every vault carries a **version inside the encrypted file**, and each
+  device remembers the highest it has seen. Someone who puts an older
+  file back on GitHub, for instance to bring back a password you
+  changed, is noticed: the device keeps its copy and asks you.
+- A workflow in the vault repository **cuts the history** at the
+  retention you chose (90 days by default), and the app cuts it at once
+  after a key change, so old keys open nothing that is still kept.
+- With **per-device key slots**, each device opens the file with a key
+  pair of its own, and a revoked device opens nothing written after its
+  revocation.
+
+## Keeping your passwords healthy
+
+The Health report lists weak passwords (by zxcvbn, which knows your
+entry's own words), passwords used more than once, passwords older than
+a year, entries about to expire, short SSH keys and **breached**
+passwords. Each line opens its entry.
+
+**Security at this step.**
+
+- The breach check sends Have I Been Pwned only the **first five
+  characters** of the password's SHA-1 hash and asks for a padded answer,
+  so neither the request nor the answer's size tells which password was
+  checked.
+- It runs in the app, never in the service, and can be turned off for
+  one entry or for all.
+
+## Sharing with your family
+
+This diagram shows a vault shared with another person.
+
+![A vault shared with another person](images/diagrams/password_manager/10-share.svg)
+
+<!-- diagram 10-share
+```mermaid
+flowchart LR
+  you(["You"]):::person
+  her(["Your partner"]):::person
+  yk{{"Your member key"}}:::key
+  hk{{"Her member key"}}:::key
+  sv[("Shared vault")]:::vault
+  rf["Recipients file:<br/&gt;the vault's keys"]:::file
+  you --- yk
+  her --- hk
+  rf -. encrypted to .-&gt; yk
+  rf -. encrypted to .-&gt; hk
+  rf -. opens .-&gt; sv
+```
+-->
+
+Each person has a **member key**, which the Sharing screen makes the first
+time it opens and shows as text, a file or a QR code. A **shared vault**
+keeps its keys in a recipients file beside it, encrypted to every
+member's key. A single entry can be shared without a shared vault: as an
+encrypted share for chosen members, or under a passphrase.
+
+**Security at this step.**
+
+- A member key is a hybrid **`age`** key: X25519 and ML-KEM-768. The
+  standard `age` tool opens the recipients file with a member's key too.
+- You compare the first 20 characters of the other person's
+  **fingerprint** before you add them; the date you checked it is kept.
+- Removing a member **re-keys** the vault and offers to rotate the
+  passwords they saw.
+
+## When something goes wrong
+
+- **A lost phone or laptop.** Another of your devices revokes it (or the
+  master password does, when there is no other). Vaults with per-device
+  slots are written again without its slot, and its GitHub access is
+  withdrawn. It held no vault on its disk.
+- **A device that cannot unlock.** The emergency sheet holds the key files
+  and repository keys; with the master password they open the vaults
+  anywhere, in any KeePass app once the outer encryption is removed.
+- **A forgotten master password.** Nothing recovers it: it exists only in
+  your head and on the blank line of your sheet, if you wrote it there.
+- **A key that is due.** The Keys screen shows every key with its age and
+  rotates it: a guided rotation adds the new key beside the old one,
+  waits until every device has it, switches and then drops the old one.
+
+## What it does not protect against
+
+- Malware running as you on an unlocked computer: it can read what the
+  screen shows and ask the service as a program, which then asks you.
+- A keylogger that catches the master password, together with the key
+  file from the keychain.
+- A master password and an emergency sheet both lost.
+- What GitHub sees around the files: names, sizes and commit times.
+
+The [security model](security.md) treats every layer and key in depth.
+
+## Where to go next
+
+- [The overview](overview.md): every part of the product in one story.
+- [Developer and server secrets](server_secrets.md): the same vaults for
+  programs, scripts and servers.
+- [The desktop app's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_app/doc/user_guide.md),
+  with a screenshot of every screen.
+- [The mobile app's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_mobile/doc/user_guide.md).
+- [The browser extension's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_browser/doc/user_guide.md).
+- [The flows](flows.md): every flow step by step.
