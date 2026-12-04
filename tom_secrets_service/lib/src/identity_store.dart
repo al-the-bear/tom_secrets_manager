@@ -30,6 +30,7 @@ import 'package:ffi/ffi.dart';
 import 'package:tom_secrets_client/admin.dart'
     show
         TomSecretsMacKeychain,
+        tomSecretsKeychainFileFor,
         tomSecretsErrSecItemNotFound,
         tomSecretsServiceIdentityKeychainAccount,
         tomSecretsKeychainService;
@@ -37,8 +38,18 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 /// The identity key's store of this platform, or null where the file is
 /// the store (Linux).
-TomSecretsIdentitySecretStore? tomSecretsPlatformIdentityStore() {
-  if (Platform.isMacOS) return TomSecretsKeychainIdentityStore();
+TomSecretsIdentitySecretStore? tomSecretsPlatformIdentityStore({
+  String? dataDirectory,
+}) {
+  if (Platform.isMacOS) {
+    // A scratch installation's keychain file (TSM_KEYCHAIN), never for the
+    // user's default data directory.
+    return TomSecretsKeychainIdentityStore(
+      keychainPath: dataDirectory == null
+          ? null
+          : tomSecretsKeychainFileFor(dataDirectory),
+    );
+  }
   if (Platform.isWindows) return const TomSecretsDpapiIdentityStore();
   return null;
 }

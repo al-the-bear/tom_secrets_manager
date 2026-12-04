@@ -270,7 +270,9 @@ Future<void> main() async {
         identityStore: windowsSystem != null
             ? TomSecretsTpmIdentityStore()
             : systemKey == null && !bootstrap.identityKeyInFile
-            ? tomSecretsPlatformIdentityStore()
+            ? tomSecretsPlatformIdentityStore(
+                dataDirectory: bootstrap.dataDirectory,
+              )
             : null,
         agentPipe: windowsSystem?.agentPipe ?? TomSecretsRuntime.agentPipe,
         windowsSystem: windowsSystem,

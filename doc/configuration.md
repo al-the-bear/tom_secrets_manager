@@ -548,6 +548,7 @@ those.
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
+| `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
 | `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |

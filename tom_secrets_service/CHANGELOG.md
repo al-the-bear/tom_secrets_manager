@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.43.1
+
+- macOS: with `TSM_KEYCHAIN`, a service of a data directory other than the
+  user's default one keeps its item and its identity key's item in that
+  keychain file, not the login keychain (the release's smoke test).
+
 ## 0.43.0
 
 - Helpers' grants (tsm_vuln6): `tsm aws-credentials` and `tsm

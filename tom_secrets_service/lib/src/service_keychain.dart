@@ -66,6 +66,9 @@ Future<TomSecretStore> tomSecretsServiceKeychain(
     TomSecretsKeychainBundle(
       account: tomSecretsServiceKeychainAccount(dataDirectory),
       label: tomSecretsServiceKeychainLabel,
+      // A scratch installation's keychain file (TSM_KEYCHAIN), never for
+      // the user's default data directory.
+      keychainPath: tomSecretsKeychainFileFor(dataDirectory),
     ),
   );
   if (tomSecretsIsDefaultDataDirectory(dataDirectory)) {
