@@ -1186,6 +1186,34 @@ tells; it needs the user's own clicks. A browser binary replaced on disk
 starts as the browser: that needs write access to it. (`service/service.dart`,
 `service/approvals.dart`, `protocol.md` 5.5, decision 64.)
 
+**Clickjacking of the extension's page elements.** A page of a site whose
+logins the vaults hold (a cross-site scripting hole, a taken-over subdomain)
+can restyle, cover or move the hosts of the extension's closed shadow
+roots, and so steer the user's clicks onto the shield, the list or the save
+bar: a click on its own decoy button fills the login, and the page reads
+it. Before it acts on a click there, the content script checks that the
+element:
+
+- is drawn normally (its own and its ancestors' opacity multiplied at least
+  0.95; no filter that hides, no clip, mask, blend, shrinking or turning);
+- is where the extension put it, at its size and mostly in the window;
+- takes its own clicks (`elementsFromPoint`) and has nothing painted over
+  it that lets them through (an element in the top layer, or one at the
+  highest z-index after it);
+- was not shown, resized or moved, nor the page scrolled, in the last
+  500 ms.
+
+In Chromium the list's and the bar's own frames also ask the browser
+whether they are seen (IntersectionObserver v2, which sees every cover and
+fading). A login is filled only into fields the user can see: drawn
+normally, at least 60 × 16 px, in the window, the topmost element at their
+centre. A refused click does nothing and says why. The extension's
+`npm run clickjack` plays the attacks (hidden, faint, filtered, covered and
+moving lists, a hidden shield, hidden fields, a hidden bar, a hidden
+suggested password) in Chromium and Firefox, with the visible elements
+clicked on purpose as controls.
+(`tom_secrets_browser/extension/src/visibility.ts`, `src/seen.ts`.)
+
 **Tom servers** read their configuration's `secret:local:` references through
 `tom_secrets_provider`, a client like any other: the service measures the
 server's process and answers by its grants, and the first request of a new
@@ -1588,6 +1616,7 @@ are held in memory.
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
 | A malicious program of the same user | It is measured and gets nothing from the service without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time. Through `tsm` it reaches only what a grant of its own command (`tsm run`) or of itself as the caller (`tsm get`) covers; a program of its own named `tsm` is not the service's `tsm`. What a granted program was handed is outside this: a value `tsm run --map` put into a command's environment, or a `--file`, it reads while the command runs (residual risks below) |
+| A page of a site whose logins the vaults hold hiding, fading, covering or moving the extension's shield, list or save bar to steer the user's clicks onto them (DOM-based clickjacking), or hiding the fields it fills | The extension acts on a click only when the element is drawn normally, in its place, uncovered and not just moved (in Chromium also as the browser sees the frame), and fills only fields the user can see |
 | A program of the same user starting a granted program with an environment that runs its own code inside it (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, ...) | The service reads the start environment and refuses a request carrying an injection variable the device does not allow (except for Apple's own programs, whose environment macOS hides) |
 | A module or library planted beside a granted program | A pinned grant pins every file of the program's folder where the user can write it |
 | A member of a shared vault, or a repository writer, weakening a vault's key derivation or making it exhausting | Every open checks the header's derivation before deriving the key: below Argon2id 19 MiB, 2 passes, or above 1 GiB, 32 passes, it is refused |

@@ -83,6 +83,7 @@ A small shield appears in the login fields. A click on it, the shortcut Ctrl+Shi
 
 - The site is the address **the browser reports** for the frame, never what the page says about itself. URL matching uses the Public Suffix List, so `example.co.uk` never matches another `co.uk` site.
 - The list is drawn in the extension's own page inside a **closed shadow root**, where the page's scripts cannot read it. The page gets only the values of the login you picked, and only into that one frame.
+- A page **cannot trick your click** onto the shield, the list or the save bar by hiding, fading, covering or moving them: a click counts only when what you clicked is shown as it should be, uncovered and not just moved, and a login goes only into fields you can see.
 - The **browser host** is a separate program that the browser starts. The service measures it, the browser above it and the extension that started it. A release admits only the published extensions; a browser under remote control (DevTools, Marionette, automation flags) is refused.
 - A **browser grant** names the browser and the extension, so one extension's approval never covers another in the same browser.
 - **System vaults**, the ones meant for programs, never reach a browser.
