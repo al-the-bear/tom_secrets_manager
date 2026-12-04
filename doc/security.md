@@ -953,6 +953,38 @@ Node.js, Bun, Deno, Dart, Java, Ruby, Perl, the shells, PowerShell) the
 identity is the script with its SHA-256. (`service/peer_identity.dart`,
 `service/identity.dart`.)
 
+**Injection variables.** Another program of the user could start a granted
+program with an environment that makes it run other code: `LD_PRELOAD`,
+`DYLD_INSERT_LIBRARIES` (any program without macOS's hardened runtime),
+`PYTHONPATH`, `PYTHONHOME`, `NODE_OPTIONS`, `PERL5OPT`, `RUBYOPT`,
+`JAVA_TOOL_OPTIONS`, `BASH_ENV`, `ZDOTDIR` and the others protocol.md 7.1
+lists. The measured program and its hash would be the granted ones while the
+attacker's code ran inside it; each was reproduced on macOS, Linux and
+Windows. So the service reads the environment each process was started
+with (Linux `/proc/<pid>/environ`, macOS `KERN_PROCARGS2`, Windows the
+process parameters block) and keeps the names of the injection variables
+set in it, never their values. A request from a process carrying one is
+refused (`denied`, reason `injected`, the variables named) and audited,
+unless the device setting `allowedInjectionVariables` names it; `tsm settings
+set allowedInjectionVariables=PYTHONPATH` allows one, whatever its value. For
+the service's own `tsm get` the caller's variables count too. macOS hides
+the environment of Apple's own programs (`/bin/bash`, `/bin/zsh`,
+`/usr/bin/perl`): such a process is served as before, and `BASH_ENV` or
+`ZDOTDIR` given to a script running under them is not seen. A library the
+program loads itself later is its own behaviour and is not compared.
+(`service/peer_identity.dart`, `service/service.dart`, `service/agent.dart`,
+`client/admin/injection_variables.dart`.)
+
+**The program's folder.** Python imports modules from the script's own
+folder first, and a Windows program loads libraries from its own folder
+first; a `json.py` planted beside a script ran inside it. A pinned grant
+therefore pins the program's folder too when the user can write it: every
+entry by name, each file by its SHA-256 (a folder of more than 2,000
+entries by names and sizes). A planted, edited or removed file there asks
+again. A folder only an administrator writes (`/usr/bin`, `%ProgramFiles%`)
+pins the program file alone. A pin recorded before takes the folder as it
+is at its next use. (`service/identity.dart` `tomSecretsPinnedState`.)
+
 **The measurement stays pinned to its connection.** A process could connect,
 then `exec` into a program that holds a grant (the PID stays), while a
 forked sibling holding the same socket sends the requests and reads the
@@ -1514,6 +1546,8 @@ are held in memory.
 | A stolen laptop, switched off or locked | No vault is on the disk unless the offline cache or a `file:` vault keeps one, encrypted as stored; the keychain items need the user's login; without the master password the key files open nothing |
 | A stolen or read GitHub account | The repository holds only encrypted files, so it reads nothing and can change no secret. It can put an older file back (the repository's own history) or rewrite the history: each vault's version lies inside the encrypted file, each device knows the highest it has seen (and a paired device the giver's), and an older file is never taken as current but flagged `rolled_back` for the user, served from the copy held; a compaction trailer counts only from the head the device knew or with a file that is not older; revocations are remembered by each device and grants end. What remains is below |
 | A malicious program of the same user | It is measured and gets nothing without a signed grant or an approval; it cannot forge a grant without an approver's private keys. Through a credential helper it reaches only what a grant of its own chain covers (`exe-from-chain`), and a grant that confirms each use asks every time. Through `tsm` it reaches only what a grant of its own command (`tsm run`) or of itself as the caller (`tsm get`) covers; a program of its own named `tsm` is not the service's `tsm` |
+| A program of the same user starting a granted program with an environment that runs its own code inside it (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS`, ...) | The service reads the start environment and refuses a request carrying an injection variable the device does not allow (except for Apple's own programs, whose environment macOS hides) |
+| A module or library planted beside a granted program | A pinned grant pins every file of the program's folder where the user can write it |
 | A member of a shared vault, or a repository writer, weakening a vault's key derivation or making it exhausting | Every open checks the header's derivation before deriving the key: below Argon2id 19 MiB, 2 passes, or above 1 GiB, 32 passes, it is refused |
 | Another user's process at the desktop app's one-instance port | It cannot prove `app.port`'s token, so the app ignores it; a launch that finds no proof starts the app instead of ending |
 | A program that changed after it was granted | A pinned grant no longer matches its hash |

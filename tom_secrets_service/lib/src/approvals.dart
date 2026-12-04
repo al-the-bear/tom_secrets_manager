@@ -24,6 +24,7 @@ import 'access.dart';
 import 'audit.dart';
 import 'identity.dart';
 import 'log.dart';
+import 'peer_identity.dart' show tomSecretsUserCanWrite;
 import 'settings_change.dart';
 
 /// What the approvals need from the service.
@@ -410,14 +411,21 @@ final class TomSecretsGrant {
 final class TomSecretsApprovals
     implements TomSecretsAccessPolicy, TomSecretsLookupPolicy {
   /// The approvals of [service].
-  TomSecretsApprovals(this.service, {TomSecretsFileHashes? hashes})
-    : hashes = hashes ?? TomSecretsFileHashes();
+  TomSecretsApprovals(
+    this.service, {
+    TomSecretsFileHashes? hashes,
+    this.canWriteFolder = tomSecretsUserCanWrite,
+  }) : hashes = hashes ?? TomSecretsFileHashes();
 
   /// The service.
   final TomSecretsApprovalHost service;
 
   /// The file hashes pins are checked with.
   final TomSecretsFileHashes hashes;
+
+  /// Whether this user can write a folder: a pinned grant pins the
+  /// program's folder too when it can (tsm_vuln8).
+  final bool Function(String folder) canWriteFolder;
 
   final List<TomSecretsGrant> _grants = [];
   final List<TomSecretsGrant> _pending = [];
@@ -882,8 +890,22 @@ final class TomSecretsApprovals
   Future<bool> _pinHolds(TomSecretsGrant g, TomSecretsIdentity identity) async {
     final pin = g.pin;
     if (pin is TomSecretsPinOff) return true;
-    final current = hashes.hashOf(_pinnedFile(g.subject, identity));
+    final current = tomSecretsPinnedState(
+      _pinnedFile(g.subject, identity),
+      hashes,
+      canWrite: canWriteFolder,
+    );
     final recorded = service.trust.pins[g.id];
+    // A pin recorded before the folder was pinned (the file's hash alone):
+    // the folder as it is now is recorded at this first use (tsm_vuln8).
+    if (recorded != null &&
+        !recorded.contains(' ') &&
+        current != null &&
+        current.startsWith('$recorded folder:')) {
+      service.trust.pins[g.id] = current;
+      await service.writeTrust();
+      return true;
+    }
     if (recorded == null) {
       // First use on this host: the hash it was granted for (DP-18).
       if (current == null) return false;

@@ -81,7 +81,8 @@ The prompt shows the program as the service measured it, the secret and the host
 - **Peer measurement:** the service asks the operating system which process is connected and reads its executable, or for an interpreted program (Python, Node.js and others) the script and its SHA-256. A program's own claim about its name counts for nothing.
 - The measurement stays **pinned to the connection**: every process that holds the socket must still be the program measured, checked before every request. A process that connects and then turns into a granted program while a sibling drives the socket is refused.
 - A grant counts only when an approver key recorded at pairing signed it with **both Ed25519 and ML-DSA-65**. A line written into the vault by anyone else is ignored.
-- A **pinned** grant holds only while the executable's hash is the one recorded, so a replaced binary asks again.
+- A **pinned** grant holds only while the executable's hash is the one recorded, so a replaced binary asks again. Where you can write the program's folder, every file there is pinned too: a module planted or changed beside a script asks again.
+- A program started with an environment that runs other code inside it (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS` and similar) is **refused**, unless the device allows that variable (`tsm settings set allowedInjectionVariables=PYTHONPATH`).
 - `never` beats `allow`; grants **expire** after a year unless used; prompts are rate-limited, and three refusals hold the program back for ten minutes.
 - Every value handed out is written to an **encrypted audit log**, without the value.
 

@@ -76,6 +76,10 @@ abstract interface class TomSecretsAgentHost {
 
   /// The user's `known_hosts`, read for the names of a destination.
   String? get knownHostsFile;
+
+  /// The injection variables a peer may carry (the device setting
+  /// `allowedInjectionVariables`, protocol.md 7.1), while unlocked.
+  Set<String> get allowedInjectionVariables;
 }
 
 /// One accepted agent connection, whatever carries it.
@@ -428,6 +432,7 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
     final identity = _identity;
     if (identity == null) return const [];
     if (host.isLocked) return agent._keptFor(identity);
+    if (_injected(identity) != null) return const [];
     final keys = await agent._keys();
     await agent._keepForLocked(keys);
     final policy = host.agentPolicy;
@@ -473,6 +478,11 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
         host.log.info('agent_sign', {'outcome': 'locked'});
         return null;
       }
+    }
+    final injected = _injected(identity);
+    if (injected != null) {
+      _auditRefusal(request, 'denied:injected');
+      return null;
     }
     final keys = await agent._keys();
     final key = keys
@@ -541,6 +551,23 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
     } finally {
       private?.dispose();
     }
+  }
+
+  /// The injection variables [identity] carries that the device does not
+  /// allow (protocol.md 7.1, tsm_vuln8), or null: such a peer lists no key
+  /// and signs nothing.
+  List<String>? _injected(TomSecretsIdentity identity) {
+    final found =
+        identity.injectionToCheck
+            .difference(host.allowedInjectionVariables)
+            .toList()
+          ..sort();
+    if (found.isEmpty) return null;
+    host.log.info('agent_refused', {
+      'reason': 'injected',
+      'variables': found.join(','),
+    });
+    return found;
   }
 
   void _auditRefusal(TomSecretsSshSignRequest request, String outcome) {

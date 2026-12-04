@@ -7,6 +7,7 @@
 /// time, and pinning by hash with its development relaxation.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -15,7 +16,8 @@ import 'package:crypto/crypto.dart';
 final class TomSecretsProcessInfo {
   /// Process [pid] running [exe] (its real path) with [args] (`argv[1..]`),
   /// in [cwd], started at [startTime] (an OS value, compared only for
-  /// equality), child of [parentPid], owned by [uid].
+  /// equality), child of [parentPid], owned by [uid]; started with the
+  /// injection variables [injection].
   const TomSecretsProcessInfo({
     required this.pid,
     required this.exe,
@@ -24,6 +26,7 @@ final class TomSecretsProcessInfo {
     required this.startTime,
     required this.parentPid,
     required this.uid,
+    this.injection,
   });
 
   /// The process id.
@@ -46,6 +49,12 @@ final class TomSecretsProcessInfo {
 
   /// The OS user: a number on Linux and macOS, a SID string on Windows.
   final Object uid;
+
+  /// The names of the injection variables set in the environment the
+  /// process was started with (`tomSecretsInjectionVariablesIn`; never
+  /// their values), or null when its environment could not be read (macOS
+  /// hides the environment of Apple's own programs).
+  final List<String>? injection;
 }
 
 /// The identity of a client (protocol.md 7.1): shown, matched and audited.
@@ -68,7 +77,22 @@ final class TomSecretsIdentity {
     this.browserExtension,
     this.productTsm = false,
     this.command,
+    this.injection,
   });
+
+  /// The injection variables the client was started with (protocol.md 7.1),
+  /// by name, or null when its environment could not be read. A request
+  /// from a client carrying one is refused unless the device allows it.
+  final List<String>? injection;
+
+  /// The injection variables that decide whether this client is served:
+  /// its own and, for a call of the service's own `tsm` that hands the
+  /// values to its caller (`tsm get`), the caller's (`parent.injection`).
+  Set<String> get injectionToCheck => {
+    ...?injection,
+    if (productTsm)
+      for (final n in (parent?['injection'] as List?) ?? const []) '$n',
+  };
 
   /// Whether the client is the service's own `tsm` (an executable the
   /// service admits as an admin, protocol.md 6.1), as the service measured
@@ -124,6 +148,7 @@ final class TomSecretsIdentity {
     browserExtension: browserExtension ?? this.browserExtension,
     productTsm: productTsm ?? this.productTsm,
     command: productTsm == null ? this.command : command,
+    injection: injection,
   );
 
   /// Whether the arguments and the working directory could be read (an
@@ -159,9 +184,10 @@ final class TomSecretsIdentity {
   /// The working directory ('' when it could not be read).
   final String cwd;
 
-  /// The parent process: `{exe, args?, script?, parent?: {exe}}`: its
-  /// script (a real path) when it is an interpreter running one, its own
-  /// parent (the launcher) when it could be read.
+  /// The parent process: `{exe, args?, script?, injection?, parent?:
+  /// {exe}}`: its script (a real path) when it is an interpreter running
+  /// one, the injection variables it was started with when its environment
+  /// could be read, its own parent (the launcher) when it could be read.
   final Map<String, Object?>? parent;
 
   /// The executable that started the parent (the parent's `parent.exe`),
@@ -206,6 +232,7 @@ final class TomSecretsIdentity {
       browserExtension: json['browserExtension'] as String?,
       productTsm: json['tsm'] == true,
       command: json['command'] as String?,
+      injection: (json['injection'] as List?)?.map((n) => '$n').toList(),
     );
   }
 
@@ -225,6 +252,7 @@ final class TomSecretsIdentity {
     'browserExtension': ?browserExtension,
     if (productTsm) 'tsm': true,
     'command': ?command,
+    'injection': ?injection,
   };
 
   @override
@@ -498,6 +526,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
           'exe': parent.exe,
           'args': ?parent.args,
           'script': ?_scriptOf(parent, interpreters),
+          'injection': ?parent.injection,
           if (launcher != null) 'parent': {'exe': launcher.exe},
         };
   final rule = interpreters.ruleFor(process.exe);
@@ -511,6 +540,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
       pid: process.pid,
       parent: parentJson,
       complete: complete,
+      injection: process.injection,
     );
   }
   final target = _target(rule, args, process.cwd);
@@ -525,6 +555,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
       pid: process.pid,
       parent: parentJson,
       complete: complete,
+      injection: process.injection,
     );
   }
   final script = target.isPath
@@ -544,6 +575,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
     pid: process.pid,
     parent: parentJson,
     complete: complete,
+    injection: process.injection,
   );
 }
 
@@ -592,6 +624,66 @@ final class TomSecretsFileHashes {
       return null;
     }
   }
+}
+
+// ── The program's folder (tsm_vuln8) ─────────────────────────────────────
+
+/// At most this many entries of a folder are read by their contents; a
+/// larger folder is pinned by its entries' names, types and sizes.
+const int tomSecretsFolderPinEntries = 2000;
+
+/// What a pinned grant pins of the program [file] (protocol.md 7.3): its
+/// SHA-256, and when the user can write its folder ([canWrite]) the
+/// contents of that folder as well (` folder:<sha256>` over every entry's
+/// name and type, a file's own SHA-256, a link's target), so a module or
+/// library planted or changed beside the program asks again. Null when the
+/// file cannot be read.
+String? tomSecretsPinnedState(
+  String file,
+  TomSecretsFileHashes hashes, {
+  required bool Function(String folder) canWrite,
+}) {
+  final own = hashes.hashOf(file);
+  if (own == null) return null;
+  final folder = File(file).parent.path;
+  if (!canWrite(folder)) return own;
+  final digest = _folderDigest(folder, hashes);
+  return digest == null ? own : '$own folder:$digest';
+}
+
+String? _folderDigest(String folder, TomSecretsFileHashes hashes) {
+  final List<FileSystemEntity> entries;
+  try {
+    entries = Directory(folder).listSync(followLinks: false)
+      ..sort((a, b) => a.path.compareTo(b.path));
+  } on FileSystemException {
+    return null;
+  }
+  final byContent = entries.length <= tomSecretsFolderPinEntries;
+  final lines = StringBuffer();
+  for (final e in entries) {
+    final name = e.path.substring(folder.length);
+    switch (e) {
+      case Link():
+        String target;
+        try {
+          target = e.targetSync();
+        } on FileSystemException {
+          target = '?';
+        }
+        lines.writeln('$name l $target');
+      case Directory():
+        lines.writeln('$name d');
+      case File():
+        final content = byContent
+            ? hashes.hashOf(e.path)
+            : '${e.statSync().size}';
+        lines.writeln('$name f ${content ?? '?'}');
+      default:
+        lines.writeln('$name ?');
+    }
+  }
+  return sha256.convert(utf8.encode(lines.toString())).toString();
 }
 
 // ── Pinning (DP-18) ──────────────────────────────────────────────────────

@@ -188,6 +188,27 @@ void main() {
     expect(signed.last['refs'], ['team/~${keys.deployUuid}']);
   }, skip: _keygen == null ? 'no ssh-keygen' : false);
 
+  test(
+    'a client started with an injection variable the device does not '
+    'allow is listed no key (tsm_vuln8); allowed, it is',
+    () async {
+      await start();
+      final injected = {...env(), 'NODE_OPTIONS': '--require /demo/evil.js'};
+      var r = await Process.run(_sshAdd!, ['-L'], environment: injected);
+      expect('${r.stdout}', isNot(contains('Deploy key')));
+      await admin.request('settings.set', {
+        'device': {
+          'allowedInjectionVariables': ['NODE_OPTIONS'],
+        },
+      });
+      r = await Process.run(_sshAdd!, ['-L'], environment: injected);
+      expect('${r.stdout}', contains('Deploy key'));
+      // macOS hides the environment of its own ssh-add: Linux only.
+    },
+    skip: _sshAdd == null ? 'no ssh-add' : false,
+    testOn: 'linux',
+  );
+
   test('a never grant: the key is not listed to that client', () async {
     await start();
     await admin.request('grants.add', {

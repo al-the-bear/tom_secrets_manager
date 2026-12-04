@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.45.0
+
+- The injection variables (protocol.md 7.1, decision 68): the service reads
+  the environment each requesting process was started with (Linux
+  `/proc/<pid>/environ`, macOS `KERN_PROCARGS2`, Windows the process
+  parameters block) and keeps the names of the injection variables set in
+  it (`LD_PRELOAD`, `DYLD_*`, `PYTHONPATH`, `NODE_OPTIONS`, ...). A request,
+  `match`, `propose`, passkey or ssh-agent request from a process carrying
+  one the device setting `allowedInjectionVariables` does not name is
+  refused (`denied`, reason `injected`) and audited; for the service's own
+  `tsm get` the caller's count too.
+- A pin covers the program's folder where the user can write it: every
+  entry by name, each file by its SHA-256 (`tomSecretsPinnedState`); a pin
+  recorded before takes the folder at its next use.
+- Needs `tom_secrets_core` 0.2.55 and `tom_secrets_client` 0.2.44.
+
 ## 0.44.0
 
 - A grant of the service's own `tsm` names the program it hands the values

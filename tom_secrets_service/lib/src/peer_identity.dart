@@ -12,6 +12,7 @@
 /// | arguments | `/proc/<pid>/cmdline` | `sysctl(KERN_PROCARGS2)` | `NtQueryInformationProcess(ProcessCommandLineInformation)` |
 /// | working directory | `/proc/<pid>/cwd` | `proc_pidinfo(PROC_PIDVNODEPATHINFO)` | the process parameters block (`ReadProcessMemory`) |
 /// | start time, parent | `/proc/<pid>/stat` | `proc_pidinfo(PROC_PIDTBSDINFO)` | `GetProcessTimes`, the process snapshot |
+/// | injection variables (names) | `/proc/<pid>/environ` | `sysctl(KERN_PROCARGS2)` after the arguments | the process parameters block's environment (`ReadProcessMemory`) |
 ///
 /// The start time is read before and after the inspection; a process that
 /// changed under the measurement (PID reuse) is not identified. A peer of
@@ -44,6 +45,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:tom_secrets_client/admin.dart'
+    show tomSecretsInjectionVariablesIn;
 
 import 'identity.dart';
 
@@ -278,6 +281,43 @@ Object? tomSecretsOwnUid() {
   }
 }
 
+/// Whether this user can write the folder [path] (where a module or a
+/// library planted beside a program would be loaded from, tsm_vuln8): on
+/// Linux and macOS `access(W_OK)`; on Windows any folder outside the
+/// system's and the programs' folders (`%SystemRoot%`, `%ProgramFiles%`,
+/// `%ProgramFiles(x86)%`), which only administrators write.
+bool tomSecretsUserCanWrite(String path) {
+  if (Platform.isWindows) {
+    final lower = path.toLowerCase();
+    for (final v in const ['SystemRoot', 'ProgramFiles', 'ProgramFiles(x86)']) {
+      final root = Platform.environment[v];
+      if (root != null &&
+          root.isNotEmpty &&
+          (lower == root.toLowerCase() ||
+              lower.startsWith('${root.toLowerCase()}\\'))) {
+        return false;
+      }
+    }
+    return true;
+  }
+  try {
+    final access = DynamicLibrary.process()
+        .lookupFunction<
+          Int32 Function(Pointer<Utf8>, Int32),
+          int Function(Pointer<Utf8>, int)
+        >('access');
+    final native = path.toNativeUtf8();
+    try {
+      return access(native, 2) == 0; // W_OK
+    } finally {
+      calloc.free(native);
+    }
+  } on Object {
+    // Unknown: as writable, so the folder is pinned.
+    return true;
+  }
+}
+
 /// The start time of process [pid] as the OS gives it, or null.
 int? tomSecretsStartTimeOf(int pid) {
   try {
@@ -334,6 +374,17 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
   final uidLine = File(
     '/proc/$pid/status',
   ).readAsLinesSync().firstWhere((l) => l.startsWith('Uid:'));
+  // The environment the process was started with: its injection variables
+  // by name, never a value kept.
+  List<String>? injection;
+  try {
+    final environ = File('/proc/$pid/environ').readAsBytesSync();
+    injection = tomSecretsInjectionVariablesIn(
+      utf8.decode(environ, allowMalformed: true).split('\u0000'),
+    );
+  } on FileSystemException {
+    injection = null;
+  }
   return TomSecretsProcessInfo(
     pid: pid,
     exe: tomSecretsRealPath(exe, null),
@@ -342,6 +393,7 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
     startTime: stat.start,
     parentPid: stat.ppid,
     uid: int.parse(uidLine.split(RegExp(r'\s+'))[1]),
+    injection: injection,
   );
 }
 
@@ -411,7 +463,12 @@ String? _macCwd(int pid) {
   }
 }
 
-List<String>? _macArgs(int pid) {
+/// The arguments and the injection variables of [pid] from
+/// `KERN_PROCARGS2`: argc, the exec path, padding, argv, then the
+/// environment and the loader's own strings. The injection variables are
+/// null when nothing follows the arguments: macOS hides the environment of
+/// Apple's own programs.
+({List<String> args, List<String>? injection})? _macProcArgs(int pid) {
   final sysctl = _libc
       .lookupFunction<
         Int32 Function(
@@ -465,7 +522,21 @@ List<String>? _macArgs(int pid) {
         argv.add(utf8.decode(bytes.sublist(start, i), allowMalformed: true));
         i++;
       }
-      return argv.isEmpty ? const [] : argv.sublist(1);
+      final rest = <String>[];
+      while (i < bytes.length) {
+        final start = i;
+        while (i < bytes.length && bytes[i] != 0) {
+          i++;
+        }
+        if (i > start) {
+          rest.add(utf8.decode(bytes.sublist(start, i), allowMalformed: true));
+        }
+        i++;
+      }
+      return (
+        args: argv.isEmpty ? const <String>[] : argv.sublist(1),
+        injection: rest.isEmpty ? null : tomSecretsInjectionVariablesIn(rest),
+      );
     } finally {
       calloc.free(buf);
     }
@@ -481,10 +552,12 @@ TomSecretsProcessInfo? _macInfo(int pid) {
   final info = _macBsdInfo(pid);
   final exe = _macPath(pid);
   if (info == null || exe == null) return null;
+  final procArgs = _macProcArgs(pid);
   return TomSecretsProcessInfo(
     pid: pid,
     exe: tomSecretsRealPath(exe, null),
-    args: _macArgs(pid),
+    args: procArgs?.args,
+    injection: procArgs?.injection,
     cwd: _macCwd(pid),
     startTime: info.start,
     parentPid: info.ppid,
@@ -867,6 +940,70 @@ String? _windowsCwd(int pid) {
   }
 }
 
+/// The injection variables of [pid]'s environment block (x64: the PEB's
+/// ProcessParameters at 0x20, its Environment at 0x80 and EnvironmentSize
+/// at 0x3F0; UTF-16 `NAME=value` entries, an empty one ends them), by name;
+/// null when the process cannot be read.
+List<String>? _windowsInjection(int pid) {
+  final handle = _openProcess(_processQueryInformation | _processVmRead, pid);
+  if (handle == 0) return null;
+  final read = _kernel32
+      .lookupFunction<
+        Int32 Function(IntPtr, IntPtr, Pointer<Void>, IntPtr, Pointer<IntPtr>),
+        int Function(int, int, Pointer<Void>, int, Pointer<IntPtr>)
+      >('ReadProcessMemory');
+  final basic = calloc<Uint8>(48);
+  final ptr = calloc<IntPtr>();
+  final value = calloc<IntPtr>();
+  try {
+    if (_ntQuery(handle, 0, basic.cast(), 48, nullptr) != 0) return null;
+    final peb = (basic + 8).cast<IntPtr>().value;
+    if (read(handle, peb + 0x20, ptr.cast(), 8, nullptr) == 0) return null;
+    final params = ptr.value;
+    if (read(handle, params + 0x80, value.cast(), 8, nullptr) == 0) {
+      return null;
+    }
+    final address = value.value;
+    if (read(handle, params + 0x3F0, value.cast(), 8, nullptr) == 0) {
+      return null;
+    }
+    // At most 1 MiB: a block larger than that is not read.
+    final size = min(value.value, 1 << 20);
+    if (address == 0 || size <= 0) return null;
+    final block = calloc<Uint16>(size ~/ 2 + 1);
+    try {
+      if (read(handle, address, block.cast(), size, nullptr) == 0) {
+        return null;
+      }
+      final units = block.asTypedList(size ~/ 2);
+      final entries = <String>[];
+      var start = 0;
+      for (var i = 0; i < units.length; i++) {
+        if (units[i] != 0) continue;
+        if (i == start) break;
+        // Windows names ignore case: `node_options` is NODE_OPTIONS.
+        final entry = String.fromCharCodes(units, start, i);
+        final at = entry.indexOf('=');
+        entries.add(
+          at <= 0
+              ? entry
+              : '${entry.substring(0, at).toUpperCase()}${entry.substring(at)}',
+        );
+        start = i + 1;
+      }
+      return tomSecretsInjectionVariablesIn(entries);
+    } finally {
+      calloc.free(block);
+    }
+  } finally {
+    calloc
+      ..free(basic)
+      ..free(ptr)
+      ..free(value);
+    _closeHandle(handle);
+  }
+}
+
 int? _windowsParent(int pid) {
   final snapshot = _kernel32
       .lookupFunction<IntPtr Function(Uint32, Uint32), int Function(int, int)>(
@@ -918,6 +1055,7 @@ TomSecretsProcessInfo? _windowsInfo(int pid) {
       startTime: start,
       parentPid: _windowsParent(pid),
       uid: uid,
+      injection: _windowsInjection(pid),
     );
   } finally {
     _closeHandle(handle);

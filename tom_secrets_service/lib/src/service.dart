@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.44.0';
+const String tomSecretsServiceVersion = '0.45.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -1247,6 +1247,10 @@ final class TomSecretsService
 
   @override
   String? get knownHostsFile => config.knownHostsFile;
+
+  @override
+  Set<String> get allowedInjectionVariables =>
+      settings.allowedInjectionVariables.toSet();
 
   /// Unlocks with [keys] (the master password and key file, which the
   /// service holds masked while unlocked): opens the primary, the device
@@ -3926,6 +3930,15 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
   if (served != null && (served is! List || served.any((s) => s is! String))) {
     return 'servedStores is a list of store names';
   }
+  final allowed = device['allowedInjectionVariables'];
+  if (allowed != null &&
+      (allowed is! List ||
+          allowed.any(
+            (v) => v is! String || !tomSecretsIsInjectionVariable(v),
+          ))) {
+    return 'allowedInjectionVariables is a list of injection variables '
+        '(protocol.md 7.1)';
+  }
   for (final key in ['defaultEnvironment', 'approvalLink']) {
     final v = device[key];
     if (v != null && (v is! String || v.isEmpty)) return '$key is a string';
@@ -4466,7 +4479,7 @@ final class _ClientSession {
   /// Waits for an unlock as `get` does (protocol.md 5.6 step 3): true when
   /// the service is unlocked, else the client was answered `locked`.
   Future<bool> _unlocked(int id, Map<String, Object?> m) async {
-    if (!service.isLocked) return true;
+    if (!service.isLocked) return !_injected(id);
     final wait = m['wait'] != false;
     final timeoutMs = m['timeoutMs'];
     var timeout = service.settings.approvalTimeout;
@@ -4478,10 +4491,38 @@ final class _ClientSession {
     if (wait && service._hasSubscribers) {
       service._emit({'op': 'unlock_needed', 'identity': _identity!.toJson()});
       connection.send({'op': 'progress', 'id': id, 'pending': 'unlock'});
-      if (await service.waitUnlocked(timeout)) return true;
+      if (await service.waitUnlocked(timeout)) return !_injected(id);
     }
     connection.sendError(id, 'locked', 'the service is locked');
     return false;
+  }
+
+  /// Whether the client carries an injection variable the device does not
+  /// allow (protocol.md 7.1): a program started with `LD_PRELOAD`,
+  /// `PYTHONPATH`, `NODE_OPTIONS` and the like may run another program's
+  /// code inside the one a grant names (tsm_vuln8). Such a request is
+  /// answered `denied` (reason `injected`, the variables by name) and
+  /// audited; the device setting `allowedInjectionVariables` lets named
+  /// ones through.
+  bool _injected(int id) {
+    final allowed = service.settings.allowedInjectionVariables.toSet();
+    final found = _identity!.injectionToCheck.difference(allowed).toList()
+      ..sort();
+    if (found.isEmpty) return false;
+    service.log.info('client_refused', {
+      'reason': 'injected',
+      'variables': found.join(','),
+      'exe': _identity!.exe,
+    });
+    _auditLookup('environment ${found.join(',')}', 'denied:injected');
+    connection.sendError(
+      id,
+      'denied',
+      'the program was started with ${found.join(', ')}, which can run '
+          'other code inside it',
+      {'reason': 'injected', 'variables': found},
+    );
+    return true;
   }
 
   Future<void> _request(int id, String op, Map<String, Object?> m) async {

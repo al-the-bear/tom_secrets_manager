@@ -159,12 +159,14 @@ that process's executable (or, for a Python or Node.js program, the script
 it runs). The measurement stays with the connection: before every request
 the service checks that every process holding it is still the program it
 measured, so a process cannot connect and then turn into a granted program
-while another drives the socket. Every value it hands out is written to an
-encrypted audit log, without the value itself. It locks itself after 30
-minutes without input by default. A lock keeps only the primary's keys,
-sealed in the service's memory, for a quick unlock with a PIN or the
-fingerprint; "Lock completely", a restart, five wrong PINs or seven days
-after the last unlock with the master password forget them too.
+while another drives the socket. A program started with an environment that
+runs other code inside it (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS` and
+the like) is refused unless the device allows that variable. Every value it
+hands out is written to an encrypted audit log, without the value itself. It
+locks itself after 30 minutes without input by default. A lock keeps only
+the primary's keys, sealed in the service's memory, for a quick unlock with
+a PIN or the fingerprint; "Lock completely", a restart, five wrong PINs or
+seven days after the last unlock with the master password forget them too.
 
 A service running on its own can also be administered from the manager app
 on another machine. `tsm remote enable` makes it listen on an address the
