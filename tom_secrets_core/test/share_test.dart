@@ -53,14 +53,14 @@ void main() {
     return e;
   }
 
-  test('the document: what an entry carries, read back', () {
+  test('the document: what an entry carries, read back', () async {
     final file = newTestVault(demoCredentials, 'mine');
     final share = tomSecretsShareOf(
       [login(file)],
       from: (name: 'Alice', fingerprint: alice.recipient.fingerprint),
       now: DateTime.utc(2026, 11, 19, 12),
     );
-    final back = TomSecretsShare.decode(share.encode());
+    final back = await TomSecretsShare.decode(await share.encode());
     expect(back.from?.name, 'Alice');
     expect(back.from?.fingerprint, alice.recipient.fingerprint);
     expect(back.created, DateTime.utc(2026, 11, 19, 12));
@@ -185,17 +185,23 @@ void main() {
       tomSecretsReadShare(other, [TomSecretsAgeHybridIdentity(alice)]),
       refused(TomSecretsShareFailure.format),
     );
-    expect(
-      () => TomSecretsShare.decode(
+    await expectLater(
+      TomSecretsShare.decode(
         utf8.encode(
-          '{"format": "tsm.share", "version": 2, "entries": [], '
+          '{"format": "tsm.share", "version": 1, "entries": [], '
           '"created": "2026-11-19T00:00:00Z"}',
         ),
       ),
       refused(TomSecretsShareFailure.format),
     );
-    expect(
-      () => TomSecretsShare.decode(utf8.encode('not json')),
+    await expectLater(
+      TomSecretsShare.decode(
+        utf8.encode('{"format": "tsm.share", "version": 3, "body": "{}"}'),
+      ),
+      refused(TomSecretsShareFailure.format),
+    );
+    await expectLater(
+      TomSecretsShare.decode(utf8.encode('not json')),
       refused(TomSecretsShareFailure.format),
     );
   });

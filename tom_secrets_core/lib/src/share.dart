@@ -7,11 +7,19 @@
 /// repository carries them in.
 ///
 /// - **The package** ([TomSecretsShare]): the entries as a small JSON
-///   document (`{"format": "tsm.share", "version": 1, ...}`): per entry its
-///   title, fields (with their protection), tags, attachments, expiry, the
-///   entry type (`tsm.type`) and its `tsm.key`; never the vault's metadata,
-///   history or other `tsm.*` fields. It names who sent it, as the sender
-///   says (`from`: name and member-key fingerprint).
+///   document: per entry its title, fields (with their protection), tags,
+///   attachments, expiry, the entry type (`tsm.type`) and its `tsm.key`;
+///   never the vault's metadata, history or other `tsm.*` fields. It names
+///   who sent it (`from`: name and member id, the member key's
+///   fingerprint) and whom they wrote it to (`to`: the recipients' member
+///   ids; empty under a passphrase).
+/// - **The signature** (version 2: `format` `tsm.share`, `version` 2, the
+///   JSON above as the string `body`, and `signatures`): the body is signed
+///   by the sender's member signing key (member_keys.dart; label
+///   `tsm-share-v2`, protocol.md 9.4), whose public half the body carries.
+///   A recipient trusts the sender line only when that key is the one their
+///   record of the member names ([tomSecretsShareTrust]). Version 1 (no
+///   body, no signature) is still read, as unsigned.
 /// - **Encryption** ([tomSecretsWriteShare]): an `age` v1 file to members'
 ///   hybrid keys (the default), under a passphrase (`age`'s scrypt
 ///   recipient) or to classical keys alone, which is not protected against a
@@ -33,12 +41,15 @@ import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'mapping.dart';
+import 'member_keys.dart';
+import 'signed_objects.dart';
 
 /// The `format` of a share's JSON document.
 const tomSecretsShareFormat = 'tsm.share';
 
-/// The version of the share's JSON document this code writes and reads.
-const tomSecretsShareVersion = 1;
+/// The version of the share's JSON document this code writes; it reads 1
+/// (unsigned) and 2.
+const tomSecretsShareVersion = 2;
 
 /// The file extension of a share saved as a file.
 const tomSecretsShareExtension = '.tsmshare';
@@ -175,13 +186,32 @@ final class TomSecretsSharedEntry {
 /// their member key.
 typedef TomSecretsShareSender = ({String name, String fingerprint});
 
+/// A share's signature as read: the sender's signing key the body names,
+/// its id, and whether the signatures verify under it.
+final class TomSecretsShareSignature {
+  /// A signature by [signingKey] ([valid]: both of its signatures verify).
+  const TomSecretsShareSignature(this.signingKey, {required this.valid});
+
+  /// The signing key the body names.
+  final TomSecretsApproverPublicKey signingKey;
+
+  /// Its id ([tomSecretsSigningKeyId]), compared with a member's record.
+  String get keyId => tomSecretsSigningKeyId(signingKey);
+
+  /// Whether the signatures verify (Ed25519 and ML-DSA-65).
+  final bool valid;
+}
+
 /// A share: entries for another person, and who sent them when.
 final class TomSecretsShare {
-  /// A share of [entries] from [from], made at [created].
+  /// A share of [entries] from [from], made at [created], written [to]
+  /// those member ids, with its [signature] as read.
   const TomSecretsShare({
     required this.entries,
     required this.created,
     this.from,
+    this.to,
+    this.signature,
   });
 
   /// The entries.
@@ -193,22 +223,43 @@ final class TomSecretsShare {
   /// Who sent it, as they say, or null.
   final TomSecretsShareSender? from;
 
-  /// The JSON document, UTF-8.
-  Uint8List encode() => utf8.encode(
-    jsonEncode({
-      'format': tomSecretsShareFormat,
-      'version': tomSecretsShareVersion,
-      'created': created.toUtc().toIso8601String(),
-      if (from != null)
-        'from': {'name': from!.name, 'fingerprint': from!.fingerprint},
-      'entries': [for (final e in entries) e._toJson()],
-    }),
-  );
+  /// The member ids it was written to (empty: under a passphrase; null: not
+  /// said, a version-1 share).
+  final List<String>? to;
 
-  /// The share of the JSON document [bytes]. Throws
-  /// [TomSecretsShareException] ([TomSecretsShareFailure.format]) for one
-  /// that is not a share this version reads.
-  factory TomSecretsShare.decode(List<int> bytes) {
+  /// Its signature (null: unsigned).
+  final TomSecretsShareSignature? signature;
+
+  Map<String, Object?> _body(TomSecretsApproverPublicKey? signingKey) => {
+    'created': created.toUtc().toIso8601String(),
+    if (from != null)
+      'from': {'name': from!.name, 'fingerprint': from!.fingerprint},
+    'to': ?to,
+    'signingKey': ?signingKey?.toJson(),
+    'entries': [for (final e in entries) e._toJson()],
+  };
+
+  /// The JSON document (version 2), UTF-8, signed by [signer] (the
+  /// sender's member signing key) when given.
+  Future<Uint8List> encode({TomSecretsApproverKey? signer}) async {
+    final body = jsonEncode(_body(signer?.publicKey));
+    final document = signer == null
+        ? <String, Object?>{'body': body}
+        : await signer.signObject(TomSecretsSignedLabels.share, {'body': body});
+    return utf8.encode(
+      jsonEncode({
+        'format': tomSecretsShareFormat,
+        'version': tomSecretsShareVersion,
+        ...document,
+      }),
+    );
+  }
+
+  /// The share of the JSON document [bytes] (version 1 or 2), its
+  /// signatures verified. Throws [TomSecretsShareException]
+  /// ([TomSecretsShareFailure.format]) for one that is not a share this
+  /// version reads.
+  static Future<TomSecretsShare> decode(List<int> bytes) async {
     final Object? json;
     try {
       json = jsonDecode(utf8.decode(bytes));
@@ -218,16 +269,61 @@ final class TomSecretsShare {
     if (json is! Map || json['format'] != tomSecretsShareFormat) {
       throw _malformed('not a Tom Secrets Manager share');
     }
-    if (json['version'] != tomSecretsShareVersion) {
-      throw _malformed(
-        'a share of version ${json['version']}: update the app to read it',
-      );
+    switch (json['version']) {
+      case 1:
+        return _fromBody(json.cast<String, Object?>(), signature: null);
+      case 2:
+        final body = _string(json['body'], 'the body');
+        final Object? parsed;
+        try {
+          parsed = jsonDecode(body);
+        } on FormatException {
+          throw _malformed('the body is not JSON');
+        }
+        if (parsed is! Map) throw _malformed('the body is not an object');
+        final signatures = json['signatures'];
+        TomSecretsShareSignature? signature;
+        if (signatures != null) {
+          final key = parsed['signingKey'];
+          if (key is! Map) {
+            throw _malformed('a signed share names no signing key');
+          }
+          final TomSecretsApproverPublicKey public;
+          try {
+            public = TomSecretsApproverPublicKey.fromJson(
+              key.cast<String, Object?>(),
+            );
+          } on Object {
+            throw _malformed('the signing key is not one');
+          }
+          final accepted = await tomSecretsAcceptedBy(
+            TomSecretsSignedLabels.share,
+            {'body': body, 'signatures': signatures},
+            [public],
+          );
+          signature = TomSecretsShareSignature(public, valid: accepted != null);
+        }
+        return _fromBody(parsed.cast<String, Object?>(), signature: signature);
+      default:
+        throw _malformed(
+          'a share of version ${json['version']}: update the app to read it',
+        );
     }
+  }
+
+  static TomSecretsShare _fromBody(
+    Map<String, Object?> json, {
+    required TomSecretsShareSignature? signature,
+  }) {
     final entries = json['entries'];
     if (entries is! List || entries.isEmpty) {
       throw _malformed('a share without entries');
     }
     final from = json['from'];
+    final to = json['to'];
+    if (to != null && (to is! List || to.any((t) => t is! String))) {
+      throw _malformed('the recipients are not a list of member ids');
+    }
     return TomSecretsShare(
       entries: [for (final e in entries) TomSecretsSharedEntry._fromJson(e)],
       created:
@@ -239,8 +335,87 @@ final class TomSecretsShare {
               fingerprint: _string(from['fingerprint'], 'the fingerprint'),
             )
           : null,
+      to: (to as List?)?.cast<String>(),
+      signature: signature,
     );
   }
+}
+
+/// What a recipient may believe of a share's sender
+/// ([tomSecretsShareTrust]).
+enum TomSecretsShareTrust {
+  /// Signed by the signing key the user's record of the named member
+  /// holds, and written to the user (or under a passphrase).
+  verified,
+
+  /// Signed by the named member's key, but written to someone else: passed
+  /// on to the user.
+  forwarded,
+
+  /// It names a member of the user's directory but is not signed (a
+  /// version-1 share, or one without a signature): anyone with the user's
+  /// public key could have written it.
+  unsigned,
+
+  /// Signed, naming a member whose record has no signing key yet (received
+  /// from an older key file): it cannot be checked.
+  noSigningKeyOnRecord,
+
+  /// Signed by another key than the named member's: a forgery. Refused.
+  wrongSigningKey,
+
+  /// Its signature does not verify: a forgery or a damaged share. Refused.
+  badSignature,
+
+  /// It names someone who is not among the user's members.
+  unknownSender,
+
+  /// It does not say who sent it.
+  anonymous,
+}
+
+/// Whether a share of this trust is refused (not imported).
+bool tomSecretsShareRefused(TomSecretsShareTrust trust) =>
+    trust == TomSecretsShareTrust.wrongSigningKey ||
+    trust == TomSecretsShareTrust.badSignature;
+
+/// What [share]'s sender line may say to a user with [members] in their
+/// directory and [ownIds] (their member keys' member ids), with the member
+/// it names when one of [members] does.
+({TomSecretsShareTrust trust, TomSecretsMember? member}) tomSecretsShareTrust(
+  TomSecretsShare share, {
+  required List<TomSecretsMember> members,
+  required Set<String> ownIds,
+}) {
+  final signature = share.signature;
+  if (signature != null && !signature.valid) {
+    return (trust: TomSecretsShareTrust.badSignature, member: null);
+  }
+  final from = share.from;
+  if (from == null) {
+    return (trust: TomSecretsShareTrust.anonymous, member: null);
+  }
+  final member = members
+      .where((m) => m.recipient.fingerprint == from.fingerprint)
+      .firstOrNull;
+  if (member == null) {
+    return (trust: TomSecretsShareTrust.unknownSender, member: null);
+  }
+  if (signature == null) {
+    return (trust: TomSecretsShareTrust.unsigned, member: member);
+  }
+  final recorded = member.signingKey;
+  if (recorded == null) {
+    return (trust: TomSecretsShareTrust.noSigningKeyOnRecord, member: member);
+  }
+  if (recorded != signature.keyId) {
+    return (trust: TomSecretsShareTrust.wrongSigningKey, member: member);
+  }
+  final to = share.to;
+  if (to != null && to.isNotEmpty && !to.any(ownIds.contains)) {
+    return (trust: TomSecretsShareTrust.forwarded, member: member);
+  }
+  return (trust: TomSecretsShareTrust.verified, member: member);
 }
 
 TomSecretsShareException _malformed(String why) =>
@@ -350,7 +525,9 @@ List<KdbxEntry> tomSecretsImportShare(
 
 /// [share] encrypted as an `age` file: to [recipients] (all hybrid member
 /// keys, or all classical keys) or under [passphrase] (`age`'s scrypt
-/// recipient, [workFactor] its log2 N). Exactly one of the two. Throws
+/// recipient, [workFactor] its log2 N). Exactly one of the two. The share
+/// names the recipients' member ids (`to`; none under a passphrase) and is
+/// signed by [signer], the sender's member signing key, when given. Throws
 /// [TomSecretsShareException] ([TomSecretsShareFailure.protection]) else,
 /// and [TomSecretsAgeException] for a mix of hybrid and classical keys.
 Future<Uint8List> tomSecretsWriteShare(
@@ -358,6 +535,7 @@ Future<Uint8List> tomSecretsWriteShare(
   List<TomSecretsAgeRecipient>? recipients,
   String? passphrase,
   int workFactor = tomSecretsAgeDefaultWorkFactor,
+  TomSecretsApproverKey? signer,
 }) async {
   if ((recipients == null || recipients.isEmpty) == (passphrase == null)) {
     throw const TomSecretsShareException(
@@ -371,7 +549,15 @@ Future<Uint8List> tomSecretsWriteShare(
       'the passphrase is empty',
     );
   }
-  final plain = share.encode();
+  final plain = await TomSecretsShare(
+    entries: share.entries,
+    created: share.created,
+    from: share.from,
+    to: [
+      for (final r in recipients ?? const <TomSecretsAgeRecipient>[])
+        r.fingerprint,
+    ],
+  ).encode(signer: signer);
   try {
     return passphrase != null
         ? await tomSecretsAgeEncryptPassphrase(
@@ -399,7 +585,7 @@ Future<TomSecretsShare> tomSecretsReadShare(
     identities,
   );
   try {
-    return TomSecretsShare.decode(plain);
+    return await TomSecretsShare.decode(plain);
   } finally {
     plain.fillRange(0, plain.length, 0);
   }

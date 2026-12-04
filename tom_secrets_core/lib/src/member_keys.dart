@@ -23,12 +23,28 @@
 ///   resolved into, never exported) holds the `member-key` entry (the
 ///   identity in `Password`) and one `member` entry per received key (its
 ///   name, recipient, fingerprint and the date it was checked).
+/// - **The member signing key.** An `age` key only decrypts, so a share is
+///   signed with a second key pair, Ed25519 and ML-DSA-65 as the approver
+///   keys, derived from the member key's seed
+///   ([tomSecretsMemberSigningKey]): nothing more to keep. Its public half
+///   is committed to by a 52-character SHA-256 ([tomSecretsSigningKeyId])
+///   which the published member key carries as a `# signing-key:` line
+///   ([tomSecretsMemberCard]). The fingerprint people compare then covers
+///   the recipient and the signing key together
+///   ([tomSecretsMemberCardFingerprint]); the member id of the inbox
+///   folders stays the recipient's fingerprint. A member received without
+///   that line (an older key file) has no signing key on record: shares from
+///   them cannot be verified until their key is received again.
 library;
 
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'mapping.dart';
+import 'signed_objects.dart';
 
 /// The fields of the `member-key` and `member` entries.
 abstract final class TomSecretsMemberFields {
@@ -41,6 +57,10 @@ abstract final class TomSecretsMemberFields {
   /// When the user compared a member's fingerprint with its owner (an
   /// ISO 8601 date), absent until then.
   static const checked = KdbxKey('tsm.checked');
+
+  /// The member's signing key id ([tomSecretsSigningKeyId]), as their
+  /// published key named it; on the `member-key` entry the user's own.
+  static const signingKey = KdbxKey('tsm.signingKey');
 }
 
 /// A received public key in the primary vault (a `member` entry).
@@ -65,6 +85,175 @@ final class TomSecretsMember {
   /// Whether the key can join shared vaults (hybrid), not only receive
   /// exports (classical).
   bool get canJoinSharedVaults => recipient.isHybrid;
+
+  /// The member's signing key id, or null: received from an older key file,
+  /// so shares from them cannot be verified.
+  String? get signingKey =>
+      entry.getString(TomSecretsMemberFields.signingKey)?.getText();
+
+  /// The fingerprint people compare: over the recipient and the signing
+  /// key when one is on record, else the recipient's alone.
+  String get shortFingerprint => tomSecretsShortFingerprint(
+    signingKey == null
+        ? recipient.fingerprint
+        : tomSecretsMemberCardFingerprint(recipient, signingKey!),
+  );
+}
+
+/// The info strings of the member signing key's derivation.
+const _signingEd25519Info = 'tsm-member-signing-v1/ed25519';
+const _signingMlDsaInfo = 'tsm-member-signing-v1/ml-dsa-65';
+
+/// The signing key pair of the member key [key]: Ed25519 and ML-DSA-65
+/// (signed objects, protocol.md 9.2), each seeded by HKDF-SHA-256 of the
+/// member key's seed under its own info string.
+Future<TomSecretsApproverKey> tomSecretsMemberSigningKey(
+  TomSecretsMemberKey key,
+) async {
+  final seed = key.seed.extractBytes();
+  try {
+    final ed = tomSecretsHkdf(
+      seed,
+      salt: const [],
+      info: utf8.encode(_signingEd25519Info),
+      length: 32,
+    );
+    final ml = tomSecretsHkdf(
+      seed,
+      salt: const [],
+      info: utf8.encode(_signingMlDsaInfo),
+      length: 32,
+    );
+    try {
+      return await TomSecretsApproverKey.fromSeeds(ed, ml);
+    } finally {
+      ed.fillRange(0, ed.length, 0);
+      ml.fillRange(0, ml.length, 0);
+    }
+  } finally {
+    seed.fillRange(0, seed.length, 0);
+  }
+}
+
+/// The id of a member signing key's public half: SHA-256 of its Ed25519
+/// and ML-DSA-65 keys in base32 (lower case, no padding, 52 characters).
+String tomSecretsSigningKeyId(TomSecretsApproverPublicKey key) =>
+    _base32(crypto.sha256.convert([...key.ed25519, ...key.mlDsa65]).bytes);
+
+/// The fingerprint of a published member key with a signing key: SHA-256
+/// of the recipient and the signing key id, in base32 (52 characters).
+String tomSecretsMemberCardFingerprint(
+  TomSecretsAgeRecipient recipient,
+  String signingKeyId,
+) => _base32(
+  crypto.sha256
+      .convert(utf8.encode('${recipient.encoded}\n$signingKeyId'))
+      .bytes,
+);
+
+/// The first 20 characters of a fingerprint in groups of four: what people
+/// compare.
+String tomSecretsShortFingerprint(String fingerprint) {
+  final f = fingerprint.substring(0, 20);
+  return [for (var i = 0; i < 20; i += 4) f.substring(i, i + 4)].join(' ');
+}
+
+/// The text of the user's published member key: `age`'s recipients-file
+/// format (so `age -R <file>` encrypts to it), the name, the fingerprint to
+/// compare (over the key and [signingKeyId]), the date and the signing key
+/// id as comments.
+String tomSecretsMemberCard(
+  TomSecretsAgeRecipient recipient, {
+  required String name,
+  required String signingKeyId,
+  DateTime? created,
+}) {
+  final day = (created ?? DateTime.now()).toUtc().toIso8601String();
+  return [
+    '# Tom Secrets Manager member key (age, X25519 + ML-KEM-768)',
+    '# name: ${name.replaceAll(RegExp(r'[\r\n]'), ' ').trim()}',
+    '# fingerprint: '
+        '${tomSecretsShortFingerprint(tomSecretsMemberCardFingerprint(recipient, signingKeyId))}',
+    '# created: ${day.substring(0, 10)}',
+    '# signing-key: $signingKeyId',
+    recipient.encoded,
+    '',
+  ].join('\n');
+}
+
+/// One public key read from a published member key: the recipient, the
+/// name and the signing key id its file gave (null for an older file).
+typedef TomSecretsReceivedMemberCard = ({
+  TomSecretsAgeRecipient recipient,
+  String? name,
+  String? signingKey,
+});
+
+final _signingLine = RegExp(r'^#\s*signing-key:\s*([a-z2-7]{52})\s*$');
+
+/// The public keys in [text] as [tomSecretsReadMemberKeys] reads them, each
+/// with the signing key id a `# signing-key:` comment before it names.
+List<TomSecretsReceivedMemberCard> tomSecretsReadMemberCards(String text) {
+  final keys = tomSecretsReadMemberKeys(text);
+  final ids = <String?>[];
+  String? pending;
+  for (final raw in const LineSplitter().convert(text)) {
+    final line = raw.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('#')) {
+      final m = _signingLine.firstMatch(line);
+      if (m != null) pending = m.group(1);
+      continue;
+    }
+    ids.add(pending);
+    pending = null;
+  }
+  return [
+    for (var i = 0; i < keys.length; i++)
+      (
+        recipient: keys[i].recipient,
+        name: keys[i].name,
+        signingKey: i < ids.length ? ids[i] : null,
+      ),
+  ];
+}
+
+/// The user's own signing key id kept on the `member-key` [entry], or null
+/// until [tomSecretsRecordOwnSigningKey] wrote it.
+String? tomSecretsOwnSigningKeyOf(KdbxEntry entry) =>
+    entry.getString(TomSecretsMemberFields.signingKey)?.getText();
+
+/// Writes the signing key id of the member key [key] onto its `member-key`
+/// [entry] (public: what the published key carries). Answers it.
+Future<String> tomSecretsRecordOwnSigningKey(
+  KdbxEntry entry,
+  TomSecretsMemberKey key,
+) async {
+  final id = tomSecretsSigningKeyId(
+    (await tomSecretsMemberSigningKey(key)).publicKey,
+  );
+  if (tomSecretsOwnSigningKeyOf(entry) != id) {
+    entry.setString(TomSecretsMemberFields.signingKey, PlainValue(id));
+  }
+  return id;
+}
+
+String _base32(List<int> bytes) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  final out = StringBuffer();
+  var acc = 0;
+  var bits = 0;
+  for (final b in bytes) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out.write(alphabet[(acc >> bits) & 31]);
+    }
+    acc &= (1 << bits) - 1;
+  }
+  if (bits > 0) out.write(alphabet[(acc << (5 - bits)) & 31]);
+  return out.toString();
 }
 
 /// The `tsm.sharing` group at the root of [file], made when [create].
@@ -150,14 +339,19 @@ List<TomSecretsMember> tomSecretsMembers(KdbxFile file) => [
       TomSecretsMember._(e, r),
 ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
-/// Adds [recipient] to [file]'s directory as a `member` entry named [name],
-/// after [TomSecretsAgeRecipient.check]. Refused: a recipient the directory
-/// holds already ([TomSecretsMemberKeyFailure.duplicate]) or one of the
-/// user's own member keys ([TomSecretsMemberKeyFailure.ownKey]).
+/// Adds [recipient] to [file]'s directory as a `member` entry named [name]
+/// with its [signingKey] id (from the published key; null for an older
+/// one), after [TomSecretsAgeRecipient.check]. A recipient the directory
+/// holds without a signing key takes [signingKey] (the member's newer key
+/// file, compared again: [checked] is set anew). Refused: a recipient the
+/// directory holds already with a signing key, or with another one
+/// ([TomSecretsMemberKeyFailure.duplicate]), and one of the user's own
+/// member keys ([TomSecretsMemberKeyFailure.ownKey]).
 Future<TomSecretsMember> tomSecretsAddMember(
   KdbxFile file, {
   required String name,
   required TomSecretsAgeRecipient recipient,
+  String? signingKey,
   DateTime? checked,
 }) async {
   for (final own in tomSecretsMemberKeyEntries(file)) {
@@ -172,9 +366,25 @@ Future<TomSecretsMember> tomSecretsAddMember(
     file,
   ).where((m) => m.recipient == recipient).firstOrNull;
   if (existing != null) {
+    final known = existing.signingKey;
+    if (known == null && signingKey != null) {
+      existing.entry.modify(() {
+        existing.entry.setString(
+          TomSecretsMemberFields.signingKey,
+          PlainValue(signingKey),
+        );
+        existing.entry.removeString(TomSecretsMemberFields.checked);
+      });
+      if (checked != null) tomSecretsMarkMemberChecked(existing.entry, checked);
+      return existing;
+    }
     throw TomSecretsMemberKeyException(
       TomSecretsMemberKeyFailure.duplicate,
-      'the key is in the directory already, as ${existing.name}',
+      known != null && signingKey != null && known != signingKey
+          ? 'the key is in the directory already, as ${existing.name}, '
+                'with another signing key: compare it with ${existing.name} '
+                'before you trust either'
+          : 'the key is in the directory already, as ${existing.name}',
     );
   }
   await recipient.check();
@@ -192,6 +402,9 @@ Future<TomSecretsMember> tomSecretsAddMember(
     TomSecretsMemberFields.fingerprint,
     PlainValue(recipient.fingerprint),
   );
+  if (signingKey != null) {
+    entry.setString(TomSecretsMemberFields.signingKey, PlainValue(signingKey));
+  }
   group.addEntry(entry);
   if (checked != null) tomSecretsMarkMemberChecked(entry, checked);
   return TomSecretsMember._(entry, recipient);

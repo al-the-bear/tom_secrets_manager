@@ -82,6 +82,9 @@
   - [TomSecretsSharedAttachment](#tomsecretssharedattachment)
   - [TomSecretsSharedEntry](#tomsecretssharedentry)
   - [TomSecretsShareSender](#tomsecretssharesender)
+  - [TomSecretsReceivedMemberCard](#tomsecretsreceivedmembercard)
+  - [TomSecretsShareSignature](#tomsecretssharesignature)
+  - [TomSecretsShareTrust](#tomsecretssharetrust)
   - [TomSecretsShare](#tomsecretsshare)
   - [TomSecretsWaitingList](#tomsecretswaitinglist)
   - [TomSecretsWaitingException](#tomsecretswaitingexception)
@@ -159,6 +162,9 @@ Object
 ├── TomSecretsSharedAttachment (typedef)
 ├── TomSecretsSharedEntry
 ├── TomSecretsShareSender (typedef)
+├── TomSecretsReceivedMemberCard (typedef)
+├── TomSecretsShareSignature (final class)
+├── TomSecretsShareTrust (enum)
 ├── TomSecretsShare
 ├── TomSecretsWaitingList
 └── TomSecretsWaitingException
@@ -343,6 +349,7 @@ The domain labels of the signed objects.
 | `approverKey` | `String` | An approver key's id. |
 | `deviceChange` | `String` | **[C]** An approved device change: a revocation, a slot key set by hand, a pairing forgotten (`tsm-devicechange-v1`). |
 | `waiting` | `String` | The waiting requests a host publishes for its approvers, signed by its own approver key (`tsm-waiting-v1`). |
+| `share` | `String` | **[C]** A share's body, signed by its sender's member signing key (`tsm-share-v2`). |
 
 ---
 
@@ -1605,6 +1612,7 @@ The fields of the `member-key` and `member` entries.
 | `recipient` | `KdbxKey` | `tsm.recipient`: the `age` recipient string (`age1pq1…`, or a member's `age1…`). |
 | `fingerprint` | `KdbxKey` | `tsm.fingerprint`: the recipient's fingerprint, for display in other KeePass programs. |
 | `checked` | `KdbxKey` | `tsm.checked`: when the user compared a member's fingerprint with its owner (an ISO 8601 date), absent until then. |
+| `signingKey` | `KdbxKey` | `tsm.signingKey`: the id of the member's signing key (`tomSecretsSigningKeyId`), from the published key they gave; on the user's own `member-key` entry, the id of their own. |
 
 ---
 
@@ -1622,6 +1630,8 @@ A received public key in the primary vault (a `member` entry).
 | `recipient` | `TomSecretsAgeRecipient` | The member's public key. |
 | `name` | `String` | The name the user gave the member (the entry's title). |
 | `checked` | `DateTime?` | When the user compared the fingerprint with the member, or null. |
+| `signingKey` | `String?` | The id of the member's signing key, or null for a member received from a key file without one (their shares cannot be checked). |
+| `shortFingerprint` | `String` | The fingerprint the user compares, short: of the published key with its signing key when one is recorded, else of the recipient. |
 | `canJoinSharedVaults` | `bool` | Whether the key can join shared vaults (hybrid), not only receive exports (classical). |
 
 ---
@@ -1848,9 +1858,17 @@ Who sent a share, as the sender says: `({String name, String fingerprint})`, the
 
 ---
 
-### TomSecretsShare
+### TomSecretsReceivedMemberCard
 
-A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 1, ...}`.
+One public key read from a published key file, with what its comments say: `({TomSecretsAgeRecipient recipient, String? name, String? signingKey})`; `signingKey` is the id on its `# signing-key:` line, null in a file without one.
+
+**Kind:** `typedef`
+
+---
+
+### TomSecretsShareSignature
+
+A share's signature as read: the signing key its body names and whether both signatures verify.
 
 **Kind:** `final class`
 
@@ -1858,12 +1876,50 @@ A share (single-entry export): entries for another person, who sent them, when; 
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsShare({required entries, required created, from})` | const | A share. |
-| `TomSecretsShare.decode(bytes)` | factory | The share of the JSON document `bytes`; throws `TomSecretsShareException` (`format`) for one this version does not read. |
+| `TomSecretsShareSignature(signingKey, {required valid})` | const | A signature by `signingKey`. |
+| `signingKey` | `TomSecretsApproverPublicKey` | The signing key the body names. |
+| `keyId` | `String` | Its id (`tomSecretsSigningKeyId`), compared with a member's record. |
+| `valid` | `bool` | Whether the signatures verify (Ed25519 and ML-DSA-65). |
+
+---
+
+### TomSecretsShareTrust
+
+How far a received share can be trusted to come from the member it names (`tomSecretsShareTrust`).
+
+**Kind:** `enum`
+
+| Value | Description |
+| --- | --- |
+| `verified` | Signed by the signing key the user's record of the named member holds, and written to the user (or under a passphrase). |
+| `forwarded` | Signed by the named member's key, but written to someone else: passed on to the user. |
+| `unsigned` | It names a member but is not signed (a version-1 share): anyone with the user's public key could have written it. |
+| `noSigningKeyOnRecord` | Signed, naming a member whose record has no signing key yet: it cannot be checked. |
+| `wrongSigningKey` | Signed by another key than the named member's: a forgery. Refused. |
+| `badSignature` | Its signature does not verify: a forgery or a damaged share. Refused. |
+| `unknownSender` | It names someone who is not among the user's members. |
+| `anonymous` | It does not say who sent it. |
+
+---
+
+### TomSecretsShare
+
+A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 2, "body": "...", "signatures": [...]}`, the body signed by the sender's member signing key.
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsShare({required entries, required created, from, to, signature})` | const | A share. |
+| `TomSecretsShare.decode(bytes)` | `static Future<TomSecretsShare>` | The share of the JSON document `bytes` (version 1 or 2), its signature verified; throws `TomSecretsShareException` (`format`) for one this version does not read. |
 | `entries` | `List<TomSecretsSharedEntry>` | The entries. |
 | `created` | `DateTime` | When it was made. |
 | `from` | `TomSecretsShareSender?` | Who sent it, as they say. |
-| `encode()` | `Uint8List` | The JSON document, UTF-8. |
+| `to` | `List<String>?` | The member ids it was written to (empty: under a passphrase; null: a version-1 share). |
+| `signature` | `TomSecretsShareSignature?` | Its signature as read, or null (unsigned). |
+| `encode({signer})` | `Future<Uint8List>` | The JSON document, UTF-8, its body signed by `signer` (a member signing key) when given. |
 
 ---
 
@@ -1929,7 +1985,7 @@ Why a waiting-requests file was not taken.
 | `tomSecretsRotationsGroup` | `String` | The subgroup of the product group holding the rotation records: `rotations`. |
 | `tomSecretsRotationPeriod` | `Duration` | The default migration period of a rotation: 14 days (DP-85). |
 | `tomSecretsShareFormat` | `String` | The `format` of a share's JSON document: `tsm.share`. |
-| `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes and reads: 1. |
+| `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes: 2 (it reads 1 and 2). |
 | `tomSecretsShareExtension` | `String` | The extension of a share saved as a file: `.tsmshare`. |
 | `tomSecretsQrCapacity` | `int` | The most characters a QR code holds (version 40, level L, byte mode): 2953. |
 | `tomSecretsInboxFolder` | `String` | The folder beside a shared vault holding the members' inboxes: `inbox`. |
@@ -2005,8 +2061,16 @@ Why a waiting-requests file was not taken.
 | `tomSecretsMemberKeyRecipientOf` | `TomSecretsAgeRecipient? tomSecretsMemberKeyRecipientOf(KdbxEntry entry)` | The public key a `member-key` or `member` entry names (`tsm.recipient`), read without the identity; null when absent or unreadable. |
 | `tomSecretsAddMemberKey` | `KdbxEntry tomSecretsAddMemberKey(KdbxFile file, TomSecretsMemberKey key, {String title = 'Member key'})` | Writes `key` into `file` as a new `member-key` entry in `tsm.sharing`: the identity protected in `Password`, the recipient and fingerprint beside it. |
 | `tomSecretsMembers` | `List<TomSecretsMember> tomSecretsMembers(KdbxFile file)` | The members of `file` whose entry holds a readable recipient, by name. |
-| `tomSecretsAddMember` | `Future<TomSecretsMember> tomSecretsAddMember(KdbxFile file, {required String name, required TomSecretsAgeRecipient recipient, DateTime? checked})` | Adds `recipient` to the directory as a `member` entry named `name`, after `TomSecretsAgeRecipient.check`; refuses a recipient the directory holds (`duplicate`) and the user's own key (`ownKey`). |
+| `tomSecretsAddMember` | `Future<TomSecretsMember> tomSecretsAddMember(KdbxFile file, {required String name, required TomSecretsAgeRecipient recipient, String? signingKey, DateTime? checked})` | Adds `recipient` to the directory as a `member` entry named `name` with its `signingKey` id, after `TomSecretsAgeRecipient.check`; a member the directory holds without a signing key takes `signingKey` (its check cleared, then set from `checked`); refuses a recipient the directory holds otherwise (`duplicate`) and the user's own key (`ownKey`). |
 | `tomSecretsMarkMemberChecked` | `void tomSecretsMarkMemberChecked(KdbxEntry entry, DateTime when)` | Records that the user compared the fingerprint of `entry` with its owner on `when` (its date, `tsm.checked`); the entry as it was goes to its history. |
+| `tomSecretsMemberSigningKey` | `Future<TomSecretsApproverKey> tomSecretsMemberSigningKey(TomSecretsMemberKey key)` | The signing key of a member key (Ed25519 and ML-DSA-65), derived from its seed with HKDF-SHA-256; nothing more is stored. |
+| `tomSecretsSigningKeyId` | `String tomSecretsSigningKeyId(TomSecretsApproverPublicKey key)` | A signing key's id: base32 of SHA-256(Ed25519 public \|\| ML-DSA-65 public), 52 characters. |
+| `tomSecretsMemberCardFingerprint` | `String tomSecretsMemberCardFingerprint(TomSecretsAgeRecipient recipient, String signingKeyId)` | The fingerprint of a published member key with a signing key: base32 SHA-256 of the recipient, a line feed and the signing key id; comparing it checks both. |
+| `tomSecretsShortFingerprint` | `String tomSecretsShortFingerprint(String fingerprint)` | The first 20 characters of `fingerprint` in groups of four, as people compare it. |
+| `tomSecretsMemberCard` | `String tomSecretsMemberCard(TomSecretsAgeRecipient recipient, {required String name, required String signingKeyId, DateTime? created})` | The published key file: `age`'s recipients-file format with comments naming the owner, the fingerprint and the signing key (`# signing-key: <id>`). |
+| `tomSecretsReadMemberCards` | `List<TomSecretsReceivedMemberCard> tomSecretsReadMemberCards(String text)` | The public keys of a published key file with their names and signing key ids (null in an older file without one). |
+| `tomSecretsOwnSigningKeyOf` | `String? tomSecretsOwnSigningKeyOf(KdbxEntry entry)` | The signing key id recorded on the user's own `member-key` entry, or null. |
+| `tomSecretsRecordOwnSigningKey` | `Future<String> tomSecretsRecordOwnSigningKey(KdbxEntry entry, TomSecretsMemberKey key)` | Writes the signing key id of `key` onto its `member-key` entry when absent, and answers it. |
 | `tomSecretsCheckSharedVaultMembers` | `void tomSecretsCheckSharedVaultMembers(List<TomSecretsSharedVaultMember> members)` | Checks `members` for a recipients file: at least one, each with a hybrid key, none twice. |
 | `tomSecretsWriteRecipientsFile` | `Future<Uint8List> tomSecretsWriteRecipientsFile(TomSecretsSharedVaultKeys keys)` | The recipients file of `keys`: its JSON encrypted with `age` to every member's recipient. |
 | `tomSecretsReadRecipientsFile` | `Future<TomSecretsSharedVaultKeys> tomSecretsReadRecipientsFile(Uint8List file, TomSecretsMemberKey memberKey)` | The keys of the recipients file `file`, opened with `memberKey`; throws `TomSecretsSharedVaultException` (`notAMember`, `malformed`) or `TomSecretsAgeException` for a broken file. |
@@ -2017,7 +2081,9 @@ Why a waiting-requests file was not taken.
 | `tomSecretsShareOf` | `TomSecretsShare tomSecretsShareOf(List<KdbxEntry> entries, {TomSecretsShareSender? from, DateTime? now})` | The share of `entries`: every field but the product's other `tsm.*` fields and overlay fields, the tags, attachments and expiry. |
 | `tomSecretsImportShare` | `List<KdbxEntry> tomSecretsImportShare(KdbxFile file, KdbxGroup group, TomSecretsShare share)` | The entries of `share` added to `group` of `file` as new entries (new UUIDs); a field a share does not carry is kept as `(imported) <name>`. |
 | `tomSecretsShareCarries` | `bool tomSecretsShareCarries(String name)` | Whether a share carries the field `name`: every field but the product's reserved ones, of which only the entry's type and `tsm.key` travel. |
-| `tomSecretsWriteShare` | `Future<Uint8List> tomSecretsWriteShare(TomSecretsShare share, {List<TomSecretsAgeRecipient>? recipients, String? passphrase, int workFactor = tomSecretsAgeDefaultWorkFactor})` | `share` as an `age` file to `recipients` (all hybrid or all classical) or under `passphrase`, exactly one; throws `TomSecretsShareException` (`protection`) else. |
+| `tomSecretsWriteShare` | `Future<Uint8List> tomSecretsWriteShare(TomSecretsShare share, {List<TomSecretsAgeRecipient>? recipients, String? passphrase, int workFactor = tomSecretsAgeDefaultWorkFactor, TomSecretsApproverKey? signer})` | `share` as an `age` file to `recipients` (all hybrid or all classical) or under `passphrase`, exactly one, naming the recipients' member ids in `to` and signed by `signer` when given; throws `TomSecretsShareException` (`protection`) else. |
+| `tomSecretsShareRefused` | `bool tomSecretsShareRefused(TomSecretsShareTrust trust)` | Whether a share of `trust` is refused (`wrongSigningKey`, `badSignature`). |
+| `tomSecretsShareTrust` | `({TomSecretsShareTrust trust, TomSecretsMember? member}) tomSecretsShareTrust(TomSecretsShare share, {required List<TomSecretsMember> members, required Set<String> ownIds})` | How far `share` can be trusted, given the user's `members` and `ownIds` (their member keys' member ids), with the member it names when one of `members` does. |
 | `tomSecretsReadShare` | `Future<TomSecretsShare> tomSecretsReadShare(List<int> bytes, Iterable<TomSecretsAgeIdentity> identities)` | The share in `bytes` (a `.tsmshare` file or the armoured text), opened with the first of `identities` that fits; throws `TomSecretsAgeException` or `TomSecretsShareException`. |
 | `tomSecretsLooksLikeShare` | `bool tomSecretsLooksLikeShare(String text)` | Whether `text` (pasted, scanned) holds an armoured `age` file. |
 | `tomSecretsShareFitsQr` | `bool tomSecretsShareFitsQr(List<int> file)` | Whether the share `file` fits a QR code as armoured text (`tomSecretsQrCapacity`). |

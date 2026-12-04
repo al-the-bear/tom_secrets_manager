@@ -403,7 +403,10 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSharedAttachment` | typedef | One attachment of a shared entry: `({Uint8List bytes, bool protected})`. | [→](api_summary_sharing.md#tomsecretssharedattachment) |
 | `TomSecretsSharedEntry` | final class | One entry of a share: its fields (the title, `tsm.type` and `tsm.key` among them), tags, attachments and expiry. | [→](api_summary_sharing.md#tomsecretssharedentry) |
 | `TomSecretsShareSender` | typedef | Who sent a share, as the sender says: `({String name, String fingerprint})`, the fingerprint of their member key. | [→](api_summary_sharing.md#tomsecretssharesender) |
-| `TomSecretsShare` | final class | A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 1, ...}`. | [→](api_summary_sharing.md#tomsecretsshare) |
+| `TomSecretsReceivedMemberCard` | typedef | One public key read from a published key file, with its name and signing key id. | [→](api_summary_sharing.md#tomsecretsreceivedmembercard) |
+| `TomSecretsShareSignature` | final class | A share's signature as read: the signing key its body names and whether both signatures verify. | [→](api_summary_sharing.md#tomsecretssharesignature) |
+| `TomSecretsShareTrust` | enum | How far a received share can be trusted to come from the member it names. | [→](api_summary_sharing.md#tomsecretssharetrust) |
+| `TomSecretsShare` | final class | A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 2, "body": "...", "signatures": [...]}`, the body signed by the sender's member signing key. | [→](api_summary_sharing.md#tomsecretsshare) |
 | `TomSecretsAdminLink` | final class | An established remote admin link as the byte channel the admin protocol runs over: each piece of bytes one encrypted frame, `rekey` handled. | [→](api_summary_sharing.md#tomsecretsadminlink) |
 | `TomSecretsRemoteAdminDevicePaired` | final class | What the service learns from a remote-admin pairing: the app device's name and its admin link key. | [→](api_summary_sharing.md#tomsecretsremoteadmindevicepaired) |
 | `TomSecretsRemoteAdminServicePaired` | final class | What the app learns from a remote-admin pairing: the service's name, identity key and admin link key. | [→](api_summary_sharing.md#tomsecretsremoteadminservicepaired) |
@@ -460,8 +463,16 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsMemberKeyRecipientOf` | The public key a `member-key` or `member` entry names (`tsm.recipient`), read without the identity; null when absent or unreadable. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsAddMemberKey` | Writes `key` into `file` as a new `member-key` entry in `tsm.sharing`: the identity protected in `Password`, the recipient and fingerprint beside it. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMembers` | The members of `file` whose entry holds a readable recipient, by name. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsAddMember` | Adds `recipient` to the directory as a `member` entry named `name`, after `TomSecretsAgeRecipient.check`; refuses a recipient the directory holds (`duplicate`) and the user's own key (`ownKey`). | [→](api_summary_sharing.md#functions) |
+| `tomSecretsAddMember` | Adds `recipient` to the directory as a `member` entry named `name` with its `signingKey` id; a member held without a signing key takes it; refuses a recipient held otherwise (`duplicate`) and the user's own key (`ownKey`). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMarkMemberChecked` | Records that the user compared the fingerprint of `entry` with its owner on `when` (its date, `tsm.checked`); the entry as it was goes to its history. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMemberSigningKey` | The signing key of a member key (Ed25519 and ML-DSA-65), derived from its seed with HKDF-SHA-256; nothing more is stored. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSigningKeyId` | A signing key's id: base32 of SHA-256(Ed25519 public \|\| ML-DSA-65 public), 52 characters. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMemberCardFingerprint` | The fingerprint of a published member key with a signing key: base32 SHA-256 of the recipient, a line feed and the signing key id; comparing it checks both. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShortFingerprint` | The first 20 characters of `fingerprint` in groups of four, as people compare it. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMemberCard` | The published key file: `age`'s recipients-file format with comments naming the owner, the fingerprint and the signing key (`# signing-key: <id>`). | [→](api_summary_sharing.md#functions) |
+| `tomSecretsReadMemberCards` | The public keys of a published key file with their names and signing key ids (null in an older file without one). | [→](api_summary_sharing.md#functions) |
+| `tomSecretsOwnSigningKeyOf` | The signing key id recorded on the user's own `member-key` entry, or null. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRecordOwnSigningKey` | Writes the signing key id of `key` onto its `member-key` entry when absent, and answers it. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsCheckSharedVaultMembers` | Checks `members` for a recipients file: at least one, each with a hybrid key, none twice. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsWriteRecipientsFile` | The recipients file of `keys`: its JSON encrypted with `age` to every member's recipient. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReadRecipientsFile` | The keys of the recipients file `file`, opened with `memberKey`; throws `TomSecretsSharedVaultException` (`notAMember`, `malformed`) or `TomSecretsAgeException` for a broken file. | [→](api_summary_sharing.md#functions) |
@@ -473,6 +484,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsImportShare` | The entries of `share` added to `group` of `file` as new entries (new UUIDs). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareCarries` | Whether a share carries a field. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsWriteShare` | `share` as an `age` file to `recipients` (all hybrid or all classical) or under `passphrase`, exactly one; throws `TomSecretsShareException` (`protection`) else. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShareRefused` | Whether a share of `trust` is refused (`wrongSigningKey`, `badSignature`). | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShareTrust` | How far `share` can be trusted, given the user's `members` and `ownIds` (their member keys' member ids), with the member it names when one of `members` does. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReadShare` | The share in `bytes` (a `.tsmshare` file or the armoured text), opened with the first of `identities` that fits; throws `TomSecretsAgeException` or `TomSecretsShareException`. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsLooksLikeShare` | Whether `text` (pasted, scanned) holds an armoured `age` file. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareFitsQr` | Whether the share `file` fits a QR code as armoured text (`tomSecretsQrCapacity`). | [→](api_summary_sharing.md#functions) |
@@ -508,7 +521,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsRotationsGroup` | `String` | The subgroup of the product group holding the rotation records: `rotations`. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsRotationPeriod` | `Duration` | The default migration period of a rotation: 14 days (DP-85). | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareFormat` | `String` | The `format` of a share's JSON document: `tsm.share`. | [→](api_summary_sharing.md#constants) |
-| `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes and reads: 1. | [→](api_summary_sharing.md#constants) |
+| `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes: 2 (it reads 1 and 2). | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareExtension` | `String` | The extension of a share saved as a file: `.tsmshare`. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsQrCapacity` | `int` | The most characters a QR code holds (version 40, level L, byte mode): 2953. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsInboxFolder` | `String` | The folder beside a shared vault holding the members' inboxes: `inbox`. | [→](api_summary_sharing.md#constants) |
@@ -775,11 +788,12 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsImportVault` | Import and Export | [→](api_summary_import_export.md#tomsecretsimportvault) |
 | `TomSecretsIndexedEntry` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsindexedentry) |
 | `TomSecretsKdbxImportResult` | Import and Export | [→](api_summary_import_export.md#tomsecretskdbximportresult) |
+| `TomSecretsKdf` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskdf) |
 | `TomSecretsKeeAgentSettings` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskeeagentsettings) |
+| `TomSecretsKeychainBundleStore` | First Run and Device Settings | [→](api_summary_device.md#tomsecretskeychainbundlestore) |
 | `TomSecretsKeyFile` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfile) |
 | `TomSecretsKeyFileException` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfileexception) |
 | `TomSecretsKeyStrength` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskeystrength) |
-| `TomSecretsKeychainBundleStore` | First Run and Device Settings | [→](api_summary_device.md#tomsecretskeychainbundlestore) |
 | `TomSecretsLinkCipher` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkcipher) |
 | `TomSecretsLinkException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkexception) |
 | `TomSecretsLinkFrameReader` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkframereader) |
@@ -838,6 +852,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsPrimaryNextKeys` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsprimarynextkeys) |
 | `TomSecretsPrimaryVaults` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsprimaryvaults) |
 | `TomSecretsRankedCandidate` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsrankedcandidate) |
+| `TomSecretsReceivedMemberCard` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsreceivedmembercard) |
 | `TomSecretsRecordedApprover` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrecordedapprover) |
 | `TomSecretsRecordedHost` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrecordedhost) |
 | `TomSecretsRelay` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelay) |
@@ -873,6 +888,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsShareException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsshareexception) |
 | `TomSecretsShareFailure` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharefailure) |
 | `TomSecretsShareSender` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharesender) |
+| `TomSecretsShareSignature` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharesignature) |
+| `TomSecretsShareTrust` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharetrust) |
 | `TomSecretsSignedKind` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssignedkind) |
 | `TomSecretsSignedLabels` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssignedlabels) |
 | `TomSecretsSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssiteurl) |
@@ -897,10 +914,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSystemLinkRandom` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssystemlinkrandom) |
 | `TomSecretsTokenMatch` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretstokenmatch) |
 | `TomSecretsTotp` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotp) |
-| `TomSecretsKdf` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskdf) |
-| `TomSecretsTotpMigration` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpmigration) |
 | `TomSecretsTotpAlgorithm` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpalgorithm) |
 | `TomSecretsTotpFields` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpfields) |
+| `TomSecretsTotpMigration` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpmigration) |
 | `TomSecretsTrust` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretstrust) |
 | `TomSecretsUrlMatchLevel` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsurlmatchlevel) |
 | `TomSecretsUrlMatchRule` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsurlmatchrule) |
@@ -937,8 +953,6 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsAutoTypeWindowMatches` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsBase32` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsBase32Decode` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsGiveRemoteAdminPairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsHexDecode` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsBase32Encode` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsBase64Url` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsBitwardenDecrypt` | Import and Export | [→](api_summary_import_export.md#functions) |
@@ -979,20 +993,19 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsGitHubTokenExpiryHandle` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsGitHubTokenHandle` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsGivePairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsGiveRemoteAdminPairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHashcashBits` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHashcashStamp` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHealthReport` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsHexDecode` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsImport` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportCategoryField` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportedAtField` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportGroupName` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportKdbxAsGroup` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportKdbxMerged` | Import and Export | [→](api_summary_import_export.md#functions) |
+| `tomSecretsImportMaxUnpacked` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportShare` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsReceiveRemoteAdminPairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsReceiveRemoteAdminPairingAt` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsRemoteSocket` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsShareCarries` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsImportVersionField` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsInboxDate` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsInboxExpired` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1006,6 +1019,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsIsReservedName` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsIsToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsJoinOuterKeys` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
+| `tomSecretsKdfOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsKdfRefusal` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsKeepPasskey` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsKeyFileHandle` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsKeyId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1020,10 +1035,13 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsMarkMemberChecked` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMatchLogins` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMatchSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsMemberCard` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMemberCardFingerprint` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMemberKeyEntries` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMemberKeyOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMemberKeyRecipientOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMembers` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMemberSigningKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMergeVaults` | Sync, Merge and Compaction | [→](api_summary_sync.md#functions) |
 | `tomSecretsMetadataEntry` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMigrateSshKeys` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
@@ -1031,10 +1049,6 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsNewLinkId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsNewSharedVault` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsNewVault` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsKdfOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsKdfRefusal` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsReadVault` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsReadForeignKdbx` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsNoiseHkdf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsNormalizeCode` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsOuterCipherOf` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
@@ -1044,6 +1058,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsOuterKeyIds` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
 | `tomSecretsOuterKeyList` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
 | `tomSecretsOverlayBinding` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsOwnSigningKeyOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsPairingAddresses` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsPairingLink` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsPairingSetupProblem` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1069,24 +1084,30 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPinText` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRead1PasswordCsv` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsRead1Pux` | Import and Export | [→](api_summary_import_export.md#functions) |
-| `tomSecretsImportMaxUnpacked` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadBitwardenJson` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadBrowserCsv` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadEnpassCsv` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadEnpassJson` | Import and Export | [→](api_summary_import_export.md#functions) |
+| `tomSecretsReadForeignKdbx` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsReadMemberCards` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReadRecipientsFile` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReadShare` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsReadVault` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsReceivePairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingAt` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingForSetup` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingVia` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsReceiveRemoteAdminPairing` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsReceiveRemoteAdminPairingAt` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRecipientsFileName` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRecordOwnSigningKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRedeemToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRegistrableDomain` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsRelayFor` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayNeedsToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayProofToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayWebSocket` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRemoteSocket` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRepositoryKeyHandle` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsRequestDigest` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRetryAfter` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1095,10 +1116,15 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSameText` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSetBreachCheckExcluded` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSettleConflicts` | Sync, Merge and Compaction | [→](api_summary_sync.md#functions) |
+| `tomSecretsShareCarries` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareFitsQr` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShareRefused` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShareTrust` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSharingGroupOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsShortFingerprint` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSignedBytes` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSigningKeyId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSshKeyCandidates` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSshKeyOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsTakeNextKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.59
+
+- Signed shares: a member key has a signing key (Ed25519 and ML-DSA-65)
+  derived from its seed (`tomSecretsMemberSigningKey`). The published key
+  file names its id (`tomSecretsMemberCard`, `# signing-key:`), and its
+  fingerprint covers it (`tomSecretsMemberCardFingerprint`), so comparing
+  the fingerprint checks the signing key too; `tomSecretsReadMemberCards`
+  reads it, `tomSecretsAddMember` records it (`signingKey`, also on a
+  member held without one).
+- A share is version 2: its body (who sent it, the member ids it was
+  written to, the signing key, the entries) is signed under
+  `tsm-share-v2` (`tomSecretsWriteShare`'s `signer`). `tomSecretsShareTrust`
+  says whether it comes from the member it names (`TomSecretsShareTrust`);
+  a share signed by another key or whose signature fails is refused
+  (`tomSecretsShareRefused`). Version-1 shares are read as unsigned.
+- `TomSecretsShare.decode` and `encode` are asynchronous.
+
 ## 0.2.58
 
 - `TomSecretsLockPolicy.shouldLock`: the longest unlocked time holds on a
