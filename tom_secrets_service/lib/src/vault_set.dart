@@ -1256,6 +1256,11 @@ final class TomSecretsVaultSet {
   final DateTime Function() _clock;
   final Map<String, _Next> _next = {};
   List<String>? _served;
+
+  /// Whether the primary's own entries are served (the device setting
+  /// `servePrimary`): it is opened all the same, for the keys, grants and
+  /// records it holds.
+  bool _servePrimary = true;
   int _epoch = 0;
 
   TomSecretsOpenedVault? _primaryHeld;
@@ -1717,15 +1722,18 @@ final class TomSecretsVaultSet {
   final Map<String, Uint8List> _ownWrites = {};
 
   /// Opens the further vaults the primary names (phase two), only those in
-  /// [served] when given, and builds the index for [machine]. A vault that
-  /// does not open is marked `needs_unlock` (its key) or `unavailable` (any
-  /// other failure); the others are still served.
+  /// [served] when given, and builds the index for [machine]; the primary's
+  /// own entries are served only when [servePrimary] (the device setting).
+  /// A vault that does not open is marked `needs_unlock` (its key) or
+  /// `unavailable` (any other failure); the others are still served.
   Future<void> openStores({
     required TomSecretsMachine machine,
     List<String>? served,
+    bool servePrimary = true,
   }) async {
     final primary = _primary!;
     _served = served;
+    _servePrimary = servePrimary;
     final primaryStore = TomSecretsStore.fromFile(
       primary.file,
       fileName: TomSecretsVaultLocator.parse(primary.locator).fileName,
@@ -4058,7 +4066,11 @@ final class TomSecretsVaultSet {
         TomSecretsMetadata.read(_primary!.file).config ??
         TomSecretsConfig.builtIn();
     _resolver = TomSecretsResolver(
-      stores: stores,
+      // What clients reach: the primary only when it is served.
+      stores: [
+        for (final store in stores)
+          if (_servePrimary || store.name != _primaryName) store,
+      ],
       config: config,
       machine: machine,
     );
@@ -4103,6 +4115,7 @@ final class TomSecretsVaultSet {
     _unwritten.clear();
     _next.clear();
     _served = null;
+    _servePrimary = true;
     _primary = null;
     _primaryName = null;
     _primaryKeys?.dispose();

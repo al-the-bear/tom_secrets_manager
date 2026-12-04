@@ -234,9 +234,9 @@ the terminal, or read with `--password-stdin`); and a paired desktop's app
 over the approval link (`link.settings.get` / `.set`, protocol.md 9.7),
 which the host accepts from an approver it trusts and audits. A served
 store the primary does not list is refused. A value applies at once,
-except `servedStores`, `defaultEnvironment` and `approvalLink`, which apply
-at the next unlock; `tsm settings set` names them. `tsm`, the app and the
-service refuse a value outside its range. Read by
+except `servedStores`, `servePrimary`, `defaultEnvironment` and
+`approvalLink`, which apply at the next unlock; `tsm settings set` names
+them. `tsm`, the app and the service refuse a value outside its range. Read by
 `TomSecretsDeviceSettings` (`tom_secrets_core`); `tsm` and the app name
 them by the dotted keys of `tomSecretsSettingKeys` (`tom_secrets_client`),
 e.g. `serviceLock.idleSeconds`.
@@ -246,7 +246,8 @@ e.g. `serviceLock.idleSeconds`.
 | `serviceLock` | lock policy | `idle`, 30 minutes | when the service locks itself |
 | `appLock` | lock policy | `idle`, 10 minutes | when the app locks its window |
 | `defaultEnvironment` | string, may be cleared (`key=`) | none | this machine's default `env` value (next unlock) |
-| `servedStores` | list of store names (`tsm`: comma-separated), may be cleared | every store | the vaults this machine serves (next unlock) |
+| `servedStores` | list of store names (`tsm`: comma-separated), may be cleared | every store | the vaults beside the primary this machine serves (next unlock) |
+| `servePrimary` | bool | `true` | whether this machine serves the primary vault's own entries; `false` on a server, which still unlocks the primary for its keys and grants (next unlock) |
 | `refreshMinutes` | int, 0..1440 | 5 | the refresh interval; 0 switches the timer off |
 | `offlineCache` | bool | `false` | whether fetched files are also kept on the disk, so the service starts without GitHub; off, the vaults are in memory only and a save GitHub cannot take waits in memory; turning it off overwrites and deletes the files |
 | `keyExpiryWarningDays` | int, 1..365 | 14 | days before a GitHub token's expiry the reminders start |

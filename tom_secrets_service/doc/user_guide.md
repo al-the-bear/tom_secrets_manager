@@ -382,7 +382,8 @@ The settings that matter most to an operator:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `serviceLock` | (b), 30 minutes | the lock mode above, the idle time, the longest unlocked time, locking on sleep |
-| `servedStores` | every vault | which of the primary's vaults this machine serves |
+| `servedStores` | every vault | which of the vaults beside the primary this machine serves |
+| `servePrimary` | on | whether this machine serves the primary's own entries; off on a server |
 | `refreshMinutes` | 5 | how often the `github:` vaults are fetched; 0 switches the timer off |
 | `offlineCache` | off | whether fetched vault files are also kept on the disk |
 | `approvalTimeoutSeconds` | 60 | how long a request waits for an unlock while the app is attached, or for an attached or linked approver's answer |

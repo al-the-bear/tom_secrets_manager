@@ -551,18 +551,27 @@ lists and revokes the grants of a host.
 
 ## What a server should hold
 
-A server serves what its grants allow, and the device setting
-`servedStores` limits which vaults it serves at all:
+A server serves what its grants allow, and two device settings limit
+which vaults it serves at all: `servedStores` names the vaults beside the
+primary, and `servePrimary` says whether the primary's own entries are
+served (your personal logins may be among them):
 
 ```sh
-tsm settings set servedStores=primary,fleet
+tsm settings set servedStores=fleet servePrimary=false
 ```
 
-`servedStores` limits what the server serves, not what it can open: the
-server unlocks the primary vault, and the primary holds the keys of every
-vault it lists. Someone who takes the server over while it is unlocked
-can read those keys. Give each server a fine-grained GitHub token for the
-vault repositories it needs, so a stolen token reaches no other.
+These limit what the server serves, not what it holds. A paired server
+unlocks the same primary vault as your desktop, and its service then holds
+in memory the primary's own entries and every listed vault's keys and
+GitHub token, whatever it serves. Someone who takes the server over while
+it is unlocked (root, or the service's user without the system install)
+can read them and open every vault. A server that holds only its own
+vaults' keys is planned. Until then:
+
+- give each server a fine-grained GitHub token for the vault repositories
+  it needs, so a token it holds reaches no other;
+- use the system install, so the server's other programs cannot read the
+  service's memory.
 
 ## What it does not protect against
 

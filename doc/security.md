@@ -1629,6 +1629,12 @@ are held in memory.
 
 - the plain clipboard on Linux, and on Windows a clipboard manager that
   ignores the exclusion formats;
+- a paired server unlocks the same primary vault as a desktop, so its
+  service holds the primary's own entries and the keys and GitHub tokens
+  of every vault the primary lists, whatever `servedStores` and
+  `servePrimary` let it serve; whoever takes the server over while it is
+  unlocked can open every vault. A server given only its own vaults' keys
+  is planned;
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as

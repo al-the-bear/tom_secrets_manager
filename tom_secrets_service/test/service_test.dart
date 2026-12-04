@@ -1193,6 +1193,57 @@ void main() {
       expect((device['serviceLock']! as Map)['mode'], 'idle');
     });
 
+    test('servePrimary off: at the next unlock the primary\'s own entries '
+        'are not served, the vaults servedStores names are; the primary is '
+        'still open for the app (tsm_vuln10)', () async {
+      final demo = await Demo.create();
+      await demo.start();
+      final admin = await TomSecretsAdminClient.connect(
+        demo.runtime(),
+        demo.adminKey,
+      );
+      addTearDown(admin.close);
+      await admin.unlock(primaryPassword);
+      final set = await admin.request('settings.set', {
+        'device': {'servePrimary': false},
+      });
+      expect(set['nextUnlock'], ['servePrimary']);
+      expect(
+        ((await admin.request('settings.get'))['device']!
+            as Map)['servePrimary'],
+        isFalse,
+      );
+      await admin.request('lock');
+      await admin.unlock(primaryPassword);
+      final c = await TomSecretsClient.connect(
+        clientName: 'demo-client',
+        environment: demo.clientEnvironment(),
+      );
+      addTearDown(c.close);
+      await expectLater(
+        c.get('primary/Db/Main', wait: false),
+        throwsA(
+          isA<TomSecretsClientException>().having(
+            (e) => e.kind,
+            'kind',
+            TomSecretsErrorKind.notFound,
+          ),
+        ),
+      );
+      expect(
+        (await c.get('team/Api/Token', wait: false)).text,
+        'demo-api-token',
+      );
+      final file = await admin.request('vaultFile', {'store': 'primary'});
+      expect(file['op'], isNotNull, reason: 'the app still edits the primary');
+      final bad = await _refusedRequest(
+        admin.request('settings.set', {
+          'device': {'servePrimary': 'no'},
+        }),
+      );
+      expect(bad.kind, 'malformed');
+    });
+
     test('written into the container, applied now or named for the next '
         'unlock; refused when malformed or locked', () async {
       final (service, admin) = await unlocked();

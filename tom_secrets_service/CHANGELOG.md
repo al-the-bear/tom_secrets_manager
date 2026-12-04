@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.47.0
+
+- The device setting `servePrimary` (on by default): off, the primary's
+  own entries are not served to clients (values, browser lookups,
+  passkeys, the ssh-agent) from the next unlock; the primary is still
+  opened for its keys, grants and records, and the app still edits it.
+  `servedStores` keeps naming the vaults beside the primary.
+- Needs `tom_secrets_core` 0.2.57.
+
 ## 0.46.0
 
 - The approval watch (protocol.md 7.5, decision 69): while requests wait

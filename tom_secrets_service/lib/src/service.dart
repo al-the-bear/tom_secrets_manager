@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.46.0';
+const String tomSecretsServiceVersion = '0.47.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -1340,7 +1340,11 @@ final class TomSecretsService
       // is taken as current; what rises is kept.
       await _takeUpVersions();
       _vaults.checkVersions();
-      await _vaults.openStores(machine: machine, served: settings.servedStores);
+      await _vaults.openStores(
+        machine: machine,
+        served: settings.servedStores,
+        servePrimary: settings.servePrimary,
+      );
       _vaults.checkVersions();
       for (final s in _vaults.status) {
         if (s.state == TomSecretsStoreState.rolledBack) {
@@ -3825,6 +3829,7 @@ final class TomSecretsService
         a == null || b == null ? a == b : a.join('\u0000') == b.join('\u0000');
     return [
       if (!sameList(old.servedStores, value.servedStores)) 'servedStores',
+      if (old.servePrimary != value.servePrimary) 'servePrimary',
       if (old.defaultEnvironment != value.defaultEnvironment)
         'defaultEnvironment',
       if (old.approvalLink != value.approvalLink) 'approvalLink',
@@ -4121,6 +4126,10 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
   final served = device['servedStores'];
   if (served != null && (served is! List || served.any((s) => s is! String))) {
     return 'servedStores is a list of store names';
+  }
+  final servePrimary = device['servePrimary'];
+  if (servePrimary != null && servePrimary is! bool) {
+    return 'servePrimary is true or false';
   }
   final allowed = device['allowedInjectionVariables'];
   if (allowed != null &&
