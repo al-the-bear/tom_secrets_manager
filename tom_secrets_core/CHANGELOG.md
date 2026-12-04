@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.58
+
+- `TomSecretsLockPolicy.shouldLock`: the longest unlocked time holds on a
+  headless machine too; only the idle time is ignored where it cannot be
+  measured.
+
 ## 0.2.57
 
 - The device setting `servePrimary` (`TomSecretsDeviceSettings.servePrimary`,

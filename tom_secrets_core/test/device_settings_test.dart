@@ -86,6 +86,27 @@ void main() {
     );
   });
 
+  test('headless: the idle time is ignored, the longest unlocked time is '
+      'not (tsm_vuln11)', () {
+    const server = TomSecretsLockPolicy(maxUnlocked: Duration(hours: 24));
+    expect(
+      server.shouldLock(idle: null, unlockedFor: const Duration(hours: 23)),
+      isFalse,
+    );
+    expect(
+      server.shouldLock(idle: null, unlockedFor: const Duration(hours: 24)),
+      isTrue,
+    );
+    // Without one, a server stays unlocked (the default).
+    expect(
+      const TomSecretsLockPolicy().shouldLock(
+        idle: null,
+        unlockedFor: const Duration(days: 365),
+      ),
+      isFalse,
+    );
+  });
+
   test('settings written with the retired startAtLogin key still read; '
       'the key is not written again', () {
     final old = TomSecretsDeviceSettings.fromJson({

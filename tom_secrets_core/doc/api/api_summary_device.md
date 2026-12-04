@@ -278,7 +278,7 @@ A lock policy.
 | Method | Return Type | Description |
 | --- | --- | --- |
 | `toJson()` | `Map<String, Object?>` | The JSON kept in the device settings. |
-| `shouldLock({idle, unlockedFor})` | `bool` | Whether to lock now, the input having been idle `idle` (null: cannot be measured, headless) and the service unlocked for `unlockedFor`. |
+| `shouldLock({idle, unlockedFor})` | `bool` | Whether to lock now, the input having been idle `idle` (null: cannot be measured, headless) and the service unlocked for `unlockedFor`; the longest unlocked time holds everywhere, a headless service never locks on idle. |
 
 ---
 

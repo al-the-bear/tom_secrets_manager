@@ -132,11 +132,13 @@ final class TomSecretsLockPolicy {
   };
 
   /// Whether to lock now, the input having been idle [idle] (null: cannot be
-  /// measured, headless) and the service unlocked for [unlockedFor].
+  /// measured, headless) and the service unlocked for [unlockedFor]. The
+  /// longest unlocked time holds everywhere; a headless service, whose idle
+  /// time cannot be measured, never locks on idle.
   bool shouldLock({required Duration? idle, required Duration unlockedFor}) {
-    if (idle == null) return false; // headless never locks automatically
     final max = maxUnlocked;
     if (max != null && unlockedFor >= max) return true;
+    if (idle == null) return false;
     return mode != TomSecretsLockMode.never && idle >= this.idle;
   }
 }
