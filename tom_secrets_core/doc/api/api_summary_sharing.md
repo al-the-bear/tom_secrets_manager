@@ -28,6 +28,7 @@
   - [TomSecretsSocketChannel](#tomsecretssocketchannel)
   - [TomSecretsLinkFrameReader](#tomsecretslinkframereader)
   - [TomSecretsLinkSession](#tomsecretslinksession)
+  - [TomSecretsAdminLink](#tomsecretsadminlink)
   - [TomSecretsPairingCode](#tomsecretspairingcode)
   - [TomSecretsSpake2Keys](#tomsecretsspake2keys)
   - [TomSecretsSpake2](#tomsecretsspake2)
@@ -42,6 +43,8 @@
   - [TomSecretsPairingGiven](#tomsecretspairinggiven)
   - [TomSecretsPairingWindow](#tomsecretspairingwindow)
   - [TomSecretsPairingReceipt](#tomsecretspairingreceipt)
+  - [TomSecretsRemoteAdminDevicePaired](#tomsecretsremoteadmindevicepaired)
+  - [TomSecretsRemoteAdminServicePaired](#tomsecretsremoteadminservicepaired)
   - [TomSecretsRelayService](#tomsecretsrelayservice)
   - [TomSecretsRelayKind](#tomsecretsrelaykind)
   - [TomSecretsRelayId](#tomsecretsrelayid)
@@ -88,7 +91,7 @@
 
 The sharing module holds everything one device of the user's fleet needs to trust another: a device's trust material (approver, link and audit-log keys, the approvers and hosts it recorded) with key rotation; signed objects (grants, revocations, approval records, key-change statements) signed with Ed25519 and ML-DSA-65; the grants group of the primary vault; the approval code and its single-use token; the approval link (Noise KK with ML-KEM-768 paired to every Diffie-Hellman, ChaCha20-Poly1305 transport); pairing by a short code through SPAKE2 (RFC 9382) with an ML-KEM-768 exchange inside; the device records of the primary vault; and, for sharing with people (phase C), the member keys: hybrid `age` v1.3 identities and recipients (`age1pq1…`, X25519 + ML-KEM-768), other people's classical recipients for exports, the published key file, and the `member-key` and `member` entries of the primary vault's `tsm.sharing` group; the `age` v1 file format (hybrid and classical recipients, a passphrase, armour); shared vaults with their recipients file; the rotation records of the guided rotation with a migration period; and single-entry exports (shares) with the inbox folders that carry them.
 
-Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
+Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
 
 ---
 
@@ -119,6 +122,7 @@ Object
 │   └── TomSecretsSocketChannel (implements)
 ├── TomSecretsLinkFrameReader
 ├── TomSecretsLinkSession
+├── TomSecretsAdminLink (implements TomSecretsByteChannel)
 ├── TomSecretsPairingCode
 ├── TomSecretsSpake2Keys
 ├── TomSecretsSpake2
@@ -133,6 +137,8 @@ Object
 ├── TomSecretsPairingGiven
 ├── TomSecretsPairingWindow
 ├── TomSecretsPairingReceipt
+├── TomSecretsRemoteAdminDevicePaired
+├── TomSecretsRemoteAdminServicePaired
 ├── TomSecretsDeviceRecord
 ├── TomSecretsDeviceRecords
 ├── TomSecretsMemberFields
@@ -597,7 +603,7 @@ The approver's side of the handshake (the initiator, who connects).
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsLinkInitiator(me, responder, {random})` | — | The approver `me` connecting to the host whose recorded key is `responder`. |
+| `TomSecretsLinkInitiator(me, responder, {random, protocolName = tomSecretsLinkProtocolName})` | — | The approver `me` connecting to the host whose recorded key is `responder`, under `protocolName` (the admin link's is `tomSecretsAdminLinkProtocolName`). |
 
 #### Properties
 
@@ -606,6 +612,7 @@ The approver's side of the handshake (the initiator, who connects).
 | `me` | `TomSecretsLinkKey` | This approver's static key. |
 | `responder` | `TomSecretsLinkPublicKey` | The host's recorded public key. |
 | `random` | `TomSecretsLinkRandom` | The randomness. |
+| `protocolName` | `String` | The Noise protocol name hashed into the handshake. |
 | `handshakeHash` | `Uint8List` | The handshake hash so far. |
 
 #### Methods
@@ -627,7 +634,7 @@ The host's side of the handshake (the responder).
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsLinkResponder(me, initiator, {random})` | — | The host `me` answering an approver whose recorded key is `initiator`. |
+| `TomSecretsLinkResponder(me, initiator, {random, protocolName = tomSecretsLinkProtocolName})` | — | The host `me` answering an approver whose recorded key is `initiator`, under `protocolName`. |
 
 #### Properties
 
@@ -636,6 +643,7 @@ The host's side of the handshake (the responder).
 | `me` | `TomSecretsLinkKey` | This host's static key. |
 | `initiator` | `TomSecretsLinkPublicKey` | The approver's recorded public key. |
 | `random` | `TomSecretsLinkRandom` | The randomness. |
+| `protocolName` | `String` | The Noise protocol name hashed into the handshake. |
 | `handshakeHash` | `Uint8List` | The handshake hash so far. |
 
 #### Methods
@@ -743,6 +751,7 @@ The frames of a channel read one by one (`next`), for the protocols that share t
 | --- | --- | --- |
 | `next(timeout)` | `Future<Uint8List?>` | The next frame, or null when the channel ended or `timeout` passed. |
 | `cancel()` | `Future<void>` | Stops reading. |
+| `deliver(deliver, onEnd)` | `void` | From now on every frame goes to `deliver` (the ones read but not yet taken first), `onEnd` once the channel ends: for a transport that follows a handshake read with `next`. |
 
 #### Properties
 
@@ -788,6 +797,47 @@ An established approval link: JSON messages both ways, encrypted per direction, 
 | --- | --- | --- |
 | `send(message)` | `Future<void>` | Sends `message` (JSON with `op`); after `rekeyFrames` frames or `rekeyAge` it sends `rekey` first and replaces its key. |
 | `close()` | `Future<void>` | Ends the link. |
+
+---
+
+### TomSecretsAdminLink
+
+An established remote admin link (protocol.md 6.9) as the byte channel the admin protocol runs over: each piece of bytes one encrypted frame, `rekey` handled. Its handshake is the approval link's Noise KK hybrid under `tomSecretsAdminLinkProtocolName`.
+
+**Kind:** `final class` · **Implements:** `TomSecretsByteChannel` (`tom_secrets_client`)
+
+#### Static Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `rekeyFrames` | `int` | After how many frames, or how long, a side rekeys its direction. |
+| `rekeyAge` | `Duration` | See `rekeyFrames`. |
+
+#### Static Methods
+
+| Method | Return Type | Description |
+| --- | --- | --- |
+| `connect(channel, {me, serviceKey, device, random, timeout})` | `Future<TomSecretsAdminLink>` | The app's side: on `channel` (the first frame not sent yet) the handshake with the service recorded as `serviceKey`, sending `device` (this app device's id). Throws `TomSecretsLinkException` when the service does not hold that key or does not know this device. |
+| `connectTo(host, port, {me, serviceKey, device, timeout})` | `Future<TomSecretsAdminLink>` | `connect` over a new TCP connection to `host`:`port` (the service's `remoteAdmin` address). A connection that cannot be made, or that the service ends (its limits, an unpaired device), throws `TomSecretsLinkException`. |
+| `accept(channel, frames, {me, devices, service, random, timeout})` | `Future<TomSecretsAdminLink>` | The service's side, after the first frame (`tomSecretsRemoteAdminFrame`) was read from `frames`: reads message 1 from one of the `devices` paired with it, answers as `service`, and waits for `ready`. Throws `TomSecretsLinkException` for a device that is not paired, a device id that is not the one paired with the key, or anything that does not decrypt. |
+
+#### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `peer` | `String` | The other side: the device id (on the service) or the service's name (on the app). |
+| `handshakeHash` | `Uint8List` | The handshake hash. |
+| `adminKey` | `Uint8List` | This session's admin key (`tomSecretsAdminLinkKey`). |
+| `input` | `Stream<List<int>>` | The admin bytes the peer sends. |
+| `isClosed` | `bool` | Whether the link has ended. |
+
+#### Methods
+
+| Method | Return Type | Description |
+| --- | --- | --- |
+| `add(bytes)` | `void` | Sends `bytes` as encrypted frames (rekeying its direction after `rekeyFrames` frames or `rekeyAge`). |
+| `flush()` | `Future<void>` | Completes once everything added is sent. |
+| `destroy()` | `void` | Ends the link. |
 
 ---
 
@@ -1143,6 +1193,37 @@ A pairing received by a machine being set up, held in memory until the setup: th
 
 ---
 
+### TomSecretsRemoteAdminDevicePaired
+
+What the service learns from a remote-admin pairing: the app device's name and its admin link key.
+
+**Kind:** `final class`
+
+#### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `device` | `String` | The app device's name. |
+| `linkKey` | `TomSecretsLinkPublicKey` | Its public admin link key. |
+
+---
+
+### TomSecretsRemoteAdminServicePaired
+
+What the app learns from a remote-admin pairing: the service's name, identity key (to pin, protocol.md 6.1) and admin link key.
+
+**Kind:** `final class`
+
+#### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `service` | `String` | The service's name (its host). |
+| `identityKey` | `Uint8List` | The service's public identity key. |
+| `linkKey` | `TomSecretsLinkPublicKey` | The service's public admin link key. |
+
+---
+
 ### TomSecretsRelayService
 
 **[C]** What a relay offers (part-relay): `pairing` (a rendezvous of two online devices), `mailbox` (store and forward of `age` packages), `link` (a standing channel for the approval link).
@@ -1413,6 +1494,7 @@ The identity key pair of a secrets service (protocol.md 6.1): ML-DSA-65 with Ed2
 | `present({clientNonce, serviceNonce, serviceStart, oneTimeKey})` | `Future<Map<String, Object?>>` | What the service answers an `identify` with. |
 | `rotate({now})` | `Future<TomSecretsServiceIdentityKey>` | A new key in this one's place: this key signs it, the file is rewritten, this key's secret is gone. |
 | `store()` | `void` | Writes a key made without `write`, its secret in the file (the service moves it into its store at its next start). |
+| `deriveKey(label)` | `Uint8List` | A 32-byte key derived from the secret key for `label` (HKDF-SHA-256): what the service seals its own files under that must open before the unlock, behind the same boundary as this key (the remote admin state, protocol.md 6.9). A rotated key derives another. |
 | `dispose()` | `void` | Wipes the secret key. |
 
 `TomSecretsIdentitySecretStore` is where a store keeps the secret half (`name`, `seal(secret, file)`, `open(sealed, file)`, `forget(sealed, file)`; the service implements the macOS keychain and DPAPI); `TomSecretsIdentityKeyUnavailable` is the error a store answers when it cannot take or give the key. `TomSecretsOneTimeKey` is the one-time key of one admin connection (ML-KEM-768 with X25519): `generate()`, `publicKey`, `decapsulate(ciphertext)`, `dispose()`. `TomSecretsPqcIdentityCrypto` runs an admin's two identity primitives in this process; `tomSecretsIdentityHelperAnswer(request)` answers one request of the service executable's identity helper mode.
@@ -1794,6 +1876,12 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsDecisions` | `List<String>` | The decisions a prompt or a token carries. |
 | `tomSecretsPromptDecisions` | `List<String>` | The decisions a prompt is answered with: `tomSecretsDecisions` and `confirm` (a grant that confirms each use). |
 | `tomSecretsLinkProtocolName` | `String` | The protocol name hashed into the handshake. |
+| `tomSecretsAdminLinkProtocolName` | `String` | The Noise protocol name of the admin link: the approval link's pattern and ciphers, its own name, so neither handshake completes as the other. |
+| `tomSecretsRemotePairFrame` | `String` | The first frame of a connection that pairs with the service by code (`tsm-remote-pair-v1`). |
+| `tomSecretsRemoteAdminFrame` | `String` | The first frame of a connection that opens the admin link (`tsm-remote-admin-v1`). |
+| `tomSecretsRemoteAdminPurpose` | `String` | The purpose a remote-admin pairing names in its `hello` (`remote-admin`). |
+| `tomSecretsGrantLifetime` | `Duration` | How long a grant holds from when it is signed (protocol.md 7.3, 365 days): it names its end as `expires`. |
+| `tomSecretsGrantRenewWithin` | `Duration` | A grant still used this close to its end (30 days) is signed again for another `tomSecretsGrantLifetime` by the host it applies to. |
 | `tomSecretsLinkMaxFrame` | `int` | The largest frame on the channel. |
 | `tomSecretsPairingVersion` | `int` | The pairing protocol's version (each side's first message carries it). |
 | `tomSecretsPairingAad` | `String` | SPAKE2's associated data: the protocol and its version, so both sides agree on them (RFC 9382 §3.2, against a downgrade). |
@@ -1849,6 +1937,11 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsLinkRekey` | `Future<Uint8List> tomSecretsLinkRekey(List<int> key)` | Noise's REKEY: the first 32 bytes of ENCRYPT(k, 2^64 - 1, empty, zeros). |
 | `tomSecretsLinkFrame` | `Uint8List tomSecretsLinkFrame(List<int> bytes)` | A frame on the channel: the length as 4 bytes big-endian, then `bytes`. |
 | `tomSecretsGivePairing` | `Future<TomSecretsPairingGiven> tomSecretsGivePairing(TomSecretsApprovalChannel channel, {required TomSecretsPairingCode code, required String device, required Future<TomSecretsPairingBundle?> Function(String receiver) bundleFor, Duration timeout = const Duration(seconds: 30), BigInt? y})` | The giving side of a pairing over `channel`: it showed `code`; `device` is its name. |
+| `tomSecretsAdminLinkKey` | `Uint8List tomSecretsAdminLinkKey(List<int> handshakeHash)` | The admin key of a session with `handshakeHash`: what the admin protocol's `auth` proves and its bundle key is derived from. |
+| `tomSecretsRemoteSocket` | `Future<Socket> tomSecretsRemoteSocket(String host, int port, Duration timeout)` | A TCP connection to a service's `remoteAdmin` listener at `host`:`port` whose write errors end the channel instead of escaping (a service that refused the connection resets it). Throws `TomSecretsLinkException` when it cannot be made within `timeout`. |
+| `tomSecretsGiveRemoteAdminPairing` | `Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(TomSecretsApprovalChannel channel, TomSecretsLinkFrameReader frames, {required TomSecretsPairingCode code, required String service, required Uint8List identityKey, required TomSecretsLinkPublicKey linkKey, Duration timeout = const Duration(seconds: 30)})` | The service's side of a remote-admin pairing over `channel`, whose first frame (`tomSecretsRemotePairFrame`) `frames` has read: the user of `tsm remote pair` holds `code`; `service` is the service's name. After the code and the session key stand, the app device sends its admin link key and gets `identityKey` and `linkKey`. Throws `TomSecretsPairingException`; a wrong code fails at the key confirmation. |
+| `tomSecretsReceiveRemoteAdminPairing` | `Future<TomSecretsRemoteAdminServicePaired> tomSecretsReceiveRemoteAdminPairing(TomSecretsApprovalChannel channel, {required TomSecretsPairingCode code, required String device, required TomSecretsLinkPublicKey linkKey, Duration timeout = const Duration(seconds: 30)})` | The app's side of a remote-admin pairing over `channel` (nothing sent yet): the user typed `code`; `device` is this app device's name and `linkKey` its admin link key. Throws `TomSecretsPairingException`. |
+| `tomSecretsReceiveRemoteAdminPairingAt` | `Future<TomSecretsRemoteAdminServicePaired> tomSecretsReceiveRemoteAdminPairingAt(String host, int port, {required TomSecretsPairingCode code, required String device, required TomSecretsLinkPublicKey linkKey, Duration timeout = const Duration(seconds: 30)})` | `tomSecretsReceiveRemoteAdminPairing` over a new TCP connection to `host`:`port` (the address `tsm remote pair` printed). A connection that cannot be made throws `TomSecretsPairingException` (`closed`). |
 | `tomSecretsReceivePairing` | `Future<TomSecretsPairingReceived> tomSecretsReceivePairing(TomSecretsApprovalChannel channel, {required TomSecretsPairingCode code, required String device, String? platform, required Future<TomSecretsPairingPeerKeys> Function(String giver, TomSecretsPairingBundle bundle) keysFor, Duration timeout = const Duration(minutes: 5), BigInt? x})` | The receiving side of a pairing over `channel`: the user typed `code`; `device` is its name. Its `done` answer names this device's `platform` (default: the one it runs on), which the giving side records in its device record. |
 | `tomSecretsIsPairingAddress` | `bool tomSecretsIsPairingAddress(InternetAddress address)` | Whether `address` is a LAN or VPN address a pairing window may listen on: a private IPv4 address (10/8, which the fleet's VPN uses, 172.16/12, 192.168/16) or an IPv6 unique local address (fc00::/7); never a public, loopback or wildcard address. |
 | `tomSecretsPairingAddresses` | `Future<List<InternetAddress>> tomSecretsPairingAddresses()` | This machine's LAN and VPN addresses (`tomSecretsIsPairingAddress`). |

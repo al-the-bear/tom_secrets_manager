@@ -188,13 +188,14 @@ The first run of a machine, writing into `dataDirectory` and `keychain`.
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsFirstRun({dataDirectory, keychain, httpClient, githubBaseUrl, argon2, clock})` | — | A first run for the data directory `dataDirectory` (where `bootstrap.yaml` goes), keeping keys in `keychain` (null: none on this machine), reaching GitHub at `githubBaseUrl` through `httpClient`; new vaults keyed with `argon2`. |
+| `TomSecretsFirstRun({dataDirectory, keychain, secureDataDirectory = true, httpClient, githubBaseUrl, argon2, clock})` | — | A first run for the data directory `dataDirectory` (where `bootstrap.yaml` goes), keeping keys in `keychain` (null: none on this machine), reaching GitHub at `githubBaseUrl` through `httpClient`; new vaults keyed with `argon2`. `secureDataDirectory` false leaves the data directory's access as it is: a system install's installer gives it to the service's own account. |
 
 #### Properties
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `dataDirectory` | `String` | The data directory. |
+| `secureDataDirectory` | `bool` | Whether the first run makes the data directory the user's alone. |
 | `keychain` | `TomSecretStore?` | The device keychain, or null. |
 | `githubBaseUrl` | `String` | GitHub's API. |
 | `argon2` | `KdbxArgon2` | The key derivation of a new vault. |
@@ -311,7 +312,7 @@ What the device settings hold. The keys of later parts (approver and approval-li
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension})` | const | Settings with the defaults for every value not given. |
+| `TomSecretsDeviceSettings({serviceLock, appLock, defaultEnvironment, servedStores, refreshMinutes, offlineCache, keyExpiryWarningDays, approvalTimeout, codeTimeout, approvalLink, remoteAdmin, otherKeyWarningDays, keyPairAgeMonths, primaryKeyAgeMonths, vaultKeyAgeMonths, memberKeyAgeMonths, memoryOnlyApplied, quickUnlockPin, browserDevelopmentExtension})` | const | Settings with the defaults for every value not given. |
 | `TomSecretsDeviceSettings.fromJson(json)` | factory | From the stored JSON; a value missing takes its default. |
 
 #### Properties
@@ -328,6 +329,7 @@ What the device settings hold. The keys of later parts (approver and approval-li
 | `approvalTimeout` | `Duration` | How long a request waits for an unlock or an approval. |
 | `codeTimeout` | `Duration` | How long an approval code is valid. |
 | `approvalLink` | `String?` | Where this host's approval link listens (`address:port`, its VPN or LAN address, never all interfaces); null: no link. |
+| `remoteAdmin` | `String?` | Where a standalone service listens for the manager apps paired with it for remote admin (`address:port`); null: it does not (protocol.md 6.9). An in-app service never listens. |
 | `otherKeyWarningDays` | `int` | How many days before its due date the reminders of a key other than the GitHub token start (Reminders, default 30). |
 | `keyPairAgeMonths` | `int` | The rotation age of the approver and approval-link key pairs, in months (default 24). |
 | `primaryKeyAgeMonths` | `int` | The rotation age a new key file or repository key of the primary vault gets, in months (default 24; rotating them means pairing again). |
@@ -451,6 +453,8 @@ callback says about the keychain the service will use.
 | `tomSecretsDeviceNamespace` | `String` | The settings namespace of the product. |
 | `tomSecretsDeviceGroup` | `String` | The settings group the device settings are kept in, as one fragment. |
 | `tomSecretsTrustGroup` | `String` | The container's group of the device's trust material (keys, recorded approvers and hosts). |
+| `tomSecretsVersionsGroup` | `String` | The container's group of the highest version this device has seen of each vault (protocol.md 6.8). |
+| `tomSecretsRevocationsGroup` | `String` | The container's group of the grant revocations this device has seen (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked grant back. |
 
 ### Functions
 
