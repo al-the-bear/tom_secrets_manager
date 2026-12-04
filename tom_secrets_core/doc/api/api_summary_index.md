@@ -1205,6 +1205,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsShareVersion` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsSharingGroup` | Vaults and Resolution | [→](api_summary_vaults.md#constants) |
 | `tomSecretsSignedFields` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
+| `tomSecretsWaitingFolder` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
+| `tomSecretsWaitingMaxBytes` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
+| `tomSecretsWaitingMaxRequests` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsSshAgentKeyTypes` | Vaults and Resolution | [→](api_summary_vaults.md#constants) |
 | `tomSecretsSshAgentMaxBindings` | Vaults and Resolution | [→](api_summary_vaults.md#constants) |
 | `tomSecretsSshAgentMaxMessage` | Vaults and Resolution | [→](api_summary_vaults.md#constants) |

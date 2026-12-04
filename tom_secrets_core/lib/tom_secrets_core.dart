@@ -74,6 +74,7 @@ export 'src/url_match.dart';
 export 'src/vault_merge.dart';
 export 'src/vault_sync.dart';
 export 'src/vault_version.dart';
+export 'src/waiting_requests.dart';
 
 // The KDBX types the product's other packages handle (credentials, protected
 // values, an opened file), re-exported: only this package declares

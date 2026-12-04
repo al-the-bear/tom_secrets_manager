@@ -83,6 +83,8 @@
   - [TomSecretsSharedEntry](#tomsecretssharedentry)
   - [TomSecretsShareSender](#tomsecretssharesender)
   - [TomSecretsShare](#tomsecretsshare)
+  - [TomSecretsWaitingList](#tomsecretswaitinglist)
+  - [TomSecretsWaitingException](#tomsecretswaitingexception)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -91,7 +93,7 @@
 
 The sharing module holds everything one device of the user's fleet needs to trust another: a device's trust material (approver, link and audit-log keys, the approvers and hosts it recorded) with key rotation; signed objects (grants, revocations, approval records, key-change statements) signed with Ed25519 and ML-DSA-65; the grants group of the primary vault; the approval code and its single-use token; the approval link (Noise KK with ML-KEM-768 paired to every Diffie-Hellman, ChaCha20-Poly1305 transport); pairing by a short code through SPAKE2 (RFC 9382) with an ML-KEM-768 exchange inside; the device records of the primary vault; and, for sharing with people (phase C), the member keys: hybrid `age` v1.3 identities and recipients (`age1pq1…`, X25519 + ML-KEM-768), other people's classical recipients for exports, the published key file, and the `member-key` and `member` entries of the primary vault's `tsm.sharing` group; the `age` v1 file format (hybrid and classical recipients, a passphrase, armour); shared vaults with their recipients file; the rotation records of the guided rotation with a migration period; and single-entry exports (shares) with the inbox folders that carry them.
 
-Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
+Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/waiting_requests.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
 
 ---
 
@@ -157,7 +159,9 @@ Object
 ├── TomSecretsSharedAttachment (typedef)
 ├── TomSecretsSharedEntry
 ├── TomSecretsShareSender (typedef)
-└── TomSecretsShare
+├── TomSecretsShare
+├── TomSecretsWaitingList
+└── TomSecretsWaitingException
 ```
 
 ---
@@ -338,6 +342,7 @@ The domain labels of the signed objects.
 | `keyChange` | `String` | A key-change statement. |
 | `approverKey` | `String` | An approver key's id. |
 | `deviceChange` | `String` | **[C]** An approved device change: a revocation, a slot key set by hand, a pairing forgotten (`tsm-devicechange-v1`). |
+| `waiting` | `String` | The waiting requests a host publishes for its approvers, signed by its own approver key (`tsm-waiting-v1`). |
 
 ---
 
@@ -1862,6 +1867,36 @@ A share (single-entry export): entries for another person, who sent them, when; 
 
 ---
 
+### TomSecretsWaitingList
+
+A host's waiting requests as a watcher read them (protocol.md 7.5, the approval watch).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsWaitingList(host, published, requests)` | const | The `requests` of `host`, published at `published`. |
+| `host` | `String` | The host that published them. |
+| `published` | `DateTime` | When it published them. |
+| `requests` | `List<Map<String, Object?>>` | The requests, oldest first: each `approvalId`, `approvalCode`, `since`, `expires`, `identity`, `refs`, `resolved` (and the hints an `approval_needed` event carries). |
+| `current(now)` | `List<Map<String, Object?>>` | The requests still waiting at `now`. |
+
+---
+
+### TomSecretsWaitingException
+
+Why a waiting-requests file was not taken.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsWaitingException(reason, message)` | const | A refusal. |
+| `reason` | `String` | `no_slot` (this device has no slot in it), `unsigned` (not signed by the host's approver key) or `malformed`. |
+| `message` | `String` | What is wrong. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -1906,6 +1941,9 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsWormholeLifetime` | `Duration` | **[C]** How long a hosted pairing waits on a magic-wormhole server for the other side: 10 minutes (DP-180). |
 | `tomSecretsWormholeHostPhase` | `String` | **[C]** The phase of the hosting side's first message, which tells the joining side a pairing waits: `host`. |
 | `tomSecretsWormholeClosePhase` | `String` | **[C]** The phase of the last message a side adds when it closes: `close`. |
+| `tomSecretsWaitingFolder` | `String` | `waiting`: the folder beside the primary vault the waiting requests go to. |
+| `tomSecretsWaitingMaxRequests` | `int` | At most this many requests are published per host (32; the oldest are left out). |
+| `tomSecretsWaitingMaxBytes` | `int` | At most this many bytes of JSON are published per host (64 KiB). |
 
 ### Functions
 
@@ -1989,3 +2027,6 @@ A share (single-entry export): entries for another person, who sent them, when; 
 | `tomSecretsNewInboxName` | `String tomSecretsNewInboxName({DateTime? now})` | A new package name: the UTC date at `now` and 16 random hex digits. |
 | `tomSecretsInboxDate` | `DateTime? tomSecretsInboxDate(String name)` | The day a package named `name` was put in (UTC), or null for another name. |
 | `tomSecretsInboxExpired` | `bool tomSecretsInboxExpired(String name, DateTime now)` | Whether the package `name` was put in more than 30 days before `now`; a file that is no package is never expired. |
+| `tomSecretsWaitingPath` | `String tomSecretsWaitingPath(String host)` | The file of a host's waiting requests beside the primary vault, `waiting/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
+| `tomSecretsSealWaiting` | `Future<Uint8List> tomSecretsSealWaiting({required String host, required List<Map<String, Object?>> requests, required DateTime published, required TomSecretsApproverKey signer, required List<TomSecretsSlotPublicKey> readers})` | The file of a host's waiting requests: signed with its own approver key and encrypted as a format-2 outer file to the readers' slot keys (its approvers' and its own); kept within the limits, oldest left out first. |
+| `tomSecretsOpenWaiting` | `Future<TomSecretsWaitingList> tomSecretsOpenWaiting(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required TomSecretsApproverPublicKey hostKey})` | A host's waiting requests from its file, opened with this device's slot secret and taken only when the host's approver key signed them; throws `TomSecretsWaitingException`. |

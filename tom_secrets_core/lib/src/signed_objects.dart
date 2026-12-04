@@ -60,6 +60,10 @@ abstract final class TomSecretsSignedLabels {
   /// **[C]** An approved device change: a revocation, a slot key
   /// set by hand, a pairing forgotten.
   static const deviceChange = 'tsm-devicechange-v1';
+
+  /// The waiting requests a host publishes for its approvers (protocol.md
+  /// 7.5): its list, signed by its own approver key.
+  static const waiting = 'tsm-waiting-v1';
 }
 
 /// The members of each signed object, in the order they are signed (9.4).
@@ -93,6 +97,7 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'approver',
     'created',
   ],
+  TomSecretsSignedLabels.waiting: ['host', 'published', 'requests'],
   TomSecretsSignedLabels.keyChange: [
     'device',
     'oldKeyId',

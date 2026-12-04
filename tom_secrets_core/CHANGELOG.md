@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.56
+
+- The waiting requests a host publishes for its approvers (protocol.md 7.5,
+  the approval watch): `tomSecretsSealWaiting` signs the list with the
+  host's approver key (`TomSecretsSignedLabels.waiting`,
+  `tsm-waiting-v1`) and encrypts it as a format-2 outer file to the
+  approvers' slot keys; `tomSecretsOpenWaiting` opens it with this
+  device's slot key and takes it only when the host's key signed it;
+  `tomSecretsWaitingPath`, the limits (32 requests, 64 KiB).
+
 ## 0.2.55
 
 - The device setting `allowedInjectionVariables`: the injection variables
