@@ -1444,9 +1444,23 @@ versions until the history is cut, so the app offers to mark the vault's
 entries for rotation: the tag `rotate`, expiring today, which the health
 report lists. (`core/shared_vault.dart`, `ui/state/session_state.dart`.)
 
-**Shares** are `tsm.share` v1 documents in an `age` file: to members'
+**Shares** are `tsm.share` documents in an `age` file: to members'
 hybrid keys, to a passphrase (`age`'s scrypt, work factor 18), or to
-classical keys alone. An inbox package expires after 30 days; a relay
+classical keys alone. Encryption to a member's public key says nothing of
+who wrote a share: anyone holding that public key could write one naming
+any sender. So a share is signed by its sender's member signing key
+(Ed25519 and ML-DSA-65, derived from the member key's seed, `tsm-share-v2`
+over its body: the sender, the member ids it is written to, the signing
+key and the entries). The published key file names the signing key's id,
+and the fingerprint people compare covers the public key and that id, so
+the comparison binds both. The receiving app checks the signature against
+the signing key it recorded for the member the share names: verified;
+passed on (signed by the member, written to someone else); not signed (a
+QR code, which a signature does not fit, or an older version), said as
+such; a member recorded without a signing key, said as such; signed by
+another key or not verifying, refused and not imported, also by the
+session. The `to` list makes a share passed on visible; it does not stop
+a member from passing one on. An inbox package expires after 30 days; a relay
 server gives a mailbox's items only to a client that answers a challenge
 encrypted to the member key. The challenge's text names the relay as the
 client reached it (`tsm-relay-proof-v1 <relay> <recipient> <token>`). The

@@ -389,14 +389,17 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON) | the device records |
 | `.tom-secrets/rotations` | `tsm.rotation.kind`, `tsm.rotation.target`, `tsm.rotation.old-key-id`, `tsm.rotation.new-key-id`, `tsm.rotation.started`, `tsm.rotation.switched`, `tsm.rotation.ends`, `tsm.rotation.by`, `tsm.rotation.pending` | the rotation records (kinds `member-key`, `shared-vault`, `vault-keys`, `repository-key`) |
 | `tsm.grants/<host>` (primary) | `tsm.kind`, the signatures, `lastUsed` | the grants of each host |
-| `tsm.sharing` (primary) | the `member-key` entry; `member` entries with `tsm.recipient`, `tsm.fingerprint`, `tsm.checked` | the member key and the members |
+| `tsm.sharing` (primary) | the `member-key` entry (with `tsm.signingKey`, its own signing key's id); `member` entries with `tsm.recipient`, `tsm.fingerprint`, `tsm.signingKey`, `tsm.checked` | the member key and the members |
 | `@host:<host>/.tom-secrets/device` | the device key (vault mode) | the device settings container's key |
 
 A vault with per-device keys holds one slot per paired device, at most 254;
 each device opens it with its slot secret (`tsm.slot-key.<device>` in the
 keychain).
 
-A share is a JSON document of the format `tsm.share`, version 1.
+A share is a JSON document of the format `tsm.share`, version 2: its
+`body` (a JSON text: `created`, `from`, `to`, `signingKey`, `entries`) and
+the `signatures` over it (protocol.md 9.4). Version 1 (the members beside
+`format` and `version`, no signature) is still read.
 
 ## The system install (Linux)
 

@@ -1117,7 +1117,9 @@ sequenceDiagram
 -->
 
 The member key lives in the primary's `tsm.sharing` group; the check marks
-the member entry as compared.
+the member entry as compared. The public key travels with the id of the
+key Alice's shares are signed with, and the fingerprint covers both, so
+Bob's member entry records the signing key he compared.
 
 ### A shared vault created and opened
 
@@ -1193,8 +1195,12 @@ sequenceDiagram
 ```
 -->
 
-A share can also go as armoured text, a QR code (while it fits, 2,953
-characters) or a `.tsmshare` file, imported from a paste, a file or a scan.
+Alice's app signs the share with her member signing key; Bob's app checks
+the signature against the signing key recorded for Alice before it offers
+the import, and refuses a share signed by another key. A share can also go
+as armoured text or a `.tsmshare` file, signed too, or as a QR code (while
+it fits, 2,953 characters), which carries it unsigned and is said to be,
+imported from a paste, a file or a scan.
 A package older than 30 days is deleted by whichever member syncs next.
 
 This diagram shows an entry shared through a relay server's mailbox.
