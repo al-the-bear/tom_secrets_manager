@@ -80,6 +80,11 @@ abstract interface class TomSecretsApprovalHost {
     Object? device, {
     required String by,
   });
+
+  /// The requests waiting with an approval code changed (one began, one
+  /// ended): the service publishes them for its approvers and refreshes
+  /// the primary vault quickly while any waits (protocol.md 7.5).
+  void waitingChanged();
 }
 
 /// An answer to a prompt.
@@ -180,6 +185,11 @@ final class _Waiting {
   /// `userName`, `url`; no items, answered once or never.
   final Map<String, Object?>? passkeyCreate;
   final Completer<List<TomSecretsAccess>> done = Completer();
+
+  /// When the request began to wait, and when its approval code expires
+  /// (null without a code).
+  DateTime since = DateTime.now().toUtc();
+  DateTime? expires;
   final Set<String> redeemedTokens = {};
   int badTokens = 0;
   Timer? timer;
@@ -450,6 +460,27 @@ final class TomSecretsApprovals
   /// The waiting requests' `approval_needed` events.
   List<Map<String, Object?>> get waitingEvents => [
     for (final w in _waiting.values) w.event(service.host),
+  ];
+
+  /// The requests this host publishes for its approvers (protocol.md 7.5,
+  /// the approval watch): those waiting with an approval code that a
+  /// lasting or a one-time answer decides (a value or an ssh-agent
+  /// request; no pick, passkey or confirmation), oldest first, each as its
+  /// `approval_needed` event reads without `op`, with `since` and
+  /// `expires`. Never a value.
+  List<Map<String, Object?>> get publishedRequests => [
+    for (final w in _waiting.values)
+      if (w.code != null &&
+          w.pick == null &&
+          w.passkeyCreate == null &&
+          !w.passkey &&
+          !w.confirmOnly &&
+          !w.browser)
+        {
+          ...w.event(service.host)..remove('op'),
+          'since': w.since.toIso8601String(),
+          'expires': ?w.expires?.toIso8601String(),
+        },
   ];
 
   // ── The allow list ──────────────────────────────────────────────────────
@@ -1137,6 +1168,11 @@ final class TomSecretsApprovals
     if (connected && batch.timeout != null && batch.timeout! < limit) {
       limit = batch.timeout!;
     }
+    waiting.since = service.now;
+    if (code != null) {
+      waiting.expires = waiting.since.add(limit);
+      service.waitingChanged();
+    }
     waiting.timer = Timer(limit, () {
       _close(
         waiting,
@@ -1268,6 +1304,7 @@ final class TomSecretsApprovals
     w.timer?.cancel();
     _waiting.remove(w.approvalId);
     w.done.complete(answer);
+    if (w.code != null) service.waitingChanged();
     final event = {
       'op': 'approval_closed',
       'approvalId': w.approvalId,
@@ -1522,8 +1559,12 @@ final class TomSecretsApprovals
         'pin': pin,
       }, save: false);
       if (pin != 'off') {
-        final hash = hashes.hashOf(_pinnedFile(subject, identity));
-        if (hash != null) service.trust.pins[grant['id']! as String] = hash;
+        final state = tomSecretsPinnedState(
+          _pinnedFile(subject, identity),
+          hashes,
+          canWrite: canWriteFolder,
+        );
+        if (state != null) service.trust.pins[grant['id']! as String] = state;
       }
     }
     await service.savePrimary();
@@ -1571,6 +1612,99 @@ final class TomSecretsApprovals
       'decision': spec['decision'],
     });
     return grant;
+  }
+
+  /// Answers [request], one of the requests [host] published for its
+  /// approvers (protocol.md 7.5, the approval watch), from this device: a
+  /// lasting decision as grants signed by this device's approver key, as
+  /// for its own prompts; every decision as an approval record for the
+  /// request's code (`tsm-approval-v1`), which [host] takes at its next
+  /// refresh and which answers the waiting request. Approval records of
+  /// [host] older than two hours are removed. One write of the primary.
+  /// Throws [ArgumentError] for a malformed answer or request.
+  Future<void> answerPublished(
+    String host,
+    Map<String, Object?> request,
+    TomSecretsApprovalAnswer a,
+  ) async {
+    final primary = service.primary;
+    if (primary == null) throw StateError('locked');
+    if (!tomSecretsPromptDecisions.contains(a.decision) ||
+        !const ['ref', 'store', 'all'].contains(a.secret) ||
+        (a.decision == 'folder' && a.folder == null)) {
+      throw ArgumentError('decision, secret and folder');
+    }
+    final code = request['approvalCode'];
+    final identityJson = request['identity'];
+    if (code is! String || identityJson is! Map) {
+      throw ArgumentError('a published request names its code and program');
+    }
+    if (a.decision != 'once') {
+      final identity = TomSecretsIdentity.fromJson(
+        identityJson.cast<String, Object?>(),
+      );
+      final refs = [for (final r in request['refs'] as List? ?? const []) '$r'];
+      final stores = [
+        for (final r in request['resolved'] as List? ?? const [])
+          '${(r as Map)['store']}',
+      ];
+      final ssh = request['ssh'];
+      final secrets = tomSecretsGrantSecrets(
+        a,
+        refs: refs,
+        stores: stores,
+        ssh: ssh is Map ? ssh.cast<String, Object?>() : null,
+      );
+      final subject = tomSecretsGrantSubject(identity, a);
+      final pin = a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+      for (final secret in secrets) {
+        await addGrant({
+          'host': host,
+          'subject': subject,
+          'secret': secret,
+          'decision': switch (a.decision) {
+            'never' => 'never',
+            'confirm' => 'confirm',
+            _ => 'allow',
+          },
+          'pin': pin,
+        }, save: false);
+      }
+    }
+    final key = await service.trust.approverKey();
+    final now = service.now;
+    final group = TomSecretsGrantsGroup(primary);
+    // The records answered their requests long ago: an approval code lives
+    // an hour at most.
+    for (final old in group.read(host, TomSecretsSignedKind.approval)) {
+      final created = DateTime.tryParse('${old['created']}');
+      if (created == null ||
+          now.difference(created) > const Duration(hours: 2)) {
+        group.remove(host, TomSecretsSignedKind.approval, old);
+      }
+    }
+    group.write(
+      host,
+      TomSecretsSignedKind.approval,
+      await key.signObject(TomSecretsSignedLabels.approval, {
+        'host': host,
+        'code': code,
+        'decision': switch (a.decision) {
+          'never' => 'never',
+          'once' => 'once',
+          'folder' => 'folder',
+          _ => 'always',
+        },
+        'approver': service.trust.device,
+        'created': now.toIso8601String(),
+      }),
+    );
+    await service.savePrimary();
+    service.log.info('published_answered', {
+      'host': host,
+      'approvalId': request['approvalId'],
+      'decision': a.decision,
+    });
   }
 
   /// After this device rotated its approver key (part-key-rotation): signs

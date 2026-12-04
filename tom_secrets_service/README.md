@@ -503,6 +503,7 @@ a claim in the clear is refused (`malformed`, reason `unsealed`).
 | `unlock`, `unlockStore`, `lock`, `reload`, `status`, `shutdown` | the service's lifecycle; `unlock` also takes the OS unlock's sealed key bundle (`vault`, `bundle`: the composite key, never the password, protocol.md 6.4); `status` lists the stores with their state and source, the keys due (`expiring`), the lock mode and the hardening |
 | `subscribe` | the events `unlocked`, `locked`, `unlock_needed`, `store_changed`, `store_state`, `key_expiry`, `approval_needed`, `approval_closed`, `rate_limited`, `github_sign_in` |
 | `approve`, `approvals.list`, `approval.issue`, `approval.redeem`, `approvers.cliSwitch` | answering approvals, and command-line approvals on or off |
+| `approvals.watch`, `approvals.watch.answer` | a paired host's requests published beside the primary vault, listed and answered (the approval watch) |
 | `grants.list`, `grants.add`, `grants.revoke` | the allow list |
 | `pair.identity`, `pair.record`, `pair.list` | pairing records; **[C]** `pair.identity` with a relay server names it for the approval link with a fresh link id, `pair.record`'s `link` keeps the relay link agreed, its `record.slotKey` the new device's slot key |
 | **[C]** `device.change`, `device.change.cancel`, `device.changes`, `devicechange.approve` | device changes: prepared here and approved by another trusted device, or answered for a paired host |

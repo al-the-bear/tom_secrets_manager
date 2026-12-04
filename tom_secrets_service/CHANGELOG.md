@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.46.0
+
+- The approval watch (protocol.md 7.5, decision 69): while requests wait
+  with an approval code, the service publishes them beside the primary
+  vault as `waiting/<host>.tsmx` (the signed object `tsm-waiting-v1`,
+  signed with its approver key, sealed to the slot keys of its approvers
+  and its own; no value; at most 32 requests and 64 KiB) and deletes the
+  file once none waits. A choice of logins, a passkey, a confirmation and
+  a browser's request are not published.
+- While a code waits, the primary is fetched every 20 seconds
+  (`TomSecretsServiceConfig.waitingRefresh`), so an approval record
+  another device wrote answers the request without anything typed here.
+- Admin messages `approvals.watch {host}` (the requests a paired host
+  published, taken only under the approver key of its device record) and
+  `approvals.watch.answer` (a grant for a lasting decision, pinned by
+  default, and an approval record, signed by this device; records older
+  than two hours are removed); `tsm` answers only where command-line
+  approvals are on.
+- `grants.add` takes the `tsm-run` and `tsm-get` subjects.
+- Needs `tom_secrets_core` 0.2.56.
+
 ## 0.45.0
 
 - The injection variables (protocol.md 7.1, decision 68): the service reads

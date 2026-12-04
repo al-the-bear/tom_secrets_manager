@@ -479,6 +479,45 @@ against the approver keys it recorded. `once` goes as `approve` only.
 Fails with: `unavailable` (the host cannot be reached), `approval_closed`
 `unreachable` when the link drops, `abandoned` when the desktop locks.
 
+### A server's requests watched from the desktop
+
+This diagram shows a request on a server that no approver reaches,
+published beside the primary vault and answered on a trusted device.
+
+![A server's request answered through the vault](images/diagrams/flows/58-get-watch.svg)
+
+<!-- diagram 58-get-watch
+```mermaid
+sequenceDiagram
+  participant C as Client (server)
+  participant H as Service (server)
+  participant G as Vault repository
+  participant D as Service (desktop)
+  participant W as tsm or app (desktop)
+  C-&gt;&gt;H: get
+  H-&gt;&gt;C: progress (pending approval, approval code)
+  H-&gt;&gt;G: waiting/server.tsmx (signed, sealed to the approvers)
+  W-&gt;&gt;D: approvals.watch (host), every 15 seconds
+  D-&gt;&gt;G: read the file
+  D--&gt;&gt;W: watchedApprovals (the requests)
+  W-&gt;&gt;D: approvals.watch.answer (always)
+  D-&gt;&gt;G: grant and approval record in the host's group
+  H-&gt;&gt;G: fetch the primary (every 20 seconds while a code waits)
+  H--&gt;&gt;C: value
+  H-&gt;&gt;G: delete waiting/server.tsmx
+```
+-->
+
+The server publishes its waiting requests about two seconds after they
+change and withdraws the file once none waits. The desktop takes the list
+only when the server's approver key signed it, and opens it only with its
+own slot key. The answer is a grant (for a lasting decision) and an
+approval record, both signed by the desktop; the server checks them
+against the approver key it recorded at pairing. Fails with: `not_found`
+(no such host or request), `denied` `unsigned` (a file the server did not
+sign), `denied` `no_slot` (written before this device was its approver),
+`denied` `no_approver` on the server when its code expires first.
+
 ## Pairing a new device
 
 Every route runs the same exchange; only the way the two devices reach

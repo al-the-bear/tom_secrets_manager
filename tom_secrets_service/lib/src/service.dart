@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.45.0';
+const String tomSecretsServiceVersion = '0.46.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -89,6 +89,8 @@ final class TomSecretsServiceConfig {
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
     this.approverLinkRetry = const Duration(seconds: 5),
+    this.waitingRefresh = const Duration(seconds: 20),
+    this.waitingPublishDelay = const Duration(seconds: 2),
     this.linkRelayFor,
     this.rateLimits = const TomSecretsRateLimitSettings(),
     this.rateLimitClock,
@@ -226,6 +228,14 @@ final class TomSecretsServiceConfig {
   /// The first pause before a session to a paired host is opened again
   /// (doubling up to five minutes); tests make it short.
   final Duration approverLinkRetry;
+
+  /// How often the primary vault is fetched while requests wait with an
+  /// approval code: an approval record answers them (protocol.md 7.5).
+  final Duration waitingRefresh;
+
+  /// How long a change of the waiting requests waits before they are
+  /// published, so a burst of requests is one write.
+  final Duration waitingPublishDelay;
 
   /// **[C]** Builds the relay server an approval link goes through, with
   /// the instance token the keychain keeps for it (tests hand in their own);
@@ -1566,10 +1576,16 @@ final class TomSecretsService
   /// subscribers: `store_state` for every store whose state or source
   /// changed, `store_changed` for every store reopened with new content; and
   /// sends the key-expiry reminders that are due.
-  Future<TomSecretsRefreshReport> refresh({bool force = false}) =>
+  Future<TomSecretsRefreshReport> refresh({
+    bool force = false,
+    bool primaryNow = false,
+  }) =>
       _serial(() async {
         if (isLocked) return const TomSecretsRefreshReport();
-        var report = await _vaults.refresh(force: force);
+        var report = await _vaults.refresh(
+          force: force,
+          primaryNow: primaryNow,
+        );
         if (isLocked) return report;
         if (await _renewAfterRefusal(report)) {
           report = await _vaults.refresh(force: true);
@@ -2061,6 +2077,10 @@ final class TomSecretsService
     _refreshTimer = null;
     _deviceTimer?.cancel();
     _deviceTimer = null;
+    _publishTimer?.cancel();
+    _publishTimer = null;
+    _waitingRefreshTimer?.cancel();
+    _waitingRefreshTimer = null;
     await _dropApprovals();
     _vaults.lock();
     _device = null;
@@ -3813,6 +3833,178 @@ final class TomSecretsService
 
   @override
   bool get hasLocalApprover => _admins.any((a) => a.subscribed && a.isApprover);
+
+  @override
+  void waitingChanged() {
+    _publishTimer?.cancel();
+    _publishTimer = Timer(
+      config.waitingPublishDelay,
+      () => unawaited(_publishWaiting()),
+    );
+    final waiting = _approvals?.waitingCodes.isNotEmpty ?? false;
+    if (waiting && _waitingRefreshTimer == null) {
+      _waitingRefreshTimer = Timer.periodic(
+        config.waitingRefresh,
+        (_) => unawaited(_refreshForWaiting()),
+      );
+    } else if (!waiting) {
+      _waitingRefreshTimer?.cancel();
+      _waitingRefreshTimer = null;
+    }
+  }
+
+  Timer? _publishTimer;
+  Timer? _waitingRefreshTimer;
+  bool _refreshingForWaiting = false;
+
+  /// Whether a waiting-requests file of this host may be beside the
+  /// primary: true at the start (one left from before is withdrawn at the
+  /// first change), then whether the last write published one.
+  bool _waitingPublished = true;
+
+  /// Fetches the primary vault while requests wait with an approval code
+  /// (protocol.md 7.5): an approval record written for one answers it at
+  /// the reload the fetch brings.
+  Future<void> _refreshForWaiting() async {
+    if (_refreshingForWaiting || isLocked) return;
+    _refreshingForWaiting = true;
+    try {
+      await refresh(primaryNow: true);
+    } on Object catch (e) {
+      log.error('waiting_refresh_failed', e);
+    } finally {
+      _refreshingForWaiting = false;
+    }
+  }
+
+  /// The slot keys the waiting requests are encrypted to: this device's
+  /// own and those of the approvers it recorded at pairing, from their
+  /// device records (a revoked device or one without a slot key left out).
+  Future<({List<TomSecretsSlotPublicKey> keys, int approvers})>
+  _waitingReaders() async {
+    final out = <TomSecretsSlotPublicKey>[];
+    final self = _slots.selfSecret;
+    if (self != null) {
+      final pair = await TomSecretsSlotKeyPair.fromSecret(self);
+      out.add(pair.publicKey);
+      pair.dispose();
+    }
+    final primary = _vaults.primary;
+    if (primary == null) return (keys: out, approvers: 0);
+    final approvers = {for (final a in trust.approvers) a.device};
+    var count = 0;
+    for (final r in TomSecretsDeviceRecords(primary.file).list()) {
+      final key = r.outerKey;
+      if (!approvers.contains(r.device) || r.isRevoked || key == null) {
+        continue;
+      }
+      try {
+        out.add(TomSecretsSlotPublicKey.fromBase64(key));
+        count++;
+      } on Object {
+        // A record whose slot key does not read reads nothing.
+      }
+    }
+    return (keys: out, approvers: count);
+  }
+
+  /// Publishes the requests waiting with an approval code beside the
+  /// primary vault for this host's approvers, or withdraws the file when
+  /// none waits (protocol.md 7.5): a trusted device that cannot reach
+  /// this host lists and answers them from there.
+  Future<void> _publishWaiting() async {
+    final approvals = _approvals;
+    if (approvals == null || isLocked || _vaults.primary == null) return;
+    final requests = approvals.publishedRequests;
+    try {
+      final path = tomSecretsWaitingPath(host);
+      if (requests.isEmpty) {
+        if (!_waitingPublished) return;
+        await _serial(() => _vaults.writeBesidePrimary(path, null));
+        _waitingPublished = false;
+        log.info('waiting_withdrawn', {});
+        return;
+      }
+      final readers = await _waitingReaders();
+      if (readers.approvers == 0) {
+        log.info('waiting_unpublished', {'reason': 'no_approver_slot_key'});
+        return;
+      }
+      final bytes = await tomSecretsSealWaiting(
+        host: host,
+        requests: requests,
+        published: now,
+        signer: await trust.approverKey(),
+        readers: readers.keys,
+      );
+      await _serial(() => _vaults.writeBesidePrimary(path, bytes));
+      _waitingPublished = true;
+      log.info('waiting_published', {'requests': requests.length});
+    } on Object catch (e) {
+      log.error('waiting_publish_failed', e);
+    }
+  }
+
+  /// The requests [watched] published for its approvers (protocol.md 7.5,
+  /// `approvals.watch`): read beside the primary vault, opened with this
+  /// device's slot key and taken only when [watched]'s approver key (its
+  /// device record) signed them; the ones still waiting. Throws
+  /// [TomSecretsSaveException] (`not_found`, `denied`, the store states).
+  Future<TomSecretsWaitingList?> watchApprovals(String watched) async {
+    if (trust.host(watched) == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'this device approves for no host $watched',
+      );
+    }
+    final primary = _vaults.primary;
+    final record = primary == null
+        ? null
+        : TomSecretsDeviceRecords(
+            primary.file,
+          ).list().where((r) => r.device == watched).firstOrNull;
+    final hostKey = record?.approverKey;
+    if (hostKey == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'the primary vault holds no approver key of $watched',
+        reason: 'no_host_key',
+      );
+    }
+    final self = _slots.selfSecret;
+    if (self == null) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device has no device key to read the waiting requests with',
+        reason: 'no_slot_key',
+      );
+    }
+    final String path;
+    try {
+      path = tomSecretsWaitingPath(watched);
+    } on ArgumentError {
+      throw TomSecretsSaveException(
+        'malformed',
+        'no host name',
+        reason: 'host',
+      );
+    }
+    final file = await _vaults.readBesidePrimary(path);
+    if (file == null) return null;
+    final pair = await TomSecretsSlotKeyPair.fromSecret(self);
+    try {
+      return await tomSecretsOpenWaiting(
+        file.bytes,
+        host: watched,
+        secret: pair,
+        hostKey: TomSecretsApproverPublicKey.fromJson(hostKey),
+      );
+    } on TomSecretsWaitingException catch (e) {
+      throw TomSecretsSaveException('denied', e.message, reason: e.reason);
+    } finally {
+      pair.dispose();
+    }
+  }
 
   @override
   void emitToApprovers(Map<String, Object?> event) {
@@ -6083,6 +6275,67 @@ final class _AdminSession {
     // are switched on (DP-19), and never answers a prompt.
     final cli = service.trust.cliApprovals;
     switch (op) {
+      case 'approvals.watch' || 'approvals.watch.answer':
+        // A paired host's waiting requests published beside the primary
+        // (protocol.md 7.5): listed by any admin, answered by the app, or
+        // by tsm where command-line approvals are on.
+        final host = m['host'];
+        if (host is! String) return malformed('host');
+        if (op == 'approvals.watch.answer' && isTsm && !cli) {
+          return notAllowed();
+        }
+        final TomSecretsWaitingList? list;
+        try {
+          list = await service.watchApprovals(host);
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+          return;
+        }
+        final now = service.now;
+        final current = list?.current(now) ?? const <Map<String, Object?>>[];
+        if (op == 'approvals.watch') {
+          connection.send({
+            'op': 'watchedApprovals',
+            'id': id,
+            'host': host,
+            'published': ?list?.published.toIso8601String(),
+            'requests': current,
+          });
+          return;
+        }
+        final approvalId = m['approvalId'];
+        final decision = m['decision'];
+        final secret = m['secret'] ?? 'ref';
+        final request = current
+            .where((r) => r['approvalId'] == approvalId)
+            .firstOrNull;
+        if (approvalId is! String || decision is! String || secret is! String) {
+          return malformed('approval');
+        }
+        if (request == null) {
+          connection.sendError(
+            id,
+            'not_found',
+            'no request $approvalId waits on $host',
+          );
+          return;
+        }
+        try {
+          await approvals.answerPublished(
+            host,
+            request,
+            TomSecretsApprovalAnswer(
+              decision: decision,
+              secret: secret,
+              approver: service.trust.device,
+              folder: m['folder'] as String?,
+              pin: m['pin'],
+            ),
+          );
+        } on ArgumentError {
+          return malformed('approval');
+        }
+        connection.send({'op': 'ok', 'id': id});
       case 'approve':
         if (isTsm) return notAllowed();
         final approvalId = m['approvalId'];
@@ -6191,8 +6444,12 @@ final class _AdminSession {
         if (spec['host'] is! String ||
             subject is! String ||
             (!RegExp(
-                  r'^(exe|script|interpreter|folder|tsm-command) \S',
+                  r'^(exe|script|interpreter|folder) \S',
                 ).hasMatch(subject) &&
+                !RegExp(
+                  r'^tsm-run \S.* => \S.* => \S.* => ',
+                ).hasMatch(subject) &&
+                !RegExp(r'^tsm-get \S.* => \S.* => \S').hasMatch(subject) &&
                 !RegExp(r'^exe-from \S.* => \S').hasMatch(subject) &&
                 !RegExp(
                   r'^exe-from-chain \S.* => \S.* => \S',
@@ -8447,7 +8704,9 @@ final class _AdminSession {
           'grants.add' ||
           'grants.revoke' ||
           'approvers.cliSwitch' ||
-          'audit.query':
+          'audit.query' ||
+          'approvals.watch' ||
+          'approvals.watch.answer':
         await _approvalRequest(id, op, m);
       default:
         connection.sendError(id, 'unsupported', 'unknown op $op', {'op': op});

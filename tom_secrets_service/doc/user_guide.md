@@ -590,6 +590,11 @@ goes to the approvers:
 - else the request waits with an **approval code** (up to
   `codeTimeoutSeconds`, 300 by default), which a trusted device turns into
   a token that `tsm approve` takes (the `tsm` user guide shows the steps).
+  Meanwhile the service publishes the request beside the primary vault,
+  signed and readable only by its approvers, and fetches the primary every
+  20 seconds: an approver that watches this machine (`tsm approvals --watch
+  --host <this machine>`, or the app's Clients › Waiting on a server)
+  answers it there, with nothing typed here.
 
 `tsm` itself pre-approves requests and issues tokens only while the app's
 Settings switch on command-line approvals (off by default).

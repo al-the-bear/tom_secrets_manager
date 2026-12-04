@@ -2723,6 +2723,35 @@ final class TomSecretsVaultSet {
     }
   }
 
+  /// The file [path] beside the primary vault (the waiting requests,
+  /// protocol.md 7.5) with its revision, or null when it is not there.
+  Future<({Uint8List bytes, String revision})?> readBesidePrimary(String path) {
+    final location = _besideLocation(_primaryName ?? '');
+    return _beside(() => opener.readBeside(location, path));
+  }
+
+  /// Writes [bytes] as the file [path] beside the primary vault over the
+  /// revision there ([readBesidePrimary]); null [bytes] deletes it. A
+  /// `github:` primary in one commit.
+  Future<void> writeBesidePrimary(String path, Uint8List? bytes) async {
+    final location = _besideLocation(_primaryName ?? '');
+    final current = await _beside(() => opener.readBeside(location, path));
+    if (bytes == null) {
+      if (current != null) {
+        await _beside(() => opener.deleteBeside(location, [path]));
+      }
+      return;
+    }
+    await _beside(
+      () => opener.writeBeside(
+        location,
+        path,
+        bytes,
+        baseRevision: current?.revision,
+      ),
+    );
+  }
+
   /// **[C]** The relay folder of the store [name]'s repository (its root,
   /// part-relay: GitHub as the relay); refused (`denied`, `not_github`) for a store that is
   /// not in a GitHub repository.
@@ -3606,6 +3635,7 @@ final class TomSecretsVaultSet {
   Future<TomSecretsRefreshReport> refresh({
     bool force = false,
     bool writeUnwritten = true,
+    bool primaryNow = false,
   }) async {
     if (writeUnwritten && _unwritten.isNotEmpty) force = true;
     final primaryName = _primaryName;
@@ -3629,7 +3659,9 @@ final class TomSecretsVaultSet {
       }
       if (epoch != _epoch) return const TomSecretsRefreshReport();
     }
-    if (!_primaryPending && _due(primaryName, force)) {
+    // [primaryNow]: the primary fetched whatever its schedule (requests
+    // wait for an approval record, protocol.md 7.5).
+    if (!_primaryPending && _due(primaryName, force || primaryNow)) {
       final outcome = await _refreshStore(
         primaryName,
         _primary!.locator,

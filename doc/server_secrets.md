@@ -445,6 +445,64 @@ request prints an **approval code** such as `K7QX2MBR4D`; the app
   derived, compared in constant time, **used once** and expired with
   its code after five minutes; three bad tokens end the request.
 
+### Watching a server's start from your desktop
+
+This diagram shows a server's waiting requests answered on the desktop
+through the vault repository, with no connection between the two.
+
+![A server's requests answered through the vault](images/diagrams/server_secrets/10-approval-watch.svg)
+
+<!-- diagram 10-approval-watch
+```mermaid
+sequenceDiagram
+  participant P as Programs on the server
+  participant H as Server's service
+  participant G as Vault repository
+  participant D as Desktop (tsm or app)
+  P-&gt;&gt;H: get (no approver within reach)
+  H-&gt;&gt;G: the waiting requests, signed and sealed
+  D-&gt;&gt;G: every 15 seconds: anything new?
+  D-&gt;&gt;G: Always: a grant signed by the desktop
+  H-&gt;&gt;G: every 20 seconds while a request waits
+  H--&gt;&gt;P: the value
+```
+-->
+
+When the desktop cannot reach the server at all, say the server starts
+behind a firewall at night, the server publishes the requests that wait
+on it beside the primary vault. On your desktop, watch them and answer
+each as it appears:
+
+```text
+server$ tsm settings set codeTimeoutSeconds=900
+desktop$ tsm approvals --watch --host server1
+```
+
+The first line gives each request 15 minutes. The second lists, every 15
+seconds, what is new on `server1`, grouped by program, with its path, who
+started it and the secrets it asks for; type `1 always` or `2 once`. The
+app shows the same under Clients › Waiting on a server. The server takes
+the answer from the vault within 20 seconds and its program goes on;
+nothing is typed on the server. A grant answers that program from then
+on, so the next start needs no watching.
+
+**Security at this step.**
+
+- The list is a signed object, signed by the **server's approver key**;
+  the desktop checks it against the key in the server's device record. A
+  writer of the repository who is not the server cannot list a request.
+- It is sealed to the **slot keys** of the server's approvers (ML-KEM-768
+  with X25519): the repository's other readers see a file, not who asks
+  for what.
+- It holds no value: the program, its parent and the references.
+- The answer is an ordinary signed grant and approval record; the server
+  verifies them as it verifies a grant sent over the approval link, and
+  decides nothing from the published list.
+- A grant is **pinned** to the program's file by default; a folder or a
+  whole store is granted only when you type it.
+- What the server says waits is the server's word, as its prompts always
+  are: you approve for a server you paired with.
+
 ### Administering from the app
 
 A standalone service can listen for the manager app on another machine:

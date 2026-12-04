@@ -1096,6 +1096,33 @@ used once and expires with the code (5 minutes by default); three bad
 tokens end the request. (`core/approval_code.dart`, `protocol.md` 7.5,
 9.5, 9.6.)
 
+**The approval watch.** A host whose approvers cannot reach it writes the
+requests waiting with a code beside the primary vault
+(`waiting/<host>.tsmx`), and a trusted device lists and answers them there.
+Why this opens nothing new:
+
+- The list is the signed object `tsm-waiting-v1`, signed with the host's
+  approver key (Ed25519 and ML-DSA-65); a watcher takes it only under the
+  key in the host's device record. Someone who can write the repository
+  but is not the host cannot make a device show a request.
+- It is a format-2 outer file sealed to the slot keys of the host's
+  approvers and its own (ML-KEM-768 with X25519), the file's path bound
+  in: the repository's other readers learn neither the programs nor the
+  references, and one host's file does not open as another's.
+- It carries no value, at most 32 requests and 64 KiB.
+- The answer is the grant and approval record an approver already writes,
+  signed with its approver key; the host verifies them against the key it
+  recorded at pairing, exactly as before, and acts on nothing in the
+  list. An approval record answers one code once, and records older than
+  two hours are removed.
+- The host fetches the primary every 20 seconds only while a code waits.
+- What remains: a host can misstate its own requests, as it could in a
+  prompt over the approval link. The approver trusts the host it paired
+  with, and a grant is pinned to the program's file by default.
+
+(`core/waiting_requests.dart`, `service/approvals.dart`, `protocol.md`
+7.5, 9.4.)
+
 **The admin endpoint** answers only the app and `tsm`: the measured
 executable must be one of those beside the service (or one
 `bootstrap.yaml` adds), and then the admin key's challenge must pass.

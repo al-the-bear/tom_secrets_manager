@@ -371,6 +371,8 @@ final class Demo {
     List<String>? peerParentArgs,
     bool peerParentUnread = false,
     bool developmentBuild = false,
+    Duration waitingRefresh = const Duration(seconds: 20),
+    Duration waitingPublishDelay = const Duration(seconds: 2),
   }) async {
     final measurer =
         peerMeasurer ??
@@ -410,6 +412,8 @@ final class Demo {
         githubRemoteFor: githubRemoteFor,
         githubReaderFor: githubReaderFor,
         approverLinkRetry: approverLinkRetry,
+        waitingRefresh: waitingRefresh,
+        waitingPublishDelay: waitingPublishDelay,
         rateLimits: rateLimits,
         rateLimitClock: rateLimitClock,
         knownHostsFile: knownHostsFile,
