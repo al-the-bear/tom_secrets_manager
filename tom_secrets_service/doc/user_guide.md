@@ -647,7 +647,7 @@ service never does.
 1. **Listen.** On the server, unlocked:
 
    ```text
-   $ tsm remote enable --listen 10.8.0.6:47740
+   tsm remote enable --listen 10.8.0.6:47740
    ```
 
    It writes the device setting `remoteAdmin` and listens at once, locked

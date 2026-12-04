@@ -791,7 +791,7 @@ or an hour. The host listens only on its configured
 approval-link address and only while unlocked. A link that ends is opened
 again after 5 seconds, doubling up to 5 minutes.
 
-### Through a relay server
+### The link through a relay server
 
 This diagram shows the link through a relay server, when the host's
 address does not answer.
