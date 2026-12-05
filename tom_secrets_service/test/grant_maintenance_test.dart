@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// Grant maintenance (protocol.md 6.5): `grants.list` with a filter (the
+/// Grant maintenance (protocol.md 7.3): `grants.list` with a filter (the
 /// kind, host, program, store, use, the devices' labels and address
 /// ranges), `grants.revokeMany` revoking a selection in one write of the
 /// primary (this host's grants applied at once, audited), `grants.update`

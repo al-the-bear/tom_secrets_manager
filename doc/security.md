@@ -1385,6 +1385,30 @@ device whose own code is changed holds the keys it holds.
 (`core/device_records.dart`, `core/device_change.dart`,
 `service/service.dart`, `service/approvals.dart`.)
 
+### Grant maintenance
+
+Grants accumulate: every program approved once keeps its grant until it is
+revoked or ends after a year unused. They are reviewed by selection: in
+the app (Clients › Grants, a device's page under Pairing) and with `tsm
+grants`, one filter model selects them by device, address range, device
+label, kind, program, secret or store, decision, approver, age, use and
+pin, and the selection is revoked, turned into "confirm each use", or its
+expiry renewed or shortened as one action. Each action is written in one
+change of the primary, every revocation and rewritten grant signed by this
+device, and recorded once in the audit log; the hosts take it over the
+approval link at once where it is open, else at their next refresh. A
+grant can be rewritten only for this host and the hosts this device
+approves for, whose services accept its signature. A device's addresses
+are written by the device itself into its record, so a range selects
+devices by where they are now (a moved laptop selects by its new
+addresses after its next sync), never by a claim of another device. The
+app reminds of grants unused for six months. `tsm` reads and changes
+grants and labels only where command-line approvals are on, since a program
+running `tsm` could otherwise read which programs to impersonate or revoke
+what the user relies on; it shows a selection of more than one grant and
+changes it only with `--yes`. (`client/admin/grant_filter.dart`,
+`service/approvals.dart` `revokeGrants`, `updateGrants`.)
+
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are

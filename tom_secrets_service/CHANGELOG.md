@@ -2,7 +2,7 @@
 
 ## 0.50.0
 
-- Grant maintenance (protocol.md 6.5): `grants.list` takes a `filter`
+- Grant maintenance (protocol.md 7.3): `grants.list` takes a `filter`
   (`TomSecretsGrantFilter`: hosts, their address ranges and labels,
   kinds, program, secret, store, decision, approver, age and use, pins)
   and names each grant's `kind` and, for this host's pinned grants,

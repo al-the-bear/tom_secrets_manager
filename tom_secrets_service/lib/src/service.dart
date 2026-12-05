@@ -6523,7 +6523,7 @@ final class _AdminSession {
           connection.sendError(id, 'not_found', 'no paired host $host');
         }
       case 'grants.list':
-        // Grant maintenance (protocol.md 6.5): tsm only where command-line
+        // Grant maintenance (protocol.md 7.3): tsm only where command-line
         // approvals are on, as for `tsm allow`.
         if (isTsm && !cli) return notAllowed();
         final host = m['host'];
