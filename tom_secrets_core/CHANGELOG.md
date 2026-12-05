@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.61
+
+- A device record keeps the device's network addresses
+  (`TomSecretsDeviceRecord.addresses`, `addressesSeen`), written by the
+  device itself (`TomSecretsDeviceRecords.setAddresses`), and the labels
+  the user gives it (`labels`, `setLabels`): what grant maintenance
+  selects devices by (address ranges, labels). `pair.list` carries both.
+
 ## 0.2.60
 
 - The vault kind `development` (`TomSecretsVaultKind.development`): its

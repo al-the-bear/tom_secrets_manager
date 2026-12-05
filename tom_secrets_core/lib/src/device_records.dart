@@ -33,6 +33,9 @@ const _serviceKey = KdbxKey('tsm.service-key');
 const _outerKey = KdbxKey('tsm.slot-key');
 const _approverKey = KdbxKey('tsm.approver-key');
 const _revocation = KdbxKey('tsm.revocation');
+const _addresses = KdbxKey('tsm.addresses');
+const _addressesSeen = KdbxKey('tsm.addresses-seen');
+const _labels = KdbxKey('tsm.labels');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -73,6 +76,9 @@ final class TomSecretsDeviceRecord {
     this.outerKey,
     this.approverKey,
     this.revocation,
+    this.addresses = const [],
+    this.addressesSeen,
+    this.labels = const [],
   });
 
   /// The device's name.
@@ -127,6 +133,18 @@ final class TomSecretsDeviceRecord {
   /// `tsm-devicechange-v1` object), or null.
   final Map<String, Object?>? revocation;
 
+  /// Its network addresses (LAN and VPN, IPv4 and IPv6), as the device
+  /// itself last wrote them: what a grant filter by address range selects
+  /// it by.
+  final List<String> addresses;
+
+  /// When the device last wrote [addresses], or null.
+  final DateTime? addressesSeen;
+
+  /// The labels the user gave it (`prod`, `build-agents`), which a grant
+  /// filter selects it by.
+  final List<String> labels;
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -143,6 +161,9 @@ final class TomSecretsDeviceRecord {
     Object? outerKey = _keep,
     Object? approverKey = _keep,
     Object? revocation = _keep,
+    Object? addresses = _keep,
+    Object? addressesSeen = _keep,
+    Object? labels = _keep,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -163,6 +184,9 @@ final class TomSecretsDeviceRecord {
       outerKey: pick(outerKey, this.outerKey),
       approverKey: pick(approverKey, this.approverKey),
       revocation: pick(revocation, this.revocation),
+      addresses: pick(addresses, this.addresses),
+      addressesSeen: pick(addressesSeen, this.addressesSeen),
+      labels: pick(labels, this.labels),
     );
   }
 
@@ -198,6 +222,10 @@ final class TomSecretsDeviceRecord {
     'outerKey': ?outerKey,
     'approverKey': ?approverKey,
     'revocation': ?revocation,
+    if (addresses.isNotEmpty) 'addresses': addresses,
+    if (addressesSeen != null)
+      'addressesSeen': addressesSeen!.toUtc().toIso8601String(),
+    if (labels.isNotEmpty) 'labels': labels,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -223,6 +251,11 @@ final class TomSecretsDeviceRecord {
       outerKey: json['outerKey'] as String?,
       approverKey: map('approverKey'),
       revocation: map('revocation'),
+      addresses: [
+        for (final a in (json['addresses'] as List? ?? const [])) '$a',
+      ],
+      addressesSeen: time('addressesSeen'),
+      labels: [for (final l in (json['labels'] as List? ?? const [])) '$l'],
     );
   }
 }
@@ -297,6 +330,11 @@ final class TomSecretsDeviceRecords {
         outerKey: r.outerKey ?? joined.outerKey,
         approverKey: r.approverKey ?? joined.approverKey,
         revocation: r.revocation ?? joined.revocation,
+        // The later entry's: each device writes its own addresses, the
+        // user the labels.
+        addresses: r.addressesSeen != null ? r.addresses : joined.addresses,
+        addressesSeen: r.addressesSeen ?? joined.addressesSeen,
+        labels: r.labels.isNotEmpty ? r.labels : joined.labels,
       );
     }
     return joined;
@@ -349,7 +387,58 @@ final class TomSecretsDeviceRecords {
         _revocation,
         record.revocation == null ? null : jsonEncode(record.revocation),
       );
+      set(
+        _addresses,
+        record.addresses.isEmpty ? null : jsonEncode(record.addresses),
+      );
+      set(_addressesSeen, time(record.addressesSeen));
+      set(_labels, record.labels.isEmpty ? null : jsonEncode(record.labels));
     });
+  }
+
+  /// Records [device]'s own network [addresses] (sorted, without
+  /// duplicates) when they changed, seen at [now]; a device without a
+  /// record yet (the first one, never paired) gets one, paired at [now].
+  /// Whether the record changed.
+  bool setAddresses(
+    String device,
+    Iterable<String> addresses, {
+    required DateTime now,
+  }) {
+    final sorted = ({...addresses}.toList()..sort());
+    final record = byDevice(device);
+    if (record != null && _sameList(record.addresses, sorted)) return false;
+    put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        addresses: sorted,
+        addressesSeen: now,
+      ),
+    );
+    return true;
+  }
+
+  /// Gives [device] the [labels] (trimmed, sorted, without empty ones or
+  /// duplicates); whether it has a record.
+  bool setLabels(String device, Iterable<String> labels) {
+    final record = byDevice(device);
+    if (record == null) return false;
+    put(
+      record.copy(
+        labels: ({
+          for (final l in labels)
+            if (l.trim().isNotEmpty) l.trim(),
+        }.toList()..sort()),
+      ),
+    );
+    return true;
+  }
+
+  static bool _sameList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Records how [device] reaches GitHub ([auth], [expires]); whether it
@@ -494,7 +583,19 @@ final class TomSecretsDeviceRecords {
       outerKey: text(_outerKey),
       approverKey: _json(text(_approverKey)),
       revocation: _json(text(_revocation)),
+      addresses: _strings(text(_addresses)),
+      addressesSeen: time(_addressesSeen),
+      labels: _strings(text(_labels)),
     );
+  }
+
+  static List<String> _strings(String? text) {
+    if (text == null || text.isEmpty) return const [];
+    try {
+      return [for (final s in jsonDecode(text) as List) '$s'];
+    } on Object {
+      return const [];
+    }
   }
 
   static Map<String, Object?>? _json(String? text) {

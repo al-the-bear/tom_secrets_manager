@@ -1546,6 +1546,9 @@ One paired device.
 | `outerKey` | `String?` | **[C]** Its slot public key (base64): format-2 vault files get a slot for it while it is not revoked. |
 | `approverKey` | `Map<String, Object?>?` | **[C]** Its approver public key, which checks the device changes it approves. |
 | `revocation` | `Map<String, Object?>?` | **[C]** The approved device change (`tsm-devicechange-v1`) that revoked it. |
+| `addresses` | `List<String>` | Its network addresses (LAN and VPN), as the device itself last wrote them; what a grant filter by address range selects it by. |
+| `addressesSeen` | `DateTime?` | When the device last wrote its addresses. |
+| `labels` | `List<String>` | The labels the user gave it, which a grant filter selects it by. |
 
 #### Methods
 
@@ -1585,6 +1588,8 @@ The device records of the primary vault `file`.
 | `put(record)` | `void` | Writes `record`, replacing the record of the same device (a device paired again is updated, never duplicated). |
 | `setGitHub(device, auth, expires)` | `bool` | Records how `device` reaches GitHub; whether it had a record and it changed. |
 | `setServiceKey(device, key, {required now})` | `bool` | Records the public identity key of `device`'s secrets service; a device without a record gets one, paired at `now`. Whether the record changed. |
+| `setAddresses(device, addresses, {required now})` | `bool` | Records `device`'s own network addresses (sorted, unique) when they changed, seen at `now`; a device without a record gets one. Whether the record changed. |
+| `setLabels(device, labels)` | `bool` | Gives `device` the labels (trimmed, sorted, unique); whether it has a record. |
 | `takeKeyIds(device, ids, {required now})` | `bool` | **[C]** Records that `device` holds the keys `ids` (a guided rotation's next keys it took); a device without a record gets one, paired at `now`. Whether the record changed. |
 | `missingKey(keyId)` | `List<TomSecretsDeviceRecord>` | **[C]** The devices not revoked that do not hold the key `keyId`: those a guided rotation still waits for. |
 | `revoke(device, at, {approval})` | `bool` | Marks `device` revoked at `at`, **[C]** with the approved device change; whether it had a record. |
