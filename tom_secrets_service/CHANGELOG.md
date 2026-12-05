@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.58.0
+
+- Derived credentials (protocol.md 5.2, decision 78): a program allowed to
+  read a source entry (AWS keys, a GitHub App) gets only a short-lived
+  credential derived from it (STS `AssumeRole` / `GetSessionToken` signed
+  with SigV4, a GitHub App installation token from an RS256 JWT), with
+  `derived` and its `expires` in the value frame; a login naming
+  `tsm.derive.source` in its own vault answers its password from it. Kept
+  per program and source until 5 minutes before the expiry, forgotten at
+  the lock; a failure is `unavailable` with reason `derive`, never the
+  source. A development vault's source is served directly only on a
+  development profile allowing `serveDerivationSource`, when the entry
+  says `tsm.derive.serveSource: allowed` and a field is named. Audited
+  (`derived`, `unavailable:derive`; `TomSecretsAuditRecord.derived`), never
+  the value. `derive.test` (the app only) makes one now and answers its
+  kind and expiry. `TomSecretsServiceConfig.stsEndpoint` and
+  `deriveClient`.
+
 ## 0.57.0
 
 - Device security profiles (protocol.md 6.12): the service reads its

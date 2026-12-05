@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.57.0';
+const String tomSecretsServiceVersion = '0.58.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -87,6 +87,8 @@ final class TomSecretsServiceConfig {
     this.githubBaseUrl = 'https://api.github.com',
     this.githubWebUrl = 'https://github.com',
     this.githubClient,
+    this.stsEndpoint,
+    this.deriveClient,
     this.githubRemoteFor,
     this.githubReaderFor,
     this.refreshTick = const Duration(minutes: 1),
@@ -156,6 +158,15 @@ final class TomSecretsServiceConfig {
 
   /// The HTTP client `github:` vaults are fetched through (null: its own).
   final http.Client? githubClient;
+
+  /// The STS endpoint derived AWS credentials are asked from (null: AWS's,
+  /// protocol.md 5.2); tests point it at a fake.
+  final Uri? stsEndpoint;
+
+  /// The HTTP client derived credentials are asked through (null:
+  /// [githubClient], else its own); the GitHub App's token is asked from
+  /// [githubBaseUrl].
+  final http.Client? deriveClient;
 
   /// The git remote a compaction pushes to (null: GitHub's smart HTTP).
   final TomSecretsGitRemoteFor? githubRemoteFor;
@@ -858,6 +869,20 @@ final class TomSecretsService
   /// list and its fill are separate host processes, so this is the
   /// service's, not one connection's. Forgotten at the lock.
   final Map<String, Map<String, DateTime>> _browserOnce = {};
+
+  /// Derived credentials kept per program and secret until 5 minutes
+  /// before they expire (protocol.md 5.2); forgotten at the lock.
+  late final TomSecretsDerivationCache _derived = TomSecretsDerivationCache(
+    now: config.clock,
+  );
+
+  /// Makes derived credentials (protocol.md 5.2).
+  late final TomSecretsDeriver _deriver = TomSecretsDeriver(
+    client: config.deriveClient ?? config.githubClient ?? http.Client(),
+    stsEndpoint: config.stsEndpoint,
+    githubApi: Uri.parse(config.githubBaseUrl),
+    now: config.clock,
+  );
 
   /// How long a browser prompt's `once` holds.
   static const browserOnceFor = Duration(minutes: 10);
@@ -3088,6 +3113,7 @@ final class TomSecretsService
     await _stopLinks();
     _approvals?.abandonAll();
     _browserOnce.clear();
+    _derived.clear();
     await _approvals?.closeLinks();
     await _linkServer?.close();
     await _audit?.close();
@@ -6410,10 +6436,24 @@ final class _ClientSession {
           picked[i] ?? checked[nextChecked++],
       ];
       var next = 0;
-      final results = [
-        for (final (request, error) in resolved)
-          error ?? _answer(request!, decisions[next++]),
-      ];
+      final derived = <int, TomSecretsDerivedCredential>{};
+      final results = <Map<String, Object?>>[];
+      for (final (request, error) in resolved) {
+        if (error != null) {
+          results.add(error);
+          continue;
+        }
+        final access = decisions[next++];
+        final (answer, credential) = await _deriveFor(
+          request!,
+          access,
+          identity,
+          held,
+          explicitField: items[results.length]['field'] != null,
+        );
+        if (credential != null) derived[results.length] = credential;
+        results.add(answer ?? _answer(request, access));
+      }
       service._rateLimits.refused(
         _admitted!,
         [
@@ -6426,7 +6466,7 @@ final class _ClientSession {
       if (op == 'getFile') {
         final result = results.single;
         if (result['op'] == 'value') {
-          _sendFile(id, resolved.single.$1!);
+          _sendFile(id, resolved.single.$1!, derived: derived[0]);
         } else {
           connection.send({...result, 'id': id});
         }
@@ -6452,13 +6492,33 @@ final class _ClientSession {
   /// {id, name, size}`, the binary chunks, `end {id, sha256}`. The name is
   /// the field's (an attachment's without `attachment:`). Each chunk is
   /// zeroed once its frame is built.
-  void _sendFile(int id, TomSecretsAccessRequest request) {
+  void _sendFile(
+    int id,
+    TomSecretsAccessRequest request, {
+    TomSecretsDerivedCredential? derived,
+  }) {
     final resolution = request.resolution;
     final field = resolution.field;
-    final name = field.startsWith(TomSecretsEntryFields.attachmentPrefix)
+    final name = derived != null
+        ? switch (derived.kind) {
+            TomSecretsDerivationKind.aws => 'aws-credentials.json',
+            TomSecretsDerivationKind.github => 'github-token',
+          }
+        : field.startsWith(TomSecretsEntryFields.attachmentPrefix)
         ? field.substring(TomSecretsEntryFields.attachmentPrefix.length)
         : field;
-    resolution.value.withBytes((bytes) {
+    final value = derived == null
+        ? resolution.value
+        : TomSecretsFieldValue.text(derived.value, isProtected: true);
+    try {
+      value.withBytes((bytes) => _sendBytes(id, name, bytes));
+    } finally {
+      if (derived != null) value.dispose();
+    }
+  }
+
+  void _sendBytes(int id, String name, Uint8List bytes) {
+    {
       connection.send({
         'op': 'file',
         'id': id,
@@ -6476,7 +6536,7 @@ final class _ClientSession {
         'id': id,
         'sha256': crypto.sha256.convert(bytes).toString(),
       });
-    });
+    }
   }
 
   void _auditPicked(TomSecretsAccessRequest request, String? approver) =>
@@ -7376,6 +7436,176 @@ final class _ClientSession {
       return ref;
     }
   }
+
+  /// A derived credential's answer (protocol.md 5.2, decision 78): when
+  /// [request] reads a derivation source (or a login's password whose
+  /// `tsm.derive.source` names one) and [access] allows it, the credential
+  /// derived from the source, made or taken from the cache for this
+  /// program; `unavailable` with reason `derive` when it cannot be made,
+  /// never the source. `(null, null)` for every other request, and for a
+  /// source a development device may serve directly: on a development
+  /// profile that allows it, a development vault's source entry saying
+  /// `tsm.derive.serveSource: allowed`, read with a field named
+  /// ([explicitField]).
+  Future<(Map<String, Object?>?, TomSecretsDerivedCredential?)> _deriveFor(
+    TomSecretsAccessRequest request,
+    TomSecretsAccess access,
+    TomSecretsIdentity identity,
+    List<TomSecretsFieldValue> held, {
+    required bool explicitField,
+  }) async {
+    if (access is! TomSecretsAccessAllowed) return (null, null);
+    final resolution = request.resolution;
+    final entry = resolution.entry;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) return (null, null);
+    var sourceEntry = entry;
+    if (!TomSecretsDerivationSource.isSource(entry.entry)) {
+      final named = entry.entry
+          .getString(TomSecretsDeriveFields.source)
+          ?.getText()
+          ?.trim();
+      if (named == null ||
+          named.isEmpty ||
+          resolution.field != KdbxKeyCommon.PASSWORD.key) {
+        return (null, null);
+      }
+      // A login's password from the source it names, in the same vault
+      // only: a writer of one vault never reaches another's source.
+      try {
+        final found = resolver.resolve(named, field: KdbxKeyCommon.TITLE.key);
+        found.value.dispose();
+        sourceEntry = found.entry;
+      } on TomSecretsResolveException {
+        return (
+          _deriveRefused(request, 'the source it names is not found'),
+          null,
+        );
+      }
+      if (sourceEntry.store != entry.store ||
+          !TomSecretsDerivationSource.isSource(sourceEntry.entry)) {
+        return (
+          _deriveRefused(request, 'it names no source in its own vault'),
+          null,
+        );
+      }
+    } else if (explicitField &&
+        TomSecretsDerivationSource.allowsServingSource(entry.entry) &&
+        service.profileRelaxations.contains(
+          TomSecretsProfileRelaxation.serveDerivationSource,
+        ) &&
+        _storeKind(resolver, entry.store) == TomSecretsVaultKind.development) {
+      _auditDerived(request, 'allowed:source', null);
+      return (null, null);
+    }
+    final TomSecretsDerivationSource source;
+    try {
+      source = TomSecretsDerivationSource.of(sourceEntry.entry)!;
+    } on TomSecretsDeriveException catch (e) {
+      return (_deriveRefused(request, e.message), null);
+    }
+    final program = _programOf(identity);
+    final key = TomSecretsDerivationCache.key(
+      program,
+      sourceEntry.store,
+      sourceEntry.uuid,
+    );
+    var credential = service._derived.get(key);
+    final cached = credential != null;
+    if (credential == null) {
+      try {
+        credential = await service._deriver.derive(
+          source,
+          sessionName: tomSecretsDerivationSessionName(
+            service.host,
+            program.split(RegExp(r'[/\\]')).last,
+          ),
+        );
+      } on TomSecretsDeriveException catch (e) {
+        return (_deriveRefused(request, e.message), null);
+      }
+      service._derived.put(key, credential);
+    }
+    _auditDerived(request, 'derived', credential, cached: cached);
+    final value = TomSecretsFieldValue.text(
+      credential.value,
+      isProtected: true,
+    );
+    // Zeroed with the request's other values once the frame is written.
+    held.add(value);
+    final storeStatus = service.vaults.statusOf(entry.store);
+    final fetchedAt = (storeStatus?.fetchedAt ?? DateTime.now()).toUtc();
+    return (
+      {
+        'op': 'value',
+        'value': TomSecretsSecretSlot.ofValue(value),
+        'encoding': 'utf8',
+        'entry': {
+          'store': entry.store,
+          'uuid': tomSecretsUuidHex(entry.entry.uuid),
+          'source': storeStatus?.wireSource ?? 'github',
+          'fetchedAt': fetchedAt.toIso8601String(),
+        },
+        'bound': resolution.bound,
+        'version': {
+          'modified': (resolution.modified?.toUtc() ?? fetchedAt)
+              .toIso8601String(),
+          'revision': storeStatus?.revision ?? '',
+        },
+        'expires': credential.expires.toUtc().toIso8601String(),
+        'derived': credential.kind.wireName,
+      },
+      credential,
+    );
+  }
+
+  Map<String, Object?> _deriveRefused(
+    TomSecretsAccessRequest request,
+    String message,
+  ) {
+    _auditDerived(request, 'unavailable:derive', null);
+    service.log.info('derive_refused', {'message': message});
+    return _error('unavailable', 'no credential could be derived: $message', {
+      'reason': 'derive',
+    });
+  }
+
+  void _auditDerived(
+    TomSecretsAccessRequest request,
+    String outcome,
+    TomSecretsDerivedCredential? credential, {
+    bool cached = false,
+  }) => service.audit?.add(
+    TomSecretsAuditRecord(
+      time: DateTime.now().toUtc(),
+      host: service.host,
+      identity: _identity!.toJson(),
+      refs: [request.reference],
+      outcome: outcome,
+      entries: [request.resolution.entry.uuid],
+      derived: credential == null
+          ? null
+          : {
+              'kind': credential.kind.wireName,
+              'expires': credential.expires.toUtc().toIso8601String(),
+              'cached': cached,
+            },
+    ),
+  );
+
+  /// The program a derived credential is kept for: the command `tsm run`
+  /// starts, the caller of `tsm get` (or a helper), a script, else the
+  /// executable.
+  static String _programOf(TomSecretsIdentity identity) =>
+      identity.command ??
+      (identity.productTsm ? identity.caller : null) ??
+      identity.script ??
+      identity.exe;
+
+  static TomSecretsVaultKind? _storeKind(
+    TomSecretsResolver resolver,
+    String store,
+  ) => resolver.stores.where((s) => s.name == store).firstOrNull?.metadata.kind;
 
   /// The answer to [request] under [access]: its value, or the refusal.
   Map<String, Object?> _answer(
@@ -9307,6 +9537,70 @@ final class _AdminSession {
         } on StateError {
           keys.dispose();
           connection.sendError(id, 'not_found', 'no store $store');
+        }
+      case 'derive.test':
+        // The app's test of a derivation source (protocol.md 6.3, 5.2): a
+        // credential made now (never taken from or kept in the cache), its
+        // kind and expiry answered, never the credential.
+        final store = m['store'];
+        final uuid = m['uuid'];
+        if (store is! String || uuid is! String) {
+          connection.sendError(id, 'malformed', 'store and uuid', {
+            'reason': 'derive',
+          });
+          return;
+        }
+        if (!isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        final resolver = service.vaults.resolver;
+        if (service.isLocked || resolver == null) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final want = uuid.toLowerCase();
+        final entry = resolver.stores
+            .where((s) => s.name == store)
+            .expand((s) => s.entries)
+            .where(
+              (e) =>
+                  e.uuid.toLowerCase() == want ||
+                  tomSecretsUuidHex(e.entry.uuid) == want,
+            )
+            .firstOrNull;
+        if (entry == null) {
+          connection.sendError(id, 'not_found', 'no such entry', {
+            'store': store,
+          });
+          return;
+        }
+        try {
+          final source = TomSecretsDerivationSource.of(entry.entry);
+          if (source == null) {
+            throw const TomSecretsDeriveException(
+              'the entry is no derivation source',
+              config: true,
+            );
+          }
+          final credential = await service._deriver.derive(
+            source,
+            sessionName: tomSecretsDerivationSessionName(service.host, 'test'),
+          );
+          service.log.info('derive_test', {'kind': credential.kind.wireName});
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'kind': credential.kind.wireName,
+            'expires': credential.expires.toUtc().toIso8601String(),
+          });
+        } on TomSecretsDeriveException catch (e) {
+          connection.sendError(id, 'unavailable', e.message, {
+            'reason': 'derive',
+            if (e.config) 'config': true,
+          });
         }
       case 'vaultKeys':
         final stores = m['stores'];

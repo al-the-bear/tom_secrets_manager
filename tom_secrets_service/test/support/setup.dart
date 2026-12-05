@@ -345,6 +345,9 @@ final class Demo {
     String? groupClientSocket,
     Duration? lastUsedInterval,
     http.Client? githubClient,
+    // Derived credentials (protocol.md 5.2): the fake STS and GitHub.
+    http.Client? deriveClient,
+    Uri? stsEndpoint,
     DateTime Function()? clock,
     Duration refreshTick = const Duration(minutes: 1),
     TomSecretsGitRemoteFor? githubRemoteFor,
@@ -409,6 +412,8 @@ final class Demo {
         lastUsedInterval: lastUsedInterval,
         githubBaseUrl: FakeGitHubServer.baseUrl,
         githubClient: githubClient,
+        deriveClient: deriveClient,
+        stsEndpoint: stsEndpoint,
         clock: clock,
         refreshTick: refreshTick,
         githubRemoteFor: githubRemoteFor,

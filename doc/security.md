@@ -788,6 +788,42 @@ of its site's login entry, in the fields KeePassXC uses
 service signs with it, for the browser host and the Windows passkey plugin
 only. (`core/passkey.dart`, `core/webauthn.dart`.)
 
+### Sources of derived credentials
+
+A long-lived cloud key belongs in a **source** entry (protocol.md 5.2). A
+program allowed to read it never gets the key itself: the service derives
+a short-lived credential from it and answers with that, so what a program
+leaks, logs or hands on expires by itself.
+
+| Source | What the service holds | What a program gets |
+| --- | --- | --- |
+| AWS (`tsm.derive: aws`) | the access key id and secret | STS `AssumeRole` (or `GetSessionToken`) credentials, signed by the service with SigV4; 15 minutes to 12 hours, one hour by default |
+| GitHub App (`tsm.derive: github`) | the App's private key (`github-app.pem`) | an installation access token (one hour), asked for with a JWT the service signs (RS256), narrowed to repositories and permissions when the entry says so |
+
+- **Never the source.** Every request for a source is answered with a
+  derived credential, whatever field it names; when STS or GitHub cannot be
+  reached or refuses, the answer is `unavailable` (reason `derive`), never
+  a fallback to the key.
+- **Kept per program.** A credential is kept in the service's memory for
+  the program and source it was made for until 5 minutes before it
+  expires; the lock forgets them all.
+- **A login reaches a source only in its own vault** (`tsm.derive.source`
+  for git's GitHub App token), so whoever can write one vault cannot draw
+  on another vault's keys.
+- **Revocation.** Revoking a grant or a device stops new derivations at
+  once. A credential already handed out keeps working until it expires
+  (one hour by default): revoke it at AWS or GitHub when that is too long.
+- **Audited.** Each derivation is in the audit log with its kind, expiry
+  and whether it came from the cache; never the credential.
+- **The app edits the source** (it is an admin, as for every entry); its
+  test button makes a credential and shows only its kind and expiry.
+
+On a development profile (below), a development vault's source whose entry
+says `tsm.derive.serveSource: allowed` is served as stored when a request
+names a field (the relaxation `serveDerivationSource`); on `production`, and
+for any other vault, never. (`core/derived_credentials.dart`,
+`service/service.dart` `_deriveFor`.)
+
 ### The AutoFill snapshot key
 
 On macOS the app writes the logins for the AutoFill provider into a
@@ -1552,6 +1588,10 @@ What keeps a profile from opening a hole:
   same write, refuses to give them back (`profile`), and a server whose key
   file names one anyway (written by an older approver) refuses the whole
   file and serves nothing.
+
+A development profile also lets a development vault's source of derived
+credentials be served directly when its entry allows it (above); every
+other source is derived on every profile.
 
 **Never relaxed on any profile:** the peer measurement, grants and
 approvals for every program, the identity-key pinning, the rollback check,

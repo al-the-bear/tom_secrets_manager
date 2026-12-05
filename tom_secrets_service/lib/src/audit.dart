@@ -32,6 +32,7 @@ final class TomSecretsAuditRecord {
     this.approver,
     this.entries = const [],
     this.ssh,
+    this.derived,
   });
 
   /// When.
@@ -62,6 +63,10 @@ final class TomSecretsAuditRecord {
   /// (`TomSecretsSshUse.toJson`), or null.
   final Map<String, Object?>? ssh;
 
+  /// A derived credential's kind, expiry and whether it came from the
+  /// cache (protocol.md 5.2), never its value; or null.
+  final Map<String, Object?>? derived;
+
   /// The record as `audit.query` answers it.
   Map<String, Object?> toJson() => {
     'time': time.toUtc().toIso8601String(),
@@ -73,6 +78,7 @@ final class TomSecretsAuditRecord {
     'approver': ?approver,
     if (entries.isNotEmpty) 'entries': entries,
     'ssh': ?ssh,
+    'derived': ?derived,
   };
 
   /// From [toJson].
@@ -87,6 +93,7 @@ final class TomSecretsAuditRecord {
         approver: json['approver'] as String?,
         entries: ((json['entries'] as List?) ?? const []).cast(),
         ssh: (json['ssh'] as Map?)?.cast(),
+        derived: (json['derived'] as Map?)?.cast(),
       );
 }
 

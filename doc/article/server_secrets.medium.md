@@ -100,6 +100,15 @@ The service is an **ssh-agent**: ssh signs with the SSH keys kept in the vaults.
 - A helper's grant names the tool **and who started it**: git run from your terminal is covered, git run by a build script is not.
 - "Always, confirm each use" makes every use of a sensitive login ask a one-click confirmation.
 
+### Short-lived credentials instead of keys
+
+A long-lived AWS key or GitHub App key does not have to reach any program. Mark its entry as a **source** and the service hands programs only credentials it derives from it, which expire by themselves:
+
+- **AWS:** an API token entry with the access key id in User name and the secret in Password, plus `tsm.derive.aws.roleArn` (the role to assume; without it a session token of the same user). `tsm aws-credentials` prints the temporary keys STS gives the service, so `credential_process` works unchanged. One hour by default (`tsm.derive.aws.durationSeconds`, 15 minutes to 12 hours).
+- **GitHub App:** `tsm.derive.github.appId`, `tsm.derive.github.installationId` and the App's private key as the attachment `github-app.pem`. A program gets an installation token valid for one hour, narrowed with `tsm.derive.github.repositories` and `.permissions`. For git, a login for github.com names the source with `tsm.derive.source`; `git-credential-tsm` then answers the token.
+
+The service keeps each credential for the program that asked until 5 minutes before it expires. When STS or GitHub cannot be reached, the program gets an error, never the key. The app's entry editor sets the fields up ("Derive short-lived credentials") and tests them.
+
 ## On a production server
 
 ### Installing the service
@@ -228,6 +237,7 @@ It asks for the master password once more, checks that its key file opens, puts 
 
 - **Root on the server**, or code running as the service's user without the system install, while the service is unlocked: it can read what the service holds.
 - **What a program does with a value** once it has it: logs it, sends it on, or keeps it in an environment other processes of the user can read.
+- **A derived credential already handed out** after you revoke a grant or a device: it works until it expires (one hour by default); revoke it at AWS or GitHub when that is too long.
 - **What GitHub and a relay see** around the data: names, sizes, times.
 
 The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md) treats the threat model in depth.

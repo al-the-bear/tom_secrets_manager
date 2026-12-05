@@ -688,6 +688,15 @@ goes to the approvers:
 `tsm` itself pre-approves requests and issues tokens only while the app's
 Settings switch on command-line approvals (off by default).
 
+**A source answers with a derived credential.** An entry marked as a
+source of derived credentials (an AWS key, a GitHub App) is never served
+as stored: a program the grants allow gets a short-lived credential the
+service makes from it (STS, or a GitHub App installation token), with its
+expiry. The service keeps it for that program until 5 minutes before it
+expires and forgets it at the lock; when STS or GitHub cannot be reached
+the answer is `unavailable` (reason `derive`). Each derivation is in the
+audit log. The protocol document (5.2) lists the fields.
+
 The approver answers once, always, for a folder, or never; a lasting answer
 becomes a grant. **To see or revoke the grants:** the app's Clients ›
 Allow list, or `tsm grants`.
