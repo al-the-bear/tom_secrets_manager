@@ -445,6 +445,30 @@ void main() {
     );
   });
 
+  test('a server moved into server mode is marked as having held the '
+      'primary until the primary is re-keyed after the move', () {
+    final moved = DateTime.utc(2026, 12, 5);
+    final record = TomSecretsDeviceRecord(
+      device: 'server1',
+      paired: DateTime.utc(2026, 11),
+    ).copy(serverMode: true, heldPrimary: moved);
+    expect(record.toJson()['heldPrimary'], '2026-12-05T00:00:00.000Z');
+    expect(TomSecretsDeviceRecord.fromJson(record.toJson()).heldPrimary, moved);
+    final primary = tomSecretsNewVault(
+      Credentials(ProtectedValue.fromString('demo-pw')),
+      'primary',
+    );
+    final records = TomSecretsDeviceRecords(primary)..put(record);
+    expect(records.byDevice('server1')!.heldPrimary, moved);
+    // Re-keyed before the move (a clock behind): the mark stays.
+    expect(records.primaryRekeyed(DateTime.utc(2026, 12, 4)), isFalse);
+    expect(records.byDevice('server1')!.heldPrimary, moved);
+    expect(records.primaryRekeyed(DateTime.utc(2026, 12, 6)), isTrue);
+    expect(records.byDevice('server1')!.heldPrimary, isNull);
+    expect(records.byDevice('server1')!.serverMode, isTrue);
+    expect(records.primaryRekeyed(DateTime.utc(2026, 12, 7)), isFalse);
+  });
+
   test('the key-change statements of a key file are read without its '
       'signature checked, only with a slot for the reader', () async {
     final rogue = await _approverKey(7);

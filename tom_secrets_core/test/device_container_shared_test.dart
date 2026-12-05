@@ -51,6 +51,33 @@ void main() {
     expect(b.settings.quickUnlockPin, isTrue);
   });
 
+  test('re-keyed: everything it held opens under the new key only, its '
+      'mode kept', () async {
+    final a = await open();
+    final trust = await a.trust('demo-host');
+    await a.write(a.settings.withQuickUnlockPin(true));
+    await a.seeVersions({'file:/demo/team.kdbx': 4});
+    await a.writeServerTokens({
+      'demo/vaults': (token: 'demo-t', expires: null),
+    });
+    if (!Platform.isWindows) {
+      await Process.run('chmod', ['600', path]);
+    }
+    await a.rekey('demo-new-key');
+    expect(File('$path.rekey').existsSync(), isFalse);
+    if (!Platform.isWindows) {
+      expect(File(path).statSync().mode & 0x1ff, 0x180);
+    }
+    // The holder writes on under the new key.
+    await a.write(a.settings.withQuickUnlockPin(false));
+    final b = await TomSecretsDeviceContainer.open(path, 'demo-new-key');
+    expect((await b.trust('demo-host')).device, trust.device);
+    expect(b.knownVersions.of('file:/demo/team.kdbx'), 4);
+    expect(b.serverTokens['demo/vaults']!.token, 'demo-t');
+    expect(b.settings.quickUnlockPin, isFalse);
+    await expectLater(open(), throwsA(isA<Object>()));
+  });
+
   test('a trust change not written yet survives a settings write', () async {
     final a = await open();
     final trust = await a.trust('demo-host');

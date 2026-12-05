@@ -547,7 +547,7 @@ final class TomSecretsDeviceKeys {
 /// own part, so neither writes over the other's; [refresh] takes up what
 /// the other wrote.
 final class TomSecretsDeviceContainer {
-  TomSecretsDeviceContainer._(this._container, this.path);
+  TomSecretsDeviceContainer._(this._container, this.path, this._keys);
 
   /// Opens (or creates in memory) the container at [path] with [key].
   static Future<TomSecretsDeviceContainer> open(String path, String key) async {
@@ -559,7 +559,7 @@ final class TomSecretsDeviceContainer {
       keys: keys,
       namespace: tomSecretsDeviceNamespace,
     );
-    final device = TomSecretsDeviceContainer._(container, path);
+    final device = TomSecretsDeviceContainer._(container, path, keys);
     await device._exclusive(device._load);
     return device;
   }
@@ -568,6 +568,8 @@ final class TomSecretsDeviceContainer {
   final String path;
 
   final TomKdbxSettingsContainer _container;
+
+  final TomKdbxKeyProvider _keys;
 
   /// The settings as read (defaults for what is not stored).
   TomSecretsDeviceSettings settings = const TomSecretsDeviceSettings();
@@ -782,6 +784,28 @@ final class TomSecretsDeviceContainer {
       'tsm: device settings',
     );
     settings = value;
+  });
+
+  /// Puts the container under [key] (a server moved into server mode,
+  /// protocol.md 6.11): everything it holds is written again, encrypted to
+  /// [key], into a new file beside it that then replaces it, so the file
+  /// under the old key is never left half written. Its mode is kept.
+  Future<void> rekey(String key) => _exclusive(() async {
+    await _load();
+    final store = _container.store!;
+    final credentials = Credentials(ProtectedValue.fromString(key));
+    store.file.credentials = credentials;
+    final bytes = await store.file.save();
+    final old = File(path);
+    final mode = (await old.stat()).mode;
+    final next = File('$path.rekey');
+    await next.writeAsBytes(bytes, flush: true);
+    if (!Platform.isWindows) {
+      await Process.run('chmod', [(mode & 0x1ff).toRadixString(8), next.path]);
+    }
+    await next.rename(path);
+    _keys.setKeyFor(path, credentials);
+    await _load();
   });
 
   Future<void> _commit(

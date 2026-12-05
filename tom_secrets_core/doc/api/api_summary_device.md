@@ -420,6 +420,7 @@ wrote.
 | `trust(device, {now})` | `Future<TomSecretsTrust>` | The device's trust material (its keys, the approvers and hosts it recorded), created for `device` (its key pairs dated `now`) and committed when the container holds none yet. |
 | `writeTrust(value)` | `Future<void>` | Replaces the trust material and commits the container. |
 | `write(value)` | `Future<void>` | Replaces the settings and commits the container. |
+| `rekey(key)` | `Future<void>` | Puts the container under `key` (a server moved into server mode): everything it holds written again into a new file beside it that replaces it, its mode kept. |
 | `seeVersions(versions)` | `Future<bool>` | Records the versions seen (locator → version); each one higher than the version known is kept and written (protocol.md 6.8); whether anything was. |
 | `acceptVersion(locator, version)` | `Future<void>` | Takes `version` as known even when it is lower: the user chose the older file. |
 | `rememberRevoked(ids)` | `Future<bool>` | Keeps the revoked grant ids; whether any was new. |

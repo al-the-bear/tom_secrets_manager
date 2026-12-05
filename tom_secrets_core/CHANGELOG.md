@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.66
+
+- A server paired before server mode moved into it (protocol.md 6.11):
+  `TomSecretsDeviceRecord.heldPrimary` marks a server moved while it held
+  the primary's keys, and `TomSecretsDeviceRecords.primaryRekeyed` clears
+  the mark once the primary is re-keyed; `TomSecretsDeviceContainer.rekey`
+  puts the device settings container under a new key (the identity key's
+  derived key), written into a new file that replaces it.
+
 ## 0.2.65
 
 - `tomSecretsTakeServerKeys`: an approver records what a server in server

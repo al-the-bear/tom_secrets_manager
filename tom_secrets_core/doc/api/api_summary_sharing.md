@@ -1579,6 +1579,7 @@ One paired device.
 | `addressesSeen` | `DateTime?` | When the device last wrote its addresses. |
 | `labels` | `List<String>` | The labels the user gave it, which a grant filter selects it by. |
 | `serverMode` | `bool` | Whether it runs in server mode (protocol.md 6.11): its approvers write its keys and grants into its key file. |
+| `heldPrimary` | `DateTime?` | When it was moved into server mode while it still held the primary's keys: they are to be rotated. Cleared once the primary is re-keyed after that time. |
 
 #### Methods
 
@@ -1625,6 +1626,7 @@ The device records of the primary vault `file`.
 | `revoke(device, at, {approval})` | `bool` | Marks `device` revoked at `at`, **[C]** with the approved device change; whether it had a record. |
 | `setDeviceKeys(device, {outerKey, approverKey, required now})` | `bool` | **[C]** Records `device`'s slot public key and approver public key; whether the record changed. |
 | `remove(device)` | `bool` | **[C]** Removes `device`'s record (a revoked device forgotten). |
+| `primaryRekeyed(now)` | `bool` | The primary was re-keyed at `now`: the `heldPrimary` mark of every device moved into server mode before then is cleared. Whether a record changed. |
 
 ---
 

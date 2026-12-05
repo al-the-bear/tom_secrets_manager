@@ -37,6 +37,7 @@ const _addresses = KdbxKey('tsm.addresses');
 const _addressesSeen = KdbxKey('tsm.addresses-seen');
 const _labels = KdbxKey('tsm.labels');
 const _serverMode = KdbxKey('tsm.server-mode');
+const _heldPrimary = KdbxKey('tsm.held-primary');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -81,6 +82,7 @@ final class TomSecretsDeviceRecord {
     this.addressesSeen,
     this.labels = const [],
     this.serverMode = false,
+    this.heldPrimary,
   });
 
   /// The device's name.
@@ -152,6 +154,12 @@ final class TomSecretsDeviceRecord {
   /// instead of the primary's `tsm.grants/<host>`.
   final bool serverMode;
 
+  /// When it was moved into server mode while it still held the primary's
+  /// keys (it was paired before server mode and unlocked the primary), or
+  /// null: the primary's keys are to be rotated, as for a revoked device.
+  /// Cleared once the primary is re-keyed after that time.
+  final DateTime? heldPrimary;
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -172,6 +180,7 @@ final class TomSecretsDeviceRecord {
     Object? addressesSeen = _keep,
     Object? labels = _keep,
     bool? serverMode,
+    Object? heldPrimary = _keep,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -196,6 +205,7 @@ final class TomSecretsDeviceRecord {
       addressesSeen: pick(addressesSeen, this.addressesSeen),
       labels: pick(labels, this.labels),
       serverMode: serverMode ?? this.serverMode,
+      heldPrimary: pick(heldPrimary, this.heldPrimary),
     );
   }
 
@@ -236,6 +246,8 @@ final class TomSecretsDeviceRecord {
       'addressesSeen': addressesSeen!.toUtc().toIso8601String(),
     if (labels.isNotEmpty) 'labels': labels,
     if (serverMode) 'serverMode': true,
+    if (heldPrimary != null)
+      'heldPrimary': heldPrimary!.toUtc().toIso8601String(),
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -267,6 +279,7 @@ final class TomSecretsDeviceRecord {
       addressesSeen: time('addressesSeen'),
       labels: [for (final l in (json['labels'] as List? ?? const [])) '$l'],
       serverMode: json['serverMode'] == true,
+      heldPrimary: time('heldPrimary'),
     );
   }
 }
@@ -347,6 +360,7 @@ final class TomSecretsDeviceRecords {
         addressesSeen: r.addressesSeen ?? joined.addressesSeen,
         labels: r.labels.isNotEmpty ? r.labels : joined.labels,
         serverMode: r.serverMode || joined.serverMode,
+        heldPrimary: r.heldPrimary ?? joined.heldPrimary,
       );
     }
     return joined;
@@ -406,7 +420,22 @@ final class TomSecretsDeviceRecords {
       set(_addressesSeen, time(record.addressesSeen));
       set(_labels, record.labels.isEmpty ? null : jsonEncode(record.labels));
       set(_serverMode, record.serverMode ? 'true' : null);
+      set(_heldPrimary, time(record.heldPrimary));
     });
+  }
+
+  /// The primary was re-keyed at [now]: every device moved into server
+  /// mode before that ([TomSecretsDeviceRecord.heldPrimary]) holds none of
+  /// its keys any more, so the mark is cleared. Whether a record changed.
+  bool primaryRekeyed(DateTime now) {
+    var changed = false;
+    for (final r in list()) {
+      final held = r.heldPrimary;
+      if (held == null || held.isAfter(now)) continue;
+      put(r.copy(heldPrimary: null));
+      changed = true;
+    }
+    return changed;
   }
 
   /// Records [device]'s own network [addresses] (sorted, without
@@ -600,6 +629,7 @@ final class TomSecretsDeviceRecords {
       addressesSeen: time(_addressesSeen),
       labels: _strings(text(_labels)),
       serverMode: text(_serverMode) == 'true',
+      heldPrimary: time(_heldPrimary),
     );
   }
 
