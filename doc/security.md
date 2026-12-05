@@ -1466,8 +1466,21 @@ device of the primary's records other than the server signed it, so a
 server cannot plant grants in its own file; the grants the server signed
 itself (a lasting answer given on it) are written only after the approver
 checked the server's signature, and renewals only for grants still in the
-file and ending within 30 days. Pairing a server into server mode is not
-built yet: a server paired today unlocks the primary.
+file and ending within 30 days. A server is paired into server mode with
+`tsm pair --server` and never receives the primary's or any vault's keys in
+the pairing; a server paired before server mode still unlocks the primary.
+
+The file stays current: when a vault's keys change in the primary's list (a
+rotation, guided or by hand, a token renewed into the list, a shared vault
+re-keyed), each approver writes the new keys into every server file that
+lists the vault and takes a vault the primary no longer lists off it. An
+approver that rotates its own approver key signs its grants in the file
+again and writes its key-change statement there; the server takes the
+statement only when the old key it recorded at pairing signed it, then
+trusts the file under the new key. A revoked server's key file is deleted,
+and its record names the vault keys it held, which the app offers to
+rotate: a copy taken before the revocation still opens those vaults until
+they are.
 
 ### Signed objects
 
@@ -1802,12 +1815,12 @@ are held in memory.
 
 - the plain clipboard on Linux, and on Windows a clipboard manager that
   ignores the exclusion formats;
-- a paired server unlocks the same primary vault as a desktop, so its
-  service holds the primary's own entries and the keys and GitHub tokens
-  of every vault the primary lists, whatever `servedStores` and
-  `servePrimary` let it serve; whoever takes the server over while it is
-  unlocked can open every vault. Server mode (above), which gives a server
-  only its own vaults' keys, is not yet reached by pairing;
+- a server paired before server mode unlocks the same primary vault as a
+  desktop, so its service holds the primary's own entries and the keys and
+  GitHub tokens of every vault the primary lists, whatever `servedStores`
+  and `servePrimary` let it serve; whoever takes it over while it is
+  unlocked can open every vault. A server paired with `tsm pair --server`
+  (server mode, above) holds only its own vaults' keys;
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as

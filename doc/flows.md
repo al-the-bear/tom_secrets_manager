@@ -891,6 +891,10 @@ itself, a device not revoked for `forget`, a slot key that cannot be read),
 approver comes as the event `device_change` with the state `refused`, and
 a change that cannot be carried out with `failed`.
 
+A server in server mode revoked: its key file `hosts/<host>.tsmx` is
+deleted with the revocation. Its record names the keys of the vaults its
+key file gave it, which the app offers to rotate as for any revoked device.
+
 ## Device settings
 
 This diagram shows a paired host's device settings changed from the app
@@ -1278,6 +1282,23 @@ sequenceDiagram
 A re-keyed save is never merged: a moved file is `stale_base`. An
 interrupted run is finished at the next start.
 
+### The servers' key files follow
+
+Whatever changes a vault's entry in the primary's list (a rotation by hand
+or guided: prepare, switch, finish, cancel; a token renewed into the list;
+a shared vault re-keyed for its members; a vault moved, removed or added)
+reaches every server in server mode that serves the vault: each approver's
+service compares the list with what it last wrote into the servers' key
+files (at its unlock, after each save of the primary, after a refresh that
+brought another device's change, after `token.set` and the vault requests)
+and writes the changed entries into each server's file, a removed vault
+taken off. The server takes the new keys at its next refresh; while the
+re-keyed file is not written yet, its old keys still open it. The
+approver records what the server now holds: the key ids in its device
+record and its part in the running rotations, so a guided rotation no
+longer waits for a server once its file holds the new key, and never for
+one that does not serve the vault.
+
 ### The guided rotation across devices
 
 This diagram shows a guided rotation across two devices.
@@ -1363,7 +1384,11 @@ sequenceDiagram
 -->
 
 Hosts not reached get the new keys at later refreshes, at most every 15
-minutes; the previous link key stays usable for 14 days. The admins follow
+minutes; the previous link key stays usable for 14 days. A server in server
+mode finds the key-change statement in its key file, which the approver
+writes with its grants signed again and signs with the new key: the server
+takes the statement (signed by the old key it recorded) and then the
+file. The admins follow
 a new identity key at their next connection by the statement the old key
 signed. A system-installed service's identity key is not rotated
 (`unsupported`, reason `system_install`).

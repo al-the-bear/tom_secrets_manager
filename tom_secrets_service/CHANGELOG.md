@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.54.0
+
+- The servers' key files stay current (protocol.md 6.10):
+  `TomSecretsService.syncServerKeyFiles` writes every changed vault entry
+  of the primary's list (a rotation by hand or guided, a token kept in the
+  list, a shared vault re-keyed, a moved vault) into each server file that
+  lists the vault and takes off a vault the primary no longer lists; run at
+  the unlock, after a save of the primary, after a refresh that reopened
+  it, after `token.set` and the vault requests. What a server holds is
+  recorded (`tomSecretsTakeServerKeys`): its key ids, and a guided
+  rotation no longer waits for it once its file holds the new key.
+- `keys.rotate` re-signs this device's grants in the servers' key files and
+  writes its key-change statement there; a server that cannot verify a key
+  file takes the statements signed by an old key it recorded and opens it
+  again.
+- A revoked server's key file is deleted.
+- In server mode the GitHub token of the key file comes before the
+  pairing's, and the token expiries (key reminders) come from the key file
+  and the pairing.
+- Needs `tom_secrets_core` 0.2.65.
+
 ## 0.53.0
 
 - Pairing a server (protocol.md 9.8): the pairing mode takes a handover

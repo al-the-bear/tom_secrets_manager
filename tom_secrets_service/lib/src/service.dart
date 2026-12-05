@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.53.0';
+const String tomSecretsServiceVersion = '0.54.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1433,6 +1433,13 @@ final class TomSecretsService
     await _takeNextKeys();
     await _readTokenExpiries();
     _remindKeys();
+    // The servers' key files catch up with what changed while this device
+    // was away.
+    try {
+      await syncServerKeyFiles();
+    } on Object catch (e) {
+      log.error('server_keys_sync_failed', e);
+    }
   }
 
   /// What every unlock starts once its stores are open: the audit log, the
@@ -1621,15 +1628,26 @@ final class TomSecretsService
       final seen = _device?.knownVersions.of(locator) ?? 0;
       final held = _hostKeys?.version ?? 0;
       final slot = await trust.slotKey();
-      final TomSecretsHostKeys keys;
+      TomSecretsHostKeys keys;
+      Future<TomSecretsHostKeys> open() => tomSecretsOpenHostKeys(
+        bytes,
+        host: config.host,
+        secret: slot,
+        trusted: [for (final a in trust.approvers) a.approverKey],
+        versionSeen: seen > held ? seen : held,
+      );
       try {
-        keys = await tomSecretsOpenHostKeys(
-          bytes,
-          host: config.host,
-          secret: slot,
-          trusted: [for (final a in trust.approvers) a.approverKey],
-          versionSeen: seen > held ? seen : held,
-        );
+        try {
+          keys = await open();
+        } on TomSecretsHostKeysException catch (e) {
+          // An approver rotated its approver key and signed the file with
+          // the new one: its key-change statement in the file (signed by
+          // the old key this server recorded) is taken first.
+          if (e.reason != 'unsigned' || !await _takeHostKeysKeyChanges(bytes)) {
+            rethrow;
+          }
+          keys = await open();
+        }
       } finally {
         slot.dispose();
       }
@@ -1667,6 +1685,52 @@ final class TomSecretsService
       log.info('host_keys_unavailable', {'reason': reason});
       return false;
     }
+  }
+
+  /// Takes the key-change statements in the key file [bytes] whose old key
+  /// is an approver's this server recorded (signed by the old and the new
+  /// key, as from the primary); whether an approver key changed.
+  Future<bool> _takeHostKeysKeyChanges(Uint8List bytes) async {
+    final trust = _trust;
+    if (trust == null) return false;
+    final slot = await trust.slotKey();
+    final List<Map<String, Object?>> statements;
+    try {
+      statements = await tomSecretsHostKeysKeyChanges(
+        bytes,
+        host: config.host,
+        secret: slot,
+      );
+    } finally {
+      slot.dispose();
+    }
+    var changed = false;
+    var progress = true;
+    while (progress) {
+      progress = false;
+      for (final statement in statements) {
+        final recorded = trust.approver('${statement['device']}');
+        if (recorded == null ||
+            statement['oldKeyId'] != recorded.approverKey.keyId) {
+          continue;
+        }
+        final newKey = await tomSecretsAcceptKeyChange(
+          statement,
+          recorded.approverKey,
+        );
+        if (newKey == null) continue;
+        recorded
+          ..approverKey = newKey
+          ..approverKeySince = now;
+        log.info('keychange_taken', {
+          'device': recorded.device,
+          'keyId': newKey.keyId,
+        });
+        changed = progress = true;
+      }
+    }
+    if (changed) await writeTrust();
+    return changed;
   }
 
   /// The key file fetched when due (or [now]), a newer one's vaults handed
@@ -1888,6 +1952,9 @@ final class TomSecretsService
         if (!isLocked) await deliverToHosts();
         if (!isLocked && report.reopened.contains(_vaults.primaryName)) {
           await _takeNextKeys();
+          // Another device changed the primary's vault list: the servers'
+          // key files follow it.
+          await syncServerKeyFiles();
         }
         // The addresses follow the device at each sync (a laptop moving
         // between networks).
@@ -2086,8 +2153,8 @@ final class TomSecretsService
       // Server mode: the token its pairing gave (kept in its device
       // settings container, protocol.md 9.8), else one the key file keeps
       // for a vault in that repository.
-      final kept = _device?.serverTokens[vault.repositorySlug];
-      if (kept != null) return kept.token;
+      // The key file's first: its approvers keep it current (a renewed
+      // token, protocol.md 6.10); the pairing's token until it names one.
       for (final keys in _hostKeys?.served ?? const <TomSecretsVaultKeys>[]) {
         final at = TomSecretsVaultLocator.parse(keys.locator);
         if (keys.githubToken != null &&
@@ -2096,7 +2163,7 @@ final class TomSecretsService
           return keys.githubToken;
         }
       }
-      return null;
+      return _device?.serverTokens[vault.repositorySlug]?.token;
     }
     final primary = _vaults.primary;
     if (primary == null) return null;
@@ -2126,11 +2193,12 @@ final class TomSecretsService
   /// or listed.
   Future<void> _readTokenExpiries() async {
     final primary = _vaults.primary;
-    if (primary == null) return;
+    // Server mode: the vaults of its key file (protocol.md 6.11).
+    if (primary == null && !serverMode) return;
     final repositories = <String, TomSecretsGitHubLocator>{};
     final listed = <String, DateTime>{};
     for (final locator in [
-      primary.locator,
+      ?primary?.locator,
       for (final keys in _vaults.listed) keys.locator,
     ]) {
       final parsed = TomSecretsVaultLocator.parse(locator);
@@ -2158,6 +2226,8 @@ final class TomSecretsService
         }
       }
       at ??= listed[slug];
+      // A server's pairing token, until its key file names one.
+      if (serverMode) at ??= _device?.serverTokens[slug]?.expires;
       if (at != null) _storedTokenExpiries[slug] = at;
     }
   }
@@ -3007,8 +3077,10 @@ final class TomSecretsService
   /// refuses.
   Future<TomSecretsHostKeys> updateServerKeys(
     String host,
-    Future<TomSecretsHostKeys> Function(TomSecretsHostKeys keys) change,
-  ) async {
+    Future<TomSecretsHostKeys> Function(TomSecretsHostKeys keys) change, {
+    bool create = true,
+    ({TomSecretsHostKeys keys, String revision})? readBefore,
+  }) async {
     final primary = _vaults.primary;
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
@@ -3038,7 +3110,13 @@ final class TomSecretsService
     }
     final serverSlot = TomSecretsSlotPublicKey.fromBase64(slotText);
     for (var attempt = 0; ; attempt++) {
-      final held = await _readHostKeysOf(host);
+      // [readBefore]: the file as read before this device's approver key
+      // changed (keys.rotate), which it could not open under the new key.
+      final held = attempt == 0 && readBefore != null
+          ? readBefore
+          : await _readHostKeysOf(host);
+      // Without [create] a server that has no key file yet keeps none.
+      if (held == null && !create) return TomSecretsHostKeys(host: host);
       final base = held?.keys ?? TomSecretsHostKeys(host: host);
       final changed = await change(base);
       if (held != null && identical(changed, base)) return base;
@@ -3216,9 +3294,123 @@ final class TomSecretsService
       if (next.configYaml != configYaml) next = next.withConfig(configYaml);
       return next;
     });
+    await _recordServerKeys(host, written);
     log.info('host_keys_set', {'host': host, 'vaults': names.length});
     return written.version;
   }
+
+  /// Records in the primary what the server [host] holds now that [written]
+  /// is its key file: its vaults' key ids in its device record (what a
+  /// revocation offers to rotate), and its part in the running rotations
+  /// (`tomSecretsTakeServerKeys`); the primary written when that changed.
+  Future<void> _recordServerKeys(
+    String host,
+    TomSecretsHostKeys written,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null) return;
+    if (tomSecretsTakeServerKeys(
+      primary.file,
+      server: host,
+      served: written.served,
+      now: now,
+    )) {
+      await savePrimary();
+    }
+  }
+
+  /// The primary's vault list and shared configuration as last written into
+  /// the servers' key files (a SHA-256 over them), or null.
+  String? _serverKeysSynced;
+  bool _syncingServerKeys = false;
+
+  /// Keeps the key files of the servers this device approves for current
+  /// (protocol.md 6.10): each vault a server's key file lists is written
+  /// again with the keys the primary lists for it now (a rotation by hand
+  /// or guided, a renewed token kept in the primary, a shared vault
+  /// re-keyed, a moved vault), a vault the primary no longer lists is taken
+  /// off, the shared configuration follows; then what each server holds is
+  /// recorded ([_recordServerKeys]). Nothing happens while the primary's list
+  /// is as last synced, unless [force]. A server without a key file is left
+  /// alone; one whose file cannot be written is logged and tried again at
+  /// the next call.
+  Future<void> syncServerKeyFiles({bool force = false}) async {
+    final primary = _vaults.primary;
+    if (primary == null || serverMode || _syncingServerKeys) return;
+    final listed = TomSecretsPrimaryVaults(primary.file).list();
+    final configYaml = TomSecretsMetadata.read(primary.file).configYaml;
+    final fingerprint = crypto.sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              configYaml,
+              for (final k in listed) _servedKeysJson(k),
+            ]),
+          ),
+        )
+        .toString();
+    if (!force && fingerprint == _serverKeysSynced) return;
+    final servers = [
+      for (final r in TomSecretsDeviceRecords(primary.file).list())
+        if (r.serverMode && !r.isRevoked && trust.host(r.device) != null)
+          r.device,
+    ];
+    final byName = {for (final k in listed) k.name: k};
+    _syncingServerKeys = true;
+    var allWritten = true;
+    try {
+      for (final host in servers) {
+        try {
+          final written = await updateServerKeys(host, (keys) async {
+            var next = keys;
+            for (final v in keys.vaults) {
+              if (v.removed) continue;
+              final want = byName[v.name];
+              if (want == null) {
+                next = next.withoutVault(v.name);
+              } else if (!_sameServedKeys(v.keys!, want)) {
+                next = next.withVault(want);
+              }
+            }
+            if (next.configYaml != configYaml) {
+              next = next.withConfig(configYaml);
+            }
+            return next;
+          }, create: false);
+          if (written.version > 0) await _recordServerKeys(host, written);
+        } on Object catch (e) {
+          allWritten = false;
+          log.error('server_keys_sync_failed', e);
+        }
+      }
+    } finally {
+      _syncingServerKeys = false;
+    }
+    if (allWritten) _serverKeysSynced = fingerprint;
+    if (servers.isNotEmpty) {
+      log.info('server_keys_synced', {
+        'servers': servers.length,
+        'complete': allWritten,
+      });
+    }
+  }
+
+  /// The fields of a vault's keys a server's key file carries, for the
+  /// fingerprint of [syncServerKeyFiles].
+  static Map<String, Object?> _servedKeysJson(TomSecretsVaultKeys k) => {
+    'name': k.name,
+    'locator': k.locator,
+    'password': k.password,
+    'keyFile': k.keyFile == null ? null : base64.encode(k.keyFile!),
+    'outerKey': k.outerKey,
+    'previousOuterKey': k.previousOuterKey,
+    'githubToken': k.githubToken,
+    'githubTokenExpires': k.githubTokenExpires?.toIso8601String(),
+    'expires': k.expires?.toIso8601String(),
+    'nextPassword': k.nextPassword,
+    'nextKeyFile': k.nextKeyFile == null ? null : base64.encode(k.nextKeyFile!),
+    'nextOuterKey': k.nextOuterKey,
+  };
 
   static bool _sameServedKeys(TomSecretsVaultKeys a, TomSecretsVaultKeys b) {
     bool sameBytes(Uint8List? x, Uint8List? y) =>
@@ -3424,6 +3616,9 @@ final class TomSecretsService
       await _recordGitHubAuth(TomSecretsGitHubAuth.token, expires: expiresAt);
     }
     await refresh(force: true);
+    // A token kept in the primary's list goes into the servers' key files
+    // that list a vault of the repository.
+    await syncServerKeyFiles();
     return (where: where, expiresAt: expiresAt);
   }
 
@@ -3448,10 +3643,26 @@ final class TomSecretsService
     }
     Map<String, Object?>? statement;
     var resigned = 0;
+    // The key files of the servers this device approves for, read while
+    // its old approver key still opens what it signed (protocol.md 6.10).
+    final serverFiles =
+        <String, ({TomSecretsHostKeys keys, String revision})>{};
+    if (approver) {
+      for (final h in trust.hosts) {
+        if (!isServerHost(h.host)) continue;
+        try {
+          final held = await _readHostKeysOf(h.host);
+          if (held != null) serverFiles[h.host] = held;
+        } on Object catch (e) {
+          log.error('server_keys_unread', e);
+        }
+      }
+    }
     if (approver) {
       statement = await trust.rotateApproverKey(now: now);
       resigned = await approvals.resignAfterRotation(statement);
       _pendingStatement = statement;
+      resigned += await _resignServerFiles(serverFiles, statement);
     }
     if (link) trust.rotateLinkKey(now: now);
     await writeTrust();
@@ -3469,6 +3680,53 @@ final class TomSecretsService
       delivered: delivery.delivered,
       pending: delivery.pending,
     );
+  }
+
+  /// After this device rotated its approver key: in each server's key file
+  /// read before ([files]) every grant and revocation this device signed
+  /// signed again with the new key, and the key-change [statement] written,
+  /// the file sealed and signed with the new key; the server takes the
+  /// statement from it before it trusts the new key (protocol.md 6.11).
+  /// Answers how many objects were signed again.
+  Future<int> _resignServerFiles(
+    Map<String, ({TomSecretsHostKeys keys, String revision})> files,
+    Map<String, Object?> statement,
+  ) async {
+    final key = await trust.approverKey();
+    final device = trust.device;
+    var count = 0;
+    for (final MapEntry(key: host, value: held) in files.entries) {
+      try {
+        var here = 0;
+        await updateServerKeys(host, (keys) async {
+          here = 0;
+          final store = TomSecretsHostKeysGrants(keys);
+          for (final kind in [
+            TomSecretsSignedKind.grant,
+            TomSecretsSignedKind.revocation,
+          ]) {
+            for (final object in store.read(host, kind)) {
+              if (object['approver'] != device) continue;
+              store.write(
+                host,
+                kind,
+                await key.signObject(
+                  kind.label,
+                  {...object}..remove('signatures'),
+                ),
+              );
+              here++;
+            }
+          }
+          store.write(host, TomSecretsSignedKind.keyChange, statement);
+          return store.keys;
+        }, readBefore: held);
+        count += here;
+      } on Object catch (e) {
+        log.error('server_keys_resign_failed', e);
+      }
+    }
+    return count;
   }
 
   /// The key-change statement of this device's last approver rotation,
@@ -4225,6 +4483,10 @@ final class TomSecretsService
       return;
     }
     final records = TomSecretsDeviceRecords(primary.file);
+    // A server in server mode: its key file goes with it (protocol.md 6.10).
+    final server =
+        action == TomSecretsDeviceChangeAction.revoke &&
+        (records.byDevice(device)?.serverMode ?? false);
     switch (action) {
       case TomSecretsDeviceChangeAction.revoke:
         trust.approvers.removeWhere((a) => a.device == device);
@@ -4265,6 +4527,17 @@ final class TomSecretsService
         approver: signed['approver'] as String?,
       ),
     );
+    if (server) {
+      try {
+        await _serial(
+          () =>
+              _vaults.writeBesidePrimary(tomSecretsHostKeysPath(device), null),
+        );
+        log.info('host_keys_deleted', {'host': device});
+      } on Object catch (e) {
+        log.error('host_keys_delete_failed', e);
+      }
+    }
     final rewritten = await rewriteSlotVaults();
     log.info('device_changed', {
       'action': action.name,
@@ -4752,6 +5025,8 @@ final class TomSecretsService
     if (store == _vaults.primaryName) {
       await _approvals?.reload();
       await _takeNextKeys();
+      // The servers' key files follow the primary's vault list.
+      await syncServerKeyFiles();
     }
     return result;
   }
@@ -9680,6 +9955,22 @@ final class _AdminSession {
         }
       default:
         connection.sendError(id, 'unsupported', 'unknown op $op', {'op': op});
+    }
+    // The requests that change the primary's vault list: the servers' key
+    // files follow it (protocol.md 6.10).
+    if (const {
+      'vault.move',
+      'vault.remove',
+      'vault.add',
+      'vault.create',
+      'vault.recipients.set',
+      'history.resolve',
+    }.contains(op)) {
+      try {
+        await service.syncServerKeyFiles();
+      } on Object catch (e) {
+        service.log.error('server_keys_sync_failed', e);
+      }
     }
   }
 }
