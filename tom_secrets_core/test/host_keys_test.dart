@@ -444,4 +444,50 @@ void main() {
       isFalse,
     );
   });
+
+  test('the key-change statements of a key file are read without its '
+      'signature checked, only with a slot for the reader', () async {
+    final rogue = await _approverKey(7);
+    final statement = {
+      'device': 'mbp',
+      'oldKeyId': 'a1',
+      'newKeyId': 'b2',
+      'newEd25519': 'x',
+      'newMlDsa65': 'y',
+      'time': '2026-12-05T10:00:00.000Z',
+      'signatures': const <Object>[],
+    };
+    final sealed = await tomSecretsSealHostKeys(
+      TomSecretsHostKeys(
+        host: 'server1',
+        approvers: approvers,
+      ).withGrants([_grant('g1'), statement]),
+      writer: 'rogue',
+      signer: rogue,
+      serverSlot: server.publicKey,
+      written: DateTime.utc(2026, 12, 5),
+    );
+    final read = await tomSecretsHostKeysKeyChanges(
+      sealed.file,
+      host: 'server1',
+      secret: server,
+    );
+    expect(read.single['newKeyId'], 'b2');
+    expect(
+      await tomSecretsHostKeysKeyChanges(
+        sealed.file,
+        host: 'server1',
+        secret: stranger,
+      ),
+      isEmpty,
+    );
+    expect(
+      await tomSecretsHostKeysKeyChanges(
+        sealed.file,
+        host: 'server2',
+        secret: server,
+      ),
+      isEmpty,
+    );
+  });
 }

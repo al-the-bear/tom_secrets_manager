@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.65
+
+- `tomSecretsTakeServerKeys`: an approver records what a server in server
+  mode holds once it wrote its vaults' keys into its key file (the key ids
+  into its device record) and takes it out of the rotations it now holds
+  the new key of or has no part in.
+- `tomSecretsHostKeysKeyChanges`: the key-change statements of a key file,
+  read without its signature checked, so a server follows an approver that
+  rotated its approver key and signed the file with the new one.
+
 ## 0.2.64
 
 - Pairing a server (protocol.md 9.8): the receiving side pairs as a

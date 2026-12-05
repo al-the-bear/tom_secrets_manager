@@ -441,6 +441,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSealWaiting` | The file of a host's waiting requests, signed and sealed to its readers. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsOpenWaiting` | A host's waiting requests from its file. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHostKeysPath` | A server's key file, `hosts/<host>.tsmx`. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsHostKeysKeyChanges` | The key-change statements of a key file, its signature not checked. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSignedObjectKey` | The key a grant store keeps a signed object under. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSignedKindOf` | The kind of a signed object by its members. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSealHostKeys` | A server's key file sealed: version raised, signed by its writer, sealed to the server's and the approvers' slot keys. | [→](api_summary_sharing.md#functions) |
@@ -499,6 +500,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsNewSharedVault` | A new shared vault `name` (kind `shared`) opened by `keys`' key file alone. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsKeyId` | The key id of `bytes` (a key file's, a repository key's): the first 8 bytes of their SHA-256 in hex. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTakeNextKeys` | A device taking the keys of the guided rotations running in the primary. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsTakeServerKeys` | What a server holds, recorded by its approver. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareOf` | The share of `entries`: every field but the product's other `tsm.*` fields and overlay fields, the tags, attachments and expiry. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsImportShare` | The entries of `share` added to `group` of `file` as new entries (new UUIDs). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareCarries` | Whether a share carries a field. | [→](api_summary_sharing.md#functions) |
@@ -1035,6 +1037,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsHealthReport` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsHexDecode` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsHostKeysPath` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsHostKeysKeyChanges` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsImport` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportCategoryField` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportedAtField` | Import and Export | [→](api_summary_import_export.md#functions) |
@@ -1172,6 +1175,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSshKeyCandidates` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSshKeyOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsTakeNextKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsTakeServerKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTypedFileField` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsUuidFromHex` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsUuidHex` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |

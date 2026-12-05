@@ -299,4 +299,77 @@ void main() {
       expect(tomSecretsTakeNextKeys(plain, device: 'mbp', now: now), isFalse);
     });
   });
+
+  test('a server\'s keys recorded by its approver: the ids of its vaults\' '
+      'keys, current and next; it leaves the rotations of what it serves '
+      'once it holds the new key, and those it has no part in at once', () {
+    final file = tomSecretsNewVault(
+      Credentials(ProtectedValue.fromString('primary-demo-pw')),
+      'primary',
+    );
+    final oldKey = TomSecretsKeyFile.generate();
+    final newKey = TomSecretsKeyFile.generate();
+    final at = DateTime.utc(2026, 12, 5);
+    TomSecretsRotation rotation(
+      TomSecretsRotationKind kind,
+      String target,
+      String newKeyId,
+    ) => TomSecretsRotation(
+      kind: kind,
+      target: target,
+      oldKeyId: 'old',
+      newKeyId: newKeyId,
+      started: at,
+      endsAt: at.add(const Duration(days: 14)),
+      by: 'mbp',
+      pending: const ['srv1', 'laptop'],
+    );
+    final rotations = TomSecretsRotations(file)
+      ..start(rotation(TomSecretsRotationKind.vaultKeys, 'team', newKey.hash))
+      ..start(rotation(TomSecretsRotationKind.vaultKeys, 'ops', 'other'))
+      ..start(rotation(TomSecretsRotationKind.memberKey, 'abcd', 'member'));
+    final team = TomSecretsVaultKeys(
+      name: 'team',
+      locator: 'file:/demo/team.kdbx',
+      password: 'team-demo-pw',
+      keyFile: oldKey.toBytes(),
+    );
+    // Before the next key: srv1 serves team, so it waits for that one.
+    expect(
+      tomSecretsTakeServerKeys(file, server: 'srv1', served: [team], now: at),
+      isTrue,
+    );
+    Map<String, List<String>> pending() => {
+      for (final r in rotations.list()) r.target: r.pending,
+    };
+    expect(pending(), {
+      'team': ['srv1', 'laptop'],
+      'ops': ['laptop'],
+      'abcd': ['laptop'],
+    });
+    expect(TomSecretsDeviceRecords(file).byDevice('srv1')!.keyIds, [
+      oldKey.hash,
+    ]);
+    // Its key file got the next key: it leaves the team rotation too.
+    final next = TomSecretsVaultKeys(
+      name: 'team',
+      locator: 'file:/demo/team.kdbx',
+      password: 'team-demo-pw',
+      keyFile: oldKey.toBytes(),
+      nextKeyFile: newKey.toBytes(),
+    );
+    expect(
+      tomSecretsTakeServerKeys(file, server: 'srv1', served: [next], now: at),
+      isTrue,
+    );
+    expect(pending()['team'], ['laptop']);
+    expect(TomSecretsDeviceRecords(file).byDevice('srv1')!.keyIds, [
+      oldKey.hash,
+      newKey.hash,
+    ]);
+    expect(
+      tomSecretsTakeServerKeys(file, server: 'srv1', served: [next], now: at),
+      isFalse,
+    );
+  });
 }

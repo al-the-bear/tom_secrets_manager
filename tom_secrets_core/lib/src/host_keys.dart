@@ -577,6 +577,42 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
   }
 }
 
+/// The key-change statements (`tsm-keychange-v1`, protocol.md 9.4) a key
+/// file of [host] carries, read with this device's slot [secret] WITHOUT
+/// checking who signed the file: what a server needs when its approver
+/// rotated its approver key and signed the file with the new one, which
+/// the server does not know yet. Each statement must be checked on its own
+/// (`tomSecretsAcceptKeyChange`, signed by the old key the reader recorded)
+/// before anything is taken from it; then the file is opened again with
+/// [tomSecretsOpenHostKeys]. Empty when the file does not open or holds
+/// none.
+Future<List<Map<String, Object?>>> tomSecretsHostKeysKeyChanges(
+  Uint8List file, {
+  required String host,
+  required TomSecretsSlotKeyPair secret,
+}) async {
+  try {
+    final content = await tomSecretsOuterDecrypt(
+      file,
+      path: tomSecretsHostKeysPath(host),
+      keys: const [],
+      slotSecrets: [secret],
+    );
+    final object = (jsonDecode(utf8.decode(content)) as Map)
+        .cast<String, Object?>();
+    if (object['host'] != host) return const [];
+    return [
+      for (final g in jsonDecode('${object['grants']}') as List)
+        if (g is Map &&
+            tomSecretsSignedKindOf(g.cast<String, Object?>()) ==
+                TomSecretsSignedKind.keyChange)
+          g.cast<String, Object?>(),
+    ];
+  } on Object {
+    return const [];
+  }
+}
+
 /// The merge of two writers' key files [a] and [b] of the same host (each
 /// written from what the writer had seen): per vault the entry or removal of
 /// the higher version; the grants, revocations and approval records

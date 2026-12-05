@@ -20,6 +20,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
 import 'device_records.dart';
+import 'locator.dart';
 import 'primary.dart';
 import 'stored_vault.dart';
 
@@ -324,6 +325,62 @@ bool tomSecretsTakeNextKeys(
       );
       changed = true;
     }
+  }
+  return changed;
+}
+
+/// **[C]** What a server in server mode holds, recorded by its approver
+/// once it wrote [served] (the vaults' keys of its key file, protocol.md
+/// 6.10) into it: the ids of those keys, current and next, are added to
+/// [server]'s device record (the keys it received, which a revocation
+/// offers to rotate), and [server] leaves the `pending` of every running
+/// rotation whose new key it now holds or which is no business of it (a
+/// vault or repository it does not serve, a member key). Answers whether
+/// the primary [file] changed.
+bool tomSecretsTakeServerKeys(
+  KdbxFile file, {
+  required String server,
+  required List<TomSecretsVaultKeys> served,
+  required DateTime now,
+}) {
+  final ids = <String>{
+    for (final v in served) ...[
+      ...tomSecretsVaultKeyIds(keyFile: v.keyFile, outerKey: v.outerKey),
+      if (v.hasNext)
+        ...tomSecretsVaultKeyIds(
+          keyFile: v.nextKeyFile ?? v.keyFile,
+          outerKey: v.nextOuterKey ?? v.outerKey,
+        ),
+    ],
+  };
+  final names = {for (final v in served) v.name};
+  final repositories = {
+    for (final v in served)
+      if (TomSecretsVaultLocator.parse(v.locator) case TomSecretsGitHubLocator(
+        :final repositorySlug,
+      ))
+        repositorySlug,
+  };
+  var changed = TomSecretsDeviceRecords(file).takeKeyIds(server, ids, now: now);
+  final rotations = TomSecretsRotations(file);
+  for (final r in rotations.list()) {
+    if (!r.pending.contains(server)) continue;
+    final concerns = switch (r.kind) {
+      TomSecretsRotationKind.vaultKeys ||
+      TomSecretsRotationKind.sharedVault => names.contains(r.target),
+      TomSecretsRotationKind.repositoryKey => repositories.contains(r.target),
+      TomSecretsRotationKind.memberKey => false,
+    };
+    if (concerns && !ids.contains(r.newKeyId)) continue;
+    rotations.update(
+      r.copyWith(
+        pending: [
+          for (final p in r.pending)
+            if (p != server) p,
+        ],
+      ),
+    );
+    changed = true;
   }
   return changed;
 }
