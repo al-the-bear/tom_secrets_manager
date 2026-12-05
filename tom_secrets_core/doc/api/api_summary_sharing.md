@@ -88,6 +88,10 @@
   - [TomSecretsShare](#tomsecretsshare)
   - [TomSecretsWaitingList](#tomsecretswaitinglist)
   - [TomSecretsWaitingException](#tomsecretswaitingexception)
+  - [TomSecretsHostVault](#tomsecretshostvault)
+  - [TomSecretsHostApprover](#tomsecretshostapprover)
+  - [TomSecretsHostKeys](#tomsecretshostkeys)
+  - [TomSecretsHostKeysException](#tomsecretshostkeysexception)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -96,7 +100,7 @@
 
 The sharing module holds everything one device of the user's fleet needs to trust another: a device's trust material (approver, link and audit-log keys, the approvers and hosts it recorded) with key rotation; signed objects (grants, revocations, approval records, key-change statements) signed with Ed25519 and ML-DSA-65; the grants group of the primary vault; the approval code and its single-use token; the approval link (Noise KK with ML-KEM-768 paired to every Diffie-Hellman, ChaCha20-Poly1305 transport); pairing by a short code through SPAKE2 (RFC 9382) with an ML-KEM-768 exchange inside; the device records of the primary vault; and, for sharing with people (phase C), the member keys: hybrid `age` v1.3 identities and recipients (`age1pq1…`, X25519 + ML-KEM-768), other people's classical recipients for exports, the published key file, and the `member-key` and `member` entries of the primary vault's `tsm.sharing` group; the `age` v1 file format (hybrid and classical recipients, a passphrase, armour); shared vaults with their recipients file; the rotation records of the guided rotation with a migration period; and single-entry exports (shares) with the inbox folders that carry them.
 
-Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/waiting_requests.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
+Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/waiting_requests.dart`, `lib/src/host_keys.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
 
 ---
 
@@ -167,7 +171,11 @@ Object
 ├── TomSecretsShareTrust (enum)
 ├── TomSecretsShare
 ├── TomSecretsWaitingList
-└── TomSecretsWaitingException
+├── TomSecretsWaitingException
+├── TomSecretsHostVault
+├── TomSecretsHostApprover
+├── TomSecretsHostKeys
+└── TomSecretsHostKeysException
 ```
 
 ---
@@ -349,6 +357,7 @@ The domain labels of the signed objects.
 | `approverKey` | `String` | An approver key's id. |
 | `deviceChange` | `String` | **[C]** An approved device change: a revocation, a slot key set by hand, a pairing forgotten (`tsm-devicechange-v1`). |
 | `waiting` | `String` | The waiting requests a host publishes for its approvers, signed by its own approver key (`tsm-waiting-v1`). |
+| `hostKeys` | `String` | A server's key file, signed by the approver that wrote it (`tsm-hostkeys-v1`). |
 | `share` | `String` | **[C]** A share's body, signed by its sender's member signing key (`tsm-share-v2`). |
 
 ---
@@ -1958,6 +1967,78 @@ Why a waiting-requests file was not taken.
 
 ---
 
+### TomSecretsHostVault
+
+One vault of a server's key file (protocol.md 6.10): its keys as the primary keeps them, or its removal, with the key file's version it was last written at. `toString` never shows a key.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostVault(name, keys, {required version})` | const | The vault `name` with `keys` (null: removed) at `version`. |
+| `name` | `String` | Its name (the store name). |
+| `keys` | `TomSecretsVaultKeys?` | Its keys (locator, password, key file, outer key, GitHub token and its expiry, the next keys of a guided rotation), or null when it was removed from the server. |
+| `version` | `int` | The key file's version it was last written at. |
+| `removed` | `bool` | Whether it was removed. |
+
+---
+
+### TomSecretsHostApprover
+
+An approver of the server as its key file lists it: who may write the file, and whose slot it is sealed to.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostApprover(device, {required approverKey, required slotKey})` | const | The approver `device` with its keys. |
+| `device` | `String` | The device's name. |
+| `approverKey` | `TomSecretsApproverPublicKey` | Its approver public key. |
+| `slotKey` | `TomSecretsSlotPublicKey` | Its slot public key. |
+
+---
+
+### TomSecretsHostKeys
+
+What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly what the server serves and decides with, in place of the primary vault.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostKeys({required host, version, writer, written, vaults, grants, approvers, configYaml})` | constructor | The key file of `host` at `version` (0: never written). |
+| `host` | `String` | The server it is for. |
+| `version` | `int` | The version it was written at; every write raises it by one. |
+| `writer` | `String?` | The device that wrote it. |
+| `written` | `DateTime?` | When it was written. |
+| `vaults` | `List<TomSecretsHostVault>` | The vaults and removals. |
+| `grants` | `List<Map<String, Object?>>` | The server's grants, revocations and approval records, as the signed objects of `tsm.grants/<host>` (each still checked on its own). |
+| `approvers` | `List<TomSecretsHostApprover>` | Its approvers. |
+| `configYaml` | `String?` | The shared configuration it needs (`tsm.config` YAML), or null. |
+| `served` | `List<TomSecretsVaultKeys>` | The keys of the vaults served (removals left out). |
+| `vault(name)` | `TomSecretsHostVault?` | The vault `name` or its removal. |
+| `withVault(keys)` | `TomSecretsHostKeys` | With `keys` served, at the next write's version. |
+| `withoutVault(name)` | `TomSecretsHostKeys` | With the vault removed, at the next write's version (the removal stays, so a merge does not bring it back). |
+| `withGrants(grants)` | `TomSecretsHostKeys` | With `grants` in place of its own. |
+| `withApprovers(approvers)` | `TomSecretsHostKeys` | With `approvers` in place of its own. |
+| `withConfig(yaml)` | `TomSecretsHostKeys` | With the shared configuration `yaml` (null: none). |
+
+---
+
+### TomSecretsHostKeysException
+
+Why a server's key file was not taken or not written.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostKeysException(reason, message)` | const | A refusal. |
+| `reason` | `String` | `no_slot` (no slot for this device's key, or sealed for another host's path), `unsigned` (not signed by an approver the reader trusts), `wrong_host`, `rolled_back` (older than the version seen), `too_large` (beyond the limits) or `malformed`. |
+| `message` | `String` | What is wrong. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -2005,6 +2086,12 @@ Why a waiting-requests file was not taken.
 | `tomSecretsWaitingFolder` | `String` | `waiting`: the folder beside the primary vault the waiting requests go to. |
 | `tomSecretsWaitingMaxRequests` | `int` | At most this many requests are published per host (32; the oldest are left out). |
 | `tomSecretsWaitingMaxBytes` | `int` | At most this many bytes of JSON are published per host (64 KiB). |
+| `tomSecretsHostKeysFolder` | `String` | `hosts`: the folder beside the primary vault the servers' key files go to. |
+| `tomSecretsHostKeysMaxVaults` | `int` | At most this many vaults and removals in one key file (256). |
+| `tomSecretsHostKeysMaxGrants` | `int` | At most this many grants, revocations and approval records in one key file (4,096). |
+| `tomSecretsHostKeysMaxApprovers` | `int` | At most this many approvers in one key file (64). |
+| `tomSecretsHostKeysMaxConfigBytes` | `int` | At most this many bytes of the shared configuration (64 KiB). |
+| `tomSecretsHostKeysMaxBytes` | `int` | At most this many bytes of the signed object's JSON (4 MiB). |
 
 ### Functions
 
@@ -2101,3 +2188,7 @@ Why a waiting-requests file was not taken.
 | `tomSecretsWaitingPath` | `String tomSecretsWaitingPath(String host)` | The file of a host's waiting requests beside the primary vault, `waiting/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
 | `tomSecretsSealWaiting` | `Future<Uint8List> tomSecretsSealWaiting({required String host, required List<Map<String, Object?>> requests, required DateTime published, required TomSecretsApproverKey signer, required List<TomSecretsSlotPublicKey> readers})` | The file of a host's waiting requests: signed with its own approver key and encrypted as a format-2 outer file to the readers' slot keys (its approvers' and its own); kept within the limits, oldest left out first. |
 | `tomSecretsOpenWaiting` | `Future<TomSecretsWaitingList> tomSecretsOpenWaiting(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required TomSecretsApproverPublicKey hostKey})` | A host's waiting requests from its file, opened with this device's slot secret and taken only when the host's approver key signed them; throws `TomSecretsWaitingException`. |
+| `tomSecretsHostKeysPath` | `String tomSecretsHostKeysPath(String host)` | A server's key file beside the primary vault, `hosts/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
+| `tomSecretsSealHostKeys` | `Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(TomSecretsHostKeys content, {required String writer, required TomSecretsApproverKey signer, required TomSecretsSlotPublicKey serverSlot, required DateTime written})` | The key file of `content`: its version raised by one, signed by the approver `writer` (`tsm-hostkeys-v1`) and encrypted as a format-2 outer file to the server's slot key and every approver's, the path bound in; throws `TomSecretsHostKeysException` (`too_large`). Answers the file and the content as written. |
+| `tomSecretsOpenHostKeys` | `Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required Iterable<TomSecretsApproverPublicKey> trusted, int versionSeen = 0})` | A server's key file opened with this device's slot secret, taken only when one of the `trusted` approver keys (the reader's own records, never the file's list) signed it, it names `host` and it is not older than `versionSeen`; throws `TomSecretsHostKeysException`. |
+| `tomSecretsMergeHostKeys` | `TomSecretsHostKeys tomSecretsMergeHostKeys(TomSecretsHostKeys a, TomSecretsHostKeys b)` | Two writers' key files of one host merged: per vault the entry or removal of the higher version; grants, revocations and approval records together, a revoked grant left out, a grant written twice by its later expiry; approvers together; the newer file's configuration and version. Throws `ArgumentError` for two hosts. |

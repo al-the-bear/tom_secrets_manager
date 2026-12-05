@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.62
+
+- A server's key file `hosts/<host>.tsmx` beside the primary vault
+  (protocol.md 6.10): `TomSecretsHostKeys` (the served vaults' keys or
+  their removals, each at a version; the server's grants, revocations and
+  approval records; its approvers' approver and slot keys; the shared
+  configuration; the version and its writer), sealed with
+  `tomSecretsSealHostKeys` (signed `tsm-hostkeys-v1` by the writing
+  approver, a format-2 outer file to the server's and the approvers' slot
+  keys, the path bound in), opened with `tomSecretsOpenHostKeys` (refused
+  without a slot, unsigned by a trusted approver, naming another host,
+  older than the version seen, beyond the limits) and merged with
+  `tomSecretsMergeHostKeys`.
+
 ## 0.2.61
 
 - A device record keeps the device's network addresses

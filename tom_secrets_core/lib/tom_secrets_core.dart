@@ -23,6 +23,7 @@ export 'src/github_token.dart';
 export 'src/health.dart';
 export 'src/grants.dart';
 export 'src/history.dart';
+export 'src/host_keys.dart';
 export 'src/import.dart';
 export 'src/import_1password.dart';
 export 'src/import_bitwarden.dart';

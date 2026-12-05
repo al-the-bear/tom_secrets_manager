@@ -1,0 +1,566 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// A server's key file (protocol.md 6.10): a server never opens the user's
+/// primary vault; it opens `hosts/<host>.tsmx` beside it, which holds
+/// exactly what it serves and decides with.
+///
+/// The file is a format-2 outer file (6.6) sealed to the server's own slot
+/// key and to its approvers' slot keys, the path bound in. Inside is one
+/// signed object (`tsm-hostkeys-v1`, 9.4) signed by the approver that wrote
+/// it, holding:
+///
+/// - the served vaults' keys as the primary's `.tom-secrets/vaults` keeps
+///   them (name, locator, password or key file, outer key, GitHub token and
+///   its expiry, next keys of a guided rotation), each with the version it
+///   was last written at, or a removal;
+/// - the server's grants, revocations and approval records (the signed
+///   objects of `tsm.grants/<host>`), each still checked on its own;
+/// - its approvers' public approver keys and slot keys;
+/// - the shared configuration it needs (`tsm.config` for its vaults);
+/// - a version raised by every write (6.8) and the device that wrote it.
+///
+/// The reader takes it only with a slot for its own key, signed by an
+/// approver it trusts (its own record from the pairing, never the file's
+/// list), naming its own host, and not older than the version it has seen.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'outer.dart';
+import 'primary.dart';
+import 'signed_objects.dart';
+import 'waiting_requests.dart' show tomSecretsWaitingPath;
+
+/// The folder beside the primary vault the servers' key files go to.
+const String tomSecretsHostKeysFolder = 'hosts';
+
+/// At most this many vaults (and removals) in one key file.
+const int tomSecretsHostKeysMaxVaults = 256;
+
+/// At most this many signed objects (grants, revocations, approval records)
+/// in one key file.
+const int tomSecretsHostKeysMaxGrants = 4096;
+
+/// At most this many approvers in one key file.
+const int tomSecretsHostKeysMaxApprovers = 64;
+
+/// At most this many bytes of the shared configuration.
+const int tomSecretsHostKeysMaxConfigBytes = 64 * 1024;
+
+/// At most this many bytes of the signed object's JSON (4 MiB: key files
+/// are small, grants a few hundred bytes each).
+const int tomSecretsHostKeysMaxBytes = 4 * 1024 * 1024;
+
+/// The key file of [host] beside the primary vault. Throws [ArgumentError]
+/// for a host name that is no single path segment (as for the waiting
+/// requests).
+String tomSecretsHostKeysPath(String host) {
+  // The same rules as `waiting/<host>.tsmx`.
+  final waiting = tomSecretsWaitingPath(host);
+  return '$tomSecretsHostKeysFolder/'
+      '${waiting.substring(waiting.indexOf('/') + 1)}';
+}
+
+/// Why a server's key file was not taken or not written.
+final class TomSecretsHostKeysException implements Exception {
+  /// A refusal [reason] and [message].
+  const TomSecretsHostKeysException(this.reason, this.message);
+
+  /// `no_slot` (no slot for this device's key, or the file was sealed for
+  /// another host's path), `unsigned` (not signed by an approver the reader
+  /// trusts), `wrong_host` (it names another host), `rolled_back` (older
+  /// than the version seen), `too_large` (beyond the limits), `malformed`.
+  final String reason;
+
+  /// What is wrong.
+  final String message;
+
+  @override
+  String toString() => 'TomSecretsHostKeysException($reason): $message';
+}
+
+/// One vault of a key file: its [keys] as the primary keeps them, or its
+/// removal ([removed], [keys] null), written at [version].
+final class TomSecretsHostVault {
+  /// The vault [name] with [keys] (null: removed) at [version].
+  const TomSecretsHostVault(this.name, this.keys, {required this.version});
+
+  /// Its name (the store name).
+  final String name;
+
+  /// Its keys, or null when it was removed from the server.
+  final TomSecretsVaultKeys? keys;
+
+  /// The key file's version it was last written at.
+  final int version;
+
+  /// Whether it was removed.
+  bool get removed => keys == null;
+
+  Map<String, Object?> _toJson() {
+    final k = keys;
+    String? time(DateTime? t) => t?.toUtc().toIso8601String();
+    String? bytes(Uint8List? b) => b == null ? null : base64.encode(b);
+    return {
+      'name': name,
+      'version': version,
+      if (k == null) 'removed': true,
+      if (k != null) ...{
+        'locator': k.locator,
+        'password': ?k.password,
+        'keyFile': ?bytes(k.keyFile),
+        'outerKey': ?k.outerKey,
+        'githubToken': ?k.githubToken,
+        'githubTokenExpires': ?time(k.githubTokenExpires),
+        'expires': ?time(k.expires),
+        'nextPassword': ?k.nextPassword,
+        'nextKeyFile': ?bytes(k.nextKeyFile),
+        'nextOuterKey': ?k.nextOuterKey,
+        'previousOuterKey': ?k.previousOuterKey,
+      },
+    };
+  }
+
+  static TomSecretsHostVault _fromJson(Map<String, Object?> j) {
+    String? text(String key) => switch (j[key]) {
+      null => null,
+      final String s => s,
+      _ => throw FormatException('$key is no text'),
+    };
+    DateTime? time(String key) => switch (text(key)) {
+      null => null,
+      final t => DateTime.tryParse(t)?.toUtc() ?? (throw FormatException(key)),
+    };
+    Uint8List? bytes(String key) => switch (text(key)) {
+      null => null,
+      final b => base64.decode(b),
+    };
+    final name = text('name');
+    final version = j['version'];
+    if (name == null || name.isEmpty || version is! int || version < 0) {
+      throw const FormatException('a vault needs a name and a version');
+    }
+    if (j['removed'] == true) {
+      return TomSecretsHostVault(name, null, version: version);
+    }
+    final locator = text('locator');
+    if (locator == null) throw FormatException('$name has no locator');
+    return TomSecretsHostVault(
+      name,
+      TomSecretsVaultKeys(
+        name: name,
+        locator: locator,
+        password: text('password'),
+        keyFile: bytes('keyFile'),
+        outerKey: text('outerKey'),
+        githubToken: text('githubToken'),
+        githubTokenExpires: time('githubTokenExpires'),
+        expires: time('expires'),
+        nextPassword: text('nextPassword'),
+        nextKeyFile: bytes('nextKeyFile'),
+        nextOuterKey: text('nextOuterKey'),
+        previousOuterKey: text('previousOuterKey'),
+      ),
+      version: version,
+    );
+  }
+
+  @override
+  String toString() => 'TomSecretsHostVault($name, v$version, ***)';
+}
+
+/// One approver of the server as the key file lists it: the device, its
+/// public approver key and its slot key (what the file is sealed to).
+final class TomSecretsHostApprover {
+  /// The approver [device] with [approverKey] and [slotKey].
+  const TomSecretsHostApprover(
+    this.device, {
+    required this.approverKey,
+    required this.slotKey,
+  });
+
+  /// The device's name.
+  final String device;
+
+  /// Its approver public key.
+  final TomSecretsApproverPublicKey approverKey;
+
+  /// Its slot public key.
+  final TomSecretsSlotPublicKey slotKey;
+
+  Map<String, Object?> _toJson() => {
+    'device': device,
+    'approverKey': approverKey.toJson(),
+    'slotKey': slotKey.toBase64(),
+  };
+
+  static TomSecretsHostApprover _fromJson(Map<String, Object?> j) =>
+      TomSecretsHostApprover(
+        j['device']! as String,
+        approverKey: TomSecretsApproverPublicKey.fromJson(
+          (j['approverKey']! as Map).cast<String, Object?>(),
+        ),
+        slotKey: TomSecretsSlotPublicKey.fromBase64(j['slotKey']! as String),
+      );
+}
+
+/// What a server's key file holds (protocol.md 6.10).
+final class TomSecretsHostKeys {
+  /// The key file of [host] at [version], written by [writer] at [written].
+  TomSecretsHostKeys({
+    required this.host,
+    this.version = 0,
+    this.writer,
+    this.written,
+    List<TomSecretsHostVault> vaults = const [],
+    List<Map<String, Object?>> grants = const [],
+    List<TomSecretsHostApprover> approvers = const [],
+    this.configYaml,
+  }) : vaults = List.unmodifiable(vaults),
+       grants = List.unmodifiable(grants),
+       approvers = List.unmodifiable(approvers);
+
+  /// The server it is for (a grant's host, a device record's name).
+  final String host;
+
+  /// The version it was written at (0: never written); every write raises
+  /// it by one.
+  final int version;
+
+  /// The device that wrote it, or null (not written yet).
+  final String? writer;
+
+  /// When it was written, or null.
+  final DateTime? written;
+
+  /// The vaults and removals, by name.
+  final List<TomSecretsHostVault> vaults;
+
+  /// The grants, revocations and approval records of the server, as the
+  /// signed objects of `tsm.grants/<host>` hold them (each with its own
+  /// signatures, checked by the server as from the primary).
+  final List<Map<String, Object?>> grants;
+
+  /// The approvers: who may write it, and whose slots it is sealed to.
+  final List<TomSecretsHostApprover> approvers;
+
+  /// The shared configuration the server needs (`tsm.config` YAML for its
+  /// vaults), or null.
+  final String? configYaml;
+
+  /// The keys of the vaults served (removals left out).
+  List<TomSecretsVaultKeys> get served => [for (final v in vaults) ?v.keys];
+
+  /// The vault [name] (or its removal), or null.
+  TomSecretsHostVault? vault(String name) =>
+      vaults.where((v) => v.name == name).firstOrNull;
+
+  TomSecretsHostKeys _copy({
+    List<TomSecretsHostVault>? vaults,
+    List<Map<String, Object?>>? grants,
+    List<TomSecretsHostApprover>? approvers,
+    String? configYaml,
+    bool clearConfig = false,
+    int? version,
+  }) => TomSecretsHostKeys(
+    host: host,
+    version: version ?? this.version,
+    writer: writer,
+    written: written,
+    vaults: vaults ?? this.vaults,
+    grants: grants ?? this.grants,
+    approvers: approvers ?? this.approvers,
+    configYaml: clearConfig ? null : configYaml ?? this.configYaml,
+  );
+
+  /// This content with [keys] served, at the next write's version.
+  TomSecretsHostKeys withVault(TomSecretsVaultKeys keys) => _copy(
+    vaults: [
+      for (final v in vaults)
+        if (v.name != keys.name) v,
+      TomSecretsHostVault(keys.name, keys, version: version + 1),
+    ],
+  );
+
+  /// This content with the vault [name] removed, at the next write's
+  /// version (a removal stays, so a merge does not bring it back).
+  TomSecretsHostKeys withoutVault(String name) => _copy(
+    vaults: [
+      for (final v in vaults)
+        if (v.name != name) v,
+      TomSecretsHostVault(name, null, version: version + 1),
+    ],
+  );
+
+  /// This content with [grants] (signed objects) in place of its own.
+  TomSecretsHostKeys withGrants(List<Map<String, Object?>> grants) =>
+      _copy(grants: grants);
+
+  /// This content with [approvers] in place of its own.
+  TomSecretsHostKeys withApprovers(List<TomSecretsHostApprover> approvers) =>
+      _copy(approvers: approvers);
+
+  /// This content with the shared configuration [yaml] (null: none).
+  TomSecretsHostKeys withConfig(String? yaml) =>
+      _copy(configYaml: yaml, clearConfig: yaml == null);
+
+  /// Checks the limits; throws [TomSecretsHostKeysException] (`too_large`).
+  void _checkLimits() {
+    void refuse(String what) =>
+        throw TomSecretsHostKeysException('too_large', what);
+    if (vaults.length > tomSecretsHostKeysMaxVaults) {
+      refuse('more than $tomSecretsHostKeysMaxVaults vaults');
+    }
+    if (grants.length > tomSecretsHostKeysMaxGrants) {
+      refuse('more than $tomSecretsHostKeysMaxGrants grants');
+    }
+    if (approvers.length > tomSecretsHostKeysMaxApprovers) {
+      refuse('more than $tomSecretsHostKeysMaxApprovers approvers');
+    }
+    if (configYaml != null &&
+        utf8.encode(configYaml!).length > tomSecretsHostKeysMaxConfigBytes) {
+      refuse(
+        'a configuration of more than $tomSecretsHostKeysMaxConfigBytes '
+        'bytes',
+      );
+    }
+  }
+
+  @override
+  String toString() =>
+      'TomSecretsHostKeys($host, v$version, ${vaults.length} vaults, '
+      '${grants.length} grants, ${approvers.length} approvers)';
+}
+
+/// The key of a signed object of the grants list, for the merge: a grant by
+/// its id, a revocation by the grant it revokes, an approval record by its
+/// code.
+String _grantKey(Map<String, Object?> o) => switch (o) {
+  {'grantId': final Object id} => 'revoke $id',
+  {'code': final Object code} => 'approval $code',
+  _ => 'grant ${o['id']}',
+};
+
+/// The file of [content] sealed by the approver [writer] with its approver
+/// key [signer]: the version raised by one, sealed to [serverSlot] (the
+/// server's slot key) and to every approver's slot key in the content,
+/// [written] then. Throws [TomSecretsHostKeysException] (`too_large`) for
+/// content beyond the limits. Answers the file and the content as written.
+Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
+  TomSecretsHostKeys content, {
+  required String writer,
+  required TomSecretsApproverKey signer,
+  required TomSecretsSlotPublicKey serverSlot,
+  required DateTime written,
+}) async {
+  content._checkLimits();
+  final version = content.version + 1;
+  final object = {
+    'host': content.host,
+    'version': '$version',
+    'writer': writer,
+    'written': written.toUtc().toIso8601String(),
+    'vaults': jsonEncode([for (final v in content.vaults) v._toJson()]),
+    'grants': jsonEncode(content.grants),
+    'approvers': jsonEncode([for (final a in content.approvers) a._toJson()]),
+    'config': content.configYaml ?? '',
+  };
+  final signed = await signer.signObject(
+    TomSecretsSignedLabels.hostKeys,
+    object,
+  );
+  final bytes = Uint8List.fromList(utf8.encode(jsonEncode(signed)));
+  if (bytes.length > tomSecretsHostKeysMaxBytes) {
+    throw const TomSecretsHostKeysException(
+      'too_large',
+      'more than $tomSecretsHostKeysMaxBytes bytes',
+    );
+  }
+  final file = await tomSecretsOuterEncryptDevices(
+    bytes,
+    path: tomSecretsHostKeysPath(content.host),
+    recovery: serverSlot,
+    devices: [for (final a in content.approvers) a.slotKey],
+  );
+  return (
+    file: file,
+    keys: TomSecretsHostKeys(
+      host: content.host,
+      version: version,
+      writer: writer,
+      written: written.toUtc(),
+      vaults: content.vaults,
+      grants: content.grants,
+      approvers: content.approvers,
+      configYaml: content.configYaml,
+    ),
+  );
+}
+
+/// The key file of [host] from its [file], opened with this device's slot
+/// [secret] (the server's, or an approver's), taken only when one of
+/// [trusted] (the approver keys the reader recorded itself: a server its
+/// approvers' from the pairing, never the file's own list) signed it, and
+/// not older than [versionSeen]. Throws [TomSecretsHostKeysException].
+Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
+  Uint8List file, {
+  required String host,
+  required TomSecretsSlotKeyPair secret,
+  required Iterable<TomSecretsApproverPublicKey> trusted,
+  int versionSeen = 0,
+}) async {
+  if (file.length > tomSecretsHostKeysMaxBytes + 64 * 1024) {
+    throw const TomSecretsHostKeysException(
+      'too_large',
+      'the file is too large',
+    );
+  }
+  final Uint8List content;
+  try {
+    content = await tomSecretsOuterDecrypt(
+      file,
+      path: tomSecretsHostKeysPath(host),
+      keys: const [],
+      slotSecrets: [secret],
+    );
+  } on FormatException catch (e) {
+    throw TomSecretsHostKeysException('malformed', e.message);
+  } on Object {
+    throw TomSecretsHostKeysException(
+      'no_slot',
+      'this device has no slot in the key file of $host, or it was sealed '
+          'for another host\'s path',
+    );
+  }
+  final Map<String, Object?> object;
+  try {
+    object = (jsonDecode(utf8.decode(content)) as Map).cast<String, Object?>();
+  } on Object {
+    throw const TomSecretsHostKeysException('malformed', 'no JSON object');
+  }
+  if (object['host'] != host) {
+    throw TomSecretsHostKeysException(
+      'wrong_host',
+      'the key file names ${object['host']}, not $host',
+    );
+  }
+  if (await tomSecretsAcceptedBy(
+        TomSecretsSignedLabels.hostKeys,
+        object,
+        trusted,
+      ) ==
+      null) {
+    throw TomSecretsHostKeysException(
+      'unsigned',
+      'the key file of $host is not signed by an approver it trusts',
+    );
+  }
+  final version = int.tryParse('${object['version']}');
+  final written = DateTime.tryParse('${object['written']}');
+  final writer = object['writer'];
+  if (version == null || version < 1 || written == null || writer is! String) {
+    throw const TomSecretsHostKeysException(
+      'malformed',
+      'no version, time or writer',
+    );
+  }
+  if (version < versionSeen) {
+    throw TomSecretsHostKeysException(
+      'rolled_back',
+      'the key file of $host is at version $version, below the $versionSeen '
+          'seen',
+    );
+  }
+  try {
+    final keys = TomSecretsHostKeys(
+      host: host,
+      version: version,
+      writer: writer,
+      written: written.toUtc(),
+      vaults: [
+        for (final v in jsonDecode('${object['vaults']}') as List)
+          TomSecretsHostVault._fromJson((v as Map).cast<String, Object?>()),
+      ],
+      grants: [
+        for (final g in jsonDecode('${object['grants']}') as List)
+          (g as Map).cast<String, Object?>(),
+      ],
+      approvers: [
+        for (final a in jsonDecode('${object['approvers']}') as List)
+          TomSecretsHostApprover._fromJson((a as Map).cast<String, Object?>()),
+      ],
+      configYaml: switch (object['config']) {
+        final String c when c.isNotEmpty => c,
+        _ => null,
+      },
+    );
+    keys._checkLimits();
+    if ({for (final v in keys.vaults) v.name}.length != keys.vaults.length) {
+      throw const FormatException('a vault twice');
+    }
+    return keys;
+  } on TomSecretsHostKeysException {
+    rethrow;
+  } on Object catch (e) {
+    throw TomSecretsHostKeysException('malformed', 'the content: $e');
+  }
+}
+
+/// The merge of two writers' key files [a] and [b] of the same host (each
+/// written from what the writer had seen): per vault the entry or removal of
+/// the higher version; the grants, revocations and approval records
+/// together (a revoked grant left out, a grant written twice by its later
+/// expiry); the approvers together (the newer file's first); the shared
+/// configuration of the newer file. Its version is the higher one, so the
+/// next write stands above both. Throws [ArgumentError] for two hosts.
+TomSecretsHostKeys tomSecretsMergeHostKeys(
+  TomSecretsHostKeys a,
+  TomSecretsHostKeys b,
+) {
+  if (a.host != b.host) {
+    throw ArgumentError('key files of ${a.host} and ${b.host}');
+  }
+  final newer = b.version > a.version ? b : a;
+  final older = identical(newer, a) ? b : a;
+  final vaults = <String, TomSecretsHostVault>{};
+  for (final v in [...older.vaults, ...newer.vaults]) {
+    final had = vaults[v.name];
+    if (had == null || v.version >= had.version) vaults[v.name] = v;
+  }
+  final objects = <String, Map<String, Object?>>{};
+  for (final o in [...older.grants, ...newer.grants]) {
+    final key = _grantKey(o);
+    final had = objects[key];
+    if (had == null ||
+        '${o['expires'] ?? o['created'] ?? ''}'.compareTo(
+              '${had['expires'] ?? had['created'] ?? ''}',
+            ) >=
+            0) {
+      objects[key] = o;
+    }
+  }
+  final revoked = {
+    for (final o in objects.values)
+      if (o['grantId'] != null) '${o['grantId']}',
+  };
+  final approvers = <String, TomSecretsHostApprover>{};
+  for (final x in [...newer.approvers, ...older.approvers]) {
+    approvers.putIfAbsent(x.device, () => x);
+  }
+  return TomSecretsHostKeys(
+    host: a.host,
+    version: newer.version,
+    writer: newer.writer,
+    written: newer.written,
+    vaults: [...vaults.values]..sort((x, y) => x.name.compareTo(y.name)),
+    grants: [
+      for (final MapEntry(:key, :value) in objects.entries)
+        if (!key.startsWith('grant ') || !revoked.contains('${value['id']}'))
+          value,
+    ],
+    approvers: [...approvers.values],
+    configYaml: newer.configYaml,
+  );
+}

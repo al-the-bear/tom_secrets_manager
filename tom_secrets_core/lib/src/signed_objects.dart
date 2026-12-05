@@ -65,6 +65,11 @@ abstract final class TomSecretsSignedLabels {
   /// 7.5): its list, signed by its own approver key.
   static const waiting = 'tsm-waiting-v1';
 
+  /// A server's key file (`hosts/<host>.tsmx`, protocol.md 6.10): its
+  /// vaults' keys, grants and approvers, signed by the approver that wrote
+  /// it.
+  static const hostKeys = 'tsm-hostkeys-v1';
+
   /// **[C]** A share (`tsm.share` v2), signed by its sender's member
   /// signing key: its body, the JSON document of its entries, sender and
   /// recipients.
@@ -103,6 +108,16 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'created',
   ],
   TomSecretsSignedLabels.waiting: ['host', 'published', 'requests'],
+  TomSecretsSignedLabels.hostKeys: [
+    'host',
+    'version',
+    'writer',
+    'written',
+    'vaults',
+    'grants',
+    'approvers',
+    'config',
+  ],
   TomSecretsSignedLabels.share: ['body'],
   TomSecretsSignedLabels.keyChange: [
     'device',
