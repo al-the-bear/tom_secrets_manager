@@ -397,6 +397,10 @@ install the service for the system first (`sudo tsm install --system`).
 `tsm start --unlock` starts the service and unlocks it, without a
 password: a server opens its key file with its device key. A start script
 runs the same command and keeps nothing secret for it.
+A machine that unlocks the primary vault unattended instead reads the
+master password from a systemd credential sealed to the TPM or the host
+key; the `tsm` guide (`tsm start`, Unattended start) has the complete
+unit.
 
 **Security at this step.**
 

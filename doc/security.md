@@ -900,16 +900,20 @@ desktop session (a server), the service never locks on idle, only after
 the maximum unlocked time when one is set (none by default: a server stays
 unlocked for months).
 
-**An unattended server start** reads the master password with `tsm
---password-stdin`. That password opens the primary, and with it every
-vault, from any machine that reaches GitHub. On Linux the documented way
-keeps it as a systemd credential sealed to the TPM or the host key
-(`systemd-creds encrypt`, `LoadCredentialEncrypted=`): systemd decrypts it
-only for the unit, into memory only the unit's user reads. A copied disk,
-a backup or another user does not open it; root and the service's user
-do, as they read the unlocked service's memory anyway. A server that
-unlocks with its own device key, holding only its own vaults' keys, is
-planned. **Locking**
+**An unattended start.** A server in server mode unlocks without a
+password (its device settings under its identity key, below), so its
+start keeps nothing secret. A machine that unlocks the primary reads the
+master password with `tsm --password-stdin`; that password opens the
+primary, and with it every vault, from any machine that reaches GitHub.
+On Linux the documented way (the `tsm` guide, `tsm start`) keeps it as a
+systemd credential sealed to the TPM or the host key (`systemd-creds
+encrypt`, `LoadCredentialEncrypted=` in a `oneshot` system unit running
+as the user): systemd decrypts it only for the unit, into memory only the
+unit's user reads, and removes it once the start has finished. A copied
+disk, a backup or another user does not open it; root and the service's
+user do, as they read the unlocked service's memory anyway. The recipe is
+run on a real systemd by `tom_secrets_build`'s `:credential` stage.
+**Locking**
 forgets the vaults, the index, the device settings and every key held in
 memory; only the admin key and the quick unlock's sealed keys stay ("Lock
 completely" ends those too). The app forgets the AutoFill key.
