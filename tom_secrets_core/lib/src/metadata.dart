@@ -24,8 +24,13 @@ abstract final class TomSecretsMetadataFields {
   /// The suggested store name.
   static const store = KdbxKey('tsm.store');
 
-  /// `personal`, `shared` or `system`.
+  /// `personal`, `shared`, `system` or `development`.
   static const kind = KdbxKey('tsm.kind');
+
+  /// The checks a `development` vault relaxes for its secrets, by id,
+  /// comma-separated (`injection-variables,folder-pin`); absent: the
+  /// defaults ([TomSecretsDevelopmentRelaxation.defaults]), `none`: none.
+  static const development = KdbxKey('tsm.development');
 
   /// Free text shown in the app.
   static const purpose = KdbxKey('tsm.purpose');
@@ -66,6 +71,71 @@ enum TomSecretsVaultKind {
 
   /// System secrets for processes.
   system,
+
+  /// Secrets of a development setup, served under the relaxed checks its
+  /// metadata names ([TomSecretsMetadata.relaxations]); a request that also
+  /// names a secret of another kind is decided strictly.
+  development,
+}
+
+/// A check a `development` vault relaxes for its secrets (protocol.md 7.1,
+/// 7.3). Each is switched on or off per vault; [defaults] are on when the
+/// vault names none.
+enum TomSecretsDevelopmentRelaxation {
+  /// A program started with an injection variable (`LD_PRELOAD`,
+  /// `PYTHONPATH`, `NODE_OPTIONS`, ...) is served.
+  injectionVariables('injection-variables'),
+
+  /// A pinned grant pins the program file only, not the other files of its
+  /// folder.
+  folderPin('folder-pin'),
+
+  /// A lasting grant is written without a pin unless the answer asks for
+  /// one (a script's included).
+  pins('pins'),
+
+  /// A `tsm run` grant does not pin the command it starts.
+  tsmRunCommand('tsm-run-command'),
+
+  /// Prompts wait longer (at least 10 minutes) and are not rate limited
+  /// (no hold-back after refusals, no cap on prompts per program).
+  prompts('prompts'),
+
+  /// The prompt preselects "Always for this folder".
+  folderDecision('folder-decision');
+
+  const TomSecretsDevelopmentRelaxation(this.id);
+
+  /// The id written in `tsm.development` and on the wire.
+  final String id;
+
+  /// The relaxations of a development vault that names none.
+  static const Set<TomSecretsDevelopmentRelaxation> defaults = {
+    injectionVariables,
+    folderPin,
+  };
+
+  /// The relaxation of [id], or null for an id this library does not know
+  /// (ignored: never relaxed).
+  static TomSecretsDevelopmentRelaxation? of(String id) =>
+      values.where((r) => r.id == id.trim()).firstOrNull;
+
+  /// The relaxations of `tsm.development` [text]: absent the defaults,
+  /// `none` (or empty) none, else the ids it names.
+  static Set<TomSecretsDevelopmentRelaxation> parse(String? text) {
+    if (text == null) return defaults;
+    return {for (final part in text.split(',')) ?of(part)};
+  }
+
+  /// [relaxations] as `tsm.development` is written: the ids in this enum's
+  /// order, `none` for none.
+  static String write(Set<TomSecretsDevelopmentRelaxation> relaxations) =>
+      relaxations.isEmpty
+      ? 'none'
+      : [
+          for (final r in values)
+            if (relaxations.contains(r)) r.id,
+        ].join(',');
 }
 
 /// Metadata that cannot be read.
@@ -120,7 +190,9 @@ final class TomSecretsMetadata {
     this.sshConfirm = false,
     this.githubAppClientId,
     this.mailboxRelay,
-  }) : binding = Map.unmodifiable(binding);
+    Set<TomSecretsDevelopmentRelaxation>? development,
+  }) : binding = Map.unmodifiable(binding),
+       development = development == null ? null : Set.unmodifiable(development);
 
   /// The metadata of a file without a metadata entry: no binding, kind
   /// `personal`, the store name from the file name.
@@ -182,6 +254,10 @@ final class TomSecretsMetadata {
         null => null,
         final relay => _relayId(relay),
       },
+      development: switch (text(TomSecretsMetadataFields.development)) {
+        null => null,
+        final ids => TomSecretsDevelopmentRelaxation.parse(ids),
+      },
     );
   }
 
@@ -228,6 +304,18 @@ final class TomSecretsMetadata {
   /// (`tsm.mailbox-relay`), or null for the vault's own repository.
   final TomSecretsRelayId? mailboxRelay;
 
+  /// The relaxations `tsm.development` names, or null when it is absent
+  /// (a development vault then relaxes the defaults).
+  final Set<TomSecretsDevelopmentRelaxation>? development;
+
+  /// The checks relaxed for this vault's secrets: for a `development`
+  /// vault those `tsm.development` names (the defaults when absent), for
+  /// every other kind none.
+  Set<TomSecretsDevelopmentRelaxation> get relaxations =>
+      kind == TomSecretsVaultKind.development
+      ? development ?? TomSecretsDevelopmentRelaxation.defaults
+      : const {};
+
   /// This metadata with the members given replaced.
   TomSecretsMetadata copyWith({
     String? store,
@@ -241,6 +329,7 @@ final class TomSecretsMetadata {
     bool clearGithubAppClientId = false,
     TomSecretsRelayId? mailboxRelay,
     bool clearMailboxRelay = false,
+    Set<TomSecretsDevelopmentRelaxation>? development,
   }) => TomSecretsMetadata(
     format: format,
     store: store ?? this.store,
@@ -254,6 +343,7 @@ final class TomSecretsMetadata {
         ? null
         : githubAppClientId ?? this.githubAppClientId,
     mailboxRelay: clearMailboxRelay ? null : mailboxRelay ?? this.mailboxRelay,
+    development: development ?? this.development,
   );
 
   /// The shared configuration of `tsm.config`, or null when absent.
@@ -289,6 +379,12 @@ final class TomSecretsMetadata {
       set(TomSecretsMetadataFields.sshConfirm, sshConfirm ? 'true' : null);
       set(TomSecretsMetadataFields.githubAppClientId, githubAppClientId);
       set(TomSecretsMetadataFields.mailboxRelay, mailboxRelay?.text);
+      set(
+        TomSecretsMetadataFields.development,
+        kind == TomSecretsVaultKind.development && development != null
+            ? TomSecretsDevelopmentRelaxation.write(development!)
+            : null,
+      );
     });
   }
 }

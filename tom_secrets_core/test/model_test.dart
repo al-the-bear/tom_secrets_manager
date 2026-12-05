@@ -124,6 +124,65 @@ stores:
       expect(m.config, isNull);
     });
 
+    test('a development vault: the default relaxations, the ones it names, '
+        'none; other kinds relax nothing', () async {
+      Future<TomSecretsMetadata> roundTrip(TomSecretsMetadata m) async {
+        final v = DemoVault();
+        m.writeTo(v.file);
+        return TomSecretsMetadata.read(
+          await KdbxFormat().read(await v.file.save(), demoCredentials),
+        );
+      }
+
+      final plain = await roundTrip(
+        TomSecretsMetadata(kind: TomSecretsVaultKind.development),
+      );
+      expect(plain.kind, TomSecretsVaultKind.development);
+      expect(plain.development, isNull);
+      expect(plain.relaxations, {
+        TomSecretsDevelopmentRelaxation.injectionVariables,
+        TomSecretsDevelopmentRelaxation.folderPin,
+      });
+      final chosen = await roundTrip(
+        TomSecretsMetadata(
+          kind: TomSecretsVaultKind.development,
+          development: {
+            TomSecretsDevelopmentRelaxation.prompts,
+            TomSecretsDevelopmentRelaxation.pins,
+          },
+        ),
+      );
+      expect(chosen.relaxations, {
+        TomSecretsDevelopmentRelaxation.pins,
+        TomSecretsDevelopmentRelaxation.prompts,
+      });
+      final none = await roundTrip(
+        TomSecretsMetadata(
+          kind: TomSecretsVaultKind.development,
+          development: {},
+        ),
+      );
+      expect(none.relaxations, isEmpty);
+      // Another kind relaxes nothing, whatever it names.
+      final personal = await roundTrip(
+        TomSecretsMetadata(
+          development: {TomSecretsDevelopmentRelaxation.prompts},
+        ),
+      );
+      expect(personal.relaxations, isEmpty);
+      expect(
+        TomSecretsDevelopmentRelaxation.write(
+          TomSecretsDevelopmentRelaxation.values.toSet(),
+        ),
+        'injection-variables,folder-pin,pins,tsm-run-command,prompts,'
+        'folder-decision',
+      );
+      // An id this library does not know is never relaxed.
+      expect(TomSecretsDevelopmentRelaxation.parse('folder-pin,later-thing'), {
+        TomSecretsDevelopmentRelaxation.folderPin,
+      });
+    });
+
     test('written and read back, every field; it stays one entry', () async {
       final v = DemoVault();
       final m = TomSecretsMetadata(

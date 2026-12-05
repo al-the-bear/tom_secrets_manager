@@ -19,6 +19,7 @@
   - [TomSecretsGitLocator](#tomsecretsgitlocator)
   - [TomSecretsMetadataFields](#tomsecretsmetadatafields)
   - [TomSecretsVaultKind](#tomsecretsvaultkind)
+  - [TomSecretsDevelopmentRelaxation](#tomsecretsdevelopmentrelaxation)
   - [TomSecretsMetadataException](#tomsecretsmetadataexception)
   - [TomSecretsMetadata](#tomsecretsmetadata)
   - [TomSecretsEntryFields](#tomsecretsentryfields)
@@ -118,6 +119,7 @@ Object
 │   ├── TomSecretsGitLocator
 ├── TomSecretsMetadataFields
 ├── TomSecretsVaultKind (enum)
+├── TomSecretsDevelopmentRelaxation (enum)
 ├── TomSecretsMetadataException
 ├── TomSecretsMetadata
 ├── TomSecretsEntryFields
@@ -451,7 +453,8 @@ The field names of the metadata entry.
 | --- | --- | --- |
 | `format` | `KdbxKey` | The metadata format. |
 | `store` | `KdbxKey` | The suggested store name. |
-| `kind` | `KdbxKey` | `personal`, `shared` or `system`. |
+| `kind` | `KdbxKey` | `personal`, `shared`, `system` or `development`. |
+| `development` | `KdbxKey` | `tsm.development`: the checks a development vault relaxes, by id, comma-separated; absent: the defaults; `none`: none. |
 | `purpose` | `KdbxKey` | Free text shown in the app. |
 | `dimensions` | `KdbxKey` | The file binding, `env=prod;region=eu`. |
 | `config` | `KdbxKey` | The shared configuration (primary vault only). |
@@ -475,6 +478,36 @@ What a vault is for.
 | `personal` | A person's own secrets (the default). |
 | `shared` | Shared between people. |
 | `system` | System secrets for processes. |
+| `development` | Secrets of a development setup, served under the relaxed checks its metadata names (`TomSecretsMetadata.relaxations`); a request that also names a secret of another kind is decided strictly. |
+
+---
+
+### TomSecretsDevelopmentRelaxation
+
+A check a `development` vault relaxes for its secrets (protocol.md 7.1, 7.3), switched on or off per vault.
+
+**Kind:** `enum`
+
+#### Values
+
+| Value | Description |
+| --- | --- |
+| `injectionVariables` | `injection-variables`: a program started with an injection variable is served (default). |
+| `folderPin` | `folder-pin`: a pinned grant pins the program file only, not its folder (default). |
+| `pins` | `pins`: a lasting grant is written without a pin unless the answer asks for one. |
+| `tsmRunCommand` | `tsm-run-command`: a `tsm run` grant does not pin the command it starts. |
+| `prompts` | `prompts`: prompts wait at least 10 minutes and are not rate limited. |
+| `folderDecision` | `folder-decision`: the prompt preselects "Always for this folder". |
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `id` | `String` | The id written in `tsm.development` and on the wire. |
+| `defaults` | `Set<TomSecretsDevelopmentRelaxation>` | static const: `injectionVariables` and `folderPin`. |
+| `of(id)` | `TomSecretsDevelopmentRelaxation?` | static: the relaxation of `id`, or null for an unknown id (never relaxed). |
+| `parse(text)` | `Set<TomSecretsDevelopmentRelaxation>` | static: the relaxations of `tsm.development` (absent: the defaults; `none`: none). |
+| `write(relaxations)` | `String` | static: as `tsm.development` is written (`none` for none). |
 
 ---
 
@@ -508,7 +541,7 @@ The content of a metadata entry.
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsMetadata({format, store, kind, purpose, binding, configYaml, keysDue, sshConfirm = false, githubAppClientId, mailboxRelay})` | — | Metadata with these members. |
+| `TomSecretsMetadata({format, store, kind, purpose, binding, configYaml, keysDue, sshConfirm = false, githubAppClientId, mailboxRelay, development})` | — | Metadata with these members. |
 | `TomSecretsMetadata.absent()` | factory | The metadata of a file without a metadata entry: no binding, kind `personal`, the store name from the file name. |
 | `TomSecretsMetadata.read(file)` | factory | The metadata entry of `file` (`.tom-secrets` in the root group), or `TomSecretsMetadata.absent` when it has none. |
 
@@ -526,6 +559,8 @@ The content of a metadata entry.
 | `sshConfirm` | `bool` | Whether the ssh-agent confirms every signature with a key of this vault (`tsm.ssh-confirm`). |
 | `githubAppClientId` | `String?` | The client id of the user's GitHub App (`tsm.github-app-client-id`), or null. |
 | `mailboxRelay` | `TomSecretsRelayId?` | **[C]** The relay whose mailbox the shared vault's members use (`tsm.mailbox-relay`), or null for the vault's own repository. |
+| `development` | `Set<TomSecretsDevelopmentRelaxation>?` | The relaxations `tsm.development` names, or null when absent. |
+| `relaxations` | `Set<TomSecretsDevelopmentRelaxation>` | The checks relaxed for this vault's secrets: a development vault's (the defaults when absent), none for any other kind. |
 | `config` | `TomSecretsConfig?` | The shared configuration of `tsm.config`, or null when absent. |
 
 #### Methods
@@ -533,7 +568,7 @@ The content of a metadata entry.
 | Method | Return Type | Description |
 | --- | --- | --- |
 | `writeTo(file)` | `void` | Writes this metadata into `file`'s metadata entry, creating it when the file has none. |
-| `copyWith({store, kind, purpose, binding, configYaml, keysDue, sshConfirm, githubAppClientId, clearGithubAppClientId, mailboxRelay, clearMailboxRelay})` | `TomSecretsMetadata` | This metadata with the members given replaced. |
+| `copyWith({store, kind, purpose, binding, configYaml, keysDue, sshConfirm, githubAppClientId, clearGithubAppClientId, mailboxRelay, clearMailboxRelay, development})` | `TomSecretsMetadata` | This metadata with the members given replaced. |
 
 ---
 

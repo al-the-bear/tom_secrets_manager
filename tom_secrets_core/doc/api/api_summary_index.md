@@ -52,6 +52,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsGitLocator` | final class | A KDBX file on another git server over smart HTTP; recognised, not advertised in phase A. | [→](api_summary_vaults.md#tomsecretsgitlocator) |
 | `TomSecretsMetadataFields` | abstract final class | The field names of the metadata entry. | [→](api_summary_vaults.md#tomsecretsmetadatafields) |
 | `TomSecretsVaultKind` | enum | What a vault is for. | [→](api_summary_vaults.md#tomsecretsvaultkind) |
+| `TomSecretsDevelopmentRelaxation` | enum | A check a `development` vault relaxes for its secrets. | [→](api_summary_vaults.md#tomsecretsdevelopmentrelaxation) |
 | `TomSecretsMetadataException` | final class | Metadata that cannot be read. | [→](api_summary_vaults.md#tomsecretsmetadataexception) |
 | `TomSecretsMetadata` | final class | The content of a metadata entry. | [→](api_summary_vaults.md#tomsecretsmetadata) |
 | `TomSecretsEntryFields` | abstract final class | The field names the product reserves (`tsm.` prefix) and the foreign conventions it reads. | [→](api_summary_vaults.md#tomsecretsentryfields) |
@@ -732,6 +733,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsConfig` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsconfig) |
 | `TomSecretsConfigException` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsconfigexception) |
 | `TomSecretsCsvBrowser` | Import and Export | [→](api_summary_import_export.md#tomsecretscsvbrowser) |
+| `TomSecretsDevelopmentRelaxation` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsdevelopmentrelaxation) |
 | `TomSecretsDeviceContainer` | First Run and Device Settings | [→](api_summary_device.md#tomsecretsdevicecontainer) |
 | `TomSecretsDeviceKeyException` | First Run and Device Settings | [→](api_summary_device.md#tomsecretsdevicekeyexception) |
 | `TomSecretsDeviceKeyMode` | First Run and Device Settings | [→](api_summary_device.md#tomsecretsdevicekeymode) |

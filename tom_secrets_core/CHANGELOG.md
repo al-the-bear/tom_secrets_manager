@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.60
+
+- The vault kind `development` (`TomSecretsVaultKind.development`): its
+  secrets are served under the checks it relaxes
+  (`TomSecretsDevelopmentRelaxation`: injection variables, the folder
+  pin, no pin by default, the `tsm run` command pin, the prompts' limits
+  and wait, "Always for this folder" preselected), switched per vault in
+  `tsm.development` (`TomSecretsMetadata.development`); the first two by
+  default. `TomSecretsMetadata.relaxations` is empty for every other
+  kind. A version before this one refuses to read a vault of this kind.
+
 ## 0.2.59
 
 - Signed shares: a member key has a signing key (Ed25519 and ML-DSA-65)

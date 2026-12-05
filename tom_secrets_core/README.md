@@ -116,7 +116,7 @@ library re-exports the KDBX types a caller handles
 | --- | --- |
 | New vault, KDBX 4.1 with Argon2id | `tomSecretsNewVault`, `tomSecretsDefaultArgon2` |
 | Vault locators (`file:`, `github:`, `git:`) | `TomSecretsVaultLocator.parse` |
-| Metadata entry and shared configuration | `TomSecretsMetadata`, `TomSecretsConfig` |
+| Metadata entry and shared configuration; the vault kinds, among them `development` with the checks it relaxes | `TomSecretsMetadata`, `TomSecretsVaultKind`, `TomSecretsDevelopmentRelaxation`, `TomSecretsConfig` |
 | Stores indexed with overlays and flat keys | `TomSecretsStore`, `TomSecretsIndexedEntry` |
 | Resolution with rank vectors, ambiguity and explanation | `TomSecretsResolver.resolve`, `TomSecretsResolver.explain` |
 | Masked field values zeroed after use | `TomSecretsFieldValue` |
