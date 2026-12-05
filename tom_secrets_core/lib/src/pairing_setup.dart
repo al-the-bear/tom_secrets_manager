@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:tom_secrets_client/admin.dart'
     show tomSecretsApprovalLinkProblem;
 
+import 'host_keys.dart' show tomSecretsHostKeysPath;
 import 'locator.dart';
 import 'pairing.dart';
 import 'relay.dart';
@@ -59,9 +60,13 @@ final class TomSecretsPairingReceipt {
   /// The bundle.
   TomSecretsPairingBundle get bundle => received.bundle;
 
-  /// The primary vault of the bundle.
+  /// The primary vault of the bundle (none in a server's bundle).
   TomSecretsPairingVault get primary =>
       bundle.vaults.firstWhere((v) => v.primary);
+
+  /// Whether the machine pairs as a server in server mode (protocol.md
+  /// 9.8): its bundle names its key file, never a vault.
+  bool get server => bundle.forServer;
 
   /// The token pasted for [repository] (`owner/name`), else the one this
   /// machine brought itself ([ownTokens]), or null.
@@ -104,6 +109,46 @@ String? tomSecretsPairingSetupProblem(
   return null;
 }
 
+/// Why a server's bundle cannot set up the server [device] in server mode
+/// (protocol.md 9.8), or null when it can: it carries no vault at all (a
+/// server never receives the primary's keys, nor any vault's), it names
+/// the key file `hosts/<device>.tsmx` beside the primary, a token for that
+/// file's repository when it is on GitHub (in the bundle, or one of
+/// [ownTokens]), and the giving device's approver key (the server's first
+/// approver, whose signature its key file needs).
+String? tomSecretsServerPairingProblem(
+  TomSecretsPairingBundle bundle, {
+  required String device,
+  Set<String> ownTokens = const {},
+}) {
+  final hostKeys = bundle.hostKeys;
+  if (hostKeys == null) return 'the bundle is no server\'s bundle';
+  if (bundle.vaults.isNotEmpty) {
+    return 'a server\'s bundle carries no vault: it gets its vaults\' keys '
+        'in its key file';
+  }
+  final TomSecretsVaultLocator locator;
+  try {
+    locator = TomSecretsVaultLocator.parse(hostKeys);
+  } on TomSecretsLocatorException catch (e) {
+    return 'the key file\'s location cannot be read: ${e.message}';
+  }
+  if (!hostKeys.endsWith('/${tomSecretsHostKeysPath(device)}')) {
+    return 'the key file is not ${tomSecretsHostKeysPath(device)} beside the '
+        'primary vault';
+  }
+  if (locator case TomSecretsGitHubLocator(:final repositorySlug)
+      when !bundle.tokens.any((t) => t.repository == repositorySlug) &&
+          !ownTokens.contains(repositorySlug)) {
+    return 'the key file is in $repositorySlug, and the bundle carries no '
+        'GitHub token for this machine: paste one when pairing again';
+  }
+  if (bundle.giverKeys.approverKey == null) {
+    return 'the giving device does not approve: a server needs an approver';
+  }
+  return null;
+}
+
 /// Receives a pairing for a machine being set up as [device]: connects to
 /// the giving machine's window at [address]:[port] with [code] — or, with
 /// [relay], joins the pairing hosted there under the code's number
@@ -131,6 +176,7 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
   String? serviceKey,
   DateTime? now,
   Duration connectTimeout = const Duration(seconds: 10),
+  bool server = false,
 }) async {
   if (linkRelay != null && !tomSecretsIsLinkRelay(linkRelay)) {
     throw ArgumentError.value(linkRelay, 'linkRelay', 'not a relay server');
@@ -150,10 +196,16 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
     String _,
     TomSecretsPairingBundle bundle,
   ) async {
-    final problem = tomSecretsPairingSetupProblem(
-      bundle,
-      ownTokens: ownTokens.keys.toSet(),
-    );
+    final problem = server
+        ? tomSecretsServerPairingProblem(
+            bundle,
+            device: device,
+            ownTokens: ownTokens.keys.toSet(),
+          )
+        : tomSecretsPairingSetupProblem(
+            bundle,
+            ownTokens: ownTokens.keys.toSet(),
+          );
     if (problem != null) throw TomSecretsPairingRefusal(problem);
     return sent = TomSecretsPairingPeerKeys(
       linkKey: (await trust.linkKey()).publicKey,
@@ -178,6 +230,7 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
           code: code,
           device: device,
           keysFor: keysFor,
+          server: server,
         )
       : await tomSecretsReceivePairingAt(
           address!,
@@ -186,6 +239,7 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
           device: device,
           connectTimeout: connectTimeout,
           keysFor: keysFor,
+          server: server,
         );
   return TomSecretsPairingReceipt._(received, trust, Map.of(ownTokens), sent);
 }

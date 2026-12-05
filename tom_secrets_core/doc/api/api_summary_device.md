@@ -209,6 +209,7 @@ The first run of a machine, writing into `dataDirectory` and `keychain`.
 | `checkGitHub({owner, repository, token})` | `Future<TomSecretsGitHubRepositoryCheck>` | Checks that `token` sees `owner`/`repository`: answers its default branch and the token's expiry GitHub reports. Throws `TomSecretsFirstRunException` (`tokenRefused`, `repositoryNotFound`, `unreachable`). |
 | `run(setup)` | `Future<TomSecretsFirstRunResult>` | Sets the machine up as `setup` says; see the library comment for the order. Throws `TomSecretsFirstRunException`; nothing is written to the keychain, the container or the bootstrap before the primary opened (or was written), and the bootstrap only when everything else succeeded. |
 | `runPaired(receipt, {masterPassword, settings, deviceKey})` | `Future<TomSecretsFirstRunResult>` | Sets the machine up from a pairing `receipt`: the bundle's primary opened with `masterPassword` and its keys and token from the bundle, `settings` and `deviceKey` as for `run`; then the keys of every further vault of the bundle and its tokens kept in the keychain, and this machine's trust material written into the device settings container with the giving device recorded: it approves for this machine, and this machine approves for it (its link key and address, the approval-token key the pairing derived). |
+| `runPairedServer(receipt, {containerKey, settings})` | `Future<TomSecretsFirstRunResult>` | Sets a server up in server mode from a server's pairing `receipt` (protocol.md 9.8), without a master password: the device settings container opened with `containerKey` (the identity key's derived key), holding `settings`, the trust material with the giving device recorded, the GitHub tokens (the container's server tokens) and the giver's versions; `bootstrap.yaml` naming the key file (`host_keys:`). |
 
 ---
 
@@ -408,6 +409,8 @@ wrote.
 | `path` | `String` | The container's file. |
 | `knownVersions` | `TomSecretsKnownVersions` | The highest version this device has seen of each vault (group `vault-versions`). |
 | `revokedGrants` | `Set<String>` | The ids of the grants this device has seen revoked (group `revocations`). |
+| `serverTokens` | `Map<String, ({String token, DateTime? expires})>` | A server's GitHub tokens by repository (server mode, group `server-tokens`). |
+| `writeServerTokens(tokens)` | `Future<void>` | Replaces the server's GitHub tokens and commits the container. |
 | `settings` | `TomSecretsDeviceSettings` | The settings as read (defaults for what is not stored). |
 
 #### Methods
@@ -456,6 +459,7 @@ callback says about the keychain the service will use.
 | `tomSecretsDeviceGroup` | `String` | The settings group the device settings are kept in, as one fragment. |
 | `tomSecretsTrustGroup` | `String` | The container's group of the device's trust material (keys, recorded approvers and hosts). |
 | `tomSecretsVersionsGroup` | `String` | The container's group of the highest version this device has seen of each vault (protocol.md 6.8). |
+| `tomSecretsServerTokensGroup` | `String` | The container's group of a server's GitHub tokens (server mode, protocol.md 6.11): `server-tokens`. |
 | `tomSecretsRevocationsGroup` | `String` | The container's group of the grant revocations this device has seen (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked grant back. |
 
 ### Functions

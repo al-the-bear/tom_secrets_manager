@@ -35,6 +35,12 @@ const String tomSecretsTrustGroup = 'trust';
 /// each vault (protocol.md 6.8).
 const String tomSecretsVersionsGroup = 'vault-versions';
 
+/// The group of a server's GitHub tokens (server mode, protocol.md 6.11):
+/// by repository (`owner/name`), each `{token, expires?}`. A server keeps
+/// them in its device settings container, which its identity key's derived
+/// key opens, since a headless server may have no keychain.
+const String tomSecretsServerTokensGroup = 'server-tokens';
+
 /// The container's group of the grant revocations this device has seen
 /// (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked
 /// grant back.
@@ -593,6 +599,19 @@ final class TomSecretsDeviceContainer {
         store.readFragment(tomSecretsVersionsGroup),
       ),
     );
+    final tokens = store.readFragment(tomSecretsServerTokensGroup);
+    if (tokens != null) {
+      final json = jsonDecode(tokens);
+      serverTokens = {
+        if (json is Map)
+          for (final MapEntry(:key, :value) in json.entries)
+            if (value is Map && value['token'] is String)
+              '$key': (
+                token: value['token'] as String,
+                expires: DateTime.tryParse('${value['expires']}')?.toUtc(),
+              ),
+      };
+    }
     final revoked = store.readFragment(tomSecretsRevocationsGroup);
     if (revoked != null) {
       final ids = jsonDecode(revoked);
@@ -654,6 +673,26 @@ final class TomSecretsDeviceContainer {
   /// The ids of the grants this device has seen revoked (protocol.md 7.3);
   /// written with [rememberRevoked].
   final Set<String> revokedGrants = {};
+
+  /// A server's GitHub tokens by repository (`owner/name`, server mode,
+  /// protocol.md 6.11); written with [writeServerTokens].
+  Map<String, ({String token, DateTime? expires})> serverTokens = const {};
+
+  /// Replaces the server's GitHub tokens with [tokens] and commits the
+  /// container.
+  Future<void> writeServerTokens(
+    Map<String, ({String token, DateTime? expires})> tokens,
+  ) => _exclusive(() async {
+    await _load();
+    await _commit(tomSecretsServerTokensGroup, {
+      for (final MapEntry(:key, :value) in tokens.entries)
+        key: {
+          'token': value.token,
+          'expires': ?value.expires?.toUtc().toIso8601String(),
+        },
+    }, 'tsm: server tokens');
+    serverTokens = Map.unmodifiable(tokens);
+  });
 
   /// Records [versions] (locator → version seen): each one higher than the
   /// version known is kept and written; whether anything was.

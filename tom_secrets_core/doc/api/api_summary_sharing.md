@@ -1071,6 +1071,8 @@ What the giving side hands over (the pairing bundle): the vaults chosen with the
 | `configYaml` | `String?` | The dimension configuration (`tsm.config`), or null. |
 | `tokens` | `List<TomSecretsPairingToken>` | Tokens pasted for the receiving device. |
 | `vaultVersions` | `Map<String, int>` | The highest version the giving device has seen of each vault, by locator (protocol.md 6.8): the receiving device takes no older file of them. |
+| `hostKeys` | `String?` | A server's bundle (protocol.md 9.8): the locator of the key file `hosts/<device>.tsmx` the giving device writes for it, in place of any vault (`vaults` is empty); null for a device's bundle. |
+| `forServer` | `bool` | Whether this is a server's bundle. |
 
 #### Methods
 
@@ -1168,6 +1170,7 @@ What a pairing gave the giving side.
 | --- | --- | --- |
 | `receiver` | `String` | The receiving device's name. |
 | `receiverKeys` | `TomSecretsPairingPeerKeys` | The receiving device's public keys. |
+| `receiverServer` | `bool` | Whether the receiving device paired as a server in server mode (it got a server's bundle). |
 | `receiverPlatform` | `String?` | The receiving device's platform (`macos`, `linux`, `windows`, `ios`, `android`), as its `done` answer names it; null when it named none (an older device) or none that reads as a platform. |
 | `tokenKey` | `Uint8List` | The approval-token key both sides derived (32 bytes). |
 
@@ -1226,6 +1229,7 @@ A pairing received by a machine being set up, held in memory until the setup: th
 
 | Method | Return Type | Description |
 | --- | --- | --- |
+| `server` | `bool` | Whether the machine pairs as a server in server mode (its bundle names its key file). |
 | `tokenFor(repository)` | `TomSecretsPairingToken?` | The token pasted for `repository` (`owner/name`), else the one this machine brought itself, or null. |
 
 ---
@@ -2093,6 +2097,7 @@ Why a server's key file was not taken or not written.
 | `tomSecretsGrantRenewWithin` | `Duration` | A grant still used this close to its end (30 days) is signed again for another `tomSecretsGrantLifetime` by the host it applies to. |
 | `tomSecretsLinkMaxFrame` | `int` | The largest frame on the channel. |
 | `tomSecretsPairingVersion` | `int` | The pairing protocol's version (each side's first message carries it). |
+| `tomSecretsPairingServerRole` | `String` | The receiving side's role pairing as a server (`server`, its `hello`'s `role`), bound into its SPAKE2 identity. |
 | `tomSecretsPairingAad` | `String` | SPAKE2's associated data: the protocol and its version, so both sides agree on them (RFC 9382 §3.2, against a downgrade). |
 | `tomSecretsPairingWindow` | `Duration` | How long the giving side's pairing window stays open. |
 | `tomSecretsPairingWords` | `List<String>` | The 256 words of a pairing code, in their fixed order. |
@@ -2176,6 +2181,7 @@ Why a server's key file was not taken or not written.
 | `tomSecretsPairingLink` | `({String relay, String linkId})? tomSecretsPairingLink(TomSecretsPairingPeerKeys giver, TomSecretsPairingPeerKeys receiver)` | **[C]** The relay link two sides of a pairing agree on: the giving side's relay and link id when it names them, else the receiving side's; null when neither names one. |
 | `tomSecretsLinkChannelId` | `String tomSecretsLinkChannelId(String linkId, {required bool hostIsGiver})` | **[C]** The channel on the relay of the link whose host is the giving side (`<linkId>-g`) or the receiving side (`<linkId>-r`). |
 | `tomSecretsIsLinkRelay` | `bool tomSecretsIsLinkRelay(String relay)` | **[C]** Whether `relay` names a relay server that carries a link (`tsm:<url>`). |
+| `tomSecretsServerPairingProblem` | `String? tomSecretsServerPairingProblem(TomSecretsPairingBundle bundle, {required String device, Set<String> ownTokens = const {}})` | Why a server's bundle cannot set up the server `device` in server mode, or null: no vault in it, the key file `hosts/<device>.tsmx`, a token for its repository, the giver's approver key. |
 | `tomSecretsPairingSetupProblem` | `String? tomSecretsPairingSetupProblem(TomSecretsPairingBundle bundle, {Set<String> ownTokens = const {}})` | Why a bundle cannot set a machine up, or null when it can: the primary must be in it, with its token when it is in a GitHub repository (in the bundle, or one this machine holds itself for one of `ownTokens`). |
 | `tomSecretsReceivePairingForSetup` | `Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({String? address, int? port, TomSecretsRelay? relay, Map<String, String> ownTokens = const {}, required TomSecretsPairingCode code, required String device, String? linkAddress, String? linkRelay, DateTime? now, Duration connectTimeout = const Duration(seconds: 10)})` | Receives a pairing for a machine being set up as `device`: connects to the giving machine's window at `address`:`port` with `code` — or, with `relay`, joins the pairing hosted there (`ownTokens`: this machine's own GitHub tokens, by `owner/name`) — answers with the public keys of fresh trust material (made `now`) and `linkAddress`, where this machine's approval link will listen (the giver records it and opens the link), and refuses a bundle it cannot be set up from (`tomSecretsPairingSetupProblem`); **[C]** `linkRelay`, a relay server the approval link may also go through, goes with a fresh link id; a `linkAddress` that is no approval link, or a `linkRelay` that is no relay server, throws `ArgumentError`. |
 | `tomSecretsParsePairingAddress` | `(String host, int port) tomSecretsParsePairingAddress(String text)` | Splits `host:port` (an IPv6 address in brackets: `[fd00::1]:47900`) as the giving machine's Pairing screen shows it. Throws `FormatException`. |

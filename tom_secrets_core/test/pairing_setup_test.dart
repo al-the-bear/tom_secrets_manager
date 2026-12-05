@@ -176,7 +176,10 @@ void main() {
       );
       final bootstrap = File(run.bootstrapPath).readAsStringSync();
       // A YAML double-quoted string: a Windows path's backslashes escaped.
-      expect(bootstrap, contains('primary: ${jsonEncode('file:$primaryPath')}'));
+      expect(
+        bootstrap,
+        contains('primary: ${jsonEncode('file:$primaryPath')}'),
+      );
       expect(bootstrap, contains('host: "bigbeast"'));
 
       final container = await TomSecretsDeviceContainer.open(
@@ -283,5 +286,189 @@ void main() {
         reason: bad,
       );
     }
+  });
+
+  group('a server (protocol.md 9.8)', () {
+    TomSecretsPairingBundle serverBundle({String device = 'srv1'}) =>
+        TomSecretsPairingBundle(
+          vaults: const [],
+          giverKeys: giverKeys,
+          hostKeys: 'github:al-the-bear/demo-vaults/hosts/$device.tsmx',
+          tokens: [
+            TomSecretsPairingToken(
+              repository: 'al-the-bear/demo-vaults',
+              token: 'github_pat_demo_for_srv1',
+            ),
+          ],
+        );
+
+    Future<(TomSecretsPairingWindow, TomSecretsPairingCode)> serverWindow({
+      TomSecretsPairingBundle? forServer,
+      TomSecretsPairingBundle? forDevice,
+      bool takesServers = true,
+    }) async {
+      final code = TomSecretsPairingCode.generate();
+      final w = await TomSecretsPairingWindow.open(
+        addresses: loopback,
+        allowLoopback: true,
+        code: code,
+        device: 'mbp',
+        bundleFor: (_) async => forDevice ?? bundle(),
+        serverBundleFor: takesServers
+            ? (_) async => forServer ?? serverBundle()
+            : null,
+      );
+      return (w, code);
+    }
+
+    test('a server pairs with its role bound in, gets a bundle without any '
+        'vault, and is set up in server mode from it: the giver recorded, '
+        'the tokens in the device container, bootstrap.yaml naming the key '
+        'file', () async {
+      final (w, code) = await serverWindow();
+      final receipt = await tomSecretsReceivePairingForSetup(
+        address: '127.0.0.1',
+        port: w.port,
+        code: code,
+        device: 'srv1',
+        server: true,
+      );
+      final given = await w.result;
+      expect(given.receiver, 'srv1');
+      expect(given.receiverServer, isTrue);
+      expect(receipt.server, isTrue);
+      expect(receipt.bundle.vaults, isEmpty);
+      expect(
+        receipt.bundle.hostKeys,
+        'github:al-the-bear/demo-vaults/hosts/srv1.tsmx',
+      );
+      // A headless server: no keychain; the tokens go into the container.
+      final run = TomSecretsFirstRun(
+        dataDirectory: '${dir.path}/srv-data',
+        keychain: null,
+      );
+      final result = await run.runPairedServer(
+        receipt,
+        containerKey: 'demo-container-key',
+      );
+      final bootstrap = File(result.bootstrapPath).readAsStringSync();
+      expect(
+        bootstrap,
+        contains('host_keys: "github:al-the-bear/demo-vaults/hosts/srv1.tsmx"'),
+      );
+      expect(bootstrap, isNot(contains('primary:')));
+      final container = await TomSecretsDeviceContainer.open(
+        run.deviceContainerPath,
+        'demo-container-key',
+      );
+      final trust = await container.trust('srv1');
+      expect(
+        trust.approver('mbp')!.approverKey.keyId,
+        giverKeys.approverKey!.keyId,
+      );
+      expect(trust.host('mbp'), isNotNull);
+      expect(
+        container.serverTokens['al-the-bear/demo-vaults']!.token,
+        'github_pat_demo_for_srv1',
+      );
+    });
+
+    test('a server refuses a device\'s bundle; a device refuses a server\'s; '
+        'a giver that takes no servers declines one', () async {
+      var (w, code) = await serverWindow(forServer: bundle());
+      var giverSide = expectLater(
+        w.result,
+        throwsA(isA<TomSecretsPairingException>()),
+      );
+      await expectLater(
+        tomSecretsReceivePairingForSetup(
+          address: '127.0.0.1',
+          port: w.port,
+          code: code,
+          device: 'srv1',
+          server: true,
+        ),
+        throwsA(isA<TomSecretsPairingException>()),
+      );
+      await giverSide;
+
+      (w, code) = await serverWindow(forDevice: serverBundle());
+      giverSide = expectLater(
+        w.result,
+        throwsA(isA<TomSecretsPairingException>()),
+      );
+      await expectLater(
+        tomSecretsReceivePairingForSetup(
+          address: '127.0.0.1',
+          port: w.port,
+          code: code,
+          device: 'bigbeast',
+        ),
+        throwsA(isA<TomSecretsPairingException>()),
+      );
+      await giverSide;
+
+      (w, code) = await serverWindow(takesServers: false);
+      giverSide = expectLater(
+        w.result,
+        throwsA(isA<TomSecretsPairingException>()),
+      );
+      await expectLater(
+        tomSecretsReceivePairingForSetup(
+          address: '127.0.0.1',
+          port: w.port,
+          code: code,
+          device: 'srv1',
+          server: true,
+        ),
+        throwsA(
+          isA<TomSecretsPairingException>().having(
+            (e) => e.failure,
+            'failure',
+            TomSecretsPairingFailure.declined,
+          ),
+        ),
+      );
+      await giverSide;
+    });
+
+    test('a server\'s bundle that carries a vault, names another host\'s key '
+        'file or lacks the token is refused', () {
+      expect(
+        tomSecretsServerPairingProblem(serverBundle(), device: 'srv1'),
+        isNull,
+      );
+      final withVault = TomSecretsPairingBundle(
+        vaults: bundle().vaults,
+        giverKeys: giverKeys,
+        hostKeys: 'github:al-the-bear/demo-vaults/hosts/srv1.tsmx',
+        tokens: serverBundle().tokens,
+      );
+      expect(
+        tomSecretsServerPairingProblem(withVault, device: 'srv1'),
+        contains('carries no vault'),
+      );
+      expect(
+        tomSecretsServerPairingProblem(serverBundle(), device: 'srv2'),
+        contains('hosts/srv2.tsmx'),
+      );
+      final noToken = TomSecretsPairingBundle(
+        vaults: const [],
+        giverKeys: giverKeys,
+        hostKeys: 'github:al-the-bear/demo-vaults/hosts/srv1.tsmx',
+      );
+      expect(
+        tomSecretsServerPairingProblem(noToken, device: 'srv1'),
+        contains('token'),
+      );
+      expect(
+        tomSecretsServerPairingProblem(
+          noToken,
+          device: 'srv1',
+          ownTokens: {'al-the-bear/demo-vaults'},
+        ),
+        isNull,
+      );
+    });
   });
 }

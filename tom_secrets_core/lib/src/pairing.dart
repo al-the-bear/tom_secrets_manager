@@ -578,11 +578,13 @@ final class TomSecretsPairingBundle {
     this.configYaml,
     this.tokens = const [],
     this.vaultVersions = const {},
+    this.hostKeys,
   });
 
   /// From [toJson].
   factory TomSecretsPairingBundle.fromJson(Map<String, Object?> json) =>
       TomSecretsPairingBundle(
+        hostKeys: json['hostKeys'] as String?,
         vaults: [
           for (final v in (json['vaults']! as List).cast<Map>())
             TomSecretsPairingVault.fromJson(v.cast()),
@@ -617,8 +619,18 @@ final class TomSecretsPairingBundle {
   /// them from its first fetch on.
   final Map<String, int> vaultVersions;
 
+  /// A server's bundle (protocol.md 9.8, 6.11): the locator of the key file
+  /// `hosts/<device>.tsmx` the giving device writes for it, in place of any
+  /// vault ([vaults] is empty: a server never receives the primary's keys,
+  /// nor any vault's); null for a device's bundle.
+  final String? hostKeys;
+
+  /// Whether this is a server's bundle ([hostKeys]).
+  bool get forServer => hostKeys != null;
+
   /// The JSON sent.
   Map<String, Object?> toJson() => {
+    'hostKeys': ?hostKeys,
     'vaults': [for (final v in vaults) v.toJson()],
     'giverKeys': giverKeys.toJson(),
     'configYaml': ?configYaml,
@@ -704,7 +716,12 @@ final class TomSecretsPairingGiven {
     this.receiverKeys,
     this.tokenKey, {
     this.receiverPlatform,
+    this.receiverServer = false,
   });
+
+  /// Whether the receiving device is a server pairing in server mode
+  /// (protocol.md 9.8): it got a server's bundle.
+  final bool receiverServer;
 
   /// The receiving device's name.
   final String receiver;
@@ -729,21 +746,26 @@ final _platformName = RegExp(r'^[a-z][a-z0-9_]{0,31}$');
 /// The giving side of a pairing over [channel] (part-sharing): it showed
 /// [code]; [device] is its name. After the receiver proved the code and the
 /// session key stands, [bundleFor] is asked with the receiver's name (the
-/// user confirms the device and chooses what it gets); null declines. The
-/// bundle goes over, the receiver answers with its public keys. Throws
-/// [TomSecretsPairingException]; a wrong code fails at the key confirmation.
+/// user confirms the device and chooses what it gets); null declines. A
+/// receiver pairing as a server (protocol.md 9.8; its role is bound into
+/// the exchange, so it cannot be changed on the way) is asked through
+/// [serverBundleFor] instead, which must answer a server's bundle; without
+/// it a server is declined. The bundle goes over, the receiver answers with
+/// its public keys. Throws [TomSecretsPairingException]; a wrong code fails
+/// at the key confirmation.
 Future<TomSecretsPairingGiven> tomSecretsGivePairing(
   TomSecretsApprovalChannel channel, {
   required TomSecretsPairingCode code,
   required String device,
   required Future<TomSecretsPairingBundle?> Function(String receiver) bundleFor,
+  Future<TomSecretsPairingBundle?> Function(String receiver)? serverBundleFor,
   Duration timeout = const Duration(seconds: 30),
   BigInt? y,
 }) async {
   final frames = TomSecretsLinkFrameReader(channel);
   final io = _Io(channel, frames, timeout);
   try {
-    final (:peer, :session) = await _giverHandshake(
+    final (:peer, :session, :server) = await _giverHandshake(
       io,
       code: code,
       device: device,
@@ -751,7 +773,18 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
     );
     final receiver = peer;
 
-    final bundle = await bundleFor(receiver);
+    final bundle = server
+        ? await serverBundleFor?.call(receiver)
+        : await bundleFor(receiver);
+    if (bundle != null && bundle.forServer != server) {
+      await io.seal(session, 'B', {'op': 'declined'});
+      throw TomSecretsPairingException(
+        TomSecretsPairingFailure.protocol,
+        server
+            ? 'a server gets a server\'s bundle'
+            : 'a server\'s bundle goes to a server only',
+      );
+    }
     if (bundle == null) {
       await io.seal(session, 'B', {'op': 'declined'});
       throw const TomSecretsPairingException(
@@ -784,6 +817,7 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
       receiverPlatform: platform is String && _platformName.hasMatch(platform)
           ? platform
           : null,
+      receiverServer: server,
     );
   } on TomSecretsPairingException {
     rethrow;
@@ -818,6 +852,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
   keysFor,
   Duration timeout = const Duration(minutes: 5),
   BigInt? x,
+  bool server = false,
 }) async {
   final frames = TomSecretsLinkFrameReader(channel);
   final io = _Io(channel, frames, timeout);
@@ -827,6 +862,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
       code: code,
       device: device,
       x: x,
+      server: server,
     );
     final giver = peer;
 
@@ -846,6 +882,16 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
     final bundle = TomSecretsPairingBundle.fromJson(
       (m['bundle']! as Map).cast(),
     );
+    if (bundle.forServer != server) {
+      final reason = server
+          ? 'a server takes a server\'s bundle only'
+          : 'a server\'s bundle is for a server';
+      await io.seal(session, 'A', {'op': 'refused', 'reason': reason});
+      throw TomSecretsPairingException(
+        TomSecretsPairingFailure.refused,
+        reason,
+      );
+    }
     final TomSecretsPairingPeerKeys mine;
     try {
       mine = await keysFor(giver, bundle);
@@ -883,7 +929,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
 /// session key: the receiver's name and the key. [purpose] names what the
 /// pairing is for (null: a device pairing; `remote-admin`); a receiver that
 /// pairs for another is refused.
-Future<({String peer, Uint8List session})> _giverHandshake(
+Future<({String peer, Uint8List session, bool server})> _giverHandshake(
   _Io io, {
   required TomSecretsPairingCode code,
   required String device,
@@ -912,9 +958,18 @@ Future<({String peer, Uint8List session})> _giverHandshake(
       'no device name',
     );
   }
+  final role = hello['role'];
+  if (role != null && role != tomSecretsPairingServerRole) {
+    io.sendPlain({'op': 'error', 'reason': 'role'});
+    throw const TomSecretsPairingException(
+      TomSecretsPairingFailure.protocol,
+      'the other side pairs in a role this device does not know',
+    );
+  }
+  final server = role == tomSecretsPairingServerRole;
   final spake = TomSecretsSpake2.b(
     code.w,
-    a: utf8.encode(receiver),
+    a: _identityOf(receiver, server: server),
     b: utf8.encode(device),
     y: y,
   );
@@ -962,8 +1017,16 @@ Future<({String peer, Uint8List session})> _giverHandshake(
     encapsulation.ciphertext,
     giver: true,
   );
-  return (peer: receiver, session: session);
+  return (peer: receiver, session: session, server: server);
 }
+
+/// The receiving side's role in a pairing as a server (protocol.md 9.8).
+const String tomSecretsPairingServerRole = 'server';
+
+/// The receiving side's SPAKE2 identity: its name, and for a server its
+/// role too, so a role changed on the way fails the key confirmation.
+List<int> _identityOf(String device, {required bool server}) =>
+    utf8.encode(server ? '$device\n$tomSecretsPairingServerRole' : device);
 
 /// The receiving side's exchange ([_giverHandshake]).
 Future<({String peer, Uint8List session})> _receiverHandshake(
@@ -972,6 +1035,7 @@ Future<({String peer, Uint8List session})> _receiverHandshake(
   required String device,
   BigInt? x,
   String? purpose,
+  bool server = false,
 }) async {
   // The giving side's name is known only from its answer: A's message
   // depends on both identities, so A sends its name first and its SPAKE2
@@ -981,6 +1045,7 @@ Future<({String peer, Uint8List session})> _receiverHandshake(
     'version': tomSecretsPairingVersion,
     'device': device,
     'purpose': ?purpose,
+    if (server) 'role': tomSecretsPairingServerRole,
   });
   final hello = await io.plain('hello');
   if (hello['version'] != tomSecretsPairingVersion) {
@@ -1004,7 +1069,7 @@ Future<({String peer, Uint8List session})> _receiverHandshake(
   }
   final spake = TomSecretsSpake2.a(
     code.w,
-    a: utf8.encode(device),
+    a: _identityOf(device, server: server),
     b: utf8.encode(giver),
     x: x,
   );
@@ -1290,7 +1355,7 @@ Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(
 }) async {
   final io = _Io(channel, frames, timeout);
   try {
-    final (:peer, :session) = await _giverHandshake(
+    final (:peer, :session, server: _) = await _giverHandshake(
       io,
       code: code,
       device: service,
@@ -1465,6 +1530,8 @@ final class TomSecretsPairingWindow {
     required String device,
     required Future<TomSecretsPairingBundle?> Function(String receiver)
     bundleFor,
+    Future<TomSecretsPairingBundle?> Function(String receiver)?
+    serverBundleFor,
     int port = 0,
     Duration window = tomSecretsPairingWindow,
     Duration stepTimeout = const Duration(seconds: 30),
@@ -1508,6 +1575,7 @@ final class TomSecretsPairingWindow {
               code: code,
               device: device,
               bundleFor: bundleFor,
+              serverBundleFor: serverBundleFor,
               timeout: timeout,
             )
             .then(
@@ -1613,6 +1681,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingAt(
   )
   keysFor,
   Duration connectTimeout = const Duration(seconds: 10),
+  bool server = false,
 }) async {
   final Socket socket;
   try {
@@ -1628,6 +1697,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingAt(
     code: code,
     device: device,
     keysFor: keysFor,
+    server: server,
   );
 }
 
@@ -1645,6 +1715,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingVia(
   )
   keysFor,
   Duration timeout = const Duration(minutes: 5),
+  bool server = false,
 }) async {
   final channel = await relay.join(code.relayNameplate);
   return tomSecretsReceivePairing(
@@ -1653,5 +1724,6 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingVia(
     device: device,
     keysFor: keysFor,
     timeout: timeout,
+    server: server,
   );
 }

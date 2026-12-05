@@ -425,6 +425,79 @@ final class TomSecretsFirstRun {
     );
   }
 
+  /// Sets a server up in server mode from [receipt] (a server's bundle,
+  /// protocol.md 9.8, 6.11), without a master password: the device settings
+  /// container opened with [containerKey] (the service's identity key's
+  /// derived key, `tsm-server-container-v1`), holding [settings], the trust
+  /// material with the giving device recorded as approver and host, the
+  /// GitHub tokens of the bundle and the ones this machine brought (the
+  /// container's server tokens, not the keychain) and the giver's known
+  /// versions; then `bootstrap.yaml` naming the key file (`host_keys:`). The
+  /// key file itself is written by the giving device. Throws
+  /// [TomSecretsFirstRunException].
+  Future<TomSecretsFirstRunResult> runPairedServer(
+    TomSecretsPairingReceipt receipt, {
+    required String containerKey,
+    TomSecretsDeviceSettings settings = const TomSecretsDeviceSettings(),
+  }) async {
+    final trust = receipt.trust;
+    final problem = tomSecretsServerPairingProblem(
+      receipt.bundle,
+      device: trust.device,
+      ownTokens: receipt.ownTokens.keys.toSet(),
+    );
+    if (problem != null) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.inconsistent,
+        problem,
+      );
+    }
+    if (File(bootstrapPath).existsSync()) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.alreadySetUp,
+        'This machine is set up already: $bootstrapPath is there.',
+      );
+    }
+    await _privateDataDirectory();
+    final giver = receipt.bundle.giverKeys;
+    trust.recordPeer(
+      device: receipt.giver,
+      tokenKey: receipt.received.tokenKey,
+      at: _clock(),
+      approverKey: giver.approverKey,
+      approverLinkKey: giver.approverKey == null ? null : giver.linkKey,
+      hostLinkKey: giver.linkKey,
+      hostAddress: giver.linkAddress,
+      link: receipt.link,
+      peerIsGiver: true,
+    );
+    final container = await TomSecretsDeviceContainer.open(
+      deviceContainerPath,
+      containerKey,
+    );
+    await container.write(settings);
+    if (receipt.bundle.vaultVersions.isNotEmpty) {
+      await container.seeVersions(receipt.bundle.vaultVersions);
+    }
+    await container.writeTrust(trust);
+    await container.writeServerTokens({
+      for (final MapEntry(:key, :value) in receipt.ownTokens.entries)
+        key: (token: value, expires: null),
+      for (final t in receipt.bundle.tokens)
+        t.repository: (token: t.token, expires: t.expires),
+    });
+    final host = trust.device == tomSecretsDefaultHost() ? null : trust.device;
+    await _writeBootstrap(
+      hostKeys: receipt.bundle.hostKeys,
+      host: host,
+    );
+    return TomSecretsFirstRunResult(
+      bootstrapPath: bootstrapPath,
+      created: false,
+      deviceKey: TomSecretsDeviceKeyMode.auto,
+    );
+  }
+
   Future<TomSecretsFirstRunResult> _run(
     TomSecretsFirstRunSetup setup, {
     TomSecretsTrust? trust,
@@ -615,16 +688,19 @@ final class TomSecretsFirstRun {
   }
 
   Future<void> _writeBootstrap({
-    required String primary,
-    required TomSecretsDeviceKeyMode deviceKey,
+    String? primary,
+    String? hostKeys,
+    TomSecretsDeviceKeyMode? deviceKey,
     String? host,
   }) async {
     final text = StringBuffer()
       ..writeln('# Written by the first run of Tom Secrets Manager.')
       ..writeln('# Plain text, no secret: the only configuration the service')
-      ..writeln('# reads before the unlock (part-service, BP-43).')
-      ..writeln('primary: ${_yamlString(primary)}')
-      ..writeln('device_key: ${deviceKey.name}');
+      ..writeln('# reads before the unlock (part-service, BP-43).');
+    if (primary != null) text.writeln('primary: ${_yamlString(primary)}');
+    // Server mode (protocol.md 6.11): the key file in place of a primary.
+    if (hostKeys != null) text.writeln('host_keys: ${_yamlString(hostKeys)}');
+    if (deviceKey != null) text.writeln('device_key: ${deviceKey.name}');
     if (host != null) text.writeln('host: ${_yamlString(host)}');
     final file = File(bootstrapPath);
     await file.parent.create(recursive: true);

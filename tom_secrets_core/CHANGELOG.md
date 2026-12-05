@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.64
+
+- Pairing a server (protocol.md 9.8): the receiving side pairs as a
+  server (`server: true`; its `hello` names the role `server`, bound into
+  its SPAKE2 identity), the giving side answers through `serverBundleFor`
+  with a server's bundle (`TomSecretsPairingBundle.hostKeys`: the key file
+  `hosts/<device>.tsmx`, no vault at all, the tokens, its keys);
+  mismatched bundles are refused on both sides
+  (`tomSecretsServerPairingProblem`, `TomSecretsPairingGiven.receiverServer`,
+  `TomSecretsPairingReceipt.server`). `TomSecretsFirstRun.runPairedServer`
+  sets the server up in server mode without a master password; a server's
+  GitHub tokens are kept in its device settings container
+  (`serverTokens`, `writeServerTokens`).
+
 ## 0.2.63
 
 - `TomSecretsGrantStore`: where a host's signed objects are kept, the

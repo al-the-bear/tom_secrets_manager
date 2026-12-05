@@ -472,6 +472,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPairingLink` | The relay link two sides of a pairing agree on. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsLinkChannelId` | The relay channel of one direction of a link. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsIsLinkRelay` | Whether a relay id names a relay server that carries a link. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsServerPairingProblem` | Why a server's bundle cannot set up a server in server mode, or null. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsPairingSetupProblem` | Why a bundle cannot set a machine up, or null when it can: the primary must be in it, with its token when it is in a GitHub repository. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsReceivePairingForSetup` | Receives a pairing for a machine being set up as `device`: connects to the giving machine's window at `address`:`port` with `code`, answers with the public keys of fresh trust material (made `now`) and `linkAddress`, where this machine's approval link will listen (the giver records it and opens the link), and refuses a bundle it cannot be set up from (`tomSecretsPairingSetupProblem`); a `linkAddress` that is no approval link throws `ArgumentError`. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsParsePairingAddress` | Splits `host:port` (an IPv6 address in brackets: `[fd00::1]:47900`) as the giving machine's Pairing screen shows it. | [→](api_summary_sharing.md#functions) |
@@ -530,6 +531,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsLinkProtocolName` | `String` | The protocol name hashed into the handshake. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsLinkMaxFrame` | `int` | The largest frame on the channel. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsPairingVersion` | `int` | The pairing protocol's version (each side's first message carries it). | [→](api_summary_sharing.md#constants) |
+| `tomSecretsPairingServerRole` | `String` | The receiving side's role pairing as a server. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsPairingAad` | `String` | SPAKE2's associated data: the protocol and its version, so both sides agree on them (RFC 9382 §3.2, against a downgrade). | [→](api_summary_sharing.md#constants) |
 | `tomSecretsPairingWindow` | `Duration` | How long the giving side's pairing window stays open. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsPairingWords` | `List<String>` | The 256 words of a pairing code, in their fixed order. | [→](api_summary_sharing.md#constants) |
@@ -713,6 +715,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsDeviceGroup` | `String` | The settings group the device settings are kept in, as one fragment. | [→](api_summary_device.md#constants) |
 | `tomSecretsTrustGroup` | `String` | The container's group of the device's trust material (keys, recorded approvers and hosts). | [→](api_summary_device.md#constants) |
 | `tomSecretsVersionsGroup` | `String` | The container's group of the highest version this device has seen of each vault. | [→](api_summary_device.md#constants) |
+| `tomSecretsServerTokensGroup` | `String` | The container's group of a server's GitHub tokens. | [→](api_summary_device.md#constants) |
 | `tomSecretsRevocationsGroup` | `String` | The container's group of the grant revocations this device has seen. | [→](api_summary_device.md#constants) |
 
 ---
