@@ -28,6 +28,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
 import 'signed_objects.dart';
@@ -336,12 +337,80 @@ final class TomSecretsHostKeys {
 
 /// The key of a signed object of the grants list, for the merge: a grant by
 /// its id, a revocation by the grant it revokes, an approval record by its
-/// code.
-String _grantKey(Map<String, Object?> o) => switch (o) {
-  {'grantId': final Object id} => 'revoke $id',
-  {'code': final Object code} => 'approval $code',
-  _ => 'grant ${o['id']}',
-};
+/// code, a key change by its new key.
+String _grantKey(Map<String, Object?> o) {
+  final kind = tomSecretsSignedKindOf(o);
+  return kind == null
+      ? 'other ${jsonEncode(o)}'
+      : tomSecretsSignedObjectKey(kind, o);
+}
+
+/// The grants list of a server's key file as a [TomSecretsGrantStore]
+/// (protocol.md 6.10): what an approver changes before it seals the file
+/// again. Only its own host's objects; [keys] answers the content with the
+/// list as changed.
+final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
+  /// The store over [content]'s grants.
+  TomSecretsHostKeysGrants(TomSecretsHostKeys content)
+    : _content = content,
+      _objects = [for (final g in content.grants) Map.of(g)];
+
+  final TomSecretsHostKeys _content;
+  final List<Map<String, Object?>> _objects;
+
+  /// Whether a [write] or [remove] changed the list.
+  bool changed = false;
+
+  /// The content with the list as changed.
+  TomSecretsHostKeys get keys => _content.withGrants(_objects);
+
+  int _indexOf(TomSecretsSignedKind kind, Map<String, Object?> o) {
+    final key = tomSecretsSignedObjectKey(kind, o);
+    return _objects.indexWhere(
+      (x) =>
+          tomSecretsSignedKindOf(x) == kind &&
+          tomSecretsSignedObjectKey(kind, x) == key,
+    );
+  }
+
+  @override
+  List<Map<String, Object?>> read(String host, TomSecretsSignedKind kind) => [
+    if (host == _content.host)
+      for (final o in _objects)
+        if (tomSecretsSignedKindOf(o) == kind) Map.of(o),
+  ];
+
+  @override
+  void write(
+    String host,
+    TomSecretsSignedKind kind,
+    Map<String, Object?> object,
+  ) {
+    if (host != _content.host) {
+      throw ArgumentError.value(host, 'host', 'not ${_content.host}');
+    }
+    if (tomSecretsSignedKindOf(object) != kind) {
+      throw ArgumentError.value(object, 'object', 'not a ${kind.wireName}');
+    }
+    final at = _indexOf(kind, object);
+    if (at < 0) {
+      _objects.add(Map.of(object));
+    } else {
+      _objects[at] = Map.of(object);
+    }
+    changed = true;
+  }
+
+  @override
+  bool remove(String host, TomSecretsSignedKind kind, Map<String, Object?> o) {
+    if (host != _content.host) return false;
+    final at = _indexOf(kind, o);
+    if (at < 0) return false;
+    _objects.removeAt(at);
+    changed = true;
+    return true;
+  }
+}
 
 /// The file of [content] sealed by the approver [writer] with its approver
 /// key [signer]: the version raised by one, sealed to [serverSlot] (the
@@ -556,8 +625,9 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
     written: newer.written,
     vaults: [...vaults.values]..sort((x, y) => x.name.compareTo(y.name)),
     grants: [
-      for (final MapEntry(:key, :value) in objects.entries)
-        if (!key.startsWith('grant ') || !revoked.contains('${value['id']}'))
+      for (final value in objects.values)
+        if (tomSecretsSignedKindOf(value) != TomSecretsSignedKind.grant ||
+            !revoked.contains('${value['id']}'))
           value,
     ],
     approvers: [...approvers.values],

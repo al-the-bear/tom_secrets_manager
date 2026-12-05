@@ -55,8 +55,54 @@ const String _kindField = 'tsm.kind';
 
 const String _signaturesField = 'signatures';
 
+/// Where the signed objects of a host's allow list are kept (grants,
+/// revocations, approval records, key-change statements): the primary's
+/// `tsm.grants/<host>` ([TomSecretsGrantsGroup]), or a server's key file
+/// (`TomSecretsHostKeysGrants`, protocol.md 6.10).
+abstract interface class TomSecretsGrantStore {
+  /// The objects of [kind] of [host], as stored (signatures not checked).
+  List<Map<String, Object?>> read(String host, TomSecretsSignedKind kind);
+
+  /// Writes [object] (of [kind], signed) for [host], replacing the same
+  /// object (a grant by its id, a revocation by its grant, an approval
+  /// record by its code, a key change by its new key).
+  void write(
+    String host,
+    TomSecretsSignedKind kind,
+    Map<String, Object?> object,
+  );
+
+  /// Removes [kind]'s object [o] of [host] (matched as [write] matches);
+  /// whether one was there.
+  bool remove(String host, TomSecretsSignedKind kind, Map<String, Object?> o);
+}
+
+/// The key under which a [TomSecretsGrantStore] keeps [o] of [kind]: one
+/// object per key.
+String tomSecretsSignedObjectKey(
+  TomSecretsSignedKind kind,
+  Map<String, Object?> o,
+) => switch (kind) {
+  TomSecretsSignedKind.grant => '${o['id']}',
+  TomSecretsSignedKind.revocation => 'revoke ${o['grantId']}',
+  TomSecretsSignedKind.approval => 'approval ${o['code']}',
+  TomSecretsSignedKind.keyChange => 'keychange ${o['newKeyId']}',
+};
+
+/// The kind of the signed object [o], by its members (an approval record
+/// names a `code`, a revocation a `grantId`, a key-change statement an
+/// `oldKeyId`, a grant a `subject`), or null.
+TomSecretsSignedKind? tomSecretsSignedKindOf(Map<String, Object?> o) =>
+    switch (o) {
+      {'code': _} => TomSecretsSignedKind.approval,
+      {'grantId': _} => TomSecretsSignedKind.revocation,
+      {'oldKeyId': _} => TomSecretsSignedKind.keyChange,
+      {'subject': _} => TomSecretsSignedKind.grant,
+      _ => null,
+    };
+
 /// The grants group of a primary vault [file].
-final class TomSecretsGrantsGroup {
+final class TomSecretsGrantsGroup implements TomSecretsGrantStore {
   /// The group of [file].
   TomSecretsGrantsGroup(this.file);
 
@@ -92,15 +138,11 @@ final class TomSecretsGrantsGroup {
   }
 
   static String _titleOf(TomSecretsSignedKind kind, Map<String, Object?> o) =>
-      switch (kind) {
-        TomSecretsSignedKind.grant => o['id']! as String,
-        TomSecretsSignedKind.revocation => 'revoke ${o['grantId']}',
-        TomSecretsSignedKind.approval => 'approval ${o['code']}',
-        TomSecretsSignedKind.keyChange => 'keychange ${o['newKeyId']}',
-      };
+      tomSecretsSignedObjectKey(kind, o);
 
   /// The objects of [kind] in [host]'s subgroup, as stored (signatures not
   /// yet checked: the reader accepts them against its recorded keys).
+  @override
   List<Map<String, Object?>> read(String host, TomSecretsSignedKind kind) {
     final group = _group(host);
     if (group == null) return const [];
@@ -134,6 +176,7 @@ final class TomSecretsGrantsGroup {
 
   /// Writes [object] (of [kind], signed) into [host]'s subgroup, replacing
   /// an entry for the same object.
+  @override
   void write(
     String host,
     TomSecretsSignedKind kind,
@@ -194,6 +237,7 @@ final class TomSecretsGrantsGroup {
 
   /// Removes [kind]'s entry of [title] (as [read] names it) from [host]'s
   /// subgroup; whether one was there.
+  @override
   bool remove(String host, TomSecretsSignedKind kind, Map<String, Object?> o) {
     final group = _group(host);
     if (group == null) return false;

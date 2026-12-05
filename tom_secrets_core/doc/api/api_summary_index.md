@@ -336,7 +336,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsApproverPublicKey` | final class | The public half of an approver key, as a host records it at pairing. | [→](api_summary_sharing.md#tomsecretsapproverpublickey) |
 | `TomSecretsApproverKey` | final class | An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from two 32-byte seeds (which the device settings keep). | [→](api_summary_sharing.md#tomsecretsapproverkey) |
 | `TomSecretsSignedKind` | enum | The kind of a signed object in the grants group. | [→](api_summary_sharing.md#tomsecretssignedkind) |
+| `TomSecretsGrantStore` | abstract interface class | Where the signed objects of a host's allow list are kept. | [→](api_summary_sharing.md#tomsecretsgrantstore) |
 | `TomSecretsGrantsGroup` | final class | The grants group of a primary vault `file`. | [→](api_summary_sharing.md#tomsecretsgrantsgroup) |
+| `TomSecretsHostKeysGrants` | final class | The grants list of a server's key file as a grant store. | [→](api_summary_sharing.md#tomsecretshostkeysgrants) |
 | `TomSecretsTokenMatch` | typedef | What a token answers (9.6): the request waiting with `code`, with `decision`. | [→](api_summary_sharing.md#tomsecretstokenmatch) |
 | `TomSecretsLinkException` | final class | The handshake or the transport failed: the link closes. | [→](api_summary_sharing.md#tomsecretslinkexception) |
 | `TomSecretsLinkPublicKey` | final class | The public half of a link key: X25519 and ML-KEM-768, as pairing records it. | [→](api_summary_sharing.md#tomsecretslinkpublickey) |
@@ -439,6 +441,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSealWaiting` | The file of a host's waiting requests, signed and sealed to its readers. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsOpenWaiting` | A host's waiting requests from its file. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsHostKeysPath` | A server's key file, `hosts/<host>.tsmx`. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSignedObjectKey` | The key a grant store keeps a signed object under. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSignedKindOf` | The kind of a signed object by its members. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSealHostKeys` | A server's key file sealed: version raised, signed by its writer, sealed to the server's and the approvers' slot keys. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsOpenHostKeys` | A server's key file opened and checked (slot, signer, host, version). | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMergeHostKeys` | Two writers' key files of one host merged. | [→](api_summary_sharing.md#functions) |
@@ -787,6 +791,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsGitHubRepositoryCheck` | First Run and Device Settings | [→](api_summary_device.md#tomsecretsgithubrepositorycheck) |
 | `TomSecretsGitLocator` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsgitlocator) |
 | `TomSecretsGrantsGroup` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsgrantsgroup) |
+| `TomSecretsGrantStore` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsgrantstore) |
 | `TomSecretsHealthEntry` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretshealthentry) |
 | `TomSecretsHealthFinding` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretshealthfinding) |
 | `TomSecretsHealthIssue` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretshealthissue) |
@@ -796,6 +801,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsHostApprover` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretshostapprover) |
 | `TomSecretsHostKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretshostkeys) |
 | `TomSecretsHostKeysException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretshostkeysexception) |
+| `TomSecretsHostKeysGrants` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretshostkeysgrants) |
 | `TomSecretsHostVault` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretshostvault) |
 | `TomSecretsImportAttachment` | Import and Export | [→](api_summary_import_export.md#tomsecretsimportattachment) |
 | `TomSecretsImportAttachmentSize` | Import and Export | [→](api_summary_import_export.md#tomsecretsimportattachmentsize) |
@@ -1157,6 +1163,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSharingGroupOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShortFingerprint` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSignedBytes` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSignedKindOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSignedObjectKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSigningKeyId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSshKeyCandidates` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSshKeyOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |

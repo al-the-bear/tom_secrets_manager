@@ -36,6 +36,7 @@ const _revocation = KdbxKey('tsm.revocation');
 const _addresses = KdbxKey('tsm.addresses');
 const _addressesSeen = KdbxKey('tsm.addresses-seen');
 const _labels = KdbxKey('tsm.labels');
+const _serverMode = KdbxKey('tsm.server-mode');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -79,6 +80,7 @@ final class TomSecretsDeviceRecord {
     this.addresses = const [],
     this.addressesSeen,
     this.labels = const [],
+    this.serverMode = false,
   });
 
   /// The device's name.
@@ -145,6 +147,11 @@ final class TomSecretsDeviceRecord {
   /// filter selects it by.
   final List<String> labels;
 
+  /// Whether it runs in server mode (protocol.md 6.11): its approvers write
+  /// its vaults' keys and its grants into its key file `hosts/<host>.tsmx`
+  /// instead of the primary's `tsm.grants/<host>`.
+  final bool serverMode;
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -164,6 +171,7 @@ final class TomSecretsDeviceRecord {
     Object? addresses = _keep,
     Object? addressesSeen = _keep,
     Object? labels = _keep,
+    bool? serverMode,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -187,6 +195,7 @@ final class TomSecretsDeviceRecord {
       addresses: pick(addresses, this.addresses),
       addressesSeen: pick(addressesSeen, this.addressesSeen),
       labels: pick(labels, this.labels),
+      serverMode: serverMode ?? this.serverMode,
     );
   }
 
@@ -226,6 +235,7 @@ final class TomSecretsDeviceRecord {
     if (addressesSeen != null)
       'addressesSeen': addressesSeen!.toUtc().toIso8601String(),
     if (labels.isNotEmpty) 'labels': labels,
+    if (serverMode) 'serverMode': true,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -256,6 +266,7 @@ final class TomSecretsDeviceRecord {
       ],
       addressesSeen: time('addressesSeen'),
       labels: [for (final l in (json['labels'] as List? ?? const [])) '$l'],
+      serverMode: json['serverMode'] == true,
     );
   }
 }
@@ -335,6 +346,7 @@ final class TomSecretsDeviceRecords {
         addresses: r.addressesSeen != null ? r.addresses : joined.addresses,
         addressesSeen: r.addressesSeen ?? joined.addressesSeen,
         labels: r.labels.isNotEmpty ? r.labels : joined.labels,
+        serverMode: r.serverMode || joined.serverMode,
       );
     }
     return joined;
@@ -393,6 +405,7 @@ final class TomSecretsDeviceRecords {
       );
       set(_addressesSeen, time(record.addressesSeen));
       set(_labels, record.labels.isEmpty ? null : jsonEncode(record.labels));
+      set(_serverMode, record.serverMode ? 'true' : null);
     });
   }
 
@@ -586,6 +599,7 @@ final class TomSecretsDeviceRecords {
       addresses: _strings(text(_addresses)),
       addressesSeen: time(_addressesSeen),
       labels: _strings(text(_labels)),
+      serverMode: text(_serverMode) == 'true',
     );
   }
 

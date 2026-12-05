@@ -373,4 +373,75 @@ void main() {
       isNot(contains('demo-pw')),
     );
   });
+
+  test('the key file\'s grants as a grant store: written, replaced, read by '
+      'kind, removed; only its own host', () {
+    final store = TomSecretsHostKeysGrants(
+      TomSecretsHostKeys(host: 'server1', grants: [_grant('g1')]),
+    );
+    expect(store.read('server1', TomSecretsSignedKind.grant), hasLength(1));
+    expect(store.read('other', TomSecretsSignedKind.grant), isEmpty);
+    store.write(
+      'server1',
+      TomSecretsSignedKind.grant,
+      _grant('g1', expires: '2027-12-01'),
+    );
+    store.write('server1', TomSecretsSignedKind.revocation, {
+      'host': 'server1',
+      'grantId': 'g2',
+      'revoked': '2026-12-05T10:00:00.000Z',
+    });
+    store.write('server1', TomSecretsSignedKind.approval, {
+      'host': 'server1',
+      'code': 'K7QX2MBR4A',
+      'decision': 'once',
+    });
+    expect(store.changed, isTrue);
+    expect(
+      store.read('server1', TomSecretsSignedKind.grant).single['expires'],
+      '2027-12-01T00:00:00.000Z',
+    );
+    expect(
+      store.read('server1', TomSecretsSignedKind.revocation),
+      hasLength(1),
+    );
+    expect(
+      store.remove('server1', TomSecretsSignedKind.approval, {
+        'code': 'K7QX2MBR4A',
+      }),
+      isTrue,
+    );
+    expect(store.keys.grants, hasLength(2));
+    expect(
+      () => store.write('other', TomSecretsSignedKind.grant, _grant('g3')),
+      throwsArgumentError,
+    );
+    expect(
+      tomSecretsSignedKindOf({'oldKeyId': 'x'}),
+      TomSecretsSignedKind.keyChange,
+    );
+  });
+
+  test('a device record says whether its device runs in server mode', () {
+    final record = TomSecretsDeviceRecord(
+      device: 'server1',
+      paired: DateTime.utc(2026, 12),
+    ).copy(serverMode: true);
+    expect(record.toJson()['serverMode'], isTrue);
+    expect(TomSecretsDeviceRecord.fromJson(record.toJson()).serverMode, isTrue);
+    final primary = tomSecretsNewVault(
+      Credentials(ProtectedValue.fromString('demo-pw')),
+      'primary',
+    );
+    TomSecretsDeviceRecords(primary).put(record);
+    expect(
+      TomSecretsDeviceRecords(primary).byDevice('server1')!.serverMode,
+      isTrue,
+    );
+    TomSecretsDeviceRecords(primary).put(record.copy(serverMode: false));
+    expect(
+      TomSecretsDeviceRecords(primary).byDevice('server1')!.serverMode,
+      isFalse,
+    );
+  });
 }

@@ -13,6 +13,7 @@
   - [TomSecretsApproverPublicKey](#tomsecretsapproverpublickey)
   - [TomSecretsApproverKey](#tomsecretsapproverkey)
   - [TomSecretsSignedKind](#tomsecretssignedkind)
+  - [TomSecretsGrantStore](#tomsecretsgrantstore)
   - [TomSecretsGrantsGroup](#tomsecretsgrantsgroup)
   - [TomSecretsTokenMatch](#tomsecretstokenmatch)
   - [TomSecretsLinkException](#tomsecretslinkexception)
@@ -116,6 +117,7 @@ Object
 ├── TomSecretsApproverPublicKey
 ├── TomSecretsApproverKey
 ├── TomSecretsSignedKind (enum)
+├── TomSecretsGrantStore
 ├── TomSecretsGrantsGroup
 ├── TomSecretsTokenMatch (typedef)
 ├── TomSecretsLinkException
@@ -449,11 +451,25 @@ The kind of a signed object in the grants group.
 
 ---
 
+### TomSecretsGrantStore
+
+Where the signed objects of a host's allow list are kept: the primary's `tsm.grants/<host>` (`TomSecretsGrantsGroup`) or a server's key file (`TomSecretsHostKeysGrants`).
+
+**Kind:** `abstract interface class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `read(host, kind)` | `List<Map<String, Object?>>` | The objects of `kind` of `host`, as stored. |
+| `write(host, kind, object)` | `void` | Writes the signed `object`, replacing the same object (a grant by its id, a revocation by its grant, an approval record by its code, a key change by its new key). |
+| `remove(host, kind, o)` | `bool` | Removes the object matched as `write` matches; whether one was there. |
+
+---
+
 ### TomSecretsGrantsGroup
 
 The grants group of a primary vault `file`.
 
-**Kind:** `final class`
+**Kind:** `final class` · **Implements:** `TomSecretsGrantStore`
 
 #### Constructors
 
@@ -1558,6 +1574,7 @@ One paired device.
 | `addresses` | `List<String>` | Its network addresses (LAN and VPN), as the device itself last wrote them; what a grant filter by address range selects it by. |
 | `addressesSeen` | `DateTime?` | When the device last wrote its addresses. |
 | `labels` | `List<String>` | The labels the user gave it, which a grant filter selects it by. |
+| `serverMode` | `bool` | Whether it runs in server mode (protocol.md 6.11): its approvers write its keys and grants into its key file. |
 
 #### Methods
 
@@ -2025,6 +2042,21 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 
 ---
 
+### TomSecretsHostKeysGrants
+
+The grants list of a server's key file as a `TomSecretsGrantStore` (protocol.md 6.10): what an approver changes before it seals the file again; only its own host's objects.
+
+**Kind:** `final class` · **Implements:** `TomSecretsGrantStore`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostKeysGrants(content)` | constructor | The store over `content`'s grants. |
+| `changed` | `bool` | Whether a `write` or `remove` changed the list. |
+| `keys` | `TomSecretsHostKeys` | The content with the list as changed. |
+| `read(host, kind)` / `write(host, kind, object)` / `remove(host, kind, o)` | — | As `TomSecretsGrantStore`; `write` for another host throws `ArgumentError`. |
+
+---
+
 ### TomSecretsHostKeysException
 
 Why a server's key file was not taken or not written.
@@ -2188,6 +2220,8 @@ Why a server's key file was not taken or not written.
 | `tomSecretsWaitingPath` | `String tomSecretsWaitingPath(String host)` | The file of a host's waiting requests beside the primary vault, `waiting/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
 | `tomSecretsSealWaiting` | `Future<Uint8List> tomSecretsSealWaiting({required String host, required List<Map<String, Object?>> requests, required DateTime published, required TomSecretsApproverKey signer, required List<TomSecretsSlotPublicKey> readers})` | The file of a host's waiting requests: signed with its own approver key and encrypted as a format-2 outer file to the readers' slot keys (its approvers' and its own); kept within the limits, oldest left out first. |
 | `tomSecretsOpenWaiting` | `Future<TomSecretsWaitingList> tomSecretsOpenWaiting(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required TomSecretsApproverPublicKey hostKey})` | A host's waiting requests from its file, opened with this device's slot secret and taken only when the host's approver key signed them; throws `TomSecretsWaitingException`. |
+| `tomSecretsSignedObjectKey` | `String tomSecretsSignedObjectKey(TomSecretsSignedKind kind, Map<String, Object?> o)` | The key a grant store keeps `o` under: a grant's id, `revoke <grantId>`, `approval <code>`, `keychange <newKeyId>`. |
+| `tomSecretsSignedKindOf` | `TomSecretsSignedKind? tomSecretsSignedKindOf(Map<String, Object?> o)` | The kind of a signed object by its members (`code`, `grantId`, `oldKeyId`, `subject`), or null. |
 | `tomSecretsHostKeysPath` | `String tomSecretsHostKeysPath(String host)` | A server's key file beside the primary vault, `hosts/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
 | `tomSecretsSealHostKeys` | `Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(TomSecretsHostKeys content, {required String writer, required TomSecretsApproverKey signer, required TomSecretsSlotPublicKey serverSlot, required DateTime written})` | The key file of `content`: its version raised by one, signed by the approver `writer` (`tsm-hostkeys-v1`) and encrypted as a format-2 outer file to the server's slot key and every approver's, the path bound in; throws `TomSecretsHostKeysException` (`too_large`). Answers the file and the content as written. |
 | `tomSecretsOpenHostKeys` | `Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required Iterable<TomSecretsApproverPublicKey> trusted, int versionSeen = 0})` | A server's key file opened with this device's slot secret, taken only when one of the `trusted` approver keys (the reader's own records, never the file's list) signed it, it names `host` and it is not older than `versionSeen`; throws `TomSecretsHostKeysException`. |

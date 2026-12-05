@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.63
+
+- `TomSecretsGrantStore`: where a host's signed objects are kept, the
+  primary's `TomSecretsGrantsGroup` or a server's key file
+  (`TomSecretsHostKeysGrants`, what an approver changes before it seals
+  the file again); `tomSecretsSignedObjectKey`, `tomSecretsSignedKindOf`.
+- `TomSecretsDeviceRecord.serverMode` (`tsm.server-mode`): the device runs
+  in server mode (protocol.md 6.11), its approvers write its key file.
+
 ## 0.2.62
 
 - A server's key file `hosts/<host>.tsmx` beside the primary vault
