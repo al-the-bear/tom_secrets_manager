@@ -1409,12 +1409,43 @@ what the user relies on; it shows a selection of more than one grant and
 changes it only with `--yes`. (`client/admin/grant_filter.dart`,
 `service/approvals.dart` `revokeGrants`, `updateGrants`.)
 
+### A server's key file
+
+A server that unlocks the primary vault holds every vault's keys (the
+threat model, Not protected against). The format that gives a server
+only its own is its key file `hosts/<host>.tsmx` beside the primary
+(protocol.md 6.10). It holds:
+
+- the keys of the vaults the server serves (locator, password or key
+  file, outer key, the GitHub token and its expiry, the next keys of a
+  rotation), and the vaults taken off it;
+- the server's grants, revocations and approval records, each signed on
+  its own as in the primary;
+- its approvers' public approver keys and slot keys;
+- the shared configuration of its vaults.
+
+It holds no master password, no other vault's keys and no other host's
+grants. It is a format-2 outer file sealed to the server's slot key and
+its approvers' slot keys, so only those devices read it and a writer needs
+no secret key of the server; its path is bound in, so one server's file
+does not open as another's. It is signed (`tsm-hostkeys-v1`) by the
+approver that wrote it, and the server takes it only under an approver key
+it recorded at pairing, never one the file lists, so a writer of the
+repository who is not an approver cannot give a server keys or grants. A
+version raised by every write lets the server refuse an older file put
+back, as for the vaults (rollback protection). Its size and counts are
+limited (256 vaults, 4,096 signed objects, 64 approvers, 4 MiB). The
+format, its checks and the merge of two approvers' writes are in
+`tom_secrets_core` (`core/host_keys.dart`); the service does not read it
+yet, so a server still unlocks the primary.
+
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are
 encoded with length-prefixed fields (no JSON is signed) under a label each
 (`tsm-grant-v1`, `tsm-revoke-v1`, `tsm-approval-v1`, `tsm-keychange-v1`,
-`tsm-devicechange-v1`).
+`tsm-devicechange-v1`); the waiting requests (`tsm-waiting-v1`) and a
+server's key file (`tsm-hostkeys-v1`) are signed the same way.
 Each carries a signature list with one Ed25519 and one ML-DSA-65
 signature. An object is accepted only when one recorded approver key
 verified **both**; unknown keys and algorithms are ignored. A key change is
@@ -1745,8 +1776,8 @@ are held in memory.
   service holds the primary's own entries and the keys and GitHub tokens
   of every vault the primary lists, whatever `servedStores` and
   `servePrimary` let it serve; whoever takes the server over while it is
-  unlocked can open every vault. A server given only its own vaults' keys
-  is planned;
+  unlocked can open every vault. The key file that gives a server only
+  its own vaults' keys (above) is not read by the service yet;
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as
