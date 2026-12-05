@@ -2817,6 +2817,22 @@ final class TomSecretsVaultSet {
     return _beside(() => opener.readBeside(location, path));
   }
 
+  /// Writes [bytes] as the file [path] beside the primary vault, refused
+  /// (`denied`, `stale_base`) when the file there is no longer
+  /// [baseRevision] (null: none may be there yet): a writer that read it
+  /// before reads it again. A `github:` primary in one commit.
+  Future<void> writeBesidePrimaryOver(
+    String path,
+    Uint8List bytes, {
+    required String? baseRevision,
+  }) async {
+    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+    await _beside(
+      () =>
+          opener.writeBeside(location, path, bytes, baseRevision: baseRevision),
+    );
+  }
+
   /// Writes [bytes] as the file [path] beside the primary vault over the
   /// revision there ([readBesidePrimary]); null [bytes] deletes it. A
   /// `github:` primary in one commit.

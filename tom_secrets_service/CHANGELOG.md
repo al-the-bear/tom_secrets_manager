@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.52.0
+
+- A server's key file written by its approvers (protocol.md 6.10): for a
+  host whose device record says it runs in server mode, every grant path
+  writes into `hosts/<host>.tsmx` instead of the primary's
+  `tsm.grants/<host>` (`grants.add`, `grants.update`, `grants.revoke`,
+  `grants.revokeMany`, an `always` over the approval link,
+  `approvals.watch.answer`, `approval.issue` with a lasting decision, which
+  answers the published request and says so in `written`);
+  `grants.list` reads a server's grants from its file
+  (`TomSecretsService.updateServerKeys`, `changeServerGrants`,
+  `readServerGrants`). `host.keys.get` and `host.keys.set` read and
+  change a server's vaults. A server in server mode sends its own lasting
+  answers (`held`) and the grants it used that end soon (`renew`) to its
+  approvers over the approval link, which write them.
+- Needs `tom_secrets_core` 0.2.63.
+
 ## 0.51.0
 
 - Server mode (protocol.md 6.11): a bootstrap naming `host_keys:` (this

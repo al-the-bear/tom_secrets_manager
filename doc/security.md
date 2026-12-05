@@ -1457,9 +1457,17 @@ opens or holds the primary, and unlocks without a master password:
 
 Taking a server in server mode over while it is unlocked reaches its own
 vaults and tokens, not the others'. (`service/service.dart`
-`unlockServer`, `service/vault_set.dart` `openServerStores`.) The desktop
-side, writing a server's key file and pairing a server into server mode,
-is not built yet: a server paired today unlocks the primary.
+`unlockServer`, `service/vault_set.dart` `openServerStores`.)
+
+Its approvers write the file: every grant path of a desktop writes a
+server's grants there for a device record that says it runs in server
+mode, and `host.keys.set` its vaults. A desktop opens the file only when a
+device of the primary's records other than the server signed it, so a
+server cannot plant grants in its own file; the grants the server signed
+itself (a lasting answer given on it) are written only after the approver
+checked the server's signature, and renewals only for grants still in the
+file and ending within 30 days. Pairing a server into server mode is not
+built yet: a server paired today unlocks the primary.
 
 ### Signed objects
 
@@ -1799,7 +1807,7 @@ are held in memory.
   of every vault the primary lists, whatever `servedStores` and
   `servePrimary` let it serve; whoever takes the server over while it is
   unlocked can open every vault. Server mode (above), which gives a server
-  only its own vaults' keys, is not yet written by the desktops;
+  only its own vaults' keys, is not yet reached by pairing;
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as

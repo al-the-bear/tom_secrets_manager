@@ -543,6 +543,31 @@ final class _HostLink {
           await _service.writeTrust();
           _service.log.info('host_link_key_taken', {'host': host});
         });
+      // A server in server mode (protocol.md 6.11): a grant it answered
+      // itself, and the grants it used that end soon, for its key file.
+      case 'held' when m['grant'] is Map:
+        try {
+          await links.approvals.takeHeldGrant(
+            host,
+            (m['grant']! as Map).cast<String, Object?>(),
+          );
+        } on Object catch (e) {
+          _service.log.info('held_grant_failed', {
+            'host': host,
+            'error': e.runtimeType.toString(),
+          });
+        }
+      case 'renew' when m['grantIds'] is List:
+        try {
+          await links.approvals.renewServerGrants(host, [
+            for (final id in m['grantIds']! as List) '$id',
+          ]);
+        } on Object catch (e) {
+          _service.log.info('renew_failed', {
+            'host': host,
+            'error': e.runtimeType.toString(),
+          });
+        }
       case 'ok' || 'error' || 'deviceSettings':
         final id = m['id'];
         if (id is int) _answers.remove(id)?.complete(m);

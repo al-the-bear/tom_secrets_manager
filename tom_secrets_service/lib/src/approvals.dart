@@ -83,6 +83,23 @@ abstract interface class TomSecretsApprovalHost {
   /// no grant; its approvers write them into its key file.
   bool get serverMode;
 
+  /// Whether [host] runs in server mode (its device record in the primary
+  /// says so): its grants are kept in its key file `hosts/<host>.tsmx`, not
+  /// in the primary's `tsm.grants/<host>` (protocol.md 6.10, 6.11).
+  bool isServerHost(String host);
+
+  /// Changes the grants of the server [host] in its key file: [change] runs
+  /// on its grants (again, on the newer file, when another writer moved it
+  /// meanwhile) and the file is sealed and written by this device.
+  Future<void> changeServerGrants(
+    String host,
+    Future<void> Function(TomSecretsGrantStore grants) change,
+  );
+
+  /// The grants of the server [host] as its key file holds them (this
+  /// device opens it as one of its approvers); empty when there is none.
+  Future<TomSecretsGrantStore?> readServerGrants(String host);
+
   /// Writes the primary vault (after a grant or revocation was added).
   Future<void> savePrimary();
 
@@ -1673,12 +1690,32 @@ final class TomSecretsApprovals
     return '$prefix-${List.generate(8, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
   }
 
+  /// Runs [change] on where [host]'s grants are kept: a server's key file
+  /// (written at once), else the primary's group ([save]: the primary
+  /// saved after it).
+  Future<void> _withStore(
+    String host,
+    Future<void> Function(TomSecretsGrantStore store) change, {
+    bool save = true,
+  }) async {
+    if (service.isServerHost(host)) {
+      await service.changeServerGrants(host, change);
+      return;
+    }
+    final primary = service.primary;
+    if (primary == null) throw StateError('locked');
+    await change(TomSecretsGrantsGroup(primary));
+    if (save) await service.savePrimary();
+  }
+
   /// Adds a grant ([spec]: `host`, `subject`, `secret`, `decision`, `pin?`)
   /// signed by this device (`grants.add`); for this host it applies at once.
-  /// Returns the signed grant.
+  /// A server's grant goes into its key file ([into]: the store of a change
+  /// already running there). Returns the signed grant.
   Future<Map<String, Object?>> addGrant(
     Map<String, Object?> spec, {
     bool save = true,
+    TomSecretsGrantStore? into,
   }) async {
     final primary = service.primary;
     // Server mode (protocol.md 6.11): a lasting answer given on the server
@@ -1706,16 +1743,26 @@ final class TomSecretsApprovals
       _pending
         ..removeWhere((p) => p.id == grant['id'])
         ..add(TomSecretsGrant._(grant, key.keyId));
+      // Its approvers write it into the key file (protocol.md 6.11); sent
+      // again until the key file brings it.
+      _held[grant['id']! as String] = grant;
+      _sendToApprovers({'op': 'held', 'grant': grant});
       service.log.info('grant_held', {'grantId': grant['id']});
       return grant;
     }
-    TomSecretsGrantsGroup(
-      primary!,
-    ).write(spec['host']! as String, TomSecretsSignedKind.grant, grant);
-    if (spec['host'] == service.host) {
+    final host = spec['host']! as String;
+    if (into != null) {
+      into.write(host, TomSecretsSignedKind.grant, grant);
+    } else {
+      await _withStore(
+        host,
+        (store) async => store.write(host, TomSecretsSignedKind.grant, grant),
+        save: save,
+      );
+    }
+    if (host == service.host) {
       _grants.add(TomSecretsGrant._(grant, key.keyId));
     }
-    if (save) await service.savePrimary();
     service.log.info('grant_added', {
       'host': spec['host'],
       'grantId': grant['id'],
@@ -1737,8 +1784,7 @@ final class TomSecretsApprovals
     Map<String, Object?> request,
     TomSecretsApprovalAnswer a,
   ) async {
-    final primary = service.primary;
-    if (primary == null) throw StateError('locked');
+    if (service.primary == null) throw StateError('locked');
     if (!tomSecretsPromptDecisions.contains(a.decision) ||
         !const ['ref', 'store', 'all'].contains(a.secret) ||
         (a.decision == 'folder' && a.folder == null)) {
@@ -1749,6 +1795,25 @@ final class TomSecretsApprovals
     if (code is! String || identityJson is! Map) {
       throw ArgumentError('a published request names its code and program');
     }
+    // One write: a server's key file, else the primary.
+    await _withStore(host, (group) async {
+      await _answerPublishedInto(group, host, code, identityJson, request, a);
+    });
+    service.log.info('published_answered', {
+      'host': host,
+      'approvalId': request['approvalId'],
+      'decision': a.decision,
+    });
+  }
+
+  Future<void> _answerPublishedInto(
+    TomSecretsGrantStore group,
+    String host,
+    String code,
+    Map identityJson,
+    Map<String, Object?> request,
+    TomSecretsApprovalAnswer a,
+  ) async {
     if (a.decision != 'once') {
       final identity = TomSecretsIdentity.fromJson(
         identityJson.cast<String, Object?>(),
@@ -1778,12 +1843,11 @@ final class TomSecretsApprovals
             _ => 'allow',
           },
           'pin': pin,
-        }, save: false);
+        }, into: group);
       }
     }
     final key = await service.trust.approverKey();
     final now = service.now;
-    final group = TomSecretsGrantsGroup(primary);
     // The records answered their requests long ago: an approval code lives
     // an hour at most.
     for (final old in group.read(host, TomSecretsSignedKind.approval)) {
@@ -1809,12 +1873,6 @@ final class TomSecretsApprovals
         'created': now.toIso8601String(),
       }),
     );
-    await service.savePrimary();
-    service.log.info('published_answered', {
-      'host': host,
-      'approvalId': request['approvalId'],
-      'decision': a.decision,
-    });
   }
 
   /// After this device rotated its approver key (part-key-rotation): signs
@@ -1859,11 +1917,156 @@ final class TomSecretsApprovals
   /// [flushLastUsed]).
   Map<String, DateTime> get unwrittenLastUse => Map.unmodifiable(_lastUsed);
 
+  // ── Server mode: the approvers keep the grants (protocol.md 6.11) ─────
+
+  /// The grants answered on this server itself (server mode), by id, until
+  /// its key file brings them: sent to its approvers, who write them.
+  final Map<String, Map<String, Object?>> _held = {};
+
+  /// Sends [message] to every approver connected over the approval link.
+  void _sendToApprovers(Map<String, Object?> message) {
+    for (final link in _links) {
+      unawaited(
+        link.session.send(message).catchError((Object e) {
+          service.log.info('link_send_failed', {'op': message['op']});
+        }),
+      );
+    }
+  }
+
+  /// Server mode: asks the approvers connected to write the grants held
+  /// here and to sign again the grants used since the last ask that end
+  /// within [tomSecretsGrantRenewWithin] (`held`, `renew`, protocol.md 6.11);
+  /// whether anything was sent. A grant the key file brought is no longer
+  /// held, one it renewed no longer due.
+  Future<bool> _askApprovers() async {
+    _held.removeWhere((id, _) => _grants.any((g) => g.id == id));
+    final now = service.now;
+    final due = <String>[];
+    for (final g in _grants) {
+      final at = tomSecretsGrantExpiry(g.object);
+      if (_lastUsed.containsKey(g.id) &&
+          at != null &&
+          at.isAfter(now) &&
+          !at.isAfter(now.add(tomSecretsGrantRenewWithin))) {
+        due.add(g.id);
+      }
+    }
+    // A use outside the window needs no renewal; one inside is asked for
+    // until the key file brings the renewed grant.
+    _lastUsed.removeWhere((id, _) => !due.contains(id));
+    if (_links.isEmpty || (_held.isEmpty && due.isEmpty)) return false;
+    for (final grant in _held.values) {
+      _sendToApprovers({'op': 'held', 'grant': grant});
+    }
+    if (due.isNotEmpty) _sendToApprovers({'op': 'renew', 'grantIds': due});
+    service.log.info('approvers_asked', {
+      'held': _held.length,
+      'renew': due.length,
+    });
+    return true;
+  }
+
+  /// An approver's side of `held` (protocol.md 6.11): the server [host]
+  /// granted [grant] itself (signed by its own approver key, as its device
+  /// record names it); it goes into the server's key file, unless revoked
+  /// there or there already. Whether it was written.
+  Future<bool> takeHeldGrant(String host, Map<String, Object?> grant) async {
+    final primary = service.primary;
+    if (primary == null || !service.isServerHost(host)) return false;
+    if (grant['host'] != host || service.trust.host(host) == null) {
+      return false;
+    }
+    final record = TomSecretsDeviceRecords(primary).byDevice(host);
+    final hostKey = record?.approverKey;
+    if (hostKey == null ||
+        await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, grant, [
+              TomSecretsApproverPublicKey.fromJson(hostKey),
+            ]) ==
+            null) {
+      service.log.info('held_grant_refused', {'host': host});
+      return false;
+    }
+    var wrote = false;
+    await service.changeServerGrants(host, (store) async {
+      wrote = false;
+      final revoked = store
+          .read(host, TomSecretsSignedKind.revocation)
+          .any((r) => r['grantId'] == grant['id']);
+      final there = store
+          .read(host, TomSecretsSignedKind.grant)
+          .any((g) => g['id'] == grant['id']);
+      if (revoked || there) return;
+      store.write(host, TomSecretsSignedKind.grant, grant);
+      wrote = true;
+    });
+    if (wrote) {
+      service.log.info('held_grant_written', {
+        'host': host,
+        'grantId': grant['id'],
+      });
+    }
+    return wrote;
+  }
+
+  /// An approver's side of `renew` (protocol.md 6.11): signs again, for
+  /// another [tomSecretsGrantLifetime], the grants [grantIds] of the server
+  /// [host] that end within [tomSecretsGrantRenewWithin] (the server used
+  /// them), in its key file; a revoked or ended grant is never renewed.
+  /// Answers how many.
+  Future<int> renewServerGrants(String host, List<String> grantIds) async {
+    if (service.primary == null ||
+        !service.isServerHost(host) ||
+        service.trust.host(host) == null) {
+      return 0;
+    }
+    final key = await service.trust.approverKey();
+    var count = 0;
+    await service.changeServerGrants(host, (store) async {
+      count = 0;
+      final now = service.now;
+      final revoked = {
+        for (final r in store.read(host, TomSecretsSignedKind.revocation))
+          '${r['grantId']}',
+      };
+      for (final g in store.read(host, TomSecretsSignedKind.grant)) {
+        final at = tomSecretsGrantExpiry(g);
+        if (!grantIds.contains(g['id']) ||
+            revoked.contains(g['id']) ||
+            at == null ||
+            !at.isAfter(now) ||
+            at.isAfter(now.add(tomSecretsGrantRenewWithin))) {
+          continue;
+        }
+        final renewed = {...g}
+          ..remove('signatures')
+          ..remove('lastUsed')
+          ..['approver'] = service.trust.device
+          ..['expires'] = now.add(tomSecretsGrantLifetime).toIso8601String();
+        store.write(
+          host,
+          TomSecretsSignedKind.grant,
+          await key.signObject(TomSecretsSignedLabels.grant, renewed),
+        );
+        count++;
+      }
+    });
+    if (count > 0) {
+      service.log.info('server_grants_renewed', {
+        'host': host,
+        'grants': count,
+      });
+    }
+    return count;
+  }
+
   /// Writes the last use of every grant used since the last write into its
   /// entry in the primary vault (the unsigned `lastUsed`, protocol.md 7.3),
   /// in one save; whether it wrote. A grant not in the vault yet (a pending
-  /// copy from the link) waits for its vault copy.
+  /// copy from the link) waits for its vault copy. In server mode the
+  /// approvers are asked instead ([_askApprovers]).
   Future<bool> flushLastUsed() async {
+    if (service.serverMode) return _askApprovers();
     final primary = service.primary;
     if (_lastUsed.isEmpty || primary == null) return false;
     final group = TomSecretsGrantsGroup(primary);
@@ -1940,29 +2143,51 @@ final class TomSecretsApprovals
     if (primary == null) throw StateError('locked');
     if (ids.isEmpty) return const [];
     final key = await service.trust.approverKey();
-    final group = TomSecretsGrantsGroup(primary);
     final revocations = <Map<String, Object?>>[];
     final own = <String>[];
     final at = service.now.toIso8601String();
+    Future<Map<String, Object?>> revocationOf(String host, String grantId) =>
+        key.signObject(TomSecretsSignedLabels.revoke, {
+          'host': host,
+          'grantId': grantId,
+          'revoked': at,
+          'approver': service.trust.device,
+        });
+    // The servers' in their key files, one write each; the others in one
+    // write of the primary.
+    final byServer = <String, List<String>>{};
+    final group = TomSecretsGrantsGroup(primary);
+    var primaryChanged = false;
     for (final (:host, :grantId) in ids) {
-      final revocation = await key.signObject(TomSecretsSignedLabels.revoke, {
-        'host': host,
-        'grantId': grantId,
-        'revoked': at,
-        'approver': service.trust.device,
-      });
+      if (service.isServerHost(host)) {
+        byServer.putIfAbsent(host, () => []).add(grantId);
+        continue;
+      }
+      final revocation = await revocationOf(host, grantId);
       revocations.add(revocation);
       group
         ..write(host, TomSecretsSignedKind.revocation, revocation)
         ..remove(host, TomSecretsSignedKind.grant, {'id': grantId});
+      primaryChanged = true;
       if (host == service.host) {
         _applyRevocation(grantId);
         own.add(grantId);
       }
     }
+    for (final MapEntry(key: host, value: grantIds) in byServer.entries) {
+      final signed = [for (final id in grantIds) await revocationOf(host, id)];
+      await service.changeServerGrants(host, (store) async {
+        for (final r in signed) {
+          store
+            ..write(host, TomSecretsSignedKind.revocation, r)
+            ..remove(host, TomSecretsSignedKind.grant, {'id': r['grantId']});
+        }
+      });
+      revocations.addAll(signed);
+    }
     // Kept by the device at once (protocol.md 7.3).
     if (own.isNotEmpty) await service.rememberRevocations(own);
-    await service.savePrimary();
+    if (primaryChanged) await service.savePrimary();
     await service.writeTrust();
     final out = <({String host, String grantId, bool delivered})>[];
     for (final r in revocations) {
@@ -2019,47 +2244,84 @@ final class TomSecretsApprovals
       throw ArgumentError.value(expires, 'expires', 'after now, within a year');
     }
     final key = await service.trust.approverKey();
-    final group = TomSecretsGrantsGroup(primary);
     final refused = <({String host, String grantId, String reason})>[];
     final written = <Map<String, Object?>>[];
+    // Rewrites [grantIds] of [host] in [store]; answers the grants written.
+    Future<List<Map<String, Object?>>> rewrite(
+      TomSecretsGrantStore store,
+      String host,
+      List<String> grantIds,
+      List<({String host, String grantId, String reason})> refusedHere,
+    ) async {
+      final out = <Map<String, Object?>>[];
+      for (final grantId in grantIds) {
+        final g = store
+            .read(host, TomSecretsSignedKind.grant)
+            .where((g) => g['id'] == grantId)
+            .firstOrNull;
+        if (g == null) {
+          refusedHere.add((host: host, grantId: grantId, reason: 'not_found'));
+          continue;
+        }
+        if (decision != null && g['decision'] == 'never') {
+          refusedHere.add((host: host, grantId: grantId, reason: 'never'));
+          continue;
+        }
+        final ends =
+            expires ??
+            DateTime.tryParse(g['expires'] as String? ?? '') ??
+            now.add(tomSecretsGrantLifetime);
+        final rewritten = {...g}
+          ..remove('signatures')
+          ..remove('lastUsed')
+          ..['approver'] = service.trust.device
+          ..['decision'] = decision ?? g['decision']
+          ..['expires'] = ends.toUtc().toIso8601String();
+        final signed = await key.signObject(
+          TomSecretsSignedLabels.grant,
+          rewritten,
+        );
+        store.write(host, TomSecretsSignedKind.grant, signed);
+        out.add(signed);
+      }
+      return out;
+    }
+
+    final byHost = <String, List<String>>{};
     for (final (:host, :grantId) in ids) {
       if (host != service.host && service.trust.host(host) == null) {
         refused.add((host: host, grantId: grantId, reason: 'not_approver'));
         continue;
       }
-      final g = group
-          .read(host, TomSecretsSignedKind.grant)
-          .where((g) => g['id'] == grantId)
-          .firstOrNull;
-      if (g == null) {
-        refused.add((host: host, grantId: grantId, reason: 'not_found'));
+      byHost.putIfAbsent(host, () => []).add(grantId);
+    }
+    final group = TomSecretsGrantsGroup(primary);
+    var primaryChanged = false;
+    for (final MapEntry(key: host, value: grantIds) in byHost.entries) {
+      if (service.isServerHost(host)) {
+        // Run again on a newer file: what it decides is the last run's.
+        var outcome = (
+          written: <Map<String, Object?>>[],
+          refused: <({String host, String grantId, String reason})>[],
+        );
+        await service.changeServerGrants(host, (store) async {
+          final refusedHere =
+              <({String host, String grantId, String reason})>[];
+          outcome = (
+            written: await rewrite(store, host, grantIds, refusedHere),
+            refused: refusedHere,
+          );
+        });
+        written.addAll(outcome.written);
+        refused.addAll(outcome.refused);
         continue;
       }
-      if (decision != null && g['decision'] == 'never') {
-        refused.add((host: host, grantId: grantId, reason: 'never'));
-        continue;
-      }
-      final ends =
-          expires ??
-          DateTime.tryParse(g['expires'] as String? ?? '') ??
-          now.add(tomSecretsGrantLifetime);
-      final rewritten = {...g}
-        ..remove('signatures')
-        ..remove('lastUsed')
-        ..['approver'] = service.trust.device
-        ..['decision'] = decision ?? g['decision']
-        ..['expires'] = ends.toUtc().toIso8601String();
-      final signed = await key.signObject(
-        TomSecretsSignedLabels.grant,
-        rewritten,
-      );
-      group.write(host, TomSecretsSignedKind.grant, signed);
-      written.add(signed);
+      final done = await rewrite(group, host, grantIds, refused);
+      if (done.isNotEmpty) primaryChanged = true;
+      written.addAll(done);
     }
-    if (written.isNotEmpty) {
-      await service.savePrimary();
-      await reload();
-    }
+    if (primaryChanged) await service.savePrimary();
+    if (written.isNotEmpty) await reload();
     final updated = <({String host, String grantId, bool delivered})>[];
     for (final g in written) {
       final host = g['host']! as String;
@@ -2120,9 +2382,32 @@ final class TomSecretsApprovals
     if (primary == null) return const [];
     final group = TomSecretsGrantsGroup(primary);
     final keys = await service.trust.grantKeys();
+    // A server's grants are read from its key file (protocol.md 6.10).
+    final servers = <String, TomSecretsGrantStore>{};
+    final hosts = <String>{
+      if (host != null) host else ...group.hosts,
+      if (host == null)
+        for (final r in TomSecretsDeviceRecords(primary).list())
+          if (r.serverMode && !r.isRevoked) r.device,
+    };
+    for (final h in hosts) {
+      if (!service.isServerHost(h)) continue;
+      try {
+        final store = await service.readServerGrants(h);
+        if (store != null) servers[h] = store;
+      } on Object catch (e) {
+        service.log.info('server_grants_unread', {
+          'host': h,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
     final all = [
-      for (final h in host == null ? group.hosts : [host])
-        for (final g in group.read(h, TomSecretsSignedKind.grant))
+      for (final h in hosts)
+        for (final g in (servers[h] ?? group).read(
+          h,
+          TomSecretsSignedKind.grant,
+        ))
           {
             ...g,
             // A use not written yet shows already.
@@ -2287,6 +2572,10 @@ final class TomSecretsApprovals
       if (w.approvers.contains(session.peerDevice)) {
         unawaited(session.send(w.event(service.host)));
       }
+    }
+    // Server mode: the grants answered here, for the key file.
+    for (final grant in _held.values) {
+      unawaited(session.send({'op': 'held', 'grant': grant}));
     }
     session.messages.listen(
       (m) => unawaited(_onLinkMessage(peer, m)),

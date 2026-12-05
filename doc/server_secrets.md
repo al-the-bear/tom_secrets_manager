@@ -595,9 +595,14 @@ it. The server then:
   rotation, `tsm settings set` (change its settings from your desktop's
   Pairing screen).
 
-The service side of server mode is in place; the desktop writing a
-server's key file, and pairing a server straight into server mode, follow
-in the next releases. The service's guide (Server mode) has the details.
+Your desktop writes a server's key file once its device record says it
+runs in server mode: the Pairing screen's **"Change…"** on the server's
+line chooses its vaults, and every grant you give it (its prompt, the
+approval watch, `tsm approve-code`, the Grants screen) goes into the file;
+the server's own approvals and the renewal of the grants it uses come to
+your desktop over the approval link, which writes them. Pairing a server
+straight into server mode follows in a later release. The service's guide
+(Server mode) has the details.
 
 ## What it does not protect against
 

@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.51.0';
+const String tomSecretsServiceVersion = '0.52.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2913,6 +2913,325 @@ final class TomSecretsService
 
   @override
   KdbxFile? get primary => _vaults.primary?.file;
+
+  // ── Servers' key files, as their approver (protocol.md 6.10) ───────────
+
+  @override
+  bool isServerHost(String host) {
+    if (serverMode || host == config.host) return false;
+    final primary = _vaults.primary;
+    if (primary == null) return false;
+    final record = TomSecretsDeviceRecords(primary.file).byDevice(host);
+    return record != null && record.serverMode && !record.isRevoked;
+  }
+
+  /// The key under which this device keeps the version it has seen of
+  /// [host]'s key file (with the vaults' versions, protocol.md 6.8).
+  static String _hostKeysSeen(String host) =>
+      'hosts:${tomSecretsHostKeysPath(host)}';
+
+  /// The key file of the server [host] as this device opens it (one of its
+  /// approvers): with its revision, or null when there is none. Taken only
+  /// when a device of the primary's records other than [host] signed it,
+  /// and not older than the version this device saw. Throws
+  /// [TomSecretsHostKeysException] for one it refuses.
+  Future<({TomSecretsHostKeys keys, String revision})?> _readHostKeysOf(
+    String host,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final read = await _vaults.readBesidePrimary(tomSecretsHostKeysPath(host));
+    if (read == null) return null;
+    final trusted = <TomSecretsApproverPublicKey>[
+      (await trust.approverKey()).publicKey,
+    ];
+    for (final r in TomSecretsDeviceRecords(primary.file).list()) {
+      final key = r.approverKey;
+      if (r.isRevoked || key == null || r.device == host) continue;
+      try {
+        trusted.add(TomSecretsApproverPublicKey.fromJson(key));
+      } on Object {
+        // A record whose key does not read vouches for nothing.
+      }
+    }
+    final slot = await trust.slotKey();
+    try {
+      final keys = await tomSecretsOpenHostKeys(
+        read.bytes,
+        host: host,
+        secret: slot,
+        trusted: trusted,
+        versionSeen: _device?.knownVersions.of(_hostKeysSeen(host)) ?? 0,
+      );
+      await _device?.seeVersions({_hostKeysSeen(host): keys.version});
+      return (keys: keys, revision: read.revision);
+    } finally {
+      slot.dispose();
+    }
+  }
+
+  /// The approvers a server's key file lists: those it listed, this
+  /// device with its current approver and slot keys.
+  Future<List<TomSecretsHostApprover>> _withSelfApprover(
+    List<TomSecretsHostApprover> listed,
+  ) async {
+    final slot = await trust.slotKey();
+    final self = TomSecretsHostApprover(
+      trust.device,
+      approverKey: (await trust.approverKey()).publicKey,
+      slotKey: slot.publicKey,
+    );
+    slot.dispose();
+    return [
+      for (final a in listed)
+        if (a.device != trust.device) a,
+      self,
+    ];
+  }
+
+  /// Changes the key file of the server [host] as one of its approvers
+  /// (protocol.md 6.10): [change] runs on the file as it is (an empty one
+  /// when there is none yet) and the result is sealed to the server's slot
+  /// key (its device record's) and its approvers', signed by this device and
+  /// written over the revision read; when another writer moved it meanwhile
+  /// it is read and [change] runs again. Answers the content written (or as
+  /// it was, when [change] answered it unchanged). Throws
+  /// [TomSecretsSaveException]: `not_found` / `not_server` (no server in
+  /// server mode), `denied` / `not_approver`, `unavailable` /
+  /// `no_slot_key`; and [TomSecretsHostKeysException] for a file it
+  /// refuses.
+  Future<TomSecretsHostKeys> updateServerKeys(
+    String host,
+    Future<TomSecretsHostKeys> Function(TomSecretsHostKeys keys) change,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final record = TomSecretsDeviceRecords(primary.file).byDevice(host);
+    if (record == null || !record.serverMode || record.isRevoked) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$host is no server in server mode',
+        reason: 'not_server',
+      );
+    }
+    if (trust.host(host) == null) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device does not approve for $host',
+        reason: 'not_approver',
+      );
+    }
+    final slotText = record.outerKey;
+    if (slotText == null) {
+      throw TomSecretsSaveException(
+        'unavailable',
+        '$host has no device key in its record',
+        reason: 'no_slot_key',
+      );
+    }
+    final serverSlot = TomSecretsSlotPublicKey.fromBase64(slotText);
+    for (var attempt = 0; ; attempt++) {
+      final held = await _readHostKeysOf(host);
+      final base = held?.keys ?? TomSecretsHostKeys(host: host);
+      final changed = await change(base);
+      if (held != null && identical(changed, base)) return base;
+      final next = changed.withApprovers(
+        await _withSelfApprover(changed.approvers),
+      );
+      final sealed = await tomSecretsSealHostKeys(
+        next,
+        writer: trust.device,
+        signer: await trust.approverKey(),
+        serverSlot: serverSlot,
+        written: now,
+      );
+      try {
+        await _serial(
+          () => _vaults.writeBesidePrimaryOver(
+            tomSecretsHostKeysPath(host),
+            sealed.file,
+            baseRevision: held?.revision,
+          ),
+        );
+      } on TomSecretsSaveException catch (e) {
+        if (e.reason != 'stale_base' || attempt >= 3) rethrow;
+        continue;
+      }
+      await _device?.seeVersions({_hostKeysSeen(host): sealed.keys.version});
+      log.info('host_keys_written', {
+        'host': host,
+        'version': sealed.keys.version,
+      });
+      return sealed.keys;
+    }
+  }
+
+  @override
+  Future<void> changeServerGrants(
+    String host,
+    Future<void> Function(TomSecretsGrantStore grants) change,
+  ) => updateServerKeys(host, (keys) async {
+    final store = TomSecretsHostKeysGrants(keys);
+    await change(store);
+    return store.changed ? store.keys : keys;
+  });
+
+  @override
+  Future<TomSecretsGrantStore?> readServerGrants(String host) async {
+    final held = await _readHostKeysOf(host);
+    return held == null ? null : TomSecretsHostKeysGrants(held.keys);
+  }
+
+  /// The lasting [decision] of an approval code [code] shown on the server
+  /// [host] (`approval.issue`), written into its key file: the request it
+  /// published with that code (protocol.md 7.5) answered as the watch
+  /// answers it, its grants and an approval record. Whether it was written;
+  /// a request not published (or no longer) is not, and the token alone
+  /// answers it once.
+  Future<bool> _writeIssuedDecision(
+    String host,
+    String code,
+    String decision, {
+    Object? secret,
+    Object? pin,
+  }) async {
+    final approvals = _approvals;
+    if (approvals == null) return false;
+    try {
+      final list = await watchApprovals(host);
+      final wanted = tomSecretsNormalizeCode(code);
+      final request = list?.requests
+          .where(
+            (r) => tomSecretsNormalizeCode('${r['approvalCode']}') == wanted,
+          )
+          .firstOrNull;
+      if (request == null) {
+        log.info('issued_not_written', {'host': host, 'reason': 'unpublished'});
+        return false;
+      }
+      await approvals.answerPublished(
+        host,
+        request,
+        TomSecretsApprovalAnswer(
+          decision: decision,
+          secret: secret is String ? secret : 'ref',
+          approver: trust.device,
+          pin: pin,
+        ),
+      );
+      return true;
+    } on Object catch (e) {
+      log.info('issued_not_written', {
+        'host': host,
+        'error': e.runtimeType.toString(),
+      });
+      return false;
+    }
+  }
+
+  /// `host.keys.get` (protocol.md 6.10): what the server [host]'s key file
+  /// holds, without a secret: its version, writer, vaults (by name and
+  /// locator), approvers and how many signed objects; and the vaults of the
+  /// primary's list it may be given.
+  Future<Map<String, Object?>> hostKeysReport(String host) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    if (!isServerHost(host)) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$host is no server in server mode',
+        reason: 'not_server',
+      );
+    }
+    final held = await _readHostKeysOf(host);
+    final keys = held?.keys;
+    return {
+      'host': host,
+      'exists': keys != null,
+      if (keys != null) ...{
+        'version': keys.version,
+        'writer': ?keys.writer,
+        'written': ?keys.written?.toIso8601String(),
+        'vaults': [
+          for (final v in keys.vaults)
+            if (!v.removed) {'name': v.name, 'locator': v.keys!.locator},
+        ],
+        'approvers': [for (final a in keys.approvers) a.device],
+        'grants': keys.grants.length,
+      },
+      'available': [
+        for (final k in TomSecretsPrimaryVaults(primary.file).list())
+          {'name': k.name, 'locator': k.locator},
+      ],
+    };
+  }
+
+  /// `host.keys.set` (protocol.md 6.10): the server [host] serves the
+  /// vaults [names] of the primary's list from now on: each written into
+  /// its key file with its keys as the primary lists them, the ones no
+  /// longer named removed, the shared configuration with them. Answers the
+  /// key file's new version. Throws [TomSecretsSaveException] (`not_found`
+  /// with reason `vault` for a name the primary does not list).
+  Future<int> setHostKeys(String host, List<String> names) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final listed = {
+      for (final k in TomSecretsPrimaryVaults(primary.file).list()) k.name: k,
+    };
+    for (final name in names) {
+      if (!listed.containsKey(name)) {
+        throw TomSecretsSaveException(
+          'not_found',
+          'the primary lists no vault $name',
+          reason: 'vault',
+        );
+      }
+    }
+    final configYaml = TomSecretsMetadata.read(primary.file).configYaml;
+    final written = await updateServerKeys(host, (keys) async {
+      var next = keys;
+      for (final v in keys.vaults) {
+        if (!v.removed && !names.contains(v.name)) {
+          next = next.withoutVault(v.name);
+        }
+      }
+      for (final name in names) {
+        final now = next.vault(name)?.keys;
+        final want = listed[name]!;
+        if (now == null || !_sameServedKeys(now, want)) {
+          next = next.withVault(want);
+        }
+      }
+      if (next.configYaml != configYaml) next = next.withConfig(configYaml);
+      return next;
+    });
+    log.info('host_keys_set', {'host': host, 'vaults': names.length});
+    return written.version;
+  }
+
+  static bool _sameServedKeys(TomSecretsVaultKeys a, TomSecretsVaultKeys b) {
+    bool sameBytes(Uint8List? x, Uint8List? y) =>
+        x == null || y == null ? x == y : base64.encode(x) == base64.encode(y);
+    return a.locator == b.locator &&
+        a.password == b.password &&
+        a.outerKey == b.outerKey &&
+        a.previousOuterKey == b.previousOuterKey &&
+        a.githubToken == b.githubToken &&
+        a.githubTokenExpires == b.githubTokenExpires &&
+        a.expires == b.expires &&
+        a.nextPassword == b.nextPassword &&
+        a.nextOuterKey == b.nextOuterKey &&
+        sameBytes(a.keyFile, b.keyFile) &&
+        sameBytes(a.nextKeyFile, b.nextKeyFile);
+  }
 
   @override
   TomSecretsGrantReader? get grantReader {
@@ -6822,15 +7141,32 @@ final class _AdminSession {
             !tomSecretsDecisions.contains(decision)) {
           return malformed('approval');
         }
+        final String token;
         try {
-          connection.send({
-            'op': 'approvalToken',
-            'id': id,
-            'token': approvals.issue(host, code, decision),
-          });
+          token = approvals.issue(host, code, decision);
         } on StateError {
           connection.sendError(id, 'not_found', 'no paired host $host');
+          return;
         }
+        // A server in server mode (protocol.md 6.11): a lasting decision is
+        // written into its key file by this device, for the request it
+        // published with that code (the token itself only answers it).
+        bool? written;
+        if (decision != 'once' && service.isServerHost(host)) {
+          written = await service._writeIssuedDecision(
+            host,
+            code,
+            decision,
+            secret: m['secret'],
+            pin: m['pin'],
+          );
+        }
+        connection.send({
+          'op': 'approvalToken',
+          'id': id,
+          'token': token,
+          'written': ?written,
+        });
       case 'grants.list':
         // Grant maintenance (protocol.md 7.3): tsm only where command-line
         // approvals are on, as for `tsm allow`.
@@ -9261,6 +9597,55 @@ final class _AdminSession {
       case 'github.signOut':
         await service.signOutOfGitHub();
         connection.send({'op': 'ok', 'id': id});
+      // A server's key file (protocol.md 6.10): its vaults, read and
+      // changed by one of its approvers.
+      case 'host.keys.get' || 'host.keys.set':
+        final host = m['host'];
+        final names = m['vaults'];
+        if (host is! String ||
+            (op == 'host.keys.set' &&
+                (names is! List || names.any((n) => n is! String)))) {
+          connection.sendError(
+            id,
+            'malformed',
+            op == 'host.keys.set'
+                ? 'host.keys.set names a host and its vaults'
+                : 'host.keys.get names a host',
+            {'reason': 'host'},
+          );
+          return;
+        }
+        if (op == 'host.keys.set' && !isApp) {
+          connection.sendError(id, 'denied', 'only the manager app', {
+            'reason': 'wrong_executable',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        try {
+          if (op == 'host.keys.get') {
+            connection.send({
+              'op': 'hostKeys',
+              'id': id,
+              ...await service.hostKeysReport(host),
+            });
+          } else {
+            final version = await service.setHostKeys(host, [
+              for (final n in names! as List) n as String,
+            ]);
+            connection.send({'op': 'ok', 'id': id, 'version': version});
+          }
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
       case 'approve' ||
           'approval.redeem' ||
           'approval.issue' ||
@@ -9274,7 +9659,18 @@ final class _AdminSession {
           'audit.query' ||
           'approvals.watch' ||
           'approvals.watch.answer':
-        await _approvalRequest(id, op, m);
+        try {
+          await _approvalRequest(id, op, m);
+          // A server's key file that could not be written (protocol.md
+          // 6.10): what refused it.
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
       default:
         connection.sendError(id, 'unsupported', 'unknown op $op', {'op': op});
     }
