@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.57.0
+
+- Device security profiles (protocol.md 6.12): the service reads its
+  profile from its device record (in server mode from its key file), signed
+  by an approver, and is `production` without one that verifies. The vault
+  kinds the profile does not serve are closed to programs at once; a
+  development vault's relaxed checks apply only where the profile allows
+  them, tightened by the `security.*` device settings (a looser value is
+  ignored and named in `status.securityProfile`). `device.profile` sets a
+  device's profile (a development profile with the master password typed
+  again; `tsm` only with command-line approvals on), audited and told as
+  `security_profile`; for a server the statement goes into its key file
+  with the vaults it may not serve taken off. An approver refuses giving a
+  server a vault its profile may not serve, a server refuses a key file
+  that names one, a `dev-server` a `servedStores` of another kind. The
+  approval prompt names the asking device's profile, `pair.list` each
+  device's verified profile.
+
 ## 0.56.0
 
 - A server in server mode gets a slot only in the per-device vaults it

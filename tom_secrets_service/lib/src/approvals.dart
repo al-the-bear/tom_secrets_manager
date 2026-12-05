@@ -83,6 +83,9 @@ abstract interface class TomSecretsApprovalHost {
   /// no grant; its approvers write them into its key file.
   bool get serverMode;
 
+  /// This device's security profile (protocol.md 6.12), its id.
+  String get securityProfileId;
+
   /// Whether [host] runs in server mode (its device record in the primary
   /// says so): its grants are kept in its key file `hosts/<host>.tsmx`, not
   /// in the primary's `tsm.grants/<host>` (protocol.md 6.10, 6.11).
@@ -259,7 +262,7 @@ final class _Waiting {
   int badTokens = 0;
   Timer? timer;
 
-  Map<String, Object?> event(String host) => {
+  Map<String, Object?> event(String host, {String profile = 'production'}) => {
     'op': 'approval_needed',
     'approvalId': approvalId,
     'host': host,
@@ -293,6 +296,9 @@ final class _Waiting {
         for (final r in TomSecretsDevelopmentRelaxation.values)
           if (batch.relaxations.contains(r)) r.id,
       ],
+    // The asking device's security profile (protocol.md 6.12), which the
+    // prompt shows.
+    'profile': profile,
   };
 
   /// Whether the client asked for a client token.
@@ -531,7 +537,8 @@ final class TomSecretsApprovals
 
   /// The waiting requests' `approval_needed` events.
   List<Map<String, Object?>> get waitingEvents => [
-    for (final w in _waiting.values) w.event(service.host),
+    for (final w in _waiting.values)
+      w.event(service.host, profile: service.securityProfileId),
   ];
 
   /// The requests this host publishes for its approvers (protocol.md 7.5,
@@ -549,7 +556,8 @@ final class TomSecretsApprovals
           !w.confirmOnly &&
           !w.browser)
         {
-          ...w.event(service.host)..remove('op'),
+          ...w.event(service.host, profile: service.securityProfileId)
+            ..remove('op'),
           'since': w.since.toIso8601String(),
           'expires': ?w.expires?.toIso8601String(),
         },
@@ -1290,7 +1298,10 @@ final class TomSecretsApprovals
         ),
       );
     });
-    final event = waiting.event(service.host);
+    final event = waiting.event(
+      service.host,
+      profile: service.securityProfileId,
+    );
     service.emitToApprovers(event);
     for (final link in _links) {
       unawaited(link.session.send(event));

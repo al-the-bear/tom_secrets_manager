@@ -14,6 +14,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -93,6 +94,7 @@ void main() {
   Future<void> start({
     Set<TomSecretsDevelopmentRelaxation>? relaxations,
     bool approvals = true,
+    String? profile = 'dev-workstation',
   }) async {
     await _makeDevelopment(demo, relaxations);
     service = await demo.start(
@@ -102,6 +104,15 @@ void main() {
     admin = await TomSecretsAdminClient.connect(demo.runtime(), demo.adminKey);
     addTearDown(admin.close);
     await admin.unlock(primaryPassword);
+    // The relaxations reach a device of a development profile only
+    // (protocol.md 6.12).
+    if (profile != null) {
+      await admin.requestSealed(
+        'device.profile',
+        fields: {'device': service.trust.device, 'profile': profile},
+        sealed: {'password': utf8.encode(primaryPassword)},
+      );
+    }
     await admin.request('subscribe');
   }
 

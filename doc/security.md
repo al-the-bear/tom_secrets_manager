@@ -1512,6 +1512,61 @@ and its record names the vault keys it held, which the app offers to
 rotate: a copy taken before the revocation still opens those vaults until
 they are.
 
+### Security profiles
+
+Every device runs one of three security profiles (protocol.md 6.12). They
+let development servers and developer machines skip checks that cost
+convenience, without weakening anything else:
+
+| Profile | For | Vaults it serves | Relaxed checks |
+| --- | --- | --- | --- |
+| `production` (the default; a missing or unknown value too) | servers and desktops with real secrets | every kind | none |
+| `dev-server` | development and test servers | `development` vaults only | a development vault's relaxed checks |
+| `dev-workstation` | a developer's desktop or laptop | `development` vaults (relaxed), `personal` and `shared` vaults (full checks), no `system` vault | a development vault's relaxed checks; the development audit may stay on the device |
+
+What keeps a profile from opening a hole:
+
+- **A relaxation reaches only the secrets of `development` vaults.** A
+  development vault names the checks it relaxes (injection variables, the
+  folder pin, no pin by default, the `tsm run` command pin, the prompts'
+  limits, the folder preselected); they apply only where the device's
+  profile allows them, so on `production` a development vault gets every
+  check. A request that also names a secret of another kind is decided
+  strictly.
+- **The profile is not a local setting.** It is a statement
+  (`tsm-profile-v1`) signed by the approver device that set it, kept in the
+  device's record in the primary and, for a server in server mode, in its
+  key file. A device reads it from there only, checks the signature
+  against the approver's key in its own record (in server mode, against
+  the approvers it recorded at pairing) and is `production` without one
+  that verifies. A device setting (`security.<feature>`) can turn a
+  relaxation off, never on beyond what the profile allows: a looser value
+  is ignored and named in `status`.
+- **A development profile needs the master password, typed again**, on a
+  trusted device (the app's Pairing screen, `tsm devices profile` with
+  command-line approvals on); back to `production` needs nothing. Every
+  change is in the audit log and told to the devices that see it.
+- **What a profile may not serve is closed at once.** A device made
+  `dev-workstation` stops serving its system vaults; a server's approver
+  takes the vaults its new profile may not serve off its key file in the
+  same write, refuses to give them back (`profile`), and a server whose key
+  file names one anyway (written by an older approver) refuses the whole
+  file and serves nothing.
+
+**Never relaxed on any profile:** the peer measurement, grants and
+approvals for every program, the identity-key pinning, the rollback check,
+the data folder's permissions, and the signatures on grants and key files.
+
+**What a profile does not protect.** A `dev-workstation` holds the primary
+and with it every vault's keys, as any desktop does: its profile limits
+what programs are served, not what an attacker with the user's session
+reads from the unlocked service. A development vault is for secrets whose
+loss is acceptable: its relaxed checks let a program carrying an injection
+variable, or a changed file beside a granted program, read it. Whoever
+holds the master password can set any profile, as they can do anything
+else. (`core/security_profile.dart`, `service/service.dart`
+`_applyProfile`, `setSecurityProfile`.)
+
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are

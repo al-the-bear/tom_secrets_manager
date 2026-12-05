@@ -1265,6 +1265,35 @@ final class TomSecretsVaultSet {
   /// Whether development vaults are served without being named in
   /// `servedStores`: not on a server (protocol.md 6.3).
   bool _serveDevelopment = true;
+
+  /// The kinds of vault the device's security profile lets it serve
+  /// (protocol.md 6.12); a vault of another kind stays open for the app's
+  /// editing path but no client reaches it.
+  Set<TomSecretsVaultKind> _servedKinds = TomSecretsVaultKind.values.toSet();
+
+  /// The kinds of vault served ([servedKinds] set: the stores are made
+  /// again at once, so a vault of a kind the profile no longer allows is
+  /// closed to clients now).
+  Set<TomSecretsVaultKind> get servedKinds => _servedKinds;
+  set servedKinds(Set<TomSecretsVaultKind> kinds) {
+    if (kinds.length == _servedKinds.length &&
+        _servedKinds.containsAll(kinds)) {
+      return;
+    }
+    _servedKinds = Set.unmodifiable(kinds);
+    final machine = _machine;
+    if (machine != null && (_serverMode || _primary != null)) {
+      _rebuildOpened(machine);
+    }
+  }
+
+  /// The kind of the open vault [name] (its metadata), or null when it is
+  /// not open.
+  TomSecretsVaultKind? kindOf(String name) {
+    final opened = _opened[name] ?? _editOnly[name];
+    return opened == null ? null : TomSecretsMetadata.read(opened.file).kind;
+  }
+
   int _epoch = 0;
 
   TomSecretsOpenedVault? _primaryHeld;
@@ -4171,6 +4200,7 @@ final class TomSecretsVaultSet {
       stores: [
         for (final store in stores)
           if ((_servePrimary || store.name != _primaryName) &&
+              _servedKinds.contains(store.metadata.kind) &&
               (_serveDevelopment ||
                   store.metadata.kind != TomSecretsVaultKind.development ||
                   (_served?.contains(store.name) ?? false)))

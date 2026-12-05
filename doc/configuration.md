@@ -281,6 +281,7 @@ e.g. `serviceLock.idleSeconds`.
 | `memberKeyAgeMonths` | int, 1..120 | 24 | rotation age of the member key |
 | `browserDevelopmentExtension` | bool | `false` | a development build (`-Dtsm.development=true`) admits the browser extension's development build, whose key is public; a release build refuses to turn it on (`release_build`) |
 | `allowedInjectionVariables` | list of names (`tsm`: comma-separated), may be cleared | none | the injection variables (protocol.md 7.1) a requesting process may carry on this device, whatever their values; a request carrying another is refused (`injected`) |
+| `security.<feature>` | bool, may be cleared | the profile's | turns a relaxation of the device's security profile (protocol.md 6.12) off, or on where the profile allows it; never looser than the profile (a looser value is ignored and named in `status`). The features: `injectionVariables`, `folderPin`, `pins`, `tsmRunCommand`, `prompts`, `folderDecision` (a development vault's relaxed checks), `serveDerivationSource`, `quieterAlerts`, `ageReminders` (`false` relaxes), `auditShipDevelopment` (`false` relaxes, `dev-workstation` only) |
 | `quickUnlockPin` | bool | `false` | quick unlock with a PIN is on; set by `quickUnlock.set` and `.remove`, never by `settings.set`, and not listed by `tsm settings`. The PIN (6 characters or more, letters allowed) and the keys it seals live in the service's memory only |
 
 A lock policy holds:
@@ -406,11 +407,15 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
 | `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
-| `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON), `tsm.addresses` (its network addresses, JSON, written by the device itself) and `tsm.addresses-seen`, `tsm.labels` (the user's labels, JSON) | the device records |
+| `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON), `tsm.addresses` (its network addresses, JSON, written by the device itself) and `tsm.addresses-seen`, `tsm.labels` (the user's labels, JSON), `tsm.server-mode`, `tsm.held-primary`, `tsm.served-vaults` (a server's served vault identities, JSON), `tsm.security-profile` (the device's security profile statement `tsm-profile-v1`, signed by the approver that set it, JSON; absent: `production`, protocol.md 6.12) | the device records |
 | `.tom-secrets/rotations` | `tsm.rotation.kind`, `tsm.rotation.target`, `tsm.rotation.old-key-id`, `tsm.rotation.new-key-id`, `tsm.rotation.started`, `tsm.rotation.switched`, `tsm.rotation.ends`, `tsm.rotation.by`, `tsm.rotation.pending` | the rotation records (kinds `member-key`, `shared-vault`, `vault-keys`, `repository-key`) |
 | `tsm.grants/<host>` (primary) | `tsm.kind`, the signatures, `lastUsed` | the grants of each host |
 | `tsm.sharing` (primary) | the `member-key` entry (with `tsm.signingKey`, its own signing key's id); `member` entries with `tsm.recipient`, `tsm.fingerprint`, `tsm.signingKey`, `tsm.checked` | the member key and the members |
 | `@host:<host>/.tom-secrets/device` | the device key (vault mode) | the device settings container's key |
+
+A server's key file (`hosts/<host>.tsmx`, protocol.md 6.10) carries the
+server's security profile statement in its grants list, so the server
+reads it from there.
 
 A vault with per-device keys holds one slot per paired device, at most 254;
 each device opens it with its slot secret (`tsm.slot-key.<device>` in the

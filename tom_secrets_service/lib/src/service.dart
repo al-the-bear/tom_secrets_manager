@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.56.0';
+const String tomSecretsServiceVersion = '0.57.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1393,6 +1393,9 @@ final class TomSecretsService
       // is taken as current; what rises is kept.
       await _takeUpVersions();
       _vaults.checkVersions();
+      // The security profile (protocol.md 6.12) decides what is served
+      // before any store is.
+      await _applyProfile();
       await _vaults.openStores(
         machine: machine,
         served: settings.servedStores,
@@ -1519,6 +1522,225 @@ final class TomSecretsService
   @override
   bool get serverMode => config.bootstrap.serverMode;
 
+  // ── The security profile (protocol.md 6.12) ─────────────────────────
+
+  TomSecretsVerifiedProfile? _profile;
+  List<String> _profileIgnored = const [];
+  Set<TomSecretsProfileRelaxation> _profileRelaxations = const {};
+  String? _profileRefused;
+  final Map<String, String> _profilesSeen = {};
+
+  /// This device's security profile: its record's statement (in server mode
+  /// its key file's), signed by a recorded approver; `production` without
+  /// one that verifies.
+  TomSecretsSecurityProfile get securityProfile =>
+      _profile?.profile ?? TomSecretsSecurityProfile.production;
+
+  @override
+  String get securityProfileId => securityProfile.id;
+
+  /// The relaxations in effect for development secrets: the profile's,
+  /// tightened by the `security.*` device settings.
+  Set<TomSecretsProfileRelaxation> get profileRelaxations =>
+      _profileRelaxations;
+
+  /// Reads this device's profile (its record, or in server mode its key
+  /// file) and applies it: the vault kinds served, the relaxations in
+  /// effect, the local settings that would loosen it ignored (named in
+  /// status). In server mode a key file naming a vault the profile may not
+  /// serve is refused: nothing is served. The other devices' profiles are
+  /// watched, so a change made elsewhere is told (`security_profile`).
+  Future<void> _applyProfile() async {
+    final trust = _trust;
+    final self = trust?.device ?? config.host;
+    TomSecretsVerifiedProfile? verified;
+    if (serverMode) {
+      final keys = _hostKeys;
+      if (keys != null && trust != null) {
+        verified = await tomSecretsVerifySecurityProfile(
+          config.host,
+          keys.securityProfiles,
+          (approver) => trust.approver(approver)?.approverKey,
+        );
+      }
+    } else if (_vaults.primary case final primary?) {
+      final records = TomSecretsDeviceRecords(primary.file).list();
+      verified = await tomSecretsRecordedSecurityProfile(self, records);
+      for (final r in records) {
+        if (r.device == self || r.isRevoked) continue;
+        final other =
+            (await tomSecretsRecordedSecurityProfile(
+              r.device,
+              records,
+            ))?.profile ??
+            TomSecretsSecurityProfile.production;
+        final seen = _profilesSeen[r.device];
+        _profilesSeen[r.device] = other.id;
+        if (seen != null && seen != other.id) {
+          log.info('security_profile_seen', {
+            'device': r.device,
+            'profile': other.id,
+          });
+          _emit({
+            'op': 'security_profile',
+            'device': r.device,
+            'profile': other.id,
+          });
+        }
+      }
+    }
+    final before = securityProfile;
+    _profile = verified;
+    final profile = securityProfile;
+    final ignored = <String>[];
+    _profileRelaxations = tomSecretsEffectiveRelaxations(
+      profile,
+      settings.security,
+      ignored: ignored,
+    );
+    if (ignored.isNotEmpty && ignored.join() != _profileIgnored.join()) {
+      log.info('security_settings_ignored', {'settings': ignored.join(',')});
+    }
+    _profileIgnored = ignored;
+    var kinds = profile.servedKinds;
+    _profileRefused = null;
+    if (serverMode) {
+      for (final s in _vaults.status) {
+        final kind = _vaults.kindOf(s.name);
+        if (kind != null && !profile.serves(kind)) _profileRefused = s.name;
+      }
+      if (_profileRefused != null) {
+        kinds = const {};
+        _hostKeysState = {
+          ..._hostKeysState,
+          'state': 'refused',
+          'reason': 'profile',
+        };
+        log.info('host_keys_refused', {
+          'reason': 'profile',
+          'store': _profileRefused,
+        });
+      }
+    }
+    _vaults.servedKinds = kinds;
+    if (before != profile) {
+      log.info('security_profile', {'profile': profile.id});
+      _emit({'op': 'security_profile', 'device': self, 'profile': profile.id});
+    }
+  }
+
+  /// The profile part of `status`.
+  Map<String, Object?> get _profileReport => {
+    'profile': securityProfile.id,
+    'approver': ?_profile?.approver,
+    if (_profile?.set case final set?) 'set': set.toIso8601String(),
+    if (_profileIgnored.isNotEmpty) 'ignored': _profileIgnored,
+    'refused': ?_profileRefused,
+  };
+
+  /// `device.profile` (protocol.md 6.12): [device]'s security profile set to
+  /// [profile], as a statement signed by this device's approver key in its
+  /// record (in a server's key file too, whose vaults the profile may not
+  /// serve are taken off), audited and told to the subscribers. The caller
+  /// checked the master password for a development profile. Throws
+  /// [TomSecretsSaveException] (`locked`, `not_found` / `device`).
+  Future<void> setSecurityProfile(
+    String device,
+    TomSecretsSecurityProfile profile, {
+    required String by,
+  }) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final self = trust.device;
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(device);
+    if (device != self && (record == null || record.isRevoked)) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'no paired device $device',
+        reason: 'device',
+      );
+    }
+    final statement = await tomSecretsSignSecurityProfile(
+      device: device,
+      profile: profile,
+      approver: self,
+      key: await trust.approverKey(),
+      set: now,
+    );
+    records.put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        securityProfile: statement,
+      ),
+    );
+    await savePrimary();
+    _audit?.add(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: {'kind': 'security-profile', 'exe': 'set by $by on $self'},
+        refs: ['profile:$device=${profile.id}'],
+        outcome: 'security_profile',
+        approver: self,
+      ),
+    );
+    log.info('security_profile_set', {'device': device, 'profile': profile.id});
+    if (record != null && record.serverMode && trust.host(device) != null) {
+      // The server reads it from its key file; what it may no longer serve
+      // leaves the file now.
+      final written = await updateServerKeys(device, (keys) async {
+        var next = keys.withSecurityProfile(statement);
+        for (final v in keys.vaults) {
+          if (v.removed) continue;
+          final kind = _vaults.kindOf(v.name);
+          if (kind == null ? profile.isDevelopment : !profile.serves(kind)) {
+            next = next.withoutVault(v.name);
+          }
+        }
+        return next;
+      });
+      await _recordServerKeys(device, written);
+    }
+    _profilesSeen[device] = profile.id;
+    if (device == self) {
+      await _applyProfile();
+    } else {
+      _emit({
+        'op': 'security_profile',
+        'device': device,
+        'profile': profile.id,
+      });
+    }
+  }
+
+  /// Refuses (`denied`, reason `profile`) giving the server [host] the
+  /// vaults [names] when its profile may not serve one of them: a vault
+  /// whose kind this device cannot read is refused for a development
+  /// profile.
+  Future<void> _checkServerProfile(String host, List<String> names) async {
+    final primary = _vaults.primary;
+    if (primary == null) return;
+    final profile =
+        (await tomSecretsRecordedSecurityProfile(
+          host,
+          TomSecretsDeviceRecords(primary.file).list(),
+        ))?.profile ??
+        TomSecretsSecurityProfile.production;
+    for (final name in names) {
+      final kind = _vaults.kindOf(name);
+      if (kind == null ? profile.isDevelopment : !profile.serves(kind)) {
+        throw TomSecretsSaveException(
+          'denied',
+          '$host runs the ${profile.id} profile and may not serve $name '
+              '(${kind?.name ?? 'its kind is not known here'})',
+          reason: 'profile',
+        );
+      }
+    }
+  }
+
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
   String? _hostKeysRevision;
@@ -1592,12 +1814,17 @@ final class TomSecretsService
       _hostKeysRevision = null;
       await _fetchHostKeys();
       final keys = _hostKeys;
+      // The security profile (protocol.md 6.12) decides what is served
+      // before any store is, and once they are open, whether the key file
+      // names a vault its profile may not serve.
+      await _applyProfile();
       await _vaults.openServerStores(
         keyFileLocator: locator,
         vaults: keys?.served ?? const [],
         configYaml: keys?.configYaml,
         machine: machine,
       );
+      await _applyProfile();
       _vaults.checkVersions();
       await _startUnlocked();
     } on Object {
@@ -1928,6 +2155,9 @@ final class TomSecretsService
           report = await _vaults.refresh(force: true);
           if (isLocked) return report;
         }
+        // A new key file or primary may change the profile, a vault
+        // reopened its kind.
+        if (hostKeysTaken || report.reopened.isNotEmpty) await _applyProfile();
         report.states.forEach(_emitState);
         for (final name in report.reopened) {
           _emit({
@@ -2675,6 +2905,8 @@ final class TomSecretsService
     'service': {'version': tomSecretsServiceVersion, 'start': startedAt},
     // Server mode (protocol.md 6.11): the key file in place of a primary.
     'mode': serverMode ? 'server' : 'primary',
+    // The security profile (protocol.md 6.12), read while unlocked.
+    if (!isLocked) 'securityProfile': _profileReport,
     if (serverMode)
       'hostKeys': {
         'locator': config.bootstrap.hostKeys,
@@ -3291,6 +3523,7 @@ final class TomSecretsService
         );
       }
     }
+    await _checkServerProfile(host, names);
     final configYaml = TomSecretsMetadata.read(primary.file).configYaml;
     final written = await updateServerKeys(host, (keys) async {
       var next = keys;
@@ -5013,6 +5246,22 @@ final class TomSecretsService
         );
       }
     }
+    // A dev-server serves development vaults only (protocol.md 6.12).
+    if (served is List &&
+        securityProfile == TomSecretsSecurityProfile.devServer) {
+      final other = [
+        for (final s in served)
+          if (_vaults.kindOf('$s') != TomSecretsVaultKind.development) '$s',
+      ];
+      if (other.isNotEmpty) {
+        throw TomSecretsSettingsRefused(
+          'denied',
+          'profile',
+          'this device runs the dev-server profile and serves development '
+              'vaults only, not ${other.join(', ')}',
+        );
+      }
+    }
     final old = settings.toJson();
     final value = TomSecretsDeviceSettings.fromJson(
       map,
@@ -5067,6 +5316,8 @@ final class TomSecretsService
     TomSecretsDeviceSettings value,
   ) async {
     _vaults.keepUnwrittenSaves = !value.offlineCache;
+    // The `security.*` switches tighten the profile's relaxations at once.
+    if (!isLocked) await _applyProfile();
     if (old.offlineCache && !value.offlineCache) {
       // Turned off: no vault file stays on the disk.
       final files = await _offlineCache.wipe();
@@ -7105,7 +7356,12 @@ final class _ClientSession {
       if (m == null) return const {};
       stores.add(m);
     }
-    return tomSecretsRequestRelaxations(stores);
+    // Only what the device's security profile allows (protocol.md 6.12):
+    // none on `production`.
+    return tomSecretsProfileDevelopmentRelaxations(
+      tomSecretsRequestRelaxations(stores),
+      service.profileRelaxations,
+    );
   }
 
   bool _isSystemStore(TomSecretsResolver resolver, String store) =>
@@ -8450,10 +8706,24 @@ final class _AdminSession {
           );
           connection.send({'op': 'ok', 'id': id});
         case 'pair.list':
+          final devices = service.pairedDevices;
           connection.send({
             'op': 'pairedDevices',
             'id': id,
-            'devices': [for (final d in service.pairedDevices) d.toJson()],
+            'devices': [
+              for (final d in devices)
+                {
+                  ...d.toJson(),
+                  // The profile its signed statement verifies to (protocol.md
+                  // 6.12); `production` without one.
+                  'profile':
+                      (await tomSecretsRecordedSecurityProfile(
+                        d.device,
+                        devices,
+                      ))?.profile.id ??
+                      'production',
+                },
+            ],
           });
       }
     } on ArgumentError catch (e) {
@@ -8718,9 +8988,11 @@ final class _AdminSession {
   Future<bool> _passwordProven(
     int id,
     String op,
-    Map<String, Object?> m,
-  ) async {
-    if (claimed) return true;
+    Map<String, Object?> m, {
+    bool typed = false,
+  }) async {
+    // [typed]: the password typed again, whatever the connection proved.
+    if (claimed && !typed) return true;
     final key = _bundleKey;
     if (key == null || m['password'] == null) {
       connection.sendError(id, 'denied', 'the master password is needed', {
@@ -10235,6 +10507,54 @@ final class _AdminSession {
         connection.send({'op': 'ok', 'id': id});
       // A device paired before server mode moved into it (protocol.md
       // 6.11): made a server by an approver, then switched on the server.
+      // A device's security profile (protocol.md 6.12): a development
+      // profile only with the master password typed again; tsm only where
+      // command-line approvals are on.
+      case 'device.profile':
+        final device = m['device'];
+        final profile = TomSecretsSecurityProfile.of(m['profile'] as String?);
+        if (device is! String || profile == null) {
+          connection.sendError(
+            id,
+            'malformed',
+            'device.profile names a device and a profile (production, '
+                'dev-server, dev-workstation)',
+            {'reason': 'profile'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !service.trust.cliApprovals) {
+          connection.sendError(
+            id,
+            'denied',
+            'command-line approvals are off on this device',
+            {'reason': 'cli_approvals_off'},
+          );
+          return;
+        }
+        if (profile.isDevelopment &&
+            !await _passwordProven(id, 'device.profile', m, typed: true)) {
+          return;
+        }
+        try {
+          await service.setSecurityProfile(
+            device,
+            profile,
+            by: isApp ? 'app' : 'tsm',
+          );
+          connection.send({'op': 'ok', 'id': id, 'profile': profile.id});
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
       case 'host.serverMode':
         final host = m['host'];
         final names = m['vaults'];

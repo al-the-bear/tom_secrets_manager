@@ -436,8 +436,9 @@ reminders' days, are in the configuration reference's
   device's slot secret (`tsm.slot-key.<device>` in the keychain): one slot
   per paired device, at most 254; a server in server mode has one only in
   the vaults its key file gives it, which its approver writes again when
-  it gives or takes a vault (and fits at its unlock). Revoking a device, setting a slot key by
-  hand or forgetting a revoked device's record is a **device change**:
+  it gives or takes a vault (and fits at its unlock). Revoking a device,
+  setting a slot key by hand or forgetting a revoked device's record is a
+  **device change**:
   another device recorded as an approver at pairing approves it over the
   approval link (the app's Pairing screen), and only where no other device
   can, the master password carries it out.
@@ -493,6 +494,30 @@ approvers' public keys and the configuration of its vaults (protocol.md
   master password, a claim included (`tsm start` keeps the admin key), and
   `tsm settings set` (a paired desktop changes the settings over the
   approval link).
+
+## Security profiles
+
+Every device runs a security profile (protocol.md 6.12), shown by `tsm
+status` (`profile …`) and the app:
+
+- `production` (the default): every vault, every check.
+- `dev-server`: only development vaults, with the checks they relax.
+- `dev-workstation`: development vaults with their relaxed checks,
+  personal and shared vaults with every check, no system vault.
+
+The profile is a statement signed by the approver device that set it, in
+this device's record (in server mode, in its key file); the service reads
+it at the unlock and after each refresh that brings a new primary or key
+file, and is `production` without one that verifies. A vault the profile
+does not serve is closed to programs at once. The device settings
+`security.<feature>` (`tsm settings`) can turn a relaxation off; a value
+that would loosen the profile is ignored, logged
+(`security_settings_ignored`) and named in status. Setting a development
+profile takes the master password typed again (the app's Pairing screen,
+`tsm devices profile`); every change is in the audit log
+(`security_profile`). In server mode a key file naming a vault the profile
+may not serve is refused (`hostKeys` `refused`, reason `profile`) and
+nothing is served until an approver writes a fitting one.
 
 ## Its states
 
@@ -556,6 +581,9 @@ $ tsm status --json
     "start": 1795510800000
   },
   "mode": "primary",
+  "securityProfile": {
+    "profile": "production"
+  },
   "quickUnlock": {
     "pin": false,
     "pinArmed": false,
