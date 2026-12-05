@@ -998,6 +998,27 @@ again. A folder only an administrator writes (`/usr/bin`, `%ProgramFiles%`)
 pins the program file alone. A pin recorded before takes the folder as it
 is at its next use. (`service/identity.dart` `tomSecretsPinnedState`.)
 
+**Development vaults.** A vault of kind `development` holds the secrets of a
+development setup (a local database, a test account's token), where these
+checks are heavy: every edit in a project folder asks again, and a test
+runner starts programs with `PYTHONPATH` or `NODE_OPTIONS`. Its metadata
+names the checks it relaxes for its secrets (`tsm.development`; by default
+injection variables and the folder pin), each switched on or off in the
+app (the New vault dialog, the vault's "Development checks…"): injection
+variables, the folder beside a pinned program, the default pin (a lasting
+answer without a pin unless asked), a `tsm run` grant's command pin, the
+prompts' limits and wait (no hold-back, no cap on prompts per program, at
+least 10 minutes), and "Always for this folder" preselected. A value
+request is decided with the checks every vault it reads relaxes, so a
+request that also names a personal, shared or system secret is decided as
+strictly as that one; the browser host, the helpers' `match`, the passkeys
+and the ssh-agent are never relaxed. The prompt says which checks are
+relaxed. The metadata is part of the vault: whoever can write the vault
+decides its checks, as they decide its secrets. A machine without a
+desktop session serves a development vault only when `servedStores` names
+it. (`core/metadata.dart` `TomSecretsDevelopmentRelaxation`,
+`service/access.dart` `tomSecretsRequestRelaxations`, `service/approvals.dart`.)
+
 **The measurement stays pinned to its connection.** A process could connect,
 then `exec` into a program that holds a grant (the PID stays), while a
 forked sibling holding the same socket sends the requests and reads the
@@ -1654,6 +1675,12 @@ are held in memory.
 
 **Not protected against:**
 
+- **A development secret under its relaxed checks:** a program of the
+  user that starts a granted program with an injection variable, plants a
+  module beside it, or rebuilds a `tsm run` command reaches the development
+  secrets the vault relaxes those checks for, never a secret of another
+  kind. Keep in a development vault only what a development machine may
+  lose.
 - **A compromised session while unlocked:** code running as the user with
   the OS's debugging rights, administrator or root access, or malware inside
   a program the user approved, can reach what that session can.

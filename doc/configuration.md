@@ -246,7 +246,7 @@ e.g. `serviceLock.idleSeconds`.
 | `serviceLock` | lock policy | `idle`, 30 minutes | when the service locks itself |
 | `appLock` | lock policy | `idle`, 10 minutes | when the app locks its window |
 | `defaultEnvironment` | string, may be cleared (`key=`) | none | this machine's default `env` value (next unlock) |
-| `servedStores` | list of store names (`tsm`: comma-separated), may be cleared | every store | the vaults beside the primary this machine serves (next unlock) |
+| `servedStores` | list of store names (`tsm`: comma-separated), may be cleared | every store; on a machine without a desktop session every store but the development vaults | the vaults beside the primary this machine serves (next unlock); a server serves a development vault only when this names it |
 | `servePrimary` | bool | `true` | whether this machine serves the primary vault's own entries; `false` on a server, which still unlocks the primary for its keys and grants (next unlock) |
 | `refreshMinutes` | int, 0..1440 | 5 | the refresh interval; 0 switches the timer off |
 | `offlineCache` | bool | `false` | whether fetched files are also kept on the disk, so the service starts without GitHub; off, the vaults are in memory only and a save GitHub cannot take waits in memory; turning it off overwrites and deletes the files |
@@ -366,7 +366,8 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | --- | --- | --- |
 | `tsm.format` | `1` | the metadata's format |
 | `tsm.store` | `[a-z0-9][a-z0-9_-]*` | the store's name |
-| `tsm.kind` | `personal`, `shared`, `system` | the vault's kind (default `personal`) |
+| `tsm.kind` | `personal`, `shared`, `system`, `development` | the vault's kind (default `personal`) |
+| `tsm.development` | `injection-variables,folder-pin,pins,tsm-run-command,prompts,folder-decision`, or `none` | the checks a development vault relaxes (protocol.md 7.3); absent: `injection-variables,folder-pin` |
 | `tsm.purpose` | text | what the vault is for |
 | `tsm.dimensions` | `env=prod;region=eu` | a binding for the whole file |
 | `tsm.config` | YAML | the shared configuration (primary only) |
