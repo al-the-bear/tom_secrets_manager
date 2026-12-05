@@ -649,6 +649,34 @@ on. Fails with: exit 2 (a bad handover), exit 6 (`pairing`, with the
 exchange's failure), exit 7 (setup), `wrong_password` (three tries), and
 `denied` when the machine is set up already.
 
+### Pairing a server
+
+`tsm pair --server` pairs the machine as a server in server mode: it
+never receives the primary vault, its master password or any vault's keys
+in the pairing.
+
+1. The handover names `server`; the pairing mode refuses at once where the
+   identity key would lie in a plain file (Linux without `sudo tsm install
+   --system`).
+2. The exchange runs as above with the role `server` in the first message,
+   bound into the code's proof.
+3. The giving app's Pairing screen says "This is a server", offers every
+   vault but the primary and sends a server's bundle: the key file's
+   location `hosts/<device>.tsmx` beside the primary, the tokens pasted, its
+   public keys.
+4. The pairing mode sets the server up without a password (the device
+   settings under the identity key's derived key, the giver recorded, the
+   tokens, `bootstrap.yaml` with `host_keys:`) and answers `setUp` with
+   the identity key.
+5. The giving app keeps the device as a server (`pair.record`,
+   `serverMode`) and writes its key file with the vaults ticked
+   (`host.keys.set`).
+6. `tsm` starts the service, unlocks it without a password and fetches the
+   key file for half a minute: `keyfile … current version 1`.
+
+Fails as `tsm pair` does; exit 7 with `setup` for the missing system
+install, exit 6 with `refused` when a bundle of the wrong kind came.
+
 ### Through a GitHub repository
 
 This diagram shows pairing through a repository both devices can reach.

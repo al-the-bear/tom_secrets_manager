@@ -600,9 +600,21 @@ runs in server mode: the Pairing screen's **"Change…"** on the server's
 line chooses its vaults, and every grant you give it (its prompt, the
 approval watch, `tsm approve-code`, the Grants screen) goes into the file;
 the server's own approvals and the renewal of the grants it uses come to
-your desktop over the approval link, which writes them. Pairing a server
-straight into server mode follows in a later release. The service's guide
-(Server mode) has the details.
+your desktop over the approval link, which writes them. The service's
+guide (Server mode) has the details.
+
+**Pairing a server into server mode.** On Linux install the service for
+the system first (`sudo tsm install --system`), then pair with `--server`:
+
+```sh
+tsm pair 10.0.0.5:47900 7-guitar-orbit --device server1 --server
+```
+
+Your desktop's Pairing screen says "This is a server" and offers every
+vault but the primary: tick the ones it serves. The server gets no vault,
+no key and no master password in the pairing, only where its key file is;
+your desktop then writes the key file, and `tsm` starts and unlocks the
+service without a password and prints the key file's state.
 
 ## What it does not protect against
 
