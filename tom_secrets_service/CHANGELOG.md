@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.56.0
+
+- A server in server mode gets a slot only in the per-device vaults it
+  serves (protocol.md 6.6, 6.10): the slot directory scopes it by vault
+  (`tomSecretsSlotDeviceSet`), the GitHub opener's codecs name their
+  vault, `vaultKeys` answers `slots.scoped`; writing a server's key file
+  lists its vaults in its device record (`servedVaults`) and writes again
+  every per-device vault whose slot for a server is not what the records
+  say, also at the unlock, after a refresh that reopened a vault and when
+  a device is made a server (`host.serverMode`).
+
 ## 0.55.0
 
 - A server paired before server mode moved into it (protocol.md 6.11):

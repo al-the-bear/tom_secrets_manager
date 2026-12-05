@@ -122,7 +122,12 @@ final class TomSecretsGitHubOpener
     TomSecretsGitHubLocator vault,
     String? outerKey,
   ) =>
-      tomSecretsOuterCodecFor(vault.fileName, outerKey, slots: slots) ??
+      tomSecretsOuterCodecFor(
+        vault.fileName,
+        outerKey,
+        slots: slots,
+        vault: vault.vaultIdentity,
+      ) ??
       const TomSecretsPlainCodec();
 
   @override
@@ -577,7 +582,12 @@ final class TomSecretsGitHubOpener
     final repository = _repository(vault);
     final outer = outerKey == null
         ? null
-        : tomSecretsOuterCodecFor(vault.fileName, outerKey, slots: slots);
+        : tomSecretsOuterCodecFor(
+            vault.fileName,
+            outerKey,
+            slots: slots,
+            vault: vault.vaultIdentity,
+          );
     outer?._likeStored(stored);
     final TomSecretsVaultCodec codec = outer ?? _codec(vault, null);
     final TomSecretsVaultUnit unit;

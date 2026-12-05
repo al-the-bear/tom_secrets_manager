@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.55.0';
+const String tomSecretsServiceVersion = '0.56.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -679,17 +679,21 @@ final class TomSecretsService
   }
 
   /// **[C]** The devices a format-2 write carries, from the primary's device
-  /// records ([tomSecretsSlotDevices]): at every unlock, refresh and save of
-  /// the primary. A revocation nobody approved is logged, and that
-  /// device keeps its slot.
+  /// records ([tomSecretsSlotDeviceSet]): at every unlock, refresh and save
+  /// of the primary. A server in server mode is scoped to the vaults it
+  /// serves. A revocation nobody approved is logged, and that device keeps
+  /// its slot.
   Future<void> _syncSlotDevices() async {
     final primary = _vaults.primary;
     if (primary == null) return;
     final unapproved = <String>[];
-    _slots.devices = await tomSecretsSlotDevices(
+    final set = await tomSecretsSlotDeviceSet(
       TomSecretsDeviceRecords(primary.file).list(),
       unapproved: unapproved,
     );
+    _slots
+      ..devices = set.devices
+      ..scoped = set.scoped;
     if (unapproved.isNotEmpty) {
       log.info('revocation_unapproved', {'devices': unapproved.length});
     }
@@ -1437,6 +1441,9 @@ final class TomSecretsService
     // was away.
     try {
       await syncServerKeyFiles();
+      // A per-device vault another device wrote with a server's slot it
+      // should not have (or without one it should) is fitted.
+      await _fitServerSlots();
     } on Object catch (e) {
       log.error('server_keys_sync_failed', e);
     }
@@ -1955,6 +1962,14 @@ final class TomSecretsService
           // Another device changed the primary's vault list: the servers'
           // key files follow it.
           await syncServerKeyFiles();
+        }
+        // A vault file another device wrote: its slots for the servers.
+        if (!isLocked && report.reopened.isNotEmpty) {
+          try {
+            await _fitServerSlots();
+          } on Object catch (e) {
+            log.error('slot_rewrite_failed', e);
+          }
         }
         // The addresses follow the device at each sync (a laptop moving
         // between networks).
@@ -3397,6 +3412,9 @@ final class TomSecretsService
     }
     if (removed) await savePrimary();
     await _approvals?.reload();
+    // Its slot stays only in the per-device vaults it serves now: every
+    // other one is written again without it.
+    await _fitServerSlots();
     log.info('server_made', {'host': host, 'vaults': names.length});
     return (
       locator: _besidePrimaryLocator(tomSecretsHostKeysPath(host)),
@@ -3552,22 +3570,93 @@ final class TomSecretsService
 
   /// Records in the primary what the server [host] holds now that [written]
   /// is its key file: its vaults' key ids in its device record (what a
-  /// revocation offers to rotate), and its part in the running rotations
-  /// (`tomSecretsTakeServerKeys`); the primary written when that changed.
+  /// revocation offers to rotate), the vaults it serves (which per-device
+  /// vaults give it a slot, protocol.md 6.6), and its part in the running
+  /// rotations (`tomSecretsTakeServerKeys`); the primary written when that
+  /// changed. Then the per-device vaults are fitted to the servers' slots
+  /// ([_fitServerSlots]).
   Future<void> _recordServerKeys(
     String host,
     TomSecretsHostKeys written,
   ) async {
     final primary = _vaults.primary;
     if (primary == null) return;
-    if (tomSecretsTakeServerKeys(
+    var changed = tomSecretsTakeServerKeys(
       primary.file,
       server: host,
       served: written.served,
       now: now,
-    )) {
-      await savePrimary();
+    );
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(host);
+    final served = <String>{
+      for (final k in written.served)
+        TomSecretsVaultLocator.parse(k.locator).vaultIdentity,
+    }.toList()..sort();
+    if (record != null &&
+        (record.servedVaults.length != served.length ||
+            !record.servedVaults.every(served.contains))) {
+      records.put(record.copy(servedVaults: served));
+      changed = true;
     }
+    if (changed) await savePrimary();
+    await _fitServerSlots();
+  }
+
+  /// **[C]** Writes again every per-device vault this device holds whose
+  /// slots for the servers in server mode are not what their records say
+  /// (protocol.md 6.6): a server's slot only in the vaults it serves. A
+  /// vault given to a server gets its slot, one taken off it (or written
+  /// before the server was scoped) loses it. Read from the files' headers;
+  /// nothing is written when every file fits.
+  Future<List<String>> _fitServerSlots() async {
+    final primary = _vaults.primary;
+    if (primary == null) return const [];
+    await _syncSlotDevices();
+    final servers = <String, Set<String>>{}; // slot key id → vaults served
+    for (final r in TomSecretsDeviceRecords(primary.file).list()) {
+      final key = r.outerKey;
+      if (!r.serverMode || r.isRevoked || key == null) continue;
+      try {
+        servers[TomSecretsSlotPublicKey.fromBase64(key).keyIdHex] = {
+          ...r.servedVaults,
+        };
+      } on Object {
+        continue;
+      }
+    }
+    if (servers.isEmpty) return const [];
+    final names = <String>[];
+    for (final name in [
+      ?_vaults.primaryName,
+      for (final s in _vaults.status)
+        if (s.name != _vaults.primaryName) s.name,
+    ]) {
+      final locator = _vaults.locatorOf(name);
+      final held = _vaults.heldStored(name);
+      if (locator == null || held == null) continue;
+      final List<String> slots;
+      try {
+        if (tomSecretsOuterFormatOf(held) != tomSecretsOuterVersionDevices) {
+          continue;
+        }
+        slots = tomSecretsOuterKeyIds(held);
+      } on TomSecretsOuterException {
+        continue; // A plain `.kdbx` has no slots.
+      }
+      final vault = TomSecretsVaultLocator.parse(locator).vaultIdentity;
+      final fits = servers.entries.every(
+        (s) => slots.contains(s.key) == s.value.contains(vault),
+      );
+      if (!fits) names.add(name);
+    }
+    if (names.isEmpty) return const [];
+    final rewritten = await _vaults.rewrite(
+      names,
+      failed: (_, e) => log.error('slot_rewrite_failed', e),
+    );
+    log.info('server_slots_fitted', {'stores': rewritten.length});
+    return rewritten;
   }
 
   /// The primary's vault list and shared configuration as last written into
@@ -8982,6 +9071,14 @@ final class _AdminSession {
                 'devices': [
                   for (final d in service.vaults.slots.devices) d.toBase64(),
                 ],
+                // The servers in server mode, each for the vaults it serves
+                // (by vault identity).
+                if (service.vaults.slots.scoped.isNotEmpty)
+                  'scoped': {
+                    for (final MapEntry(:key, :value)
+                        in service.vaults.slots.scoped.entries)
+                      key: [for (final d in value) d.toBase64()],
+                  },
               },
           });
           service.log.info('vault_keys', {'stores': keys.length});

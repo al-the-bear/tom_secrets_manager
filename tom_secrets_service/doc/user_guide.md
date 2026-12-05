@@ -434,7 +434,9 @@ reminders' days, are in the configuration reference's
 
 - **Per-device keys.** A vault with per-device keys opens with this
   device's slot secret (`tsm.slot-key.<device>` in the keychain): one slot
-  per paired device, at most 254. Revoking a device, setting a slot key by
+  per paired device, at most 254; a server in server mode has one only in
+  the vaults its key file gives it, which its approver writes again when
+  it gives or takes a vault (and fits at its unlock). Revoking a device, setting a slot key by
   hand or forgetting a revoked device's record is a **device change**:
   another device recorded as an approver at pairing approves it over the
   approval link (the app's Pairing screen), and only where no other device

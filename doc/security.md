@@ -86,9 +86,14 @@ device writes a new device's slot, and every device that opens the file
 writes it again with the same recovery key and the devices of the moment.
 After a revocation the file is written without the revoked device's slot,
 under a new file key: the revoked device holds no key that opens it, and the
-others keep theirs. The move back ("Back to the shared key") writes format 1
-under the repository key again and cuts the history. (`core/outer.dart`,
-`core/device_change.dart`, protocol.md 6.6.)
+others keep theirs. A server in server mode gets a slot only in the vaults
+its key file gives it (its device record lists them, `servedVaults`): its
+approver writes a vault again when it gives the server the vault or takes
+it off, and fits every per-device file it holds at its unlock and after a
+refresh, so a server's slot is in no vault it does not serve. The move
+back ("Back to the shared key") writes format 1 under the repository key
+again and cuts the history. (`core/outer.dart`, `core/device_change.dart`,
+protocol.md 6.6.)
 
 This diagram shows the outer file's structure in format 2.
 
