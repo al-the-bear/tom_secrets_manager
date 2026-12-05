@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.69
+
+- Derived credentials (protocol.md 5.2, decision 78): a source entry's
+  fields (`TomSecretsDeriveFields`, `TomSecretsDerivationSource`,
+  `TomSecretsAwsSource`, `TomSecretsGitHubAppSource`), SigV4
+  (`tomSecretsSigV4`, checked against AWS's test suite), the RS256 JWT of a
+  GitHub App (`tomSecretsJwtRs256`, `tomSecretsGitHubAppJwt`, checked
+  against RFC 7515 A.2), `TomSecretsDeriver` (STS and GitHub) and
+  `TomSecretsDerivationCache`.
+
 ## 0.2.68
 
 - Device security profiles (protocol.md 6.12): `TomSecretsSecurityProfile`

@@ -15,6 +15,7 @@ export 'src/compaction.dart';
 export 'src/config.dart';
 export 'src/device_change.dart';
 export 'src/device_records.dart';
+export 'src/derived_credentials.dart';
 export 'src/device_settings.dart';
 export 'src/export.dart';
 export 'src/export_enpass.dart';

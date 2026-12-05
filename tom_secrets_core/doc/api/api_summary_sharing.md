@@ -2093,6 +2093,23 @@ A device's security profile (protocol.md 6.12) and its rules, as one table in co
 - `tomSecretsSignSecurityProfile({device, profile, approver, key, set})` → `Future<Map<String, Object?>>`: the signed statement; `tomSecretsIsSecurityProfileStatement(object)` → `bool`.
 - `TomSecretsVerifiedProfile` (typedef `({profile, approver, set})`); `tomSecretsVerifySecurityProfile(device, statements, keyOf)` → `Future<TomSecretsVerifiedProfile?>` (the newest statement for `device` verified by the approver key `keyOf` gives; null: `production`); `tomSecretsRecordedSecurityProfile(device, records)` → `Future<TomSecretsVerifiedProfile?>` (from the primary's device records, the approver's key read from its own record, not revoked).
 
+### Derived credentials
+
+Short-lived credentials derived from a source entry (protocol.md 5.2, decision 78): the service answers a program with them, never with the source.
+
+- `TomSecretsDeriveFields` (constants): `kind` (`tsm.derive`, the mark `aws` or `github`), `prefix`, `awsRoleArn`, `awsExternalId`, `awsDurationSeconds`, `awsRegion`, `githubAppId`, `githubInstallationId`, `githubRepositories`, `githubPermissions`, `source` (a login's `tsm.derive.source`), `serveSource` (`tsm.derive.serveSource`), `githubPem` (the attachment `github-app.pem`).
+- `TomSecretsDerivationKind` (enum: `aws`, `github`): `wireName`.
+- `TomSecretsDeriveException(message, {config})`: a derivation refused; `config` when the source entry's fields are wrong rather than the endpoint.
+- `TomSecretsDerivationSource` (sealed): `kind`; `isSource(entry)` (its mark or a field of one), `allowsServingSource(entry)`, `of(entry)` → the source or null (throws `TomSecretsDeriveException` with `config` for fields that make no source).
+- `TomSecretsAwsSource({accessKeyId, secretAccessKey, roleArn, externalId, durationSeconds, region})`: `defaultDuration` (3600), `minDuration` (900), `maxDuration` (43200); without `roleArn` `GetSessionToken`.
+- `TomSecretsGitHubAppSource({appId, installationId, privateKey, repositories, permissions})`: the App's id, the installation, its private key (PEM) and the narrowing.
+- `TomSecretsDerivedCredential({kind, value, expires})`: what the program gets (AWS: the `credential_process` JSON; GitHub: the token) and when it stops working.
+- `tomSecretsDerivationSessionName(host, program)` → `String`: `tsm-<host>-<program>` in the characters STS takes, at most 64.
+- `TomSecretsSigV4` (typedef `({canonicalRequest, stringToSign, authorization})`); `tomSecretsSigV4({method, path, query, headers, body, accessKeyId, secretAccessKey, region, service, time})` → `TomSecretsSigV4` (AWS Signature Version 4); `tomSecretsAmzDate(time)` → `String`.
+- `tomSecretsJwtRs256(key, {payload, header})` → `Future<String>`: a JWT signed with RS256 by an RSA `TomSecretsSshPrivateKey`; `tomSecretsGitHubAppJwt({appId, pem, now})` → `Future<String>`: a GitHub App's JWT (issued a minute back, 9 minutes ahead).
+- `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`: `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS `AssumeRole` / `GetSessionToken`, or GitHub's installation token); throws `TomSecretsDeriveException`.
+- `TomSecretsDerivationCache({now})`: `margin` (5 minutes), `key(program, store, entry)`, `get(key)` (null within `margin` of the expiry), `put(key, credential)`, `clear()`, `length`.
+
 ## Global Functions and Constants
 
 ### Constants
