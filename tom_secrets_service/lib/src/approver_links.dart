@@ -148,6 +148,19 @@ final class TomSecretsApproverLinks {
     return link != null && link.waiting.containsKey(id) ? host : null;
   }
 
+  /// Sends [message] to [host] over its approval link when it is open;
+  /// whether the host took it.
+  Future<bool> deliver(String host, Map<String, Object?> message) async {
+    final link = _links[host];
+    if (link == null || link.session == null) return false;
+    try {
+      await link.request(message);
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   static (String, String)? _split(String qualified) {
     final at = qualified.indexOf('/');
     if (at <= 0) return null;

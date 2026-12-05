@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.49.0';
+const String tomSecretsServiceVersion = '0.50.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -71,6 +71,7 @@ final class TomSecretsServiceConfig {
     this.refreshTick = const Duration(minutes: 1),
     DateTime Function()? clock,
     TomSecretsIdleSource? idleSource,
+    Future<List<String>> Function()? localAddresses,
     this.keychain,
     this.policy,
     String? host,
@@ -105,6 +106,7 @@ final class TomSecretsServiceConfig {
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
        idleSource = idleSource ?? tomSecretsSystemIdleSource(),
+       localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
        log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel);
 
@@ -149,6 +151,10 @@ final class TomSecretsServiceConfig {
 
   /// The input idle time (lock mode (b)).
   final TomSecretsIdleSource idleSource;
+
+  /// This machine's network addresses, which its device record keeps for
+  /// grant maintenance (default [tomSecretsLocalAddresses]).
+  final Future<List<String>> Function() localAddresses;
 
   /// The OS keychain, or null where none is available.
   final TomSecretStore? keychain;
@@ -690,6 +696,17 @@ final class TomSecretsService
     );
     log.info('slot_rewrite', {'stores': written.length});
     return written;
+  }
+
+  /// This device's record names its network addresses (LAN and VPN, as the
+  /// interfaces have them), which grant maintenance selects devices by;
+  /// whether the record changed.
+  Future<bool> _recordAddresses(KdbxFile primary) async {
+    final addresses = await config.localAddresses();
+    if (addresses.isEmpty) return false;
+    return TomSecretsDeviceRecords(
+      primary,
+    ).setAddresses(_trust?.device ?? config.host, addresses, now: now);
   }
 
   /// This device's record names its service's identity key; whether the
@@ -1418,7 +1435,8 @@ final class TomSecretsService
       final primary = _vaults.primary;
       if (primary != null &&
           (_recordServiceKey(primary.file) |
-              await _recordDeviceKeys(primary.file))) {
+              await _recordDeviceKeys(primary.file) |
+              await _recordAddresses(primary.file))) {
         await savePrimary();
       }
     } on Object catch (e) {
@@ -1630,6 +1648,16 @@ final class TomSecretsService
         if (!isLocked) await deliverToHosts();
         if (!isLocked && report.reopened.contains(_vaults.primaryName)) {
           await _takeNextKeys();
+        }
+        // The addresses follow the device at each sync (a laptop moving
+        // between networks).
+        final primary = _vaults.primary;
+        if (!isLocked && primary != null) {
+          try {
+            if (await _recordAddresses(primary.file)) await savePrimary();
+          } on Object catch (e) {
+            log.error('device_record_failed', e);
+          }
         }
         return report;
       });
@@ -3863,6 +3891,10 @@ final class TomSecretsService
 
   @override
   bool get hasLocalApprover => _admins.any((a) => a.subscribed && a.isApprover);
+
+  @override
+  Future<bool> deliverToHost(String host, Map<String, Object?> message) =>
+      _approverLinks?.deliver(host, message) ?? Future.value(false);
 
   @override
   void waitingChanged() {
@@ -6491,13 +6523,126 @@ final class _AdminSession {
           connection.sendError(id, 'not_found', 'no paired host $host');
         }
       case 'grants.list':
+        // Grant maintenance (protocol.md 6.5): tsm only where command-line
+        // approvals are on, as for `tsm allow`.
+        if (isTsm && !cli) return notAllowed();
         final host = m['host'];
         if (host != null && host is! String) return malformed('host');
+        final TomSecretsGrantFilter? filter;
+        try {
+          filter = switch (m['filter']) {
+            null => null,
+            final Map f => TomSecretsGrantFilter.fromJson(
+              f.cast<String, Object?>(),
+            ),
+            _ => throw const FormatException('filter is an object'),
+          };
+        } on FormatException catch (e) {
+          connection.sendError(id, 'malformed', e.message, {
+            'reason': 'filter',
+          });
+          return;
+        }
         connection.send({
           'op': 'grantList',
           'id': id,
-          'grants': await approvals.listGrants(host as String?),
+          'grants': await approvals.listGrants(host as String?, filter),
         });
+      case 'grants.revokeMany' || 'grants.update':
+        if (isTsm && !cli) return notAllowed();
+        final listed = m['grants'];
+        if (listed is! List ||
+            listed.isEmpty ||
+            listed.length > 10000 ||
+            listed.any(
+              (g) =>
+                  g is! Map || g['host'] is! String || g['grantId'] is! String,
+            )) {
+          return malformed('grants');
+        }
+        final ids = [
+          for (final g in listed.cast<Map>())
+            (host: g['host'] as String, grantId: g['grantId'] as String),
+        ];
+        final by = isTsm ? 'tsm' : (isApp ? 'app' : 'admin');
+        if (op == 'grants.revokeMany') {
+          final revoked = await approvals.revokeGrants(ids, by: by);
+          connection.send({
+            'op': 'grantsRevoked',
+            'id': id,
+            'revoked': [
+              for (final r in revoked)
+                {
+                  'host': r.host,
+                  'grantId': r.grantId,
+                  'delivered': r.delivered,
+                },
+            ],
+          });
+          return;
+        }
+        final decision = m['decision'];
+        final expires = m['expires'];
+        DateTime? ends;
+        if (expires != null) {
+          ends = expires is String ? DateTime.tryParse(expires)?.toUtc() : null;
+          if (ends == null) return malformed('expires');
+        }
+        if ((decision != null && decision != 'confirm') ||
+            (decision == null && ends == null)) {
+          return malformed('decision');
+        }
+        try {
+          final result = await approvals.updateGrants(
+            ids,
+            decision: decision as String?,
+            expires: ends,
+            by: by,
+          );
+          connection.send({
+            'op': 'grantsUpdated',
+            'id': id,
+            'updated': [
+              for (final u in result.updated)
+                {
+                  'host': u.host,
+                  'grantId': u.grantId,
+                  'delivered': u.delivered,
+                },
+            ],
+            'refused': [
+              for (final r in result.refused)
+                {'host': r.host, 'grantId': r.grantId, 'reason': r.reason},
+            ],
+          });
+        } on ArgumentError catch (e) {
+          connection.sendError(id, 'malformed', '${e.message}', {
+            'reason': 'expires',
+          });
+        }
+      case 'device.label':
+        if (isTsm && !cli) return notAllowed();
+        final device = m['device'];
+        final labels = m['labels'];
+        if (device is! String ||
+            labels is! List ||
+            labels.length > 32 ||
+            labels.any(
+              (l) => l is! String || l.length > 64 || l.contains(','),
+            )) {
+          return malformed('labels');
+        }
+        final primary = service.primary;
+        if (primary == null ||
+            !TomSecretsDeviceRecords(
+              primary,
+            ).setLabels(device, labels.cast<String>())) {
+          connection.sendError(id, 'not_found', 'no device $device');
+          return;
+        }
+        await service.savePrimary();
+        service.log.info('device_labels', {'device': device});
+        connection.send({'op': 'ok', 'id': id});
       case 'grants.add':
         if (isTsm && !cli) return notAllowed();
         final grant = m['grant'];
@@ -6554,6 +6699,7 @@ final class _AdminSession {
         });
         connection.send({'op': 'ok', 'id': id});
       case 'grants.revoke':
+        if (isTsm && !cli) return notAllowed();
         final host = m['host'];
         final grantId = m['grantId'];
         if (host is! String || grantId is! String) return malformed('grant');
@@ -8772,6 +8918,9 @@ final class _AdminSession {
           'grants.list' ||
           'grants.add' ||
           'grants.revoke' ||
+          'grants.revokeMany' ||
+          'grants.update' ||
+          'device.label' ||
           'approvers.cliSwitch' ||
           'audit.query' ||
           'approvals.watch' ||
@@ -8835,4 +8984,20 @@ void _unlockFailed(
   connection.sendError(id, 'internal', 'the unlock failed', {
     'code': e.runtimeType.toString(),
   });
+}
+
+/// This machine's network addresses: every interface's IPv4 and IPv6
+/// address but the loopback and link-local ones (LAN and VPN), sorted;
+/// none when the interfaces cannot be read.
+Future<List<String>> tomSecretsLocalAddresses() async {
+  try {
+    final interfaces = await NetworkInterface.list();
+    return {
+      for (final i in interfaces)
+        for (final a in i.addresses)
+          if (!a.isLoopback && !a.isLinkLocal) a.address,
+    }.toList()..sort();
+  } on Object {
+    return const [];
+  }
 }

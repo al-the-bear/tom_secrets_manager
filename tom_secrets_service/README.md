@@ -513,7 +513,8 @@ a claim in the clear is refused (`malformed`, reason `unsealed`).
 | `subscribe` | the events `unlocked`, `locked`, `unlock_needed`, `store_changed`, `store_state`, `key_expiry`, `approval_needed`, `approval_closed`, `rate_limited`, `github_sign_in` |
 | `approve`, `approvals.list`, `approval.issue`, `approval.redeem`, `approvers.cliSwitch` | answering approvals, and command-line approvals on or off |
 | `approvals.watch`, `approvals.watch.answer` | a paired host's requests published beside the primary vault, listed and answered (the approval watch) |
-| `grants.list`, `grants.add`, `grants.revoke` | the allow list |
+| `grants.list` (with a `filter`), `grants.add`, `grants.revoke`, `grants.revokeMany`, `grants.update` | the allow list and its maintenance: a selection listed, revoked in one write, turned into `confirm`, its expiry renewed or shortened (protocol.md 6.5); `tsm` only where command-line approvals are on |
+| `device.label` | a paired device's labels, which the grant filters select by |
 | `pair.identity`, `pair.record`, `pair.list` | pairing records; **[C]** `pair.identity` with a relay server names it for the approval link with a fresh link id, `pair.record`'s `link` keeps the relay link agreed, its `record.slotKey` the new device's slot key |
 | **[C]** `device.change`, `device.change.cancel`, `device.changes`, `devicechange.approve` | device changes: prepared here and approved by another trusted device, or answered for a paired host |
 | `relay.token.set`, `relay.token.list` | **[C]** a relay server's instance token kept in the keychain for the approval link and the mailbox puts through it (manager app only); never answered |

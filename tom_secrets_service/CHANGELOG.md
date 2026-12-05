@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.50.0
+
+- Grant maintenance (protocol.md 6.5): `grants.list` takes a `filter`
+  (`TomSecretsGrantFilter`: hosts, their address ranges and labels,
+  kinds, program, secret, store, decision, approver, age and use, pins)
+  and names each grant's `kind` and, for this host's pinned grants,
+  `pinHolds`; `grants.revokeMany` revokes a selection in one write of the
+  primary, `grants.update` turns grants into `confirm` and renews or
+  shortens their expiry (this host's and those of hosts this device
+  approves for); both audited, and sent to the hosts over the approval
+  link where it is open. `device.label` sets a device's labels. Each
+  device writes its addresses into its record at the unlock and every
+  refresh (`TomSecretsServiceConfig.localAddresses`). `tsm` lists,
+  revokes and changes grants only where command-line approvals are on.
+- Needs `tom_secrets_client` 0.2.46 and `tom_secrets_core` 0.2.61.
+
 ## 0.49.0
 
 - Development vaults (protocol.md 7.1, 7.3): a request whose every
