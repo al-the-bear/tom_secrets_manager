@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.67
+
+- A server in server mode gets a slot only in the per-device vaults it
+  serves (protocol.md 6.6): `TomSecretsDeviceRecord.servedVaults` (the
+  vault identities its key file gives it), `tomSecretsSlotDeviceSet`
+  (`devices` for every vault, the servers in `scoped` by vault),
+  `TomSecretsSlotDirectory.scoped` and `devicesFor(vault)`, and the codec's
+  `vault` (`tomSecretsOuterCodecFor(..., vault:)`; `tomSecretsEncodeStored`
+  and `tomSecretsDecodeStored` pass the locator's identity).
+
 ## 0.2.66
 
 - A server paired before server mode moved into it (protocol.md 6.11):

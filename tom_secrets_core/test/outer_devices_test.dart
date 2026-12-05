@@ -163,6 +163,62 @@ void main() {
     expect(await open(after, devices: [mbp]), content, reason: 'its own');
   });
 
+  test(
+    'a scoped device (a server) gets a slot only in a write of the vault '
+    'it is scoped to; a writer that does not name its vault gives it none',
+    () async {
+      const served = 'github:demo/vaults/vaults/fleet.kdbx.tsmx';
+      final directory = TomSecretsSlotDirectory(
+        selfSecret: base64.decode(mbp.secretBase64()),
+        devices: [bigbeast.publicKey],
+        scoped: {
+          served: [laptop.publicKey],
+        },
+      );
+      expect(directory.devicesFor(served), [
+        bigbeast.publicKey,
+        laptop.publicKey,
+      ]);
+      expect(
+        directory.devicesFor('github:demo/vaults/vaults/other.kdbx.tsmx'),
+        [bigbeast.publicKey],
+      );
+      expect(directory.devicesFor(null), [bigbeast.publicKey]);
+      final first = await tomSecretsOuterEncryptDevices(
+        content,
+        path: path,
+        recovery: recovery.publicKey,
+        devices: [mbp.publicKey],
+      );
+      Future<Uint8List> write(String? vault) async {
+        final codec = tomSecretsOuterCodecFor(
+          path,
+          null,
+          slots: directory,
+          vault: vault,
+        )!;
+        await codec.decode(first);
+        return codec.encode(content);
+      }
+
+      final servedFile = await write(served);
+      expect(await open(servedFile, devices: [laptop]), content);
+      expect(await open(servedFile, devices: [bigbeast]), content);
+      for (final other in [
+        await write('github:demo/vaults/vaults/other.kdbx.tsmx'),
+        await write(null),
+      ]) {
+        expect(await open(other, devices: [bigbeast]), content);
+        await expectLater(
+          open(other, devices: [laptop]),
+          throwsA(isA<TomKeyRequiredException>()),
+        );
+      }
+      directory.clear();
+      expect(directory.scoped, isEmpty);
+    },
+  );
+
   test('the move to format 2 and back keeps the content', () async {
     final key = TomSecretsRepositoryKey.generate();
     final v1 = await tomSecretsOuterEncrypt(content, path: path, keys: [key]);

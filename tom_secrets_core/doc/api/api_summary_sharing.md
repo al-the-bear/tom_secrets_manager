@@ -1580,6 +1580,7 @@ One paired device.
 | `labels` | `List<String>` | The labels the user gave it, which a grant filter selects it by. |
 | `serverMode` | `bool` | Whether it runs in server mode (protocol.md 6.11): its approvers write its keys and grants into its key file. |
 | `heldPrimary` | `DateTime?` | When it was moved into server mode while it still held the primary's keys: they are to be rotated. Cleared once the primary is re-keyed after that time. |
+| `servedVaults` | `List<String>` | A server in server mode: the vault identities its key file gives it, written by the approver that writes the key file; a per-device vault gives it a slot only when listed here. |
 
 #### Methods
 
@@ -1632,7 +1633,7 @@ The device records of the primary vault `file`.
 
 ### Device changes (`device_change.dart`)
 
-**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDevices(records, {unapproved})` (the slot keys a format-2 write carries: a revoked device left out only for an accepted revocation).
+**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDeviceSet(records, {unapproved})` (who a format-2 write gives a slot: `devices` for every vault, a revoked device left out only for an accepted revocation; a server in server mode in `scoped` instead, under each vault its record lists as served), `tomSecretsSlotDevices(records, {unapproved})` (its `devices`).
 
 ---
 

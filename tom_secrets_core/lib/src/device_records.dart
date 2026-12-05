@@ -38,6 +38,7 @@ const _addressesSeen = KdbxKey('tsm.addresses-seen');
 const _labels = KdbxKey('tsm.labels');
 const _serverMode = KdbxKey('tsm.server-mode');
 const _heldPrimary = KdbxKey('tsm.held-primary');
+const _servedVaults = KdbxKey('tsm.served-vaults');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -83,6 +84,7 @@ final class TomSecretsDeviceRecord {
     this.labels = const [],
     this.serverMode = false,
     this.heldPrimary,
+    this.servedVaults = const [],
   });
 
   /// The device's name.
@@ -160,6 +162,12 @@ final class TomSecretsDeviceRecord {
   /// Cleared once the primary is re-keyed after that time.
   final DateTime? heldPrimary;
 
+  /// For a server in server mode: the vaults its key file gives it (their
+  /// vault identities, [TomSecretsVaultLocator.vaultIdentity]), written by
+  /// the approver that writes the key file. A per-device vault gets a slot
+  /// for the server only when it is among them ([tomSecretsSlotDeviceSet]).
+  final List<String> servedVaults;
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -181,6 +189,7 @@ final class TomSecretsDeviceRecord {
     Object? labels = _keep,
     bool? serverMode,
     Object? heldPrimary = _keep,
+    List<String>? servedVaults,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -206,6 +215,7 @@ final class TomSecretsDeviceRecord {
       labels: pick(labels, this.labels),
       serverMode: serverMode ?? this.serverMode,
       heldPrimary: pick(heldPrimary, this.heldPrimary),
+      servedVaults: servedVaults ?? this.servedVaults,
     );
   }
 
@@ -248,6 +258,7 @@ final class TomSecretsDeviceRecord {
     if (serverMode) 'serverMode': true,
     if (heldPrimary != null)
       'heldPrimary': heldPrimary!.toUtc().toIso8601String(),
+    if (servedVaults.isNotEmpty) 'servedVaults': servedVaults,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -280,6 +291,9 @@ final class TomSecretsDeviceRecord {
       labels: [for (final l in (json['labels'] as List? ?? const [])) '$l'],
       serverMode: json['serverMode'] == true,
       heldPrimary: time('heldPrimary'),
+      servedVaults: [
+        for (final v in (json['servedVaults'] as List? ?? const [])) '$v',
+      ],
     );
   }
 }
@@ -361,6 +375,9 @@ final class TomSecretsDeviceRecords {
         labels: r.labels.isNotEmpty ? r.labels : joined.labels,
         serverMode: r.serverMode || joined.serverMode,
         heldPrimary: r.heldPrimary ?? joined.heldPrimary,
+        servedVaults: r.servedVaults.isNotEmpty
+            ? r.servedVaults
+            : joined.servedVaults,
       );
     }
     return joined;
@@ -421,6 +438,10 @@ final class TomSecretsDeviceRecords {
       set(_labels, record.labels.isEmpty ? null : jsonEncode(record.labels));
       set(_serverMode, record.serverMode ? 'true' : null);
       set(_heldPrimary, time(record.heldPrimary));
+      set(
+        _servedVaults,
+        record.servedVaults.isEmpty ? null : jsonEncode(record.servedVaults),
+      );
     });
   }
 
@@ -630,6 +651,7 @@ final class TomSecretsDeviceRecords {
       labels: _strings(text(_labels)),
       serverMode: text(_serverMode) == 'true',
       heldPrimary: time(_heldPrimary),
+      servedVaults: _strings(text(_servedVaults)),
     );
   }
 

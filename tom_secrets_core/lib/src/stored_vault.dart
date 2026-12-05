@@ -43,6 +43,7 @@ TomSecretsOuterCodec? tomSecretsOuterCodecFor(
   String? outerKey, {
   TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305,
   TomSecretsSlotDirectory? slots,
+  String? vault,
 }) {
   if (!fileName.endsWith(tomSecretsOuterSuffix)) return null;
   final text = TomSecretsOuterKeyText.parse(outerKey);
@@ -62,6 +63,7 @@ TomSecretsOuterCodec? tomSecretsOuterCodecFor(
     deviceSecrets: [for (final s in text.selfSecrets) base64.decode(s)],
     format1: text.format1,
     directory: slots,
+    vault: vault,
   );
 }
 
@@ -216,10 +218,12 @@ Future<KdbxFile> tomSecretsDecodeStored(
   String? outerKey,
   TomSecretsSlotDirectory? slots,
 }) async {
+  final at = TomSecretsVaultLocator.parse(locator);
   final codec = tomSecretsOuterCodecFor(
-    TomSecretsVaultLocator.parse(locator).fileName,
+    at.fileName,
     outerKey,
     slots: slots,
+    vault: at.vaultIdentity,
   );
   return tomSecretsReadVault(
     codec == null ? stored : await codec.decode(stored),
@@ -239,12 +243,13 @@ Future<Uint8List> tomSecretsEncodeStored(
   TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305,
   TomSecretsSlotDirectory? slots,
 }) async {
-  final fileName = TomSecretsVaultLocator.parse(locator).fileName;
+  final at = TomSecretsVaultLocator.parse(locator);
   final codec = tomSecretsOuterCodecFor(
-    fileName,
+    at.fileName,
     outerKey,
     cipher: cipher,
     slots: slots,
+    vault: at.vaultIdentity,
   );
   // The file as kept before decides the cipher (a rewrite never switches
   // the repository's) and, in format 2, the recovery key.

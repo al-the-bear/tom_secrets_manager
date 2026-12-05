@@ -187,7 +187,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsOuterCodec({path, keys, cipher, recovery, devices, deviceSecrets, format1, directory, random})` | — | A codec for `path` (the file's path in the repository, e.g. `vaults/fleet.kdbx.tsmx`). **[C]** It writes format 1 with `format1`, format 2 with `recovery` (or the recovery key of the format-2 file it decoded) and a slot for each of `devices`, the `directory`'s devices and this device; it opens format 2 with `deviceSecrets` or the `directory`'s secret. |
+| `TomSecretsOuterCodec({path, keys, cipher, recovery, devices, deviceSecrets, format1, directory, vault, random})` | — | A codec for `path` (the file's path in the repository, e.g. `vaults/fleet.kdbx.tsmx`). **[C]** It writes format 1 with `format1`, format 2 with `recovery` (or the recovery key of the format-2 file it decoded) and a slot for each of `devices`, the `directory`'s devices for `vault` (the vault's identity) and this device; it opens format 2 with `deviceSecrets` or the `directory`'s secret. |
 
 #### Properties
 
@@ -226,7 +226,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 ### TomSecretsSlotDirectory
 
-**[C]** What a service holds for format-2 files while it runs: `selfSecret` (this device's slot secret) and `devices` (the slot public keys a write carries); `clear()` at the lock. Every codec made with it reads it at each decode and encode.
+**[C]** What a service holds for format-2 files while it runs: `selfSecret` (this device's slot secret), `devices` (the slot public keys every write carries) and `scoped` (vault identity → the slot public keys only that vault's writes carry: the servers in server mode, each in the vaults it serves); `devicesFor(vault)` (`devices` and the vault's scoped ones; none of them for a null vault); `clear()` at the lock. Every codec made with it reads it at each decode and encode.
 
 ### TomSecretsOuterKeyText
 
@@ -255,7 +255,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsOuterEncryptDevices` | `Future<Uint8List> tomSecretsOuterEncryptDevices(Uint8List content, {required String path, required TomSecretsSlotPublicKey recovery, required List<TomSecretsSlotPublicKey> devices, TomSecretsOuterCipher cipher, Random? random})` | **[C]** Encrypts `content` as a format-2 file: a slot for `recovery` and each of `devices`. |
 | `tomSecretsOuterFormatOf` | `int tomSecretsOuterFormatOf(Uint8List file)` | **[C]** The format version of a `.tsmx` file. |
 | `tomSecretsOuterRecoveryOf` | `TomSecretsSlotPublicKey? tomSecretsOuterRecoveryOf(Uint8List file)` | **[C]** The recovery public key of a format-2 file, or null. |
-| `tomSecretsOuterCodecFor` | `TomSecretsOuterCodec? tomSecretsOuterCodecFor(String fileName, String? outerKey, {TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305, TomSecretsSlotDirectory? slots})` | The outer layer of a vault file named `fileName`: a `.tsmx` file opened with `outerKey` (base64), written under `cipher` until it decodes a file (then under that file's), or null for a plain `.kdbx`. **[C]** `outerKey` may name several repository keys, `,`-separated, the newest first: the file opens with whichever has a slot, and every write gets a slot for each. |
+| `tomSecretsOuterCodecFor` | `TomSecretsOuterCodec? tomSecretsOuterCodecFor(String fileName, String? outerKey, {TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305, TomSecretsSlotDirectory? slots, String? vault})` | The outer layer of a vault file named `fileName`: a `.tsmx` file opened with `outerKey` (base64), written under `cipher` until it decodes a file (then under that file's), or null for a plain `.kdbx`. **[C]** `outerKey` may name several repository keys, `,`-separated, the newest first: the file opens with whichever has a slot, and every write gets a slot for each. |
 | `tomSecretsOuterKeyList` | `List<String> tomSecretsOuterKeyList(String? outerKey)` | **[C]** The repository keys (base64) an outer key text names: one, or several separated by `,`, the newest first; never a format-2 item. |
 | `tomSecretsJoinOuterKeys` | `String? tomSecretsJoinOuterKeys(Iterable<String?> keys)` | **[C]** `keys` (outer key texts, the newest first; nulls and repeats left out) as one outer key text, or null for none; format-2 items are kept. |
 | `tomSecretsVaultKeyIds` | `List<String> tomSecretsVaultKeyIds({List<int>? keyFile, String? outerKey})` | **[C]** The ids of a vault's keys as device records and rotation records name them: the key file's hash and each repository key's id. |

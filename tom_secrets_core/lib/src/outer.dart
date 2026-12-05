@@ -292,23 +292,39 @@ final class TomSecretsSlotPublicKey {
 /// primary's device records). One per service, shared by every codec it
 /// makes, so a vault kept open writes the devices of the moment.
 final class TomSecretsSlotDirectory {
-  /// A directory with [selfSecret] and [devices].
+  /// A directory with [selfSecret], [devices] and [scoped].
   TomSecretsSlotDirectory({
     this.selfSecret,
     List<TomSecretsSlotPublicKey> devices = const [],
-  }) : devices = List.unmodifiable(devices);
+    Map<String, List<TomSecretsSlotPublicKey>> scoped = const {},
+  }) : devices = List.unmodifiable(devices),
+       scoped = Map.unmodifiable(scoped);
 
   /// This device's slot secret (32 bytes), or null.
   Uint8List? selfSecret;
 
-  /// The devices a format-2 write gets a slot for.
+  /// The devices every format-2 write gets a slot for.
   List<TomSecretsSlotPublicKey> devices;
+
+  /// The devices only some vaults get a slot for, by vault identity
+  /// ([TomSecretsVaultLocator.vaultIdentity]): the servers in server mode,
+  /// each in the vaults it serves (protocol.md 6.6).
+  Map<String, List<TomSecretsSlotPublicKey>> scoped;
+
+  /// The devices a format-2 write of the vault [vault] (its identity; null
+  /// when the writer does not know it) gets a slot for: [devices], and the
+  /// [scoped] ones of that vault.
+  List<TomSecretsSlotPublicKey> devicesFor(String? vault) => [
+    ...devices,
+    if (vault != null) ...?scoped[vault],
+  ];
 
   /// Forgets the secret and the devices (the service locked).
   void clear() {
     selfSecret?.fillRange(0, selfSecret!.length, 0);
     selfSecret = null;
     devices = const [];
+    scoped = const {};
   }
 }
 
@@ -733,6 +749,7 @@ final class TomSecretsOuterCodec implements TomSecretsVaultCodec {
     List<Uint8List> deviceSecrets = const [],
     this.format1 = false,
     this.directory,
+    this.vault,
     Random? random,
   }) : keys = List.unmodifiable(keys),
        devices = List.unmodifiable(devices),
@@ -760,6 +777,11 @@ final class TomSecretsOuterCodec implements TomSecretsVaultCodec {
   /// **[C]** The service's slot directory, read at every decode and encode:
   /// its secret opens, its devices get a slot.
   final TomSecretsSlotDirectory? directory;
+
+  /// **[C]** The identity of the vault ([TomSecretsVaultLocator.vaultIdentity]),
+  /// which the [directory]'s scoped devices are named by; null: none of
+  /// them gets a slot.
+  final String? vault;
 
   /// The cipher of a new file. Once the codec decoded a file, it writes
   /// with that file's cipher ([written]): a rewrite never switches the
@@ -835,7 +857,7 @@ final class TomSecretsOuterCodec implements TomSecretsVaultCodec {
         recovery: rec,
         devices: [
           ...devices,
-          ...?directory?.devices,
+          ...?directory?.devicesFor(vault),
           for (final p in pairs) p.publicKey,
         ],
         cipher: written,

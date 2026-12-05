@@ -171,6 +171,34 @@ void main() {
     expect(records.byDevice('laptop'), isNull);
   });
 
+  test('a server in server mode gets a slot only in the vaults its record '
+      'lists as served, never in every vault', () async {
+    final file = newTestVault(demoCredentials, 'primary');
+    final records = TomSecretsDeviceRecords(file);
+    records.put(await record(mbp));
+    const fleet = 'github:demo/vaults/fleet.kdbx.tsmx';
+    records.put(
+      (await record(bigbeast)).copy(serverMode: true, servedVaults: [fleet]),
+    );
+    final set = await tomSecretsSlotDeviceSet(records.list());
+    expect(set.devices, [(await mbp.slotKey()).publicKey]);
+    expect(set.scoped, {
+      fleet: [(await bigbeast.slotKey()).publicKey],
+    });
+    expect(await tomSecretsSlotDevices(records.list()), set.devices);
+    // The record keeps the list across the primary and its JSON.
+    final kept = records.byDevice('bigbeast')!;
+    expect(kept.servedVaults, [fleet]);
+    expect(TomSecretsDeviceRecord.fromJson(kept.toJson()).servedVaults, [
+      fleet,
+    ]);
+    // Serving nothing: no slot anywhere.
+    records.put(kept.copy(servedVaults: const []));
+    final none = await tomSecretsSlotDeviceSet(records.list());
+    expect(none.scoped, isEmpty);
+    expect(none.devices, hasLength(1));
+  });
+
   test(
     'a slot change names its key; the records keep the device keys',
     () async {

@@ -134,17 +134,37 @@ Future<String?> tomSecretsDeviceChangeProblem(
 }
 
 /// **[C]** The slot public keys a format-2 write carries, from the device
-/// [records] of the primary: every device with a slot key whose record is
-/// not revoked, and every revoked one whose revocation is not accepted
+/// [records] of the primary ([tomSecretsSlotDeviceSet]): the devices every
+/// vault gets a slot for. A server in server mode is not among them; it
+/// gets a slot only in the vaults it serves (the set's `scoped`).
+Future<List<TomSecretsSlotPublicKey>> tomSecretsSlotDevices(
+  List<TomSecretsDeviceRecord> records, {
+  List<String>? unapproved,
+}) async =>
+    (await tomSecretsSlotDeviceSet(records, unapproved: unapproved)).devices;
+
+/// **[C]** Who a format-2 write gives a slot, from the device [records] of
+/// the primary (protocol.md 6.6): every device with a slot key whose record
+/// is not revoked, and every revoked one whose revocation is not accepted
 /// ([tomSecretsDeviceChangeProblem], the signer's approver key read from
 /// its own record): a revocation nobody approved does not take a device's
-/// slot away. [unapproved] names those devices.
-Future<List<TomSecretsSlotPublicKey>> tomSecretsSlotDevices(
+/// slot away. [unapproved] names those devices. `devices` get a slot in
+/// every vault; a server in server mode ([TomSecretsDeviceRecord.serverMode])
+/// is in `scoped` instead, under each vault identity its record lists as
+/// served ([TomSecretsDeviceRecord.servedVaults]), and in no other vault.
+Future<
+  ({
+    List<TomSecretsSlotPublicKey> devices,
+    Map<String, List<TomSecretsSlotPublicKey>> scoped,
+  })
+>
+tomSecretsSlotDeviceSet(
   List<TomSecretsDeviceRecord> records, {
   List<String>? unapproved,
 }) async {
   final byDevice = {for (final r in records) r.device: r};
-  final out = <TomSecretsSlotPublicKey>[];
+  final devices = <TomSecretsSlotPublicKey>[];
+  final scoped = <String, List<TomSecretsSlotPublicKey>>{};
   for (final r in records) {
     final key = r.outerKey;
     if (key == null) continue;
@@ -171,7 +191,13 @@ Future<List<TomSecretsSlotPublicKey>> tomSecretsSlotDevices(
       if (problem == null) continue;
       unapproved?.add(r.device);
     }
-    out.add(public);
+    if (r.serverMode) {
+      for (final vault in r.servedVaults) {
+        (scoped[vault] ??= []).add(public);
+      }
+    } else {
+      devices.add(public);
+    }
   }
-  return out;
+  return (devices: devices, scoped: scoped);
 }
