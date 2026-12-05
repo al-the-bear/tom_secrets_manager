@@ -74,6 +74,10 @@ abstract final class TomSecretsSignedLabels {
   /// signing key: its body, the JSON document of its entries, sender and
   /// recipients.
   static const share = 'tsm-share-v2';
+
+  /// A device's security profile (protocol.md 6.12), signed by the
+  /// approver device that set it.
+  static const securityProfile = 'tsm-profile-v1';
 }
 
 /// The members of each signed object, in the order they are signed (9.4).
@@ -119,6 +123,12 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'config',
   ],
   TomSecretsSignedLabels.share: ['body'],
+  TomSecretsSignedLabels.securityProfile: [
+    'device',
+    'profile',
+    'approver',
+    'set',
+  ],
   TomSecretsSignedLabels.keyChange: [
     'device',
     'oldKeyId',

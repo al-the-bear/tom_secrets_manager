@@ -361,6 +361,7 @@ The domain labels of the signed objects.
 | `waiting` | `String` | The waiting requests a host publishes for its approvers, signed by its own approver key (`tsm-waiting-v1`). |
 | `hostKeys` | `String` | A server's key file, signed by the approver that wrote it (`tsm-hostkeys-v1`). |
 | `share` | `String` | **[C]** A share's body, signed by its sender's member signing key (`tsm-share-v2`). |
+| `securityProfile` | `String` | A device's security profile, signed by the approver device that set it (`tsm-profile-v1`). |
 
 ---
 
@@ -1581,6 +1582,7 @@ One paired device.
 | `serverMode` | `bool` | Whether it runs in server mode (protocol.md 6.11): its approvers write its keys and grants into its key file. |
 | `heldPrimary` | `DateTime?` | When it was moved into server mode while it still held the primary's keys: they are to be rotated. Cleared once the primary is re-keyed after that time. |
 | `servedVaults` | `List<String>` | A server in server mode: the vault identities its key file gives it, written by the approver that writes the key file; a per-device vault gives it a slot only when listed here. |
+| `securityProfile` | `Map<String, Object?>?` | Its security profile statement (`tsm-profile-v1`), signed by the approver that set it, or null (`production`); read through `tomSecretsRecordedSecurityProfile`. |
 
 #### Methods
 
@@ -2046,6 +2048,8 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 | `withGrants(grants)` | `TomSecretsHostKeys` | With `grants` in place of its own. |
 | `withApprovers(approvers)` | `TomSecretsHostKeys` | With `approvers` in place of its own. |
 | `withConfig(yaml)` | `TomSecretsHostKeys` | With the shared configuration `yaml` (null: none). |
+| `securityProfiles` | `List<Map<String, Object?>>` | The server's security profile statements in its grants list (the newest that verifies counts). |
+| `withSecurityProfile(statement)` | `TomSecretsHostKeys` | With `statement` in place of the profile statements it held, inside the grants list (covered by the file's signature and version). |
 
 ---
 
@@ -2077,6 +2081,17 @@ Why a server's key file was not taken or not written.
 | `message` | `String` | What is wrong. |
 
 ---
+
+### Security profiles
+
+A device's security profile (protocol.md 6.12) and its rules, as one table in code.
+
+- `TomSecretsSecurityProfile` (enum: `production`, `devServer` `dev-server`, `devWorkstation` `dev-workstation`): `id`; `parse(id)` (`production` for null or an unknown id), `of(id)` (null for an unknown one); `isDevelopment`; `servedKinds` and `serves(kind)` (the vault kinds a device of the profile serves: every kind, `development` only, or `development`, `personal` and `shared`); `allowed` (the relaxations it allows: none, every one but `keepDevelopmentAuditLocal`, every one).
+- `TomSecretsProfileRelaxation` (enum: `injectionVariables`, `folderPin`, `pins`, `tsmRunCommand`, `prompts`, `folderDecision`, `serveDerivationSource`, `quieterAlerts`, `noAgeReminders`, `keepDevelopmentAuditLocal`): `setting` (the device setting `security.<feature>`), `development` (the `TomSecretsDevelopmentRelaxation` it is, or null), `relaxedValue`, `defaultRelaxed`, `workstationOnly`; `ofSetting(setting)`.
+- `tomSecretsEffectiveRelaxations(profile, security, {ignored})` → `Set<TomSecretsProfileRelaxation>`: the relaxations in effect with the device settings `security` (full setting name → bool); a setting looser than the profile is ignored and named in `ignored`.
+- `tomSecretsProfileDevelopmentRelaxations(vault, effective)` → `Set<TomSecretsDevelopmentRelaxation>`: a request's development relaxations that the device's effective ones allow.
+- `tomSecretsSignSecurityProfile({device, profile, approver, key, set})` → `Future<Map<String, Object?>>`: the signed statement; `tomSecretsIsSecurityProfileStatement(object)` → `bool`.
+- `TomSecretsVerifiedProfile` (typedef `({profile, approver, set})`); `tomSecretsVerifySecurityProfile(device, statements, keyOf)` → `Future<TomSecretsVerifiedProfile?>` (the newest statement for `device` verified by the approver key `keyOf` gives; null: `production`); `tomSecretsRecordedSecurityProfile(device, records)` → `Future<TomSecretsVerifiedProfile?>` (from the primary's device records, the approver's key read from its own record, not revoked).
 
 ## Global Functions and Constants
 

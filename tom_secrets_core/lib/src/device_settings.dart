@@ -188,6 +188,7 @@ final class TomSecretsDeviceSettings {
     this.quickUnlockPin = false,
     this.browserDevelopmentExtension = false,
     this.allowedInjectionVariables = const [],
+    this.security = const {},
   });
 
   /// From the stored JSON; a value missing takes its default, and a key
@@ -242,6 +243,11 @@ final class TomSecretsDeviceSettings {
             in (json['allowedInjectionVariables'] as List?) ?? const [])
           if (v is String) v,
       ],
+      security: {
+        if (json['security'] case final Map<Object?, Object?> m)
+          for (final MapEntry(:key, :value) in m.entries)
+            if (value is bool) 'security.$key': value,
+      },
     );
   }
 
@@ -263,6 +269,12 @@ final class TomSecretsDeviceSettings {
   /// refused (`denied`, reason `injected`); a name listed here is allowed,
   /// whatever its value.
   final List<String> allowedInjectionVariables;
+
+  /// The `security.<feature>` switches (protocol.md 6.12), by their full
+  /// setting name: each turns a development relaxation of the device's
+  /// security profile off (or on, where the profile allows it; a value
+  /// looser than the profile is ignored, [tomSecretsEffectiveRelaxations]).
+  final Map<String, bool> security;
 
   /// The service's lock mode (DP-14).
   final TomSecretsLockPolicy serviceLock;
@@ -374,6 +386,11 @@ final class TomSecretsDeviceSettings {
     'browserDevelopmentExtension': ?(browserDevelopmentExtension ? true : null),
     if (allowedInjectionVariables.isNotEmpty)
       'allowedInjectionVariables': allowedInjectionVariables,
+    if (security.isNotEmpty)
+      'security': {
+        for (final MapEntry(:key, :value) in security.entries)
+          key.substring('security.'.length): value,
+      },
   };
 }
 

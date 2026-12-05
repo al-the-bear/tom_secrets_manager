@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.68
+
+- Device security profiles (protocol.md 6.12): `TomSecretsSecurityProfile`
+  (`production`, `dev-server`, `dev-workstation`: the vault kinds served,
+  the relaxations allowed) and `TomSecretsProfileRelaxation` (the
+  `security.<feature>` settings) as one table; `tomSecretsEffectiveRelaxations`
+  (local settings only tighten), `tomSecretsProfileDevelopmentRelaxations`;
+  the signed statement `tsm-profile-v1` (`tomSecretsSignSecurityProfile`,
+  `tomSecretsVerifySecurityProfile`, `tomSecretsRecordedSecurityProfile`) in
+  `TomSecretsDeviceRecord.securityProfile` and a server's key file
+  (`TomSecretsHostKeys.withSecurityProfile`, `securityProfiles`; one per
+  server, the later kept by a merge); `TomSecretsDeviceSettings.security`.
+
 ## 0.2.67
 
 - A server in server mode gets a slot only in the per-device vaults it

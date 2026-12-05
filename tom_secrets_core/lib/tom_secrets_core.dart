@@ -60,6 +60,7 @@ export 'src/resolution.dart';
 export 'src/rotation.dart';
 export 'src/certificate.dart';
 export 'src/pgp_key.dart';
+export 'src/security_profile.dart';
 export 'src/share.dart';
 export 'src/shared_vault.dart';
 export 'src/service_identity.dart';

@@ -31,6 +31,7 @@ import 'dart:typed_data';
 import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
+import 'security_profile.dart';
 import 'signed_objects.dart';
 import 'waiting_requests.dart' show tomSecretsWaitingPath;
 
@@ -295,6 +296,26 @@ final class TomSecretsHostKeys {
     ],
   );
 
+  /// The security-profile statements of the server in its grants list
+  /// (protocol.md 6.12), each signed by the approver that set it; the
+  /// newest that verifies counts ([tomSecretsVerifySecurityProfile]).
+  List<Map<String, Object?>> get securityProfiles => [
+    for (final g in grants)
+      if (tomSecretsIsSecurityProfileStatement(g)) g,
+  ];
+
+  /// This content with the security-profile [statement] in place of the
+  /// ones it held: inside the grants list, so the file's signature and
+  /// version cover it.
+  TomSecretsHostKeys withSecurityProfile(Map<String, Object?> statement) =>
+      _copy(
+        grants: [
+          for (final g in grants)
+            if (!tomSecretsIsSecurityProfileStatement(g)) g,
+          statement,
+        ],
+      );
+
   /// This content with [grants] (signed objects) in place of its own.
   TomSecretsHostKeys withGrants(List<Map<String, Object?>> grants) =>
       _copy(grants: grants);
@@ -339,6 +360,8 @@ final class TomSecretsHostKeys {
 /// its id, a revocation by the grant it revokes, an approval record by its
 /// code, a key change by its new key.
 String _grantKey(Map<String, Object?> o) {
+  // One security-profile statement per server: the merge keeps the later.
+  if (tomSecretsIsSecurityProfileStatement(o)) return 'profile ${o['device']}';
   final kind = tomSecretsSignedKindOf(o);
   return kind == null
       ? 'other ${jsonEncode(o)}'
@@ -639,8 +662,8 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
     final key = _grantKey(o);
     final had = objects[key];
     if (had == null ||
-        '${o['expires'] ?? o['created'] ?? ''}'.compareTo(
-              '${had['expires'] ?? had['created'] ?? ''}',
+        '${o['expires'] ?? o['created'] ?? o['set'] ?? ''}'.compareTo(
+              '${had['expires'] ?? had['created'] ?? had['set'] ?? ''}',
             ) >=
             0) {
       objects[key] = o;

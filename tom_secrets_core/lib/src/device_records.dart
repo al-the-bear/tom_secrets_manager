@@ -39,6 +39,7 @@ const _labels = KdbxKey('tsm.labels');
 const _serverMode = KdbxKey('tsm.server-mode');
 const _heldPrimary = KdbxKey('tsm.held-primary');
 const _servedVaults = KdbxKey('tsm.served-vaults');
+const _securityProfile = KdbxKey('tsm.security-profile');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -85,6 +86,7 @@ final class TomSecretsDeviceRecord {
     this.serverMode = false,
     this.heldPrimary,
     this.servedVaults = const [],
+    this.securityProfile,
   });
 
   /// The device's name.
@@ -168,6 +170,12 @@ final class TomSecretsDeviceRecord {
   /// for the server only when it is among them ([tomSecretsSlotDeviceSet]).
   final List<String> servedVaults;
 
+  /// Its security profile (protocol.md 6.12): the `tsm-profile-v1`
+  /// statement signed by the approver device that set it, or null
+  /// (`production`). Read through [tomSecretsRecordedSecurityProfile],
+  /// which checks the signature.
+  final Map<String, Object?>? securityProfile;
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -190,6 +198,7 @@ final class TomSecretsDeviceRecord {
     bool? serverMode,
     Object? heldPrimary = _keep,
     List<String>? servedVaults,
+    Object? securityProfile = _keep,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -216,6 +225,7 @@ final class TomSecretsDeviceRecord {
       serverMode: serverMode ?? this.serverMode,
       heldPrimary: pick(heldPrimary, this.heldPrimary),
       servedVaults: servedVaults ?? this.servedVaults,
+      securityProfile: pick(securityProfile, this.securityProfile),
     );
   }
 
@@ -259,6 +269,7 @@ final class TomSecretsDeviceRecord {
     if (heldPrimary != null)
       'heldPrimary': heldPrimary!.toUtc().toIso8601String(),
     if (servedVaults.isNotEmpty) 'servedVaults': servedVaults,
+    'securityProfile': ?securityProfile,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -294,6 +305,7 @@ final class TomSecretsDeviceRecord {
       servedVaults: [
         for (final v in (json['servedVaults'] as List? ?? const [])) '$v',
       ],
+      securityProfile: map('securityProfile'),
     );
   }
 }
@@ -378,6 +390,7 @@ final class TomSecretsDeviceRecords {
         servedVaults: r.servedVaults.isNotEmpty
             ? r.servedVaults
             : joined.servedVaults,
+        securityProfile: r.securityProfile ?? joined.securityProfile,
       );
     }
     return joined;
@@ -441,6 +454,12 @@ final class TomSecretsDeviceRecords {
       set(
         _servedVaults,
         record.servedVaults.isEmpty ? null : jsonEncode(record.servedVaults),
+      );
+      set(
+        _securityProfile,
+        record.securityProfile == null
+            ? null
+            : jsonEncode(record.securityProfile),
       );
     });
   }
@@ -652,6 +671,7 @@ final class TomSecretsDeviceRecords {
       serverMode: text(_serverMode) == 'true',
       heldPrimary: time(_heldPrimary),
       servedVaults: _strings(text(_servedVaults)),
+      securityProfile: _json(text(_securityProfile)),
     );
   }
 
