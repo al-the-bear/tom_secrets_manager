@@ -453,7 +453,8 @@ approvers' public keys and the configuration of its vaults (protocol.md
 6.10, 6.11).
 
 - **Unlocking** takes no master password: `tsm start --unlock` or `tsm
-  unlock`. The device settings open under a key derived from the service's
+  unlock`, also in an unattended start script, which keeps nothing secret
+  for it. The device settings open under a key derived from the service's
   identity key; on Linux that needs the system install (`sudo tsm install
   --system`), and a service whose identity key is a plain file refuses
   server mode (`identity_store`). The lock modes are as usual.
@@ -468,6 +469,23 @@ approvers' public keys and the configuration of its vaults (protocol.md
 - **The refresh** fetches the key file before the vaults: a newer one adds,
   re-keys or drops vaults and replaces the grants. Requests waiting with an
   approval code are published beside the primary as usual.
+- **Moving into it.** A server paired with `tsm pair --server` runs in
+  server mode from the start. One paired before unlocks the primary and
+  is moved in two steps. On a desktop that approves for it, the Pairing
+  screen's "Make it a server…" (or `tsm server make <host> --vault NAME
+  ...`) marks its device record as a server that held the primary, moves
+  its grants from the primary into its key file and writes the vaults
+  chosen (`host.serverMode`). On the server, `tsm server switch` (master
+  password) checks that its key file opens, writes its device settings
+  container again under the identity key's derived key (trust material,
+  slot key and approvers kept), names the key file in `bootstrap.yaml` in
+  place of the primary, deletes the container's old key (its keychain
+  item, the key file beside the container, the primary's entry for this
+  host), the primary's key file and repository key and the slot key's
+  copy in the keychain, locks and stops (`server.switch`); `tsm` starts
+  it again and unlocks it without a password. The server held the
+  primary's keys, so they are rotated afterwards: the desktop's Pairing
+  screen offers it on the server's line until the primary is re-keyed.
 - **Refused here** (`unavailable`, reason `server_mode`): editing, pairing
   other devices, rotation and every request that needs the primary or the
   master password, a claim included (`tsm start` keeps the admin key), and

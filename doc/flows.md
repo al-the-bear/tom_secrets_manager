@@ -677,6 +677,37 @@ in the pairing.
 Fails as `tsm pair` does; exit 7 with `setup` for the missing system
 install, exit 6 with `refused` when a bundle of the wrong kind came.
 
+### Moving a server into server mode
+
+A server paired before server mode unlocks the primary. It is moved by an
+approver and then by itself.
+
+1. On a desktop that approves for it, the Pairing screen's "Make it a
+   server…" (or `tsm server make <host> --vault NAME ...`, with the master
+   password) sends `host.serverMode`: its device record says it runs in
+   server mode and held the primary (`heldPrimary`), its grants,
+   revocations and approval records move from the primary's
+   `tsm.grants/<host>` into its key file `hosts/<host>.tsmx`, which is
+   written with the vaults chosen. Refused for a device revoked or in
+   server mode already, without its device key, or when this device does
+   not approve for it.
+2. On the server, `tsm server switch` (master password) sends
+   `server.switch`. The service checks that its record says server mode
+   and that its key file opens with its slot key under the approvers it
+   recorded; refused otherwise (`not_server`, `host_keys`), and on Linux
+   without the system install (`identity_store`).
+3. It writes its device settings container again under the identity key's
+   derived key (trust material, slot key and approvers kept) and replaces
+   `primary:` in `bootstrap.yaml` with `host_keys:`.
+4. It deletes the container's old key, the primary's key file and
+   repository key and the slot key's copy in the keychain, locks
+   completely and stops.
+5. `tsm` starts it again and unlocks it without a password: `keyfile …
+   current`.
+6. The server held the primary's keys: the desktop's Pairing screen offers
+   "Rotate the primary's keys…" on its line until the primary is re-keyed,
+   which clears the mark.
+
 ### Through a GitHub repository
 
 This diagram shows pairing through a repository both devices can reach.

@@ -21,6 +21,7 @@
 /// ```
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart'
@@ -42,6 +43,22 @@ String tomSecretsBootstrapWithPrimary(String yaml, String primary) {
     multiLine: true,
   ).firstMatch(yaml)?.group(1);
   return yaml.replaceFirst(line, 'primary: $primary${comment ?? ''}');
+}
+
+/// [yaml] (a bootstrap file's text) moved into server mode (protocol.md
+/// 6.11): its `primary:` line becomes `host_keys:` naming [hostKeys], and
+/// its `device_key:` line goes (server mode derives the container's key
+/// from the identity key). Comments and the other lines stay. Throws
+/// [FormatException] when it names no primary.
+String tomSecretsBootstrapInServerMode(String yaml, String hostKeys) {
+  final line = RegExp(r'^primary:[^\n]*$', multiLine: true);
+  if (!line.hasMatch(yaml)) {
+    throw const FormatException('bootstrap.yaml names no primary file');
+  }
+  final quoted = jsonEncode(hostKeys);
+  return yaml
+      .replaceFirst(line, 'host_keys: $quoted')
+      .replaceAll(RegExp(r'^device_key:[^\n]*\n?', multiLine: true), '');
 }
 
 /// The bootstrap file.

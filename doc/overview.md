@@ -618,6 +618,14 @@ approvers. The new device is recorded in the primary vault with its platform
 and its public keys, so every device can write it a key slot. The window
 closes after five minutes.
 
+A server pairs as a server (`tsm pair --server`) and gets no vault and no
+key in the pairing: it runs in **server mode** and holds only the keys of
+the vaults it serves, in a key file of its own that the desktop writes
+next to the primary. It never opens the primary and unlocks without a
+password. A server paired before server mode is moved with "Make it a
+server…" on the desktop and `tsm server switch` on the server, after which
+the primary's keys it held are rotated.
+
 This diagram shows pairing on the same network, where the code finds the
 other device by itself.
 

@@ -1468,7 +1468,28 @@ itself (a lasting answer given on it) are written only after the approver
 checked the server's signature, and renewals only for grants still in the
 file and ending within 30 days. A server is paired into server mode with
 `tsm pair --server` and never receives the primary's or any vault's keys in
-the pairing; a server paired before server mode still unlocks the primary.
+the pairing.
+
+A server holds only its vaults' keys. One paired before server mode, which
+unlocks the primary, is moved in two steps. An approver makes it a server
+(`host.serverMode`, the app or `tsm` with the master password): its device
+record says it runs in server mode and held the primary (`heldPrimary`),
+its signed grants, revocations and approval records move from the
+primary's `tsm.grants/<host>` into its key file, which is written with the
+vaults chosen. The server switches itself (`server.switch`, with the master
+password): it first checks that its key file opens with its slot key under
+the approvers it recorded, then writes its device settings container again
+under the identity key's derived key into a new file that replaces the old
+one (a failure before leaves everything as it was), names the key file in
+`bootstrap.yaml`, deletes the container's old key wherever it was (the
+keychain item, the key file beside the container, the primary's entry for
+the host), the primary's key file and repository key with their next keys
+and the slot key's keychain copy, locks completely and stops. Whoever
+copied its keys before the move could still open the primary, so the
+primary's keys are rotated after it: the approver's
+Pairing screen offers it on the server's line, and a re-keyed save of the
+primary clears the mark. (`service/service.dart` `makeServer`,
+`switchToServerMode`.)
 
 The file stays current: when a vault's keys change in the primary's list (a
 rotation, guided or by hand, a token renewed into the list, a shared vault
@@ -1815,12 +1836,9 @@ are held in memory.
 
 - the plain clipboard on Linux, and on Windows a clipboard manager that
   ignores the exclusion formats;
-- a server paired before server mode unlocks the same primary vault as a
-  desktop, so its service holds the primary's own entries and the keys and
-  GitHub tokens of every vault the primary lists, whatever `servedStores`
-  and `servePrimary` let it serve; whoever takes it over while it is
-  unlocked can open every vault. A server paired with `tsm pair --server`
-  (server mode, above) holds only its own vaults' keys;
+- a server moved into server mode held the primary's keys until then:
+  whoever copied them before can open the primary until its keys are
+  rotated (offered on the approver's Pairing screen);
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as

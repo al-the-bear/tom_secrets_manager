@@ -239,6 +239,10 @@ host_keys: github:example-org/vaults/hosts/server1.tsmx
 host: server1
 ```
 
+`tsm server switch` moves a server paired before server mode: it replaces
+`primary` with `host_keys` and removes `device_key`, keeping the other
+lines and the comments.
+
 ## The device settings
 
 Kept per machine, never synced, in the device settings container. They are

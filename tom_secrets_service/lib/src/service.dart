@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.54.0';
+const String tomSecretsServiceVersion = '0.55.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -3299,6 +3299,257 @@ final class TomSecretsService
     return written.version;
   }
 
+  /// `host.serverMode` (protocol.md 6.11): the paired device [host], paired
+  /// before server mode and holding the primary, becomes a server in server
+  /// mode. Its record says so, and that it held the primary's keys until
+  /// now (`heldPrimary`: the primary's keys are to be rotated); its grants,
+  /// revocations and approval records move from the primary's
+  /// `tsm.grants/<host>` into its key file, which is written with the
+  /// vaults [names]. The server then switches itself (`server.switch`).
+  /// Answers the key file's locator and version. Throws
+  /// [TomSecretsSaveException]: `not_found` / `device` (no such device,
+  /// revoked), `conflict` / `server_mode` (a server already), `unavailable`
+  /// / `no_slot_key`, `denied` / `not_approver`, and as `host.keys.set`.
+  Future<({String locator, int version})> makeServer(
+    String host,
+    List<String> names,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(host);
+    if (record == null || record.isRevoked || host == config.host) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'no paired device $host',
+        reason: 'device',
+      );
+    }
+    if (record.serverMode) {
+      throw TomSecretsSaveException(
+        'conflict',
+        '$host runs in server mode already',
+        reason: 'server_mode',
+      );
+    }
+    if (record.outerKey == null) {
+      throw TomSecretsSaveException(
+        'unavailable',
+        '$host has no device key in its record: set it first',
+        reason: 'no_slot_key',
+      );
+    }
+    if (trust.host(host) == null) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device does not approve for $host',
+        reason: 'not_approver',
+      );
+    }
+    final listed = {
+      for (final k in TomSecretsPrimaryVaults(primary.file).list()) k.name,
+    };
+    for (final name in names) {
+      if (!listed.contains(name)) {
+        throw TomSecretsSaveException(
+          'not_found',
+          'the primary lists no vault $name',
+          reason: 'vault',
+        );
+      }
+    }
+    records.put(record.copy(serverMode: true, heldPrimary: now));
+    await savePrimary();
+    final TomSecretsHostKeys written;
+    try {
+      // What it was granted on the primary goes with it, signatures and all.
+      final grants = TomSecretsGrantsGroup(primary.file);
+      await updateServerKeys(host, (keys) async {
+        final store = TomSecretsHostKeysGrants(keys);
+        for (final kind in TomSecretsSignedKind.values) {
+          for (final o in grants.read(host, kind)) {
+            store.write(host, kind, o);
+          }
+        }
+        return store.changed ? store.keys : keys;
+      });
+      await setHostKeys(host, names);
+      written = (await _readHostKeysOf(host))!.keys;
+    } on Object {
+      // Nothing written for it: it stays a device on the primary.
+      final now = TomSecretsDeviceRecords(primary.file).byDevice(host);
+      if (now != null) {
+        TomSecretsDeviceRecords(
+          primary.file,
+        ).put(now.copy(serverMode: false, heldPrimary: null));
+        await savePrimary();
+      }
+      rethrow;
+    }
+    final grants = TomSecretsGrantsGroup(primary.file);
+    var removed = false;
+    for (final kind in TomSecretsSignedKind.values) {
+      for (final o in grants.read(host, kind)) {
+        removed = grants.remove(host, kind, o) || removed;
+      }
+    }
+    if (removed) await savePrimary();
+    await _approvals?.reload();
+    log.info('server_made', {'host': host, 'vaults': names.length});
+    return (
+      locator: _besidePrimaryLocator(tomSecretsHostKeysPath(host)),
+      version: written.version,
+    );
+  }
+
+  /// The locator of [path] beside the primary vault.
+  String _besidePrimaryLocator(String path) =>
+      '${_primaryLocator.substring(0, _primaryLocator.lastIndexOf('/') + 1)}'
+      '$path';
+
+  /// `server.switch` (protocol.md 6.11), on a server paired before server
+  /// mode once an approver made it a server (`host.serverMode`): the device
+  /// settings container is put under the key derived from the identity key,
+  /// `bootstrap.yaml` names the key file in place of the primary, and every
+  /// key of the primary this machine kept is forgotten (its key file and
+  /// repository key in the keychain, the container's old key, the slot
+  /// key's keychain copy). The service then locks completely; started
+  /// again it unlocks in server mode without a password. Answers the key
+  /// file's locator. Throws [TomSecretsServerModeException]: `primary_mode`
+  /// (locked, or in server mode already), `not_server` (no approver made it
+  /// a server), `bootstrap` (no bootstrap file), `host_keys` (its key file
+  /// missing or refused), `identity_store` (the identity key in a plain
+  /// file: on Linux the system install first).
+  Future<String> switchToServerMode() async {
+    final primary = _vaults.primary;
+    final device = _device;
+    if (serverMode || primary == null || device == null) {
+      throw const TomSecretsServerModeException(
+        'primary_mode',
+        'unlock the service on the primary first',
+      );
+    }
+    final record = TomSecretsDeviceRecords(primary.file).byDevice(config.host);
+    if (record == null || !record.serverMode || record.isRevoked) {
+      throw TomSecretsServerModeException(
+        'not_server',
+        '${config.host} is no server yet: make it one on a desktop first '
+            '(Pairing, Make it a server)',
+      );
+    }
+    final bootstrap = File(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}bootstrap.yaml',
+    );
+    if (!bootstrap.existsSync()) {
+      throw const TomSecretsServerModeException(
+        'bootstrap',
+        'this service was started without bootstrap.yaml',
+      );
+    }
+    final locator = _besidePrimaryLocator(tomSecretsHostKeysPath(config.host));
+    final nextBootstrap = tomSecretsBootstrapInServerMode(
+      await bootstrap.readAsString(),
+      locator,
+    );
+    final containerKey = _serverContainerKey();
+    // Its key file must be there and open for it before anything changes.
+    final read = await _vaults.readBesidePrimary(
+      tomSecretsHostKeysPath(config.host),
+    );
+    if (read == null) {
+      throw const TomSecretsServerModeException(
+        'host_keys',
+        'its key file is not written yet: make it a server on a desktop',
+      );
+    }
+    final slot = await trust.slotKey();
+    try {
+      await tomSecretsOpenHostKeys(
+        read.bytes,
+        host: config.host,
+        secret: slot,
+        trusted: [for (final a in trust.approvers) a.approverKey],
+      );
+    } on TomSecretsHostKeysException catch (e) {
+      throw TomSecretsServerModeException(
+        'host_keys',
+        'its key file is refused (${e.reason}): ${e.message}',
+      );
+    } finally {
+      slot.dispose();
+    }
+    // The slot key and trust material stay in the container, written there.
+    await device.writeTrust(trust);
+    await device.rekey(containerKey);
+    final temp = File('${bootstrap.path}.tmp');
+    await temp.writeAsString(nextBootstrap, flush: true);
+    await temp.rename(bootstrap.path);
+    await _forgetPrimaryKeys();
+    log.info('server_mode_switched', {});
+    await lock(reason: 'completely');
+    return locator;
+  }
+
+  /// Forgets every key of the primary this machine kept (the switch to
+  /// server mode): the device settings container's old key (the keychain
+  /// item, the key file beside it, the primary's entry for this host), the
+  /// primary's key file and repository key (and their next keys) and the
+  /// slot key's copy in the keychain. A keychain that fails is logged.
+  Future<void> _forgetPrimaryKeys() async {
+    final keychain = config.keychain;
+    if (keychain != null) {
+      final vault = TomSecretsVaultLocator.parse(_primaryLocator);
+      for (final handle in [
+        _deviceKeys.keychainHandle,
+        tomSecretsSlotKeyHandle(config.host),
+        vault.keyFileHandle,
+        '${vault.keyFileHandle}.next',
+        vault.repositoryKeyHandle,
+        '${vault.repositoryKeyHandle}.next',
+      ]) {
+        try {
+          await keychain.delete(handle);
+        } on Object catch (e) {
+          log.error('keychain_failed', e);
+        }
+      }
+    }
+    final keyFile = File(_deviceKeys.keyFilePath);
+    if (keyFile.existsSync()) {
+      final length = keyFile.lengthSync();
+      await keyFile.writeAsBytes(List.filled(length, 0), flush: true);
+      await keyFile.delete();
+    }
+    final primary = _vaults.primary;
+    if (primary == null) return;
+    if (_removeDeviceKeyEntry(primary.file)) await savePrimary();
+  }
+
+  /// Removes the primary's entry holding this host's device settings key
+  /// (`@host:<host>/.tom-secrets/device`) and its group when empty; whether
+  /// there was one.
+  bool _removeDeviceKeyEntry(KdbxFile primary) {
+    final path = _deviceKeys.vaultPath;
+    KdbxGroup? group = primary.body.rootGroup;
+    final groups = <KdbxGroup>[];
+    for (final name in path.take(2)) {
+      group = group?.groups.where((g) => g.name.get() == name).firstOrNull;
+      if (group == null) return false;
+      groups.add(group);
+    }
+    final entry = group!.entries.where((e) => e.label == path.last).firstOrNull;
+    if (entry == null) return false;
+    primary.deletePermanently(entry);
+    for (final g in groups.reversed) {
+      if (g.entries.isEmpty && g.groups.isEmpty) {
+        primary.deleteGroupPermanently(g);
+      }
+    }
+    return true;
+  }
+
   /// Records in the primary what the server [host] holds now that [written]
   /// is its key file: its vaults' key ids in its device record (what a
   /// revocation offers to rotate), and its part in the running rotations
@@ -5019,6 +5270,12 @@ final class TomSecretsService
     }
     if (result.rekeyed && newKeys != null && primaryLocator != null) {
       await _keepPrimaryKeys(primaryLocator, newKeys);
+      // The servers moved into server mode held the old keys, not these.
+      final primary = _vaults.primary;
+      if (primary != null &&
+          TomSecretsDeviceRecords(primary.file).primaryRekeyed(now)) {
+        await savePrimary();
+      }
     }
     _emit({'op': 'store_changed', 'store': store, 'revision': result.revision});
     // The primary holds the grants and the approval records.
@@ -9879,6 +10136,66 @@ final class _AdminSession {
       case 'github.signOut':
         await service.signOutOfGitHub();
         connection.send({'op': 'ok', 'id': id});
+      // A device paired before server mode moved into it (protocol.md
+      // 6.11): made a server by an approver, then switched on the server.
+      case 'host.serverMode':
+        final host = m['host'];
+        final names = m['vaults'];
+        if (host is! String ||
+            names is! List ||
+            names.any((n) => n is! String)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'host.serverMode names a host and its vaults',
+            {'reason': 'host'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'host.serverMode', m)) {
+          return;
+        }
+        try {
+          final made = await service.makeServer(host, [
+            for (final n in names) n as String,
+          ]);
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'hostKeys': made.locator,
+            'version': made.version,
+          });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
+      case 'server.switch':
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'server.switch', m)) return;
+        try {
+          final locator = await service.switchToServerMode();
+          connection.send({'op': 'ok', 'id': id, 'hostKeys': locator});
+        } on TomSecretsServerModeException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'server_mode',
+            'serverMode': e.reason,
+          });
+          return;
+        }
+        // Started again, it reads the bootstrap in server mode.
+        await connection.close();
+        await service.stop();
       // A server's key file (protocol.md 6.10): its vaults, read and
       // changed by one of its approvers.
       case 'host.keys.get' || 'host.keys.set':

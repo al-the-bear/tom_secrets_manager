@@ -368,11 +368,16 @@ or over a VPN, or through a relay (the product's relay server, a GitHub
 repository both reach, or a public magic-wormhole server):
 
 ```sh
-tsm pair 42kqfm-guitar-orbit-maple --relay tsm:https://relay.example
+tsm pair 42kqfm-guitar-orbit-maple --relay tsm:https://relay.example \
+  --server
 ```
 
-The server is recorded in the primary vault with its platform and public
-keys, and the two agree on an **approval link**.
+`--server` pairs it as a server: the desktop's Pairing screen says "This
+is a server" and offers every vault but the primary; tick the ones it
+serves. The server is recorded in the primary vault with its platform and
+public keys, the two agree on an **approval link**, and your desktop
+writes the server's **key file** (below) with the vaults ticked. On Linux
+install the service for the system first (`sudo tsm install --system`).
 
 **Security at this step.**
 
@@ -382,37 +387,30 @@ keys, and the two agree on an **approval link**.
 - A relay sees only encrypted frames. On a relay server the code carries
   a **join ticket**: without it every nameplate, taken or free, answers
   alike, so nobody else finds or takes the pairing.
-- The bundle carries vaults, keys, tokens and public keys, never a
-  private key, the master password or the allow list. The new machine's
-  service identity is pinned on the desktop from the pairing.
+- A server's bundle carries no vault and no key: where its key file is,
+  the GitHub tokens it needs and public keys, never a private key, the
+  master password or the allow list. The new machine's service identity
+  is pinned on the desktop from the pairing.
 
 ### Unlocking a server
 
-`tsm start --unlock` starts the service and asks for the master password.
-A start script that cannot type uses `--password-stdin`, reading the
-password from a file or a pipe, for instance a systemd credential:
-
-```sh
-tsm --password-stdin start --unlock < /run/credentials/tsm-master
-```
+`tsm start --unlock` starts the service and unlocks it, without a
+password: a server opens its key file with its device key. A start script
+runs the same command and keeps nothing secret for it.
 
 **Security at this step.**
 
-- `tsm` sends the master password only after the service proved the
-  identity key it pinned, sealed to a **one-time key** only that service
-  process opens.
 - A server has no desktop session, so the service does not lock itself
   on idle and stays unlocked for months, as servers must. A longest
-  unlocked time can be set for a very sensitive server
-  (`tsm settings set serviceLock.maxUnlockedSeconds=86400`); it then locks
-  and its programs wait until someone unlocks it.
-- An unattended unlock is exactly as safe as the file or pipe the
-  password comes from, and the master password opens every vault from
-  anywhere. On Linux keep it as a systemd credential sealed to the TPM or
-  the host key (`systemd-creds encrypt`, `LoadCredentialEncrypted=`): a
-  copied disk or backup does not open it, and systemd hands it only to the
-  unit, in memory. A server in server mode (below) needs no master
-  password at all.
+  unlocked time can be set for a very sensitive server from your
+  desktop (Pairing, the server's **"Settings…"**,
+  `serviceLock.maxUnlockedSeconds`); it then locks and its programs wait
+  until `tsm unlock` runs again.
+- Its device settings open under a key derived from the service's
+  identity key, so they are as safe as that key: behind the macOS
+  keychain item that trusts the service alone, DPAPI or the TPM on
+  Windows, the Linux system install's directory. On Linux without the
+  system install the service refuses to unlock as a server.
 
 ### Approving from your desktop
 
@@ -555,36 +553,15 @@ lists and revokes the grants of a host.
 - A **revoked device** is written out of vaults with per-device slots,
   and a revocation a device has seen holds whatever the vault says later.
 
-## What a server should hold
+## What a server holds
 
-A server serves what its grants allow, and two device settings limit
-which vaults it serves at all: `servedStores` names the vaults beside the
-primary, and `servePrimary` says whether the primary's own entries are
-served (your personal logins may be among them):
-
-```sh
-tsm settings set servedStores=fleet servePrimary=false
-```
-
-These limit what the server serves, not what it holds. A paired server
-unlocks the same primary vault as your desktop, and its service then holds
-in memory the primary's own entries and every listed vault's keys and
-GitHub token, whatever it serves. Someone who takes the server over while
-it is unlocked (root, or the service's user without the system install)
-can read them and open every vault. Until a server runs in server mode:
-
-- give each server a fine-grained GitHub token for the vault repositories
-  it needs, so a token it holds reaches no other;
-- use the system install, so the server's other programs cannot read the
-  service's memory.
-
-**Server mode.** The service can run from a key file of its own instead
-of the primary: `bootstrap.yaml` names `host_keys:
+A server holds only the keys of the vaults it serves. It runs in **server
+mode**: `bootstrap.yaml` names `host_keys:
 github:<owner>/<repository>/hosts/<server>.tsmx` (next to the primary) in
-place of `primary:`. The key file holds only the server's vaults' keys and
-tokens, its grants and its approvers' public keys, sealed to the server's
-device key and its approvers' keys and signed by the approver that wrote
-it. The server then:
+place of `primary:`. That key file holds only the server's vaults' keys
+and tokens, its grants and its approvers' public keys, sealed to the
+server's device key and its approvers' keys and signed by the approver
+that wrote it. The server:
 
 - unlocks without a master password (`tsm start --unlock`), its device
   settings under a key derived from its identity key (on Linux the system
@@ -595,26 +572,31 @@ it. The server then:
   rotation, `tsm settings set` (change its settings from your desktop's
   Pairing screen).
 
-Your desktop writes a server's key file once its device record says it
-runs in server mode: the Pairing screen's **"Change…"** on the server's
-line chooses its vaults, and every grant you give it (its prompt, the
-approval watch, `tsm approve-code`, the Grants screen) goes into the file;
-the server's own approvals and the renewal of the grants it uses come to
-your desktop over the approval link, which writes them. The service's
-guide (Server mode) has the details.
+Your desktop writes the key file: the Pairing screen's **"Change…"** on
+the server's line chooses its vaults, and every grant you give it (its
+prompt, the approval watch, `tsm approve-code`, the Grants screen) goes
+into the file; the server's own approvals and the renewal of the grants
+it uses come to your desktop over the approval link, which writes them.
+A rotated key or a renewed token reaches the file at your desktop's next
+sync. The service's guide (Server mode) has the details.
 
-**Pairing a server into server mode.** On Linux install the service for
-the system first (`sudo tsm install --system`), then pair with `--server`:
+**A server paired before server mode** unlocks the primary vault like
+your desktop and holds every listed vault's keys. Move it in two steps.
+On your desktop, the Pairing screen's **"Make it a server…"** on its line
+(or `tsm server make <server> --vault <name> ...` on the desktop) writes
+its key file with the vaults you tick and moves its grants there. On the
+server:
 
 ```sh
-tsm pair 10.0.0.5:47900 7-guitar-orbit --device server1 --server
+tsm server switch
 ```
 
-Your desktop's Pairing screen says "This is a server" and offers every
-vault but the primary: tick the ones it serves. The server gets no vault,
-no key and no master password in the pairing, only where its key file is;
-your desktop then writes the key file, and `tsm` starts and unlocks the
-service without a password and prints the key file's state.
+It asks for the master password once more, checks that its key file
+opens, puts its device settings under its identity key, forgets the
+primary's keys and starts again in server mode, without a password. It
+held the primary's keys until then, so rotate them: **"Rotate the
+primary's keys…"** on its line in the Pairing screen. Moving a fleet is
+the same two commands per server, the rotation once after the last one.
 
 ## What it does not protect against
 

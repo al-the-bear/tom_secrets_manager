@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.55.0
+
+- A server paired before server mode moved into it (protocol.md 6.11):
+  `host.serverMode` (the app, or `tsm` with the master password) on a
+  desktop that approves for it marks its device record as a server that
+  held the primary (`heldPrimary`), moves its grants, revocations and
+  approval records from the primary into its key file and writes the
+  vaults named (`TomSecretsService.makeServer`); `server.switch` on the
+  server (`switchToServerMode`) checks its key file opens, puts its device
+  settings container under the identity key's derived key, names the key
+  file in `bootstrap.yaml` in place of the primary
+  (`tomSecretsBootstrapInServerMode`), forgets the container's old key and
+  the primary's keys kept in the keychain, locks and stops.
+- A re-keyed save of the primary clears the `heldPrimary` marks of the
+  servers moved before it.
+
 ## 0.54.0
 
 - The servers' key files stay current (protocol.md 6.10):
