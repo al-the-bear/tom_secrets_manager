@@ -373,9 +373,15 @@ the ceiling alone. A new vault is held to both.
 | `KeeAgent.settings` | an attachment | none | the ssh-agent: which attachment is the key, whether each use is confirmed |
 | `otp`, `OTPAuth`, `TimeOtp-Secret-Base32`, `TimeOtp-Length`, `TimeOtp-Period`, `TimeOtp-Algorithm` | TOTP | none | the one-time code, in KeePassXC's, AuthPass's or KeePass's form |
 | `KPEX_PASSKEY_RELYING_PARTY`, `_CREDENTIAL_ID`, `_PRIVATE_KEY_PEM`, `_USER_HANDLE`, `_USERNAME` | a passkey | none | the passkey providers; never served to a client |
-| `tsm.derive` | `aws`, `github` | none | the service: the entry is a source of derived credentials (protocol.md 5.2); any `tsm.derive.aws.*` or `tsm.derive.github.*` field makes it one too |
-| `tsm.derive.aws.roleArn`, `.externalId`, `.durationSeconds`, `.region` | the role to assume (without it `GetSessionToken`), its external id, 900–43200 seconds, the STS region | none, none, 3600, the global endpoint | the service, for an AWS source (UserName the access key id, Password the secret) |
-| `tsm.derive.github.appId`, `.installationId`, `.repositories`, `.permissions` | the App's id, the installation, repository names and `name:level` pairs (comma-separated) | none; the narrowing: the installation's own | the service, for a GitHub App source (its private key the attachment `github-app.pem`) |
+| `tsm.derive` | `aws`, `github` | none | the service: the entry is a source of derived credentials (protocol.md 5.2); a field under the prefix `tsm.derive.` naming `aws.` or `github.` makes it one too |
+| `tsm.derive.aws.roleArn` | the role to assume | none: `GetSessionToken` | the service, for an AWS source (UserName the access key id, Password the secret) |
+| `tsm.derive.aws.externalId` | the external id the role's trust policy asks for | none | the service, for an AWS source |
+| `tsm.derive.aws.durationSeconds` | 900–43200 | 3600 | the service: the credential's lifetime |
+| `tsm.derive.aws.region` | an AWS region | the global endpoint | the service: the STS endpoint asked |
+| `tsm.derive.github.appId` | the App's id | none | the service, for a GitHub App source (its private key the attachment `github-app.pem`) |
+| `tsm.derive.github.installationId` | the installation's id | none | the service, for a GitHub App source |
+| `tsm.derive.github.repositories` | repository names, comma-separated | the installation's own | the service: the token narrowed to them |
+| `tsm.derive.github.permissions` | `name:level` pairs, comma-separated | the installation's own | the service: the token narrowed to them |
 | `tsm.derive.source` | a reference to a source in the same vault | none | the service: a login whose password is the source's credential (git's GitHub App token) |
 | `tsm.derive.serveSource` | `allowed` | not served | the service: on a development profile, a development vault's source served as stored when a field is named |
 
