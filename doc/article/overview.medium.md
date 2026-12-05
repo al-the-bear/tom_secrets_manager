@@ -192,6 +192,8 @@ Every entry at that logical path is a candidate. A candidate bound to another va
 
 A new machine joins by **pairing** with one the user already has. The giving side opens a pairing window and shows a short code such as `7-guitar-orbit` (through a relay three words, and on a relay server a join ticket after the number: `7kqfm-guitar-orbit-maple`); the user types it on the new machine (or a phone scans it as a QR code). The two run SPAKE2, a password-authenticated key exchange, with a post-quantum ML-KEM-768 exchange inside it, so the short code is enough and an eavesdropper learns nothing. The giving side then sends a bundle: the vaults, their keys, the tokens and the public keys of the approvers. The new device is recorded in the primary vault with its platform and its public keys, so every device can write it a key slot. The window closes after five minutes.
 
+A server pairs as a server (`tsm pair --server`) and gets no vault and no key in the pairing: it runs in **server mode** and holds only the keys of the vaults it serves, in a key file of its own that the desktop writes next to the primary. It never opens the primary and unlocks without a password. A server paired before server mode is moved with "Make it a server…" on the desktop and `tsm server switch` on the server, after which the primary's keys it held are rotated.
+
 This diagram shows pairing on the same network, where the code finds the other device by itself.
 
 ![Pairing on the LAN](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/16-pair-lan.png)
