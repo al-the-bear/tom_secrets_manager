@@ -11,6 +11,7 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -199,8 +200,12 @@ void main() {
       [for (final s in status['stores']! as List) (s as Map)['name']],
       ['team'],
     );
+    // What it holds: the team vault's keys and file, nothing of the
+    // primary (whose list names every vault's keys) nor another vault.
     expect(service.vaults.openFiles.keys, ['team']);
+    expect(service.vaults.listed.map((k) => k.name), ['team']);
     expect(service.vaults.primary, isNull);
+    expect(service.vaults.unserved, isEmpty);
     expect(service.approvals!.grants.map((g) => g.id), ['g-server-1']);
 
     final c = await client();
@@ -221,6 +226,57 @@ void main() {
     await a.request('lock');
     await a.request('unlock');
     expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+  });
+
+  test('a request waiting with an approval code is published beside the '
+      'primary for the approvers the key file names; the key file is fetched '
+      'quickly meanwhile, and an approval record written into it answers '
+      'the request', () async {
+    final service = await demo.start(
+      policy: null,
+      waitingRefresh: const Duration(milliseconds: 300),
+      waitingPublishDelay: const Duration(milliseconds: 100),
+    );
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    final slot = await serverSlot(a);
+    final first = await writeKeyFile(teamOnly(), slot);
+    await a.request('reload');
+
+    final c = await client();
+    final value = c.get('team/Api/Token');
+    final waitingFile = File(
+      '${demo.dir}/${tomSecretsWaitingPath('demo-host')}',
+    );
+    final end = DateTime.now().add(const Duration(seconds: 15));
+    while (!waitingFile.existsSync() && DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(waitingFile.existsSync(), isTrue, reason: 'published');
+    // mbp reads it with its slot key, under the server's approver key.
+    final list = await tomSecretsOpenWaiting(
+      waitingFile.readAsBytesSync(),
+      host: 'demo-host',
+      secret: mbpSlot,
+      hostKey: (await service.trust.approverKey()).publicKey,
+    );
+    final request = list.requests.single;
+    expect(request['refs'], ['team/Api/Token']);
+
+    // mbp answers it in the key file; the quick fetch takes it.
+    final record = await mbpKey.signObject(TomSecretsSignedLabels.approval, {
+      'host': 'demo-host',
+      'code': request['approvalCode'],
+      'decision': 'once',
+      'approver': 'mbp',
+      'created': DateTime.now().toUtc().toIso8601String(),
+    });
+    await writeKeyFile(first.withGrants([record]), slot);
+    expect(
+      (await value.timeout(const Duration(seconds: 15))).text,
+      'demo-api-token',
+    );
   });
 
   test('a key file without a slot for it, one not signed by an approver it '
