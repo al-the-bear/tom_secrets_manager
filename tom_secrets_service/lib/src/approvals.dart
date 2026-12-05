@@ -34,6 +34,32 @@ import 'log.dart';
 import 'peer_identity.dart' show tomSecretsUserCanWrite;
 import 'settings_change.dart';
 
+/// Reads a host's signed objects of one kind (grants, revocations, approval
+/// records, key-change statements): from the primary's `tsm.grants/<host>`,
+/// or in server mode from the server's key file (protocol.md 6.11).
+typedef TomSecretsGrantReader =
+    List<Map<String, Object?>> Function(String host, TomSecretsSignedKind kind);
+
+/// The signed objects of a server's key file (protocol.md 6.11) as a
+/// [TomSecretsGrantReader]: each sorted to its kind by its members (an
+/// approval record names a `code`, a revocation a `grantId`, a key-change
+/// statement an `oldKeyId`, a grant a `subject`), kept only for its host.
+TomSecretsGrantReader tomSecretsHostKeysGrantReader(
+  List<Map<String, Object?>> objects,
+) {
+  TomSecretsSignedKind? kindOf(Map<String, Object?> o) => switch (o) {
+    {'code': _} => TomSecretsSignedKind.approval,
+    {'grantId': _} => TomSecretsSignedKind.revocation,
+    {'oldKeyId': _} => TomSecretsSignedKind.keyChange,
+    {'subject': _} => TomSecretsSignedKind.grant,
+    _ => null,
+  };
+  return (host, kind) => [
+    for (final o in objects)
+      if (kindOf(o) == kind && (o['host'] == host || o['host'] == null)) o,
+  ];
+}
+
 /// What the approvals need from the service.
 abstract interface class TomSecretsApprovalHost {
   /// This host's name.
@@ -45,8 +71,17 @@ abstract interface class TomSecretsApprovalHost {
   /// The device's trust material, while unlocked.
   TomSecretsTrust get trust;
 
-  /// The open primary vault, while unlocked.
+  /// The open primary vault, while unlocked (never in server mode).
   KdbxFile? get primary;
+
+  /// Where this host's grants, revocations, approval records and key-change
+  /// statements are read from: the primary's group, or in server mode the
+  /// server's key file; null while locked.
+  TomSecretsGrantReader? get grantReader;
+
+  /// Whether the service runs in server mode (protocol.md 6.11): it writes
+  /// no grant; its approvers write them into its key file.
+  bool get serverMode;
 
   /// Writes the primary vault (after a grant or revocation was added).
   Future<void> savePrimary();
@@ -505,24 +540,23 @@ final class TomSecretsApprovals
 
   // ── The allow list ──────────────────────────────────────────────────────
 
-  /// Reads this host's grants and revocations from the primary vault:
-  /// only those signed by a recorded approver key (or this device's own).
-  /// An unsigned or wrongly signed object is ignored and logged. Approval
-  /// records for waiting codes are taken too.
+  /// Reads this host's grants and revocations from the primary vault (in
+  /// server mode its key file): only those signed by a recorded approver
+  /// key (or this device's own). An unsigned or wrongly signed object is
+  /// ignored and logged. Approval records for waiting codes are taken too.
   Future<void> reload() async {
-    final primary = service.primary;
-    if (primary == null) return;
-    final group = TomSecretsGrantsGroup(primary);
+    final read = service.grantReader;
+    if (read == null) return;
     // A key change written into this host's group (part-key-rotation): an
     // approver that rotated while this host was not connected; taken
     // before the grants, which its new key signed again.
-    if (await _takeKeyChanges(group)) await service.writeTrust();
+    if (await _takeKeyChanges(read)) await service.writeTrust();
     final keys = await service.trust.grantKeys();
     _revoked
       ..clear()
       ..addAll(service.rememberedRevocations);
     final seen = <String>[];
-    for (final r in group.read(service.host, TomSecretsSignedKind.revocation)) {
+    for (final r in read(service.host, TomSecretsSignedKind.revocation)) {
       if (r['host'] == service.host &&
           await tomSecretsAcceptedBy(TomSecretsSignedLabels.revoke, r, keys) !=
               null) {
@@ -536,7 +570,7 @@ final class TomSecretsApprovals
     if (seen.isNotEmpty) await service.rememberRevocations(seen);
     final now = service.now;
     _grants.clear();
-    for (final g in group.read(service.host, TomSecretsSignedKind.grant)) {
+    for (final g in read(service.host, TomSecretsSignedKind.grant)) {
       final key = g['host'] == service.host
           ? await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, g, keys)
           : null;
@@ -554,7 +588,7 @@ final class TomSecretsApprovals
     _pending.removeWhere(
       (p) => _revoked.contains(p.id) || _grants.any((g) => g.id == p.id),
     );
-    await _takeApprovalRecords(group, keys);
+    await _takeApprovalRecords(read, keys);
     await _pruneTokens();
   }
 
@@ -562,8 +596,8 @@ final class TomSecretsApprovals
   /// whose old key is a recorded approver's current key (`tsm-keychange-v1`,
   /// signed by the old and the new key): the approver's key becomes the new
   /// one, dated now; a chain of changes is followed. Whether a key changed.
-  Future<bool> _takeKeyChanges(TomSecretsGrantsGroup group) async {
-    final statements = group.read(service.host, TomSecretsSignedKind.keyChange);
+  Future<bool> _takeKeyChanges(TomSecretsGrantReader read) async {
+    final statements = read(service.host, TomSecretsSignedKind.keyChange);
     if (statements.isEmpty) return false;
     var changed = false;
     var progress = true;
@@ -599,14 +633,11 @@ final class TomSecretsApprovals
   }
 
   Future<void> _takeApprovalRecords(
-    TomSecretsGrantsGroup group,
+    TomSecretsGrantReader read,
     List<TomSecretsApproverPublicKey> keys,
   ) async {
     if (!_waiting.values.any((w) => w.code != null)) return;
-    for (final record in group.read(
-      service.host,
-      TomSecretsSignedKind.approval,
-    )) {
+    for (final record in read(service.host, TomSecretsSignedKind.approval)) {
       final waiting = _waiting.values
           .where((w) => w.code != null && w.code == record['code'])
           .firstOrNull;
@@ -1650,7 +1681,13 @@ final class TomSecretsApprovals
     bool save = true,
   }) async {
     final primary = service.primary;
-    if (primary == null) throw StateError('locked');
+    // Server mode (protocol.md 6.11): a lasting answer given on the server
+    // itself holds for it until its approvers write it into its key file;
+    // it writes nothing, and grants no other host.
+    final held = primary == null && service.serverMode;
+    if (primary == null && (!held || spec['host'] != service.host)) {
+      throw StateError(held ? 'server_mode' : 'locked');
+    }
     final key = await service.trust.approverKey();
     final created = service.now;
     final grant = await key.signObject(TomSecretsSignedLabels.grant, {
@@ -1665,8 +1702,15 @@ final class TomSecretsApprovals
       // Every grant ends (protocol.md 7.3); one in use is signed again.
       'expires': created.add(tomSecretsGrantLifetime).toIso8601String(),
     });
+    if (held) {
+      _pending
+        ..removeWhere((p) => p.id == grant['id'])
+        ..add(TomSecretsGrant._(grant, key.keyId));
+      service.log.info('grant_held', {'grantId': grant['id']});
+      return grant;
+    }
     TomSecretsGrantsGroup(
-      primary,
+      primary!,
     ).write(spec['host']! as String, TomSecretsSignedKind.grant, grant);
     if (spec['host'] == service.host) {
       _grants.add(TomSecretsGrant._(grant, key.keyId));

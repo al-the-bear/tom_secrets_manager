@@ -1436,8 +1436,30 @@ version raised by every write lets the server refuse an older file put
 back, as for the vaults (rollback protection). Its size and counts are
 limited (256 vaults, 4,096 signed objects, 64 approvers, 4 MiB). The
 format, its checks and the merge of two approvers' writes are in
-`tom_secrets_core` (`core/host_keys.dart`); the service does not read it
-yet, so a server still unlocks the primary.
+`tom_secrets_core` (`core/host_keys.dart`).
+
+**Server mode** (protocol.md 6.11) is the service reading it: a bootstrap
+naming `host_keys:` in place of `primary:`. The service then never fetches,
+opens or holds the primary, and unlocks without a master password:
+
+- its device settings container (the trust material with the approvers it
+  recorded at pairing, and its slot key) opens under a key derived from
+  its identity key, so it lies behind the identity key's boundary: the
+  macOS keychain item that trusts the service alone, DPAPI or the TPM on
+  Windows, the Linux system install's directory. An identity key in a
+  plain file (Linux without the system install) refuses server mode, since
+  any process of the user could read it;
+- the slot key is not copied into the keychain;
+- the key file is taken only as above; a refused or missing one leaves the
+  server serving what it took last;
+- every admin request that needs the primary or the master password is
+  refused (`server_mode`), a claim and `tsm settings set` included.
+
+Taking a server in server mode over while it is unlocked reaches its own
+vaults and tokens, not the others'. (`service/service.dart`
+`unlockServer`, `service/vault_set.dart` `openServerStores`.) The desktop
+side, writing a server's key file and pairing a server into server mode,
+is not built yet: a server paired today unlocks the primary.
 
 ### Signed objects
 
@@ -1776,8 +1798,8 @@ are held in memory.
   service holds the primary's own entries and the keys and GitHub tokens
   of every vault the primary lists, whatever `servedStores` and
   `servePrimary` let it serve; whoever takes the server over while it is
-  unlocked can open every vault. The key file that gives a server only
-  its own vaults' keys (above) is not read by the service yet;
+  unlocked can open every vault. Server mode (above), which gives a server
+  only its own vaults' keys, is not yet written by the desktops;
 - without the system install (Linux, Windows), a process of the
   same user can read the service's identity key and answer in its place;
   that is a compromised session (above), which reads the app's memory as

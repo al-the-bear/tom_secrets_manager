@@ -166,10 +166,12 @@ Every key, setting and environment variable is in the
 the code. In short:
 
 - **`bootstrap.yaml`** in the data directory is the only configuration read
-  before the unlock: the primary vault's locator (`primary`, required), and
-  optionally `cache_dir`, `runtime_dir`, `device_key` (`auto`, `keychain`,
-  `vault`, `keyfile`), `device_container`, `host`, `log_level` and
-  `admin_executables` (`TomSecretsBootstrap`).
+  before the unlock: the primary vault's locator (`primary`), or in server
+  mode this server's key file (`host_keys`, protocol.md 6.11: no primary,
+  no master password), and optionally `cache_dir`, `runtime_dir`,
+  `device_key` (`auto`, `keychain`, `vault`, `keyfile`),
+  `device_container`, `host`, `log_level` and `admin_executables`
+  (`TomSecretsBootstrap`).
 
   ```yaml
   primary: github:example-org/vaults/primary.kdbx.tsmx
@@ -735,6 +737,7 @@ Only the device settings' switch `quickUnlockPin` is written.
 | `TomSecretsService` | the running service: both endpoints, unlock and lock, the vaults, approvals, events |
 | `TomSecretsServiceConfig` | what a service is launched with: the runtime directory, the bootstrap, the admin key, the access policy, the keychain, the vault opener |
 | `TomSecretsBootstrap` | `bootstrap.yaml` |
+| `TomSecretsServerModeException`, `tomSecretsServerRootLocator`, `tomSecretsHostKeysGrantReader` | server mode (protocol.md 6.11): why it cannot unlock, where the files beside the primary go, the key file's grants as the allow list's source |
 | `TomSecretsVaultSet` | the open stores, their state and source, the refresh, the editing path's writes |
 | `TomSecretsVaultOpener` | opening and committing one vault: `TomSecretsFileOpener`, `TomSecretsLocatorOpener`, `TomSecretsGitHubOpener` |
 | `TomSecretsRateLimits`, `TomSecretsRateLimitSettings` | the client endpoint's rate limits per identity (protocol.md 11) |

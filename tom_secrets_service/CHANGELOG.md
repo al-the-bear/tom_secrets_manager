@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.51.0
+
+- Server mode (protocol.md 6.11): a bootstrap naming `host_keys:` (this
+  server's key file `hosts/<host>.tsmx`) in place of `primary:`. The
+  service never opens the primary; `unlock {}` takes no master password
+  (`TomSecretsService.unlockServer`): the device settings container opens
+  under a key derived from the identity key (an identity key in a plain
+  file is refused, `identity_store`), the key file is opened with the slot
+  key against the approvers recorded at pairing, and its vaults are served
+  (`TomSecretsVaultSet.openServerStores`) and its grants, revocations and
+  approval records are the allow list (`tomSecretsHostKeysGrantReader`).
+  The refresh fetches the key file first; the waiting requests go beside
+  the primary. `status` names `mode` and `hostKeys`. The admin requests
+  that need the primary or the master password, and a claim, answer
+  `unavailable` reason `server_mode`.
+- `TomSecretsBootstrap.primary` is null in server mode; `hostKeys`,
+  `serverMode`.
+- Needs `tom_secrets_core` 0.2.62.
+
 ## 0.50.0
 
 - Grant maintenance (protocol.md 7.3): `grants.list` takes a `filter`

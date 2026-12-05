@@ -1,0 +1,360 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// Server mode (protocol.md 6.11): a service whose bootstrap names its key
+/// file `hosts/<host>.tsmx` unlocks without a master password, never opens
+/// the primary, serves exactly the vaults its key file lists, takes the
+/// grants written into it, refuses a file it has no slot in, one not signed
+/// by an approver it recorded and an older one, and refuses the admin
+/// requests that need the primary. Demo data only.
+@TestOn('vm')
+@Timeout(Duration(minutes: 2))
+library;
+
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:test/test.dart';
+import 'package:tom_secrets_client/tom_secrets_client.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secrets_service/tom_secrets_service.dart';
+
+import 'support/setup.dart';
+
+Future<TomSecretsApproverKey> _approverKey(int seed) {
+  final r = Random(seed);
+  List<int> bytes() => [for (var i = 0; i < 32; i++) r.nextInt(256)];
+  return TomSecretsApproverKey.fromSeeds(bytes(), bytes());
+}
+
+void main() {
+  late Demo demo;
+  late TomSecretsApproverKey mbpKey;
+  late TomSecretsSlotKeyPair mbpSlot;
+
+  setUpAll(() async {
+    mbpKey = await _approverKey(1);
+    mbpSlot = await TomSecretsSlotKeyPair.generate();
+  });
+
+  String keyFilePath() => '${demo.dir}/hosts/demo-host.tsmx';
+
+  setUp(() async {
+    demo = await Demo.create();
+    demo.bootstrap = TomSecretsBootstrap(
+      hostKeys: 'file:${keyFilePath()}',
+      dataDirectory: '${demo.dir}/data',
+    );
+  });
+
+  Future<TomSecretsAdminClient> admin() async {
+    final a = await TomSecretsAdminClient.connect(
+      demo.runtime(),
+      demo.adminKey,
+    );
+    addTearDown(a.close);
+    return a;
+  }
+
+  Future<TomSecretsClient> client() async {
+    final c = await TomSecretsClient.connect(
+      clientName: 'demo-client',
+      environment: demo.clientEnvironment(),
+    );
+    addTearDown(c.close);
+    return c;
+  }
+
+  /// The server's own slot public key, as its status shows it.
+  Future<TomSecretsSlotPublicKey> serverSlot(TomSecretsAdminClient a) async =>
+      TomSecretsSlotPublicKey.fromBase64(
+        (await a.request('status'))['slotKey']! as String,
+      );
+
+  /// The server records mbp as its approver (what pairing records).
+  Future<void> recordApprover(TomSecretsService service) async {
+    service.trust.approvers.add(
+      TomSecretsRecordedApprover(
+        device: 'mbp',
+        approverKey: mbpKey.publicKey,
+        linkKey: null,
+        tokenKey: Uint8List(32)..[0] = 5,
+      ),
+    );
+    await service.writeTrust();
+  }
+
+  /// A grant of every value to this test process, signed by [signer].
+  Future<Map<String, Object?>> grantForThisProcess({
+    TomSecretsApproverKey? signer,
+  }) async {
+    final self = tomSecretsIdentityOf(tomSecretsProcessInfo(pid)!);
+    final created = DateTime.now().toUtc();
+    return (signer ?? mbpKey).signObject(TomSecretsSignedLabels.grant, {
+      'id': 'g-server-1',
+      'host': 'demo-host',
+      'subject': self.kind == 'script'
+          ? 'script ${self.interpreter} ${self.script}'
+          : 'exe ${self.exe}',
+      'secret': 'all',
+      'decision': 'allow',
+      'created': created.toIso8601String(),
+      'pin': 'off',
+      'approver': 'mbp',
+      'expires': created.add(const Duration(days: 30)).toIso8601String(),
+    });
+  }
+
+  /// Writes the key file of demo-host: [content] sealed by mbp to [slot]
+  /// (the server's) and mbp's slot key.
+  Future<TomSecretsHostKeys> writeKeyFile(
+    TomSecretsHostKeys content,
+    TomSecretsSlotPublicKey slot, {
+    TomSecretsApproverKey? signer,
+  }) async {
+    final sealed = await tomSecretsSealHostKeys(
+      content,
+      writer: 'mbp',
+      signer: signer ?? mbpKey,
+      serverSlot: slot,
+      written: DateTime.now().toUtc(),
+    );
+    File(keyFilePath())
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(sealed.file);
+    return sealed.keys;
+  }
+
+  TomSecretsHostKeys teamOnly() =>
+      TomSecretsHostKeys(
+        host: 'demo-host',
+        approvers: [
+          TomSecretsHostApprover(
+            'mbp',
+            approverKey: mbpKey.publicKey,
+            slotKey: mbpSlot.publicKey,
+          ),
+        ],
+      ).withVault(
+        TomSecretsVaultKeys(
+          name: 'team',
+          locator: 'file:${demo.teamPath}',
+          password: teamPassword,
+        ),
+      );
+
+  Matcher refusedFor(String reason) => throwsA(
+    isA<TomSecretsAdminException>()
+        .having((e) => e.kind, 'kind', 'unavailable')
+        .having((e) => e.details['reason'], 'reason', reason),
+  );
+
+  test('the bootstrap names a primary or a key file, never both', () {
+    final server = TomSecretsBootstrap.parse(
+      'host_keys: github:owner/vaults/hosts/bigbeast.tsmx\n',
+      dataDirectory: '/data',
+    );
+    expect(server.serverMode, isTrue);
+    expect(server.primary, isNull);
+    expect(
+      () => TomSecretsBootstrap.parse(
+        'primary: file:/p.kdbx\nhost_keys: file:/hosts/x.tsmx\n',
+        dataDirectory: '/data',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      tomSecretsServerRootLocator('github:owner/vaults/hosts/bigbeast.tsmx'),
+      'github:owner/vaults/primary',
+    );
+  });
+
+  test('unlocked without a password; serves exactly its key file\'s vaults '
+      'and never opens the primary; takes the grant written into it', () async {
+    final service = await demo.start(policy: null);
+    final a = await admin();
+    await a.request('unlock');
+    var status = await a.request('status');
+    expect(status['locked'], isFalse);
+    expect(status['mode'], 'server');
+    expect(status['hostKeys'], containsPair('state', 'unavailable'));
+    expect(status['stores'], isEmpty);
+    // Nothing of the primary is held: no store, no keys.
+    expect(service.vaults.primary, isNull);
+    expect(service.vaults.encodedPrimaryKeys(), isNull);
+
+    await recordApprover(service);
+    await writeKeyFile(
+      teamOnly().withGrants([await grantForThisProcess()]),
+      await serverSlot(a),
+    );
+    await a.request('reload');
+    status = await a.request('status');
+    expect(
+      status['hostKeys'],
+      allOf(containsPair('state', 'current'), containsPair('version', 1)),
+    );
+    expect(
+      [for (final s in status['stores']! as List) (s as Map)['name']],
+      ['team'],
+    );
+    expect(service.vaults.openFiles.keys, ['team']);
+    expect(service.vaults.primary, isNull);
+    expect(service.approvals!.grants.map((g) => g.id), ['g-server-1']);
+
+    final c = await client();
+    expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+    // The primary's own entries are not there to serve.
+    await expectLater(
+      c.get('primary/Db/Main'),
+      throwsA(
+        isA<TomSecretsClientException>().having(
+          (e) => e.kind,
+          'kind',
+          TomSecretsErrorKind.notFound,
+        ),
+      ),
+    );
+
+    // Locked and unlocked again, still without a password.
+    await a.request('lock');
+    await a.request('unlock');
+    expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+  });
+
+  test('a key file without a slot for it, one not signed by an approver it '
+      'recorded, and an older one are refused; the one taken stays', () async {
+    final service = await demo.start(policy: null);
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    final slot = await serverSlot(a);
+    final first = await writeKeyFile(teamOnly(), slot);
+    final firstBytes = File(keyFilePath()).readAsBytesSync();
+    await a.request('reload');
+    final second = await writeKeyFile(
+      first.withGrants([await grantForThisProcess()]),
+      slot,
+    );
+    await a.request('reload');
+    expect(
+      (await a.request('status'))['hostKeys'],
+      containsPair('version', second.version),
+    );
+
+    Future<Map> stateAfterReload() async {
+      await a.request('reload');
+      return (await a.request('status'))['hostKeys']! as Map;
+    }
+
+    // Sealed for another device's slot only.
+    final stranger = await TomSecretsSlotKeyPair.generate();
+    await writeKeyFile(second, stranger.publicKey);
+    expect(
+      await stateAfterReload(),
+      allOf(
+        containsPair('state', 'refused'),
+        containsPair('reason', 'no_slot'),
+      ),
+    );
+    // Signed by a key no approver recorded at pairing holds.
+    await writeKeyFile(second, slot, signer: await _approverKey(9));
+    expect(await stateAfterReload(), containsPair('reason', 'unsigned'));
+    // The older file put back.
+    File(keyFilePath()).writeAsBytesSync(firstBytes);
+    expect(await stateAfterReload(), containsPair('reason', 'rolled_back'));
+    // What was taken is served all the same.
+    expect(service.vaults.openFiles.keys, ['team']);
+    expect(service.approvals!.grants.map((g) => g.id), ['g-server-1']);
+    // The version seen holds across a lock.
+    await a.request('lock');
+    await a.request('unlock');
+    expect(
+      (await a.request('status'))['hostKeys'],
+      allOf(
+        containsPair('state', 'refused'),
+        containsPair('reason', 'rolled_back'),
+      ),
+    );
+  });
+
+  test('a vault taken off in a newer key file is no longer served', () async {
+    final service = await demo.start(policy: null);
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    final slot = await serverSlot(a);
+    final first = await writeKeyFile(teamOnly(), slot);
+    await a.request('reload');
+    expect(service.vaults.openFiles.keys, ['team']);
+    await writeKeyFile(first.withoutVault('team'), slot);
+    await a.request('reload');
+    expect(service.vaults.openFiles, isEmpty);
+    expect((await a.request('status'))['stores'], isEmpty);
+  });
+
+  test('the requests that need the primary or a master password are '
+      'refused with reason server_mode; a claim too', () async {
+    await demo.start(policy: null);
+    final a = await admin();
+    await expectLater(
+      a.request('unlock', {'pin': '123456'}),
+      refusedFor('server_mode'),
+    );
+    await a.request('unlock');
+    for (final op in [
+      'vaultKeys',
+      'vaultFile',
+      'save',
+      'pair.list',
+      'pair.identity',
+      'keys.rotate',
+      'device.change',
+      'grants.add',
+      'approvals.watch',
+      'quickUnlock.set',
+      'vault.create',
+    ]) {
+      await expectLater(a.request(op), refusedFor('server_mode'), reason: op);
+    }
+    expect((await a.request('settings.get'))['op'], isNotNull);
+    // No master password to claim the service with.
+    await expectLater(
+      TomSecretsAdminClient.claim(demo.runtime(), password: 'anything'),
+      refusedFor('server_mode'),
+    );
+  });
+
+  test('tsm (an admin that is not the app) changes no device setting: there '
+      'is no master password to prove', () async {
+    await demo.start(
+      policy: null,
+      // This process is an admin, but not the app: as tsm is.
+      adminExecutables: {tomSecretsProcessInfo(pid)!.exe},
+    );
+    final a = await admin();
+    await a.request('unlock');
+    await expectLater(
+      a.request('settings.set', {'device': <String, Object?>{}}),
+      refusedFor('server_mode'),
+    );
+  });
+
+  test('an identity key in a plain file rules server mode out', () async {
+    await demo.start(policy: null, serverModeIdentityFile: false);
+    final a = await admin();
+    await expectLater(a.request('unlock'), refusedFor('identity_store'));
+    expect((await a.request('status'))['locked'], isTrue);
+  });
+
+  test('a key file of another host\'s name is refused at the unlock', () async {
+    demo.bootstrap = TomSecretsBootstrap(
+      hostKeys: 'file:${demo.dir}/hosts/other.tsmx',
+      dataDirectory: '${demo.dir}/data',
+    );
+    await demo.start(policy: null);
+    final a = await admin();
+    await expectLater(a.request('unlock'), refusedFor('host_keys'));
+  });
+}

@@ -22,6 +22,7 @@ tests, so they show what the service writes).
 - [Unlocking and the lock modes](#unlocking-and-the-lock-modes)
 - [The device settings](#the-device-settings)
 - [The vaults it serves](#the-vaults-it-serves)
+- [Server mode](#server-mode)
 - [Its states](#its-states)
 - [The endpoints](#the-endpoints)
 - [Who may ask: clients and approvals](#who-may-ask-clients-and-approvals)
@@ -442,6 +443,37 @@ reminders' days, are in the configuration reference's
 `tsm status` shows each vault's state, where its copy comes from (`file`,
 `github`, `cache`) and how old it is.
 
+## Server mode
+
+A server can run without the primary vault: its `bootstrap.yaml` names its
+key file instead (`host_keys: <locator of hosts/<host>.tsmx>`, next to the
+primary), which its approvers write and which holds exactly what it serves:
+its vaults' keys and tokens, its grants and approval records, its
+approvers' public keys and the configuration of its vaults (protocol.md
+6.10, 6.11).
+
+- **Unlocking** takes no master password: `tsm start --unlock` or `tsm
+  unlock`. The device settings open under a key derived from the service's
+  identity key; on Linux that needs the system install (`sudo tsm install
+  --system`), and a service whose identity key is a plain file refuses
+  server mode (`identity_store`). The lock modes are as usual.
+- **The key file** is opened with this device's slot key and taken only
+  when an approver recorded at pairing signed it, it is this host's and it
+  is not older than the one taken before. `tsm status` shows it on the
+  `keyfile` line: `current` with its version; `unavailable` when it is
+  missing or GitHub cannot be reached; `refused` with the reason
+  (`no_slot`, `unsigned`, `rolled_back`, ...). A server whose key file is
+  missing or refused stays unlocked and serves what it took last, nothing
+  at first.
+- **The refresh** fetches the key file before the vaults: a newer one adds,
+  re-keys or drops vaults and replaces the grants. Requests waiting with an
+  approval code are published beside the primary as usual.
+- **Refused here** (`unavailable`, reason `server_mode`): editing, pairing
+  other devices, rotation and every request that needs the primary or the
+  master password, a claim included (`tsm start` keeps the admin key), and
+  `tsm settings set` (a paired desktop changes the settings over the
+  approval link).
+
 ## Its states
 
 This diagram shows the service's states, and inside the unlocked one the
@@ -503,6 +535,7 @@ $ tsm status --json
     "version": "<version>",
     "start": 1795510800000
   },
+  "mode": "primary",
   "quickUnlock": {
     "pin": false,
     "pinArmed": false,
@@ -703,7 +736,7 @@ and client identities appear only with `log_level: debug` in
 $ cat /home/demo/.local/share/tom-secrets-manager/service.log
 2026-11-24T09:00:00.000Z INFO start version=<version> pid=4242 platform=linux transport=unix host=demo-host
 2026-11-24T09:00:00.000Z INFO admin_authed
-2026-11-24T09:00:00.000Z INFO unlock stores=2 current=2 needsUnlock=0 unavailable=0
+2026-11-24T09:00:00.000Z INFO unlock mode=primary stores=2 current=2 needsUnlock=0 unavailable=0
 2026-11-24T09:00:00.000Z INFO get outcome=value
 2026-11-24T09:00:00.000Z INFO lock reason=admin
 ```

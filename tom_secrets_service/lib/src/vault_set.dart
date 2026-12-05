@@ -1372,8 +1372,80 @@ final class TomSecretsVaultSet {
   final Map<String, String> _rewritten = {};
   final Map<String, TomSecretsHeldKeys> _editHeld = {};
 
-  /// Whether the primary is open.
-  bool get isUnlocked => _primary != null;
+  /// Whether the set is unlocked: the primary is open, or the vaults of a
+  /// server's key file are (server mode).
+  bool get isUnlocked => _primary != null || _serverMode;
+
+  // Server mode (protocol.md 6.11): no primary; the vaults, their keys and
+  // the shared configuration come from the server's key file.
+  bool _serverMode = false;
+  String? _serverRoot;
+  Map<String, TomSecretsVaultKeys> _serverListed = const {};
+  TomSecretsConfig? _serverConfig;
+
+  /// Whether the set serves the vaults of a server's key file (server mode,
+  /// protocol.md 6.11) instead of a primary's.
+  bool get serverMode => _serverMode;
+
+  /// Opens the vaults [vaults] of a server's key file at [keyFileLocator]
+  /// (server mode, protocol.md 6.11): no primary is opened or held; the
+  /// stores are exactly [vaults], resolved under [configYaml] (the key
+  /// file's shared configuration; the built-in one when null or not
+  /// readable). The files beside the primary (the waiting requests) go to
+  /// the folder above the key file's `hosts/` folder.
+  Future<void> openServerStores({
+    required String keyFileLocator,
+    required List<TomSecretsVaultKeys> vaults,
+    String? configYaml,
+    required TomSecretsMachine machine,
+  }) async {
+    _serverMode = true;
+    _serverRoot = tomSecretsServerRootLocator(keyFileLocator);
+    _served = null;
+    _servePrimary = false;
+    // The key file names exactly what the server serves.
+    _serveDevelopment = true;
+    setServerVaults(vaults, configYaml: configYaml);
+    _next.clear();
+    _status.clear();
+    _opened.clear();
+    _keys.clear();
+    _disposeHeld();
+    final stores = <TomSecretsStore>[];
+    for (final keys in _serverListed.values) {
+      _keys[keys.name] = keys;
+      final held = TomSecretsHeldKeys.fromVaultKeys(keys);
+      final store = await _open(
+        keys.name,
+        keys.locator,
+        held.credentials,
+        outerKey: keys.writtenOuterKeys,
+      );
+      if (store != null) {
+        _held[keys.name] = held;
+        stores.add(store);
+      } else {
+        held.dispose();
+      }
+    }
+    _rebuild(stores, machine);
+  }
+
+  /// The vaults and configuration of a newer server key file (server
+  /// mode): the next [refresh] opens the vaults added or re-keyed and drops
+  /// the ones it no longer lists.
+  void setServerVaults(List<TomSecretsVaultKeys> vaults, {String? configYaml}) {
+    _serverListed = {for (final keys in vaults) keys.name: keys};
+    TomSecretsConfig? config;
+    if (configYaml != null) {
+      try {
+        config = TomSecretsConfig.parse(configYaml);
+      } on Object {
+        config = null;
+      }
+    }
+    _serverConfig = config;
+  }
 
   /// **[C]** The primary's own next keys of a guided rotation
   /// (part-key-rotation), as the service took them from the primary: the
@@ -2741,7 +2813,7 @@ final class TomSecretsVaultSet {
   /// The file [path] beside the primary vault (the waiting requests,
   /// protocol.md 7.5) with its revision, or null when it is not there.
   Future<({Uint8List bytes, String revision})?> readBesidePrimary(String path) {
-    final location = _besideLocation(_primaryName ?? '');
+    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
     return _beside(() => opener.readBeside(location, path));
   }
 
@@ -2749,7 +2821,7 @@ final class TomSecretsVaultSet {
   /// revision there ([readBesidePrimary]); null [bytes] deletes it. A
   /// `github:` primary in one commit.
   Future<void> writeBesidePrimary(String path, Uint8List? bytes) async {
-    final location = _besideLocation(_primaryName ?? '');
+    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
     final current = await _beside(() => opener.readBeside(location, path));
     if (bytes == null) {
       if (current != null) {
@@ -3656,19 +3728,20 @@ final class TomSecretsVaultSet {
     final primaryName = _primaryName;
     final primaryKeys = _primaryKeys;
     final machine = _machine;
-    if (primaryName == null || primaryKeys == null || machine == null) {
+    if (machine == null ||
+        (!_serverMode && (primaryName == null || primaryKeys == null))) {
       return const TomSecretsRefreshReport();
     }
     final epoch = _epoch;
     final before = Map.of(_status);
     final reopened = <String>[];
     var rebuild = false;
-    if (_primaryPending) {
+    if (!_serverMode && _primaryPending) {
       // The service's own edits the last write could not deliver go first:
       // a fetch now would drop them.
       try {
         await writePrimary();
-        reopened.add(primaryName);
+        reopened.add(primaryName!);
       } on Object {
         // Still not delivered: the held copy stays served.
       }
@@ -3676,11 +3749,13 @@ final class TomSecretsVaultSet {
     }
     // [primaryNow]: the primary fetched whatever its schedule (requests
     // wait for an approval record, protocol.md 7.5).
-    if (!_primaryPending && _due(primaryName, force || primaryNow)) {
+    if (!_serverMode &&
+        !_primaryPending &&
+        _due(primaryName!, force || primaryNow)) {
       final outcome = await _refreshStore(
         primaryName,
         _primary!.locator,
-        primaryKeys.credentials,
+        primaryKeys!.credentials,
         primaryKeys.outerKeyText,
         isPrimary: true,
       );
@@ -3691,10 +3766,12 @@ final class TomSecretsVaultSet {
       }
     }
     final served = _served;
-    final listed = {
-      for (final keys in TomSecretsPrimaryVaults(_primary!.file).list())
-        if (served == null || served.contains(keys.name)) keys.name: keys,
-    };
+    final listed = _serverMode
+        ? {..._serverListed}
+        : {
+            for (final keys in TomSecretsPrimaryVaults(_primary!.file).list())
+              if (served == null || served.contains(keys.name)) keys.name: keys,
+          };
     // A vault opened for editing whose listing went or changed is dropped;
     // the app reads it again.
     // Keys that changed while the file did not move keep the copy and the
@@ -4069,9 +4146,10 @@ final class TomSecretsVaultSet {
 
   void _rebuild(List<TomSecretsStore> stores, TomSecretsMachine machine) {
     _machine = machine;
-    final config =
-        TomSecretsMetadata.read(_primary!.file).config ??
-        TomSecretsConfig.builtIn();
+    final config = _serverMode
+        ? _serverConfig ?? TomSecretsConfig.builtIn()
+        : TomSecretsMetadata.read(_primary!.file).config ??
+              TomSecretsConfig.builtIn();
     _resolver = TomSecretsResolver(
       // What clients reach: the primary only when it is served.
       stores: [
@@ -4132,6 +4210,10 @@ final class TomSecretsVaultSet {
     _primaryName = null;
     _primaryKeys?.dispose();
     _primaryKeys = null;
+    _serverMode = false;
+    _serverRoot = null;
+    _serverListed = const {};
+    _serverConfig = null;
     _opened.clear();
     _status.clear();
     _keys.clear();
@@ -4140,6 +4222,24 @@ final class TomSecretsVaultSet {
     _machine = null;
     _resolver = null;
   }
+}
+
+/// A locator in the folder of the primary vault, from the locator of a
+/// server's key file in it (`<folder>/hosts/<host>.tsmx`, protocol.md 6.11):
+/// what the files beside the primary (the waiting requests) are written
+/// beside. Throws [ArgumentError] for a locator not in a `hosts/` folder.
+String tomSecretsServerRootLocator(String keyFileLocator) {
+  final marker = '/$tomSecretsHostKeysFolder/';
+  final at = keyFileLocator.lastIndexOf(marker);
+  if (at < 0) {
+    throw ArgumentError.value(
+      keyFileLocator,
+      'keyFileLocator',
+      'not in a $tomSecretsHostKeysFolder/ folder',
+    );
+  }
+  // A file name in that folder: only its folder is used.
+  return '${keyFileLocator.substring(0, at)}/primary';
 }
 
 /// **[C]** [name] checked as a path beside a vault: a file name, or

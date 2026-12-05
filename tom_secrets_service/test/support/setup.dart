@@ -373,6 +373,8 @@ final class Demo {
     bool developmentBuild = false,
     Duration waitingRefresh = const Duration(seconds: 20),
     Duration waitingPublishDelay = const Duration(seconds: 2),
+    // Server mode with the tests' identity key, kept in a file.
+    bool serverModeIdentityFile = true,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -422,6 +424,7 @@ final class Demo {
         quickUnlockKdf: quickUnlockKdf,
         inApp: inApp,
         remoteAdminLimits: remoteAdminLimits,
+        serverModeIdentityFile: serverModeIdentityFile,
       ),
     );
     addTearDown(service.stop);

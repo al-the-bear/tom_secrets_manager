@@ -202,7 +202,8 @@ value is a non-empty string, except `admin_executables`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `primary` | locator | required | the primary vault: `file:<path>` or `github:<owner>/<repository>/<path>` |
+| `primary` | locator | required unless `host_keys` | the primary vault: `file:<path>` or `github:<owner>/<repository>/<path>` |
+| `host_keys` | locator | none | server mode, in place of `primary`: this server's key file `hosts/<host>.tsmx` beside the primary (protocol.md 6.11) |
 | `cache_dir` | path | `<data>/cache` | the offline cache (used while `offlineCache` is on) |
 | `runtime_dir` | path | the OS's runtime directory | where the endpoints are |
 | `device_key` | `auto`, `keychain`, `vault`, `keyfile` | `auto` | where the device settings container's key is kept |
@@ -222,6 +223,20 @@ primary: github:example-org/vaults/primary.kdbx.tsmx
 device_key: auto
 host: workstation1
 log_level: info
+```
+
+**Server mode.** A bootstrap names `primary` or `host_keys`, never both.
+With `host_keys` the service never opens the primary: it unlocks without
+a master password and serves the vaults its key file lists. The key file
+must be this host's, `<folder of the primary>/hosts/<host>.tsmx`.
+`device_key` does not apply: the device settings container opens under a
+key derived from the identity key, so server mode needs the identity key
+in this platform's store or a system install (on Linux, `sudo tsm install
+--system`; `identity_key: file` is refused).
+
+```yaml
+host_keys: github:example-org/vaults/hosts/server1.tsmx
+host: server1
 ```
 
 ## The device settings

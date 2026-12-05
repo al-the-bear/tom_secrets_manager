@@ -53,7 +53,28 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.50.0';
+const String tomSecretsServiceVersion = '0.51.0';
+
+/// The label of the key the device settings container is opened with in
+/// server mode (protocol.md 6.11), derived from the service's identity key.
+const String tomSecretsServerContainerLabel = 'tsm-server-container-v1';
+
+/// Why server mode (protocol.md 6.11) cannot unlock: `identity_store` (the
+/// identity key is kept in a plain file), `host_keys` (the bootstrap's key
+/// file is not this host's `hosts/<host>.tsmx`).
+final class TomSecretsServerModeException implements Exception {
+  /// A refusal [reason] and [message].
+  const TomSecretsServerModeException(this.reason, this.message);
+
+  /// The reason.
+  final String reason;
+
+  /// What is wrong, for the operator.
+  final String message;
+
+  @override
+  String toString() => 'TomSecretsServerModeException($reason): $message';
+}
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -101,6 +122,7 @@ final class TomSecretsServiceConfig {
     this.identityKey,
     this.windowsSystem,
     this.inApp = false,
+    this.serverModeIdentityFile = false,
     String? knownHostsFile,
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
@@ -198,6 +220,12 @@ final class TomSecretsServiceConfig {
   /// `match` and `propose` answer (protocol.md 5.5); null (an in-process
   /// service in tests): any executable of that file name.
   final Set<String>? browserHostExecutables;
+
+  /// Whether server mode (protocol.md 6.11) takes an identity key kept in a
+  /// plain file: the tests' services on Linux, never a release start. A
+  /// release refuses server mode with such a key, since the device settings
+  /// container's key is derived from it.
+  final bool serverModeIdentityFile;
 
   /// Whether this service is a development build (`-Dtsm.development=true`,
   /// [tomSecretsDevelopmentBuild]): only then may the device setting
@@ -607,13 +635,16 @@ final class TomSecretsService
   /// there is one (it opened the primary), else the trust material's, made
   /// now when it has none, copied into the keychain. The directory holds it
   /// from then on.
-  Future<void> _takeSlotKey(TomSecretsTrust trust) async {
+  Future<void> _takeSlotKey(
+    TomSecretsTrust trust, {
+    bool keychainCopy = true,
+  }) async {
     final kept = _slots.selfSecret;
     final changed = kept != null
         ? trust.setSlotSecret(kept, now)
         : trust.ensureSlotKey(now);
     if (changed) await _device!.writeTrust(trust);
-    if (kept == null) {
+    if (kept == null && keychainCopy) {
       try {
         await config.keychain?.write(
           tomSecretsSlotKeyHandle(config.host),
@@ -788,8 +819,9 @@ final class TomSecretsService
   TomSecretsTrust? _trust;
 
   /// The primary's locator: the bootstrap's, until a move of the primary
-  /// (`vault.move`) changes it (and the bootstrap file with it).
-  late String _primaryLocator = config.bootstrap.primary;
+  /// (`vault.move`) changes it (and the bootstrap file with it); empty in
+  /// server mode, which opens no primary.
+  late String _primaryLocator = config.bootstrap.primary ?? '';
   TomSecretsApprovals? _approvals;
   TomSecretsApproverLinks? _approverLinks;
   TomSecretsRelayLinkHost? _relayLinkHost;
@@ -1373,60 +1405,15 @@ final class TomSecretsService
           log.info('rolled_back', {'store': s.name});
         }
       }
-      _audit = TomSecretsAuditLog(
-        '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit',
-        _trust!.auditKey,
-      );
-      final approvals = _approvals = TomSecretsApprovals(this);
-      await approvals.reload();
-      // An in-app service leaves the links to a standalone service of the
-      // user that runs beside it (protocol.md 6.7).
-      if (!config.inApp || !await _standaloneRunning()) _startLinks();
-      final refresh = settings.refreshMinutes;
-      _lastUsedTimer = Timer.periodic(
-        config.lastUsedInterval ??
-            Duration(minutes: refresh > 0 ? refresh : 60),
-        (_) => unawaited(_flushLastUsed()),
-      );
-      final link = settings.approvalLink;
-      if (link != null && !config.inApp) {
-        _linkServer = await TomSecretsLinkServer.start(
-          address: link,
-          trust: _trust!,
-          host: config.host,
-          approvals: approvals,
-          log: log,
-        );
-        log.info('link_listening', {'address': _linkServer!.address});
-      }
-      // The setting decides; what the start read from the remote admin
-      // state follows it.
-      await _setRemoteAdmin(settings.remoteAdmin);
+      await _startUnlocked();
     } on Object {
       await _dropApprovals();
       _vaults.lock();
       _device = null;
       rethrow;
     }
-    _lockTimer.start(settings.serviceLock);
-    _deviceTimer = Timer.periodic(
-      config.refreshTick,
-      (_) => unawaited(_lookAtOtherService()),
-    );
-    if (settings.refreshMinutes > 0) {
-      _refreshTimer = Timer.periodic(
-        config.refreshTick,
-        (_) => unawaited(_tick()),
-      );
-    }
-    if (!_unlocked.isCompleted) _unlocked.complete();
-    final states = _vaults.status.map((s) => s.state.wireName).toList();
-    log.info('unlock', {
-      'stores': states.length,
-      'current': states.where((s) => s == 'current').length,
-      'needsUnlock': states.where((s) => s == 'needs_unlock').length,
-      'unavailable': states.where((s) => s == 'unavailable').length,
-    });
+    _startTimers();
+    _announceUnlocked();
     // This device's record names its service's identity key (protocol.md
     // 6.1). Written before the unlock is announced: an app that reads the
     // primary on `unlocked` then holds the copy this write made, and its
@@ -1446,6 +1433,252 @@ final class TomSecretsService
     await _takeNextKeys();
     await _readTokenExpiries();
     _remindKeys();
+  }
+
+  /// What every unlock starts once its stores are open: the audit log, the
+  /// approvals with their grants, the approval links, the last-use flush,
+  /// the link listener and remote admin.
+  Future<void> _startUnlocked() async {
+    _audit = TomSecretsAuditLog(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit',
+      _trust!.auditKey,
+    );
+    final approvals = _approvals = TomSecretsApprovals(this);
+    await approvals.reload();
+    // An in-app service leaves the links to a standalone service of the
+    // user that runs beside it (protocol.md 6.7).
+    if (!config.inApp || !await _standaloneRunning()) _startLinks();
+    final refresh = settings.refreshMinutes;
+    _lastUsedTimer = Timer.periodic(
+      config.lastUsedInterval ?? Duration(minutes: refresh > 0 ? refresh : 60),
+      (_) => unawaited(_flushLastUsed()),
+    );
+    final link = settings.approvalLink;
+    if (link != null && !config.inApp) {
+      _linkServer = await TomSecretsLinkServer.start(
+        address: link,
+        trust: _trust!,
+        host: config.host,
+        approvals: approvals,
+        log: log,
+      );
+      log.info('link_listening', {'address': _linkServer!.address});
+    }
+    // The setting decides; what the start read from the remote admin
+    // state follows it.
+    await _setRemoteAdmin(settings.remoteAdmin);
+  }
+
+  /// The timers of an unlocked service: the lock, the look at the other
+  /// service, the refresh; then the unlock completes.
+  void _startTimers() {
+    _lockTimer.start(settings.serviceLock);
+    _deviceTimer = Timer.periodic(
+      config.refreshTick,
+      (_) => unawaited(_lookAtOtherService()),
+    );
+    if (settings.refreshMinutes > 0) {
+      _refreshTimer = Timer.periodic(
+        config.refreshTick,
+        (_) => unawaited(_tick()),
+      );
+    }
+    if (!_unlocked.isCompleted) _unlocked.complete();
+  }
+
+  /// Logs the unlock with its stores' states.
+  void _announceUnlocked() {
+    final states = _vaults.status.map((s) => s.state.wireName).toList();
+    log.info('unlock', {
+      'mode': serverMode ? 'server' : 'primary',
+      'stores': states.length,
+      'current': states.where((s) => s == 'current').length,
+      'needsUnlock': states.where((s) => s == 'needs_unlock').length,
+      'unavailable': states.where((s) => s == 'unavailable').length,
+    });
+  }
+
+  // ── Server mode (protocol.md 6.11) ─────────────────────────────────────
+
+  /// Whether the service runs in server mode: its bootstrap names its key
+  /// file (`host_keys:`) in place of a primary. It never opens the primary.
+  @override
+  bool get serverMode => config.bootstrap.serverMode;
+
+  /// The key file taken last (server mode), or null.
+  TomSecretsHostKeys? _hostKeys;
+  String? _hostKeysRevision;
+  DateTime? _hostKeysNext;
+
+  /// The key file's state for `status` (server mode): `current`, or
+  /// `unavailable` (reason `missing`, `offline`, `token_expired`) or
+  /// `refused` (reason: why tomSecretsOpenHostKeys refused it), with the
+  /// version taken.
+  Map<String, Object?> _hostKeysState = const {'state': 'unavailable'};
+
+  /// The device settings container's key in server mode: derived from the
+  /// service's identity key, so it lies behind the identity key's boundary
+  /// (the macOS keychain item that trusts the service alone, DPAPI or the
+  /// TPM on Windows, the Linux system install's directory) and no master
+  /// password is needed. An identity key kept in a plain file (Linux without
+  /// the system install) refuses server mode.
+  String _serverContainerKey() {
+    if (_identityKey.keptIn == 'file' && !config.serverModeIdentityFile) {
+      throw const TomSecretsServerModeException(
+        'identity_store',
+        'server mode needs the identity key behind the platform\'s boundary '
+            '(the macOS keychain, DPAPI or the TPM on Windows, the system '
+            'install on Linux: sudo tsm install --system)',
+      );
+    }
+    final key = _identityKey.deriveKey(tomSecretsServerContainerLabel);
+    try {
+      return base64Url.encode(key);
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+  }
+
+  /// Unlocks in server mode (protocol.md 6.11), without a master password:
+  /// the device settings container under the identity key's derived key,
+  /// the trust material and slot key in it, then the key file opened with
+  /// the slot key against the approvers recorded at pairing, and the vaults
+  /// it lists. A key file that is missing, cannot be fetched or is refused
+  /// leaves the service unlocked serving nothing until a refresh takes one
+  /// (`status.hostKeys`). Throws [TomSecretsServerModeException] when the
+  /// identity key or the key file's locator rules server mode out.
+  Future<void> unlockServer() async {
+    final locator = config.bootstrap.hostKeys!;
+    if (!locator.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
+      throw TomSecretsServerModeException(
+        'host_keys',
+        'host_keys names ${tomSecretsHostKeysPath(config.host)} beside the '
+            'primary vault',
+      );
+    }
+    final containerKey = _serverContainerKey();
+    try {
+      _device = await TomSecretsDeviceContainer.open(
+        config.bootstrap.deviceContainer,
+        containerKey,
+      );
+      await _applyMemoryOnlyDefault();
+      final refreshMinutes = settings.refreshMinutes;
+      _vaults.refreshInterval = Duration(
+        minutes: refreshMinutes > 0 ? refreshMinutes : 5,
+      );
+      final trust = _trust = await _device!.trust(config.host, now: now);
+      if (trust.stampKeyDates(now)) await _device!.writeTrust(trust);
+      // The slot key stays in the container: no keychain copy, which on
+      // Linux would sit outside the system install's boundary.
+      _slots.selfSecret = null;
+      await _takeSlotKey(trust, keychainCopy: false);
+      await _takeUpVersions();
+      _hostKeys = null;
+      _hostKeysRevision = null;
+      await _fetchHostKeys();
+      final keys = _hostKeys;
+      await _vaults.openServerStores(
+        keyFileLocator: locator,
+        vaults: keys?.served ?? const [],
+        configYaml: keys?.configYaml,
+        machine: machine,
+      );
+      _vaults.checkVersions();
+      await _startUnlocked();
+    } on Object {
+      await _dropApprovals();
+      _vaults.lock();
+      _device = null;
+      _hostKeys = null;
+      rethrow;
+    }
+    _startTimers();
+    _announceUnlocked();
+    _emit({'op': 'unlocked'});
+    await _readTokenExpiries();
+    _remindKeys();
+  }
+
+  /// Fetches the key file and takes it when it moved (server mode): opened
+  /// with this device's slot key, taken only when an approver recorded at
+  /// pairing signed it, it names this host and it is not older than the
+  /// version seen (kept in the device settings container). Whether a newer
+  /// one was taken; a refused one leaves the one held.
+  Future<bool> _fetchHostKeys() async {
+    final locator = config.bootstrap.hostKeys!;
+    final trust = _trust;
+    if (trust == null) return false;
+    _hostKeysNext = now.add(_vaults.refreshInterval);
+    try {
+      final revision = await _vaults.opener.revision(locator);
+      if (_hostKeys != null && revision == _hostKeysRevision) {
+        _hostKeysState = {..._hostKeysState, 'state': 'current'}
+          ..remove('reason');
+        return false;
+      }
+      final bytes = await _vaults.opener.read(locator);
+      final seen = _device?.knownVersions.of(locator) ?? 0;
+      final held = _hostKeys?.version ?? 0;
+      final slot = await trust.slotKey();
+      final TomSecretsHostKeys keys;
+      try {
+        keys = await tomSecretsOpenHostKeys(
+          bytes,
+          host: config.host,
+          secret: slot,
+          trusted: [for (final a in trust.approvers) a.approverKey],
+          versionSeen: seen > held ? seen : held,
+        );
+      } finally {
+        slot.dispose();
+      }
+      _hostKeys = keys;
+      _hostKeysRevision = revision;
+      _hostKeysState = {
+        'state': 'current',
+        'version': keys.version,
+        'writer': ?keys.writer,
+      };
+      await _device?.seeVersions({locator: keys.version});
+      log.info('host_keys_taken', {
+        'version': keys.version,
+        'vaults': keys.served.length,
+        'grants': keys.grants.length,
+      });
+      return true;
+    } on TomSecretsHostKeysException catch (e) {
+      _hostKeysState = {
+        'state': 'refused',
+        'reason': e.reason,
+        'version': ?_hostKeys?.version,
+      };
+      log.info('host_keys_refused', {'reason': e.reason});
+      return false;
+    } on Object catch (e) {
+      final reason = tomSecretsIsFetchFailure(e)
+          ? TomSecretsStoreState.offlineFor(e).wireName
+          : 'missing';
+      _hostKeysState = {
+        'state': 'unavailable',
+        'reason': reason,
+        'version': ?_hostKeys?.version,
+      };
+      log.info('host_keys_unavailable', {'reason': reason});
+      return false;
+    }
+  }
+
+  /// The key file fetched when due (or [now]), a newer one's vaults handed
+  /// to the set; whether a newer one was taken.
+  Future<bool> _refreshHostKeys({bool force = false}) async {
+    if (!serverMode || isLocked) return false;
+    final next = _hostKeysNext;
+    if (!force && next != null && now.isBefore(next)) return false;
+    if (!await _fetchHostKeys()) return false;
+    final keys = _hostKeys!;
+    _vaults.setServerVaults(keys.served, configYaml: keys.configYaml);
+    return true;
   }
 
   /// **[C]** This device taking the keys of the guided rotations running in
@@ -1609,8 +1842,14 @@ final class TomSecretsService
   }) =>
       _serial(() async {
         if (isLocked) return const TomSecretsRefreshReport();
+        // Server mode: the key file first; a newer one names the vaults the
+        // set opens, re-keys or drops now.
+        final hostKeysTaken = await _refreshHostKeys(
+          force: force || primaryNow,
+        );
+        if (isLocked) return const TomSecretsRefreshReport();
         var report = await _vaults.refresh(
-          force: force,
+          force: force || hostKeysTaken,
           primaryNow: primaryNow,
         );
         if (isLocked) return report;
@@ -1626,8 +1865,9 @@ final class TomSecretsService
             'revision': ?_vaults.statusOf(name)?.revision,
           });
         }
-        // The primary holds the grants and the approval records.
-        if (report.reopened.contains(_vaults.primaryName)) {
+        // The primary (in server mode the key file) holds the grants and
+        // the approval records.
+        if (hostKeysTaken || report.reopened.contains(_vaults.primaryName)) {
           await _approvals?.reload();
         }
         if (force || report.states.isNotEmpty || report.reopened.isNotEmpty) {
@@ -1841,6 +2081,19 @@ final class TomSecretsService
       } on TomSecretStoreException catch (e) {
         log.error('keychain_failed', e);
       }
+    }
+    if (serverMode) {
+      // Server mode: a token the key file keeps for a vault in that
+      // repository.
+      for (final keys in _hostKeys?.served ?? const <TomSecretsVaultKeys>[]) {
+        final at = TomSecretsVaultLocator.parse(keys.locator);
+        if (keys.githubToken != null &&
+            at is TomSecretsGitHubLocator &&
+            at.repositorySlug == vault.repositorySlug) {
+          return keys.githubToken;
+        }
+      }
+      return null;
     }
     final primary = _vaults.primary;
     if (primary == null) return null;
@@ -2121,6 +2374,10 @@ final class TomSecretsService
     await _dropApprovals();
     _vaults.lock();
     _device = null;
+    _hostKeys = null;
+    _hostKeysRevision = null;
+    _hostKeysNext = null;
+    _hostKeysState = const {'state': 'unavailable'};
     _unlocked = Completer<void>();
     log.info('lock', {'reason': reason});
     _emit({'op': 'locked'});
@@ -2328,6 +2585,13 @@ final class TomSecretsService
     },
     'protocol': 1,
     'service': {'version': tomSecretsServiceVersion, 'start': startedAt},
+    // Server mode (protocol.md 6.11): the key file in place of a primary.
+    'mode': serverMode ? 'server' : 'primary',
+    if (serverMode)
+      'hostKeys': {
+        'locator': config.bootstrap.hostKeys,
+        if (!isLocked) ..._hostKeysState,
+      },
     // The manager app's own service (protocol.md 6.7): no endpoint.
     if (config.inApp) 'inApp': true,
     // The quick unlock (protocol.md 6.4): never a key or a PIN. The switch
@@ -2649,6 +2913,16 @@ final class TomSecretsService
 
   @override
   KdbxFile? get primary => _vaults.primary?.file;
+
+  @override
+  TomSecretsGrantReader? get grantReader {
+    if (isLocked) return null;
+    if (serverMode) {
+      return tomSecretsHostKeysGrantReader(_hostKeys?.grants ?? const []);
+    }
+    final primary = _vaults.primary;
+    return primary == null ? null : TomSecretsGrantsGroup(primary.file).read;
+  }
 
   /// Runs [write] and sends `store_state` for every store whose state or
   /// source it changed (a write that found the remote unreachable).
@@ -3711,6 +3985,8 @@ final class TomSecretsService
   /// change itself. Any other failure is thrown.
   @override
   Future<void> savePrimary() async {
+    // Server mode holds no primary: nothing of it is written.
+    if (_vaults.primary == null) return;
     // In turn with the refresh and the saves: they share the primary's
     // held copy and, for a `github:` primary, its unit.
     final String revision;
@@ -3951,6 +4227,22 @@ final class TomSecretsService
       out.add(pair.publicKey);
       pair.dispose();
     }
+    if (serverMode) {
+      // Server mode: the approvers' slot keys as the key file lists them,
+      // for the approvers recorded at pairing with the same approver key.
+      var count = 0;
+      for (final a
+          in _hostKeys?.approvers ?? const <TomSecretsHostApprover>[]) {
+        final recorded = trust.approver(a.device);
+        if (recorded == null ||
+            recorded.approverKey.keyId != a.approverKey.keyId) {
+          continue;
+        }
+        out.add(a.slotKey);
+        count++;
+      }
+      return (keys: out, approvers: count);
+    }
     final primary = _vaults.primary;
     if (primary == null) return (keys: out, approvers: 0);
     final approvers = {for (final a in trust.approvers) a.device};
@@ -3976,7 +4268,11 @@ final class TomSecretsService
   /// this host lists and answers them from there.
   Future<void> _publishWaiting() async {
     final approvals = _approvals;
-    if (approvals == null || isLocked || _vaults.primary == null) return;
+    if (approvals == null ||
+        isLocked ||
+        (_vaults.primary == null && !serverMode)) {
+      return;
+    }
     final requests = approvals.publishedRequests;
     try {
       final path = tomSecretsWaitingPath(host);
@@ -6275,6 +6571,19 @@ final class _AdminSession {
   }
 
   Future<void> _claim(Map<String, Object?> m) async {
+    // Server mode (protocol.md 6.11) has no master password to claim with:
+    // its admin key comes from the start (`tsm start`).
+    if (service.serverMode) {
+      connection.sendError(
+        null,
+        'unavailable',
+        'a server in server mode is not claimed: tsm start starts it and '
+            'keeps its admin key',
+        {'reason': 'server_mode'},
+      );
+      await connection.close();
+      return;
+    }
     // The master password comes sealed to the one-time key of this
     // connection's identity exchange (protocol.md 6.2), never in the clear.
     final sealed = m['sealed'];
@@ -7651,7 +7960,47 @@ final class _AdminSession {
   }
 
   Future<void> _request(int id, String op, Map<String, Object?> m) async {
+    // Server mode (protocol.md 6.11): what needs the primary or a master
+    // password is refused.
+    if (service.serverMode &&
+        (!_serverModeOps.contains(op) ||
+            (op == 'unlock' &&
+                (m['bundle'] != null ||
+                    m['pin'] != null ||
+                    m['quick'] != null)) ||
+            (op == 'settings.set' && !isApp))) {
+      connection.sendError(
+        id,
+        'unavailable',
+        op == 'settings.set'
+            ? 'a server in server mode has no master password: its device '
+                  'settings are changed from a paired desktop or its app'
+            : 'a server in server mode holds no primary vault: $op is done '
+                  'on a desktop',
+        {'reason': 'server_mode'},
+      );
+      return;
+    }
     switch (op) {
+      case 'unlock' when service.serverMode:
+        // No master password: the key file opens with the device key. One
+        // sent all the same is dropped unread.
+        _keysOf(m)?.dispose();
+        if (!service.isLocked) {
+          connection.send({'op': 'ok', 'id': id});
+          return;
+        }
+        try {
+          await service.unlockServer();
+          connection.send({'op': 'ok', 'id': id});
+        } on TomSecretsServerModeException catch (e) {
+          service.log.info('unlock_refused', {'reason': e.reason});
+          connection.sendError(id, 'unavailable', e.message, {
+            'reason': e.reason,
+          });
+        } on Object catch (e) {
+          _unlockFailed(service, connection, id, e);
+        }
       case 'unlock' when m['bundle'] != null:
         await _unlockWithBundle(id, m);
       case 'unlock' when m['pin'] != null || m['quick'] != null:
@@ -8960,6 +9309,31 @@ final class TomSecretsPairsRotated {
 /// and no copy of it is kept on this device (the offline cache off) is
 /// `offline` or `token_expired` with reason `no_copy`, so the app says it
 /// waits for GitHub; anything else is `internal`.
+/// The admin requests a service in server mode answers (protocol.md 6.11);
+/// every other one needs the primary or a master password.
+const Set<String> _serverModeOps = {
+  'unlock',
+  'lock',
+  'shutdown',
+  'status',
+  'subscribe',
+  'reload',
+  'approvals.list',
+  'approve',
+  'approval.redeem',
+  'audit.query',
+  'approvers.cliSwitch',
+  'settings.get',
+  'settings.set',
+  'remote.pair',
+  'remote.list',
+  'remote.revoke',
+  'github.app',
+  'github.signOut',
+  'relay.token.set',
+  'relay.token.list',
+};
+
 void _unlockFailed(
   TomSecretsService service,
   TomSecretsConnection connection,

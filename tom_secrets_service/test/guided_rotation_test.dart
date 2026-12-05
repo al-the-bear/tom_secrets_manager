@@ -373,7 +373,7 @@ void main() {
     var bomber = await _start(second, 'bomber', keychain: keychain);
     final nextKeyFile = TomSecretsKeyFile.generate().toBytes();
     final handle = TomSecretsVaultLocator.parse(
-      demo.bootstrap.primary,
+      demo.bootstrap.primary!,
     ).keyFileHandle;
     final now = DateTime.now().toUtc();
 

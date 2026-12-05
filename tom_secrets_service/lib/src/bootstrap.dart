@@ -6,6 +6,8 @@
 ///
 /// ```yaml
 /// primary: file:/Users/me/vaults/primary.kdbx   # or github:owner/repo/path
+/// # host_keys: github:owner/repo/hosts/bigbeast.tsmx  # server mode, in
+/// #                                              # place of primary
 /// cache_dir: /Users/me/.tsm/cache               # default <data>/cache
 /// runtime_dir: /run/user/1000/tsm                # default protocol.md 3.1
 /// device_key: auto                               # auto|keychain|vault|keyfile
@@ -44,10 +46,12 @@ String tomSecretsBootstrapWithPrimary(String yaml, String primary) {
 
 /// The bootstrap file.
 final class TomSecretsBootstrap {
-  /// A bootstrap of [primary] with the given places; [dataDirectory] is where
-  /// the defaults go.
+  /// A bootstrap of [primary], or of the server key file [hostKeys] (server
+  /// mode, protocol.md 6.11), with the given places; [dataDirectory] is where
+  /// the defaults go. Exactly one of [primary] and [hostKeys] is given.
   TomSecretsBootstrap({
-    required this.primary,
+    this.primary,
+    this.hostKeys,
     required this.dataDirectory,
     String? cacheDirectory,
     String? deviceContainer,
@@ -57,7 +61,11 @@ final class TomSecretsBootstrap {
     this.logLevel = TomSecretsLogLevel.info,
     this.adminExecutables = const [],
     this.identityKeyInFile = false,
-  }) : cacheDirectory =
+  }) : assert(
+         (primary == null) != (hostKeys == null),
+         'a bootstrap names a primary or a server key file',
+       ),
+       cacheDirectory =
            cacheDirectory ?? '$dataDirectory${Platform.pathSeparator}cache',
        deviceContainer =
            deviceContainer ??
@@ -89,11 +97,19 @@ final class TomSecretsBootstrap {
     }
 
     final primary = text('primary');
-    if (primary == null) {
+    final hostKeys = text('host_keys');
+    if (primary == null && hostKeys == null) {
       throw const FormatException('bootstrap.yaml names no primary file');
+    }
+    if (primary != null && hostKeys != null) {
+      throw const FormatException(
+        'bootstrap.yaml names a primary or a server key file (host_keys), '
+        'not both',
+      );
     }
     return TomSecretsBootstrap(
       primary: primary,
+      hostKeys: hostKeys,
       dataDirectory: dataDirectory,
       cacheDirectory: text('cache_dir'),
       runtimeDirectory: text('runtime_dir'),
@@ -120,8 +136,16 @@ final class TomSecretsBootstrap {
     );
   }
 
-  /// The primary file's locator.
-  final String primary;
+  /// The primary file's locator, or null in server mode.
+  final String? primary;
+
+  /// Server mode (protocol.md 6.11): the locator of this server's key file
+  /// `hosts/<host>.tsmx` beside the primary, which it opens in place of the
+  /// primary; null otherwise.
+  final String? hostKeys;
+
+  /// Whether the service runs in server mode ([hostKeys] named).
+  bool get serverMode => hostKeys != null;
 
   /// The app's data directory.
   final String dataDirectory;

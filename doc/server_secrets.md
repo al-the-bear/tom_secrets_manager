@@ -411,8 +411,8 @@ tsm --password-stdin start --unlock < /run/credentials/tsm-master
   anywhere. On Linux keep it as a systemd credential sealed to the TPM or
   the host key (`systemd-creds encrypt`, `LoadCredentialEncrypted=`): a
   copied disk or backup does not open it, and systemd hands it only to the
-  unit, in memory. A server that unlocks with its own device key alone,
-  holding only its own vaults' keys, is planned.
+  unit, in memory. A server in server mode (below) needs no master
+  password at all.
 
 ### Approving from your desktop
 
@@ -571,13 +571,33 @@ unlocks the same primary vault as your desktop, and its service then holds
 in memory the primary's own entries and every listed vault's keys and
 GitHub token, whatever it serves. Someone who takes the server over while
 it is unlocked (root, or the service's user without the system install)
-can read them and open every vault. A server that holds only its own
-vaults' keys is planned. Until then:
+can read them and open every vault. Until a server runs in server mode:
 
 - give each server a fine-grained GitHub token for the vault repositories
   it needs, so a token it holds reaches no other;
 - use the system install, so the server's other programs cannot read the
   service's memory.
+
+**Server mode.** The service can run from a key file of its own instead
+of the primary: `bootstrap.yaml` names `host_keys:
+github:<owner>/<repository>/hosts/<server>.tsmx` (next to the primary) in
+place of `primary:`. The key file holds only the server's vaults' keys and
+tokens, its grants and its approvers' public keys, sealed to the server's
+device key and its approvers' keys and signed by the approver that wrote
+it. The server then:
+
+- unlocks without a master password (`tsm start --unlock`), its device
+  settings under a key derived from its identity key (on Linux the system
+  install is required);
+- never fetches or holds the primary, so taking it over reaches only its
+  own vaults;
+- refuses what needs the primary: editing, pairing other devices,
+  rotation, `tsm settings set` (change its settings from your desktop's
+  Pairing screen).
+
+The service side of server mode is in place; the desktop writing a
+server's key file, and pairing a server straight into server mode, follow
+in the next releases. The service's guide (Server mode) has the details.
 
 ## What it does not protect against
 
