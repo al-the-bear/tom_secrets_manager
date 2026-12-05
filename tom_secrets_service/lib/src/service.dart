@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.48.0';
+const String tomSecretsServiceVersion = '0.48.1';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -3504,7 +3504,7 @@ final class TomSecretsService
     }
     switch (action) {
       case TomSecretsDeviceChangeAction.slot:
-        if (outerKey == null) throw ArgumentError('a slot key');
+        if (outerKey == null) throw ArgumentError('a device key');
         TomSecretsSlotPublicKey.fromBase64(outerKey);
         if (record == null) {
           throw ArgumentError.value(device, 'device', 'no device record');
@@ -3628,7 +3628,7 @@ final class TomSecretsService
           'kind': 'device-change',
           'exe': 'device change approved by ${signed['approver']}',
         },
-        refs: ['${action.name}: $device'],
+        refs: [_deviceChangeRef(action, device, signed['outerKey'])],
         outcome: 'device_change',
         approver: signed['approver'] as String?,
       ),
@@ -3640,6 +3640,26 @@ final class TomSecretsService
       'rewritten': rewritten.length,
     });
     emit('done', {'approver': signed['approver'], 'rewritten': rewritten});
+  }
+
+  /// The audit reference of a device change: `<action>: <device>`, and for
+  /// a device key set by hand its id (`slot: laptop (device key <id>)`),
+  /// which the device's own status shows.
+  static String _deviceChangeRef(
+    TomSecretsDeviceChangeAction action,
+    String device,
+    Object? outerKey,
+  ) {
+    final ref = '${action.name}: $device';
+    if (action != TomSecretsDeviceChangeAction.slot || outerKey is! String) {
+      return ref;
+    }
+    try {
+      return '$ref (device key '
+          '${TomSecretsSlotPublicKey.fromBase64(outerKey).keyIdHex})';
+    } on Object {
+      return ref;
+    }
   }
 
   /// The device records of the primary (`pair.list`).

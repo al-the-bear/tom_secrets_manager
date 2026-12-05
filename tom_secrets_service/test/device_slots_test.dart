@@ -8,7 +8,8 @@
 /// the approval link and is not carried out when mbp refuses; approved, the
 /// vault is written again without the laptop's slot, so the laptop no
 /// longer opens it while mbp and bigbeast open it with the keys they had.
-/// Demo data only.
+/// A device key set by hand for a device without one is approved the same
+/// way and audited with the key's id. Demo data only.
 @TestOn('vm')
 @Timeout(Duration(minutes: 3))
 library;
@@ -335,4 +336,56 @@ void main() {
       expect(await openFleet(await laptop.slotKey()), isNotEmpty);
     },
   );
+
+  test('a device key set by hand: approved on mbp, the record takes it and '
+      'the audit names its id', () async {
+    final tablet = TomSecretsTrust.create('tablet');
+    await adminB.request('pair.record', {
+      'device': 'tablet',
+      'tokenKey': base64.encode(List.filled(32, 9)),
+      'approver': {
+        'approverKey': (await tablet.approverKey()).publicKey.toJson(),
+        'linkKey': (await tablet.linkKey()).publicKey.toJson(),
+      },
+      // No device key in its record yet.
+      'record': {'platform': 'android', 'keyIds': <String>[]},
+    });
+    final key = (await tablet.slotKey()).publicKey;
+    final needed = adminA.events.firstWhere(
+      (e) => e['op'] == 'devicechange_needed',
+    );
+    final outcome = adminB.events.firstWhere(
+      (e) => e['op'] == 'device_change' && e['state'] != 'pending',
+    );
+    await adminB.request('device.change', {
+      'action': 'slot',
+      'device': 'tablet',
+      'outerKey': key.toBase64(),
+    });
+    final event = await needed;
+    expect((event['change'] as Map)['outerKey'], key.toBase64());
+    await adminA.request('devicechange.approve', {
+      'approvalId': event['approvalId'],
+      'decision': 'approve',
+    });
+    expect((await outcome)['state'], 'done');
+    final records = (await adminB.request('pair.list'))['devices'] as List;
+    expect(
+      records.cast<Map>().singleWhere(
+        (d) => d['device'] == 'tablet',
+      )['outerKey'],
+      key.toBase64(),
+    );
+    final audit = await adminB.request('audit.query', {
+      'from': DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .toIso8601String(),
+      'to': DateTime.now().add(const Duration(hours: 1)).toIso8601String(),
+    });
+    final refs = [
+      for (final r in audit['records']! as List)
+        ...((r as Map)['refs'] as List),
+    ];
+    expect(refs, contains('slot: tablet (device key ${key.keyIdHex})'));
+  });
 }

@@ -1335,6 +1335,11 @@ approver key), from neither the device it changes nor the one that asked;
 the preparing host checks it against the approver key it recorded at
 pairing. A device does not change itself, and only a revoked device is
 forgotten. So whoever holds one unlocked device cannot lock the others out.
+A device key set by hand is shown by its id (8 bytes of SHA-256 of the slot
+public key, in hex) to the device that approves it, and in the master
+password's dialog, to be compared with the id the device's own status
+shows; the audit records the change with that id. So whoever holds one
+device cannot slot a key of their own for another device unnoticed.
 A host with no other approver (a single device, or one whose only approver is
 the device revoked) takes the master password instead, no weaker than the
 master password itself.

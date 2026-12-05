@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.48.1
+
+- A device key set by hand (`device.change` of kind `slot`) is audited
+  with the key's id (`slot: laptop (device key <id>)`), the id the
+  device's own status shows.
+
 ## 0.48.0
 
 - A service without a desktop session (a server) locks after
