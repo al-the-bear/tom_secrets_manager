@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.53.0
+
+- Pairing a server (protocol.md 9.8): the pairing mode takes a handover
+  with `server` (`tsm pair --server`), receives a server's bundle (no
+  vault, the key file's location) and sets the machine up in server mode
+  with no master password (`TomSecretsFirstRun.runPairedServer`: the device
+  settings under the identity key's derived key, the tokens in it,
+  `bootstrap.yaml` naming the key file); refused before anything is
+  received where the identity key would lie in a plain file (Linux without
+  the system install). `pair.record`'s `record.serverMode` keeps the
+  device as a server, whose approvers write its key file. In server mode
+  the GitHub tokens the pairing gave come from the device settings
+  container.
+- Needs `tom_secrets_core` 0.2.64 and `tom_secrets_client` 0.2.48.
+
 ## 0.52.0
 
 - A server's key file written by its approvers (protocol.md 6.10): for a

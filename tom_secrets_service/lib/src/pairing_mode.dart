@@ -27,6 +27,7 @@ import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 import 'relay_links.dart';
+import 'service.dart' show tomSecretsServerContainerLabel;
 
 /// Runs the pairing mode for [handover]: reads tsm's lines from [lines],
 /// answers through [answer], keeps keys in [keychain] (null: none on this
@@ -48,6 +49,7 @@ Future<int> tomSecretsRunPairingMode(
   )?
   relayFor,
   TomSecretsServiceIdentityKey? systemIdentityKey,
+  bool serverIdentityFile = false,
 }) async {
   void error(String code, String message, {String? failure}) => answer({
     'status': 'error',
@@ -56,6 +58,23 @@ Future<int> tomSecretsRunPairingMode(
     'failure': ?failure,
   });
 
+  // Server mode (protocol.md 6.11) keeps the device settings under a key of
+  // the identity key: only where that key lies behind a boundary (the macOS
+  // keychain, DPAPI on Windows, a system install). Linux without the system
+  // install keeps it in a plain file: refused before anything is received.
+  if (handover.server &&
+      systemIdentityKey == null &&
+      !Platform.isMacOS &&
+      !Platform.isWindows &&
+      !serverIdentityFile) {
+    error(
+      'setup',
+      'a server in server mode keeps its keys under its identity key, which '
+          'only the system install protects here: run sudo tsm install '
+          '--system first',
+    );
+    return 7;
+  }
   final TomSecretsPairingCode code;
   final TomSecretsDeviceKeyMode deviceKey;
   final link = handover.approvalLink;
@@ -136,6 +155,7 @@ Future<int> tomSecretsRunPairingMode(
           linkAddress: handover.approvalLink,
           linkRelay: linkRelay,
           serviceKey: serviceKey,
+          server: handover.server,
         );
       } on TomSecretsPairingException catch (e) {
         // Not reachable there: the relay next, when the handover names one
@@ -165,6 +185,7 @@ Future<int> tomSecretsRunPairingMode(
         linkAddress: handover.approvalLink,
         linkRelay: linkRelay,
         serviceKey: serviceKey,
+        server: handover.server,
       );
     }
   } on TomSecretsRelayException catch (e) {
@@ -193,8 +214,36 @@ Future<int> tomSecretsRunPairingMode(
         for (final r in receipt.ownTokens.keys)
           if (!bundle.tokens.any((t) => t.repository == r)) r,
       ],
+      hostKeys: bundle.hostKeys,
     ).toJson(),
   );
+
+  // A server (protocol.md 9.8): set up in server mode at once, without a
+  // master password; its key file is the giving device's to write.
+  if (receipt.server) {
+    final key = identityKey.deriveKey(tomSecretsServerContainerLabel);
+    try {
+      final result = await firstRun.runPairedServer(
+        receipt,
+        containerKey: base64Url.encode(key),
+        settings: TomSecretsDeviceSettings(approvalLink: handover.approvalLink),
+      );
+      await _keepRelayToken(keychain, linkRelay, receipt, handover.relayToken);
+      if (systemIdentityKey == null) identityKey.store();
+      answer({
+        'status': 'setUp',
+        'bootstrap': result.bootstrapPath,
+        'identity': serviceKey,
+        'server': true,
+      });
+      return 0;
+    } on TomSecretsFirstRunException catch (e) {
+      error('setup', e.message);
+      return 7;
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+  }
 
   for (var tried = 0; tried < tomSecretsPairingPasswordTries; tried++) {
     if (!await lines.moveNext()) {
@@ -215,17 +264,7 @@ Future<int> tomSecretsRunPairingMode(
         settings: TomSecretsDeviceSettings(approvalLink: handover.approvalLink),
         deviceKey: deviceKey,
       );
-      final instanceToken = handover.relayToken;
-      if (linkRelay != null &&
-          receipt.link != null &&
-          keychain != null &&
-          instanceToken != null &&
-          instanceToken.isNotEmpty) {
-        await keychain.write(
-          tomSecretsRelayTokenHandle(receipt.link!.relay),
-          instanceToken,
-        );
-      }
+      await _keepRelayToken(keychain, linkRelay, receipt, handover.relayToken);
       if (systemIdentityKey == null) identityKey.store();
       answer({
         'status': 'setUp',
@@ -243,6 +282,26 @@ Future<int> tomSecretsRunPairingMode(
     }
   }
   return 7;
+}
+
+/// Keeps a relay server's instance token, when the handover carries one, in
+/// the keychain for the approval link through it.
+Future<void> _keepRelayToken(
+  TomSecretStore? keychain,
+  String? linkRelay,
+  TomSecretsPairingReceipt receipt,
+  String? instanceToken,
+) async {
+  if (linkRelay != null &&
+      receipt.link != null &&
+      keychain != null &&
+      instanceToken != null &&
+      instanceToken.isNotEmpty) {
+    await keychain.write(
+      tomSecretsRelayTokenHandle(receipt.link!.relay),
+      instanceToken,
+    );
+  }
 }
 
 String _password(String line) {

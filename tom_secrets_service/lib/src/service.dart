@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.52.0';
+const String tomSecretsServiceVersion = '0.53.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2083,8 +2083,11 @@ final class TomSecretsService
       }
     }
     if (serverMode) {
-      // Server mode: a token the key file keeps for a vault in that
-      // repository.
+      // Server mode: the token its pairing gave (kept in its device
+      // settings container, protocol.md 9.8), else one the key file keeps
+      // for a vault in that repository.
+      final kept = _device?.serverTokens[vault.repositorySlug];
+      if (kept != null) return kept.token;
       for (final keys in _hostKeys?.served ?? const <TomSecretsVaultKeys>[]) {
         final at = TomSecretsVaultLocator.parse(keys.locator);
         if (keys.githubToken != null &&
@@ -4027,7 +4030,7 @@ final class TomSecretsService
     TomSecretsLinkPublicKey? hostLinkKey,
     String? hostAddress,
     ({String relay, String linkId})? link,
-    ({String? platform, List<String> keyIds})? record,
+    ({String? platform, List<String> keyIds, bool serverMode})? record,
     String? serviceKey,
     String? slotKey,
   }) async {
@@ -4065,6 +4068,9 @@ final class TomSecretsService
           // [C] Its slot key and approver key.
           outerKey: slotKey,
           approverKey: approverKey?.toJson(),
+          // A server pairing in server mode (protocol.md 9.8): its
+          // approvers write its key file.
+          serverMode: record.serverMode,
         ),
       );
       await savePrimary();
@@ -7816,6 +7822,7 @@ final class _AdminSession {
                     keyIds: [
                       for (final k in (r['keyIds'] as List? ?? const [])) '$k',
                     ],
+                    serverMode: r['serverMode'] == true,
                   ),
             serviceKey: r?['serviceKey'] as String?,
             slotKey: r?['slotKey'] as String?,
