@@ -116,6 +116,7 @@ final class TomSecretsAccessBatch {
     this.timeout,
     this.clientTokenHash,
     this.ssh,
+    this.relaxations = const {},
   });
 
   /// The client as measured.
@@ -140,6 +141,28 @@ final class TomSecretsAccessBatch {
   /// An ssh-agent request's use of its key (one item), or null for a value
   /// request. Only agent grants (`ssh-key ...`) decide it.
   final TomSecretsSshUse? ssh;
+
+  /// The checks relaxed for this request: those every item's vault, a
+  /// `development` vault, relaxes ([tomSecretsRequestRelaxations]); empty
+  /// for a request that names a secret of any other kind.
+  final Set<TomSecretsDevelopmentRelaxation> relaxations;
+}
+
+/// The checks relaxed for a request of the secrets of [stores] (the stores
+/// its items resolved in, by their metadata): the relaxations every one
+/// relaxes, so a request that also names a secret of another kind, or of a
+/// development vault relaxing less, is decided as strictly as that one
+/// (protocol.md 7.1). Empty for no store.
+Set<TomSecretsDevelopmentRelaxation> tomSecretsRequestRelaxations(
+  Iterable<TomSecretsMetadata> stores,
+) {
+  Set<TomSecretsDevelopmentRelaxation>? common;
+  for (final m in stores) {
+    final r = m.relaxations;
+    common = common == null ? {...r} : (common..retainAll(r));
+    if (common.isEmpty) return const {};
+  }
+  return common ?? const {};
 }
 
 /// A policy's answer.

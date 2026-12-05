@@ -389,7 +389,7 @@ The settings that matter most to an operator:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `serviceLock` | (b), 30 minutes | the lock mode above, the idle time, the longest unlocked time, locking on sleep |
-| `servedStores` | every vault | which of the vaults beside the primary this machine serves |
+| `servedStores` | every vault (a server: every vault but the development vaults) | which of the vaults beside the primary this machine serves; a machine without a desktop session serves a development vault only when this names it |
 | `servePrimary` | on | whether this machine serves the primary's own entries; off on a server |
 | `refreshMinutes` | 5 | how often the `github:` vaults are fetched; 0 switches the timer off |
 | `offlineCache` | off | whether fetched vault files are also kept on the disk |

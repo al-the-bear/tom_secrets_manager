@@ -1261,6 +1261,10 @@ final class TomSecretsVaultSet {
   /// `servePrimary`): it is opened all the same, for the keys, grants and
   /// records it holds.
   bool _servePrimary = true;
+
+  /// Whether development vaults are served without being named in
+  /// `servedStores`: not on a server (protocol.md 6.3).
+  bool _serveDevelopment = true;
   int _epoch = 0;
 
   TomSecretsOpenedVault? _primaryHeld;
@@ -1723,17 +1727,20 @@ final class TomSecretsVaultSet {
 
   /// Opens the further vaults the primary names (phase two), only those in
   /// [served] when given, and builds the index for [machine]; the primary's
-  /// own entries are served only when [servePrimary] (the device setting).
+  /// own entries are served only when [servePrimary] (the device setting);
+  /// a development vault only when [serveDevelopment] or [served] names it.
   /// A vault that does not open is marked `needs_unlock` (its key) or
   /// `unavailable` (any other failure); the others are still served.
   Future<void> openStores({
     required TomSecretsMachine machine,
     List<String>? served,
     bool servePrimary = true,
+    bool serveDevelopment = true,
   }) async {
     final primary = _primary!;
     _served = served;
     _servePrimary = servePrimary;
+    _serveDevelopment = serveDevelopment;
     final primaryStore = TomSecretsStore.fromFile(
       primary.file,
       fileName: TomSecretsVaultLocator.parse(primary.locator).fileName,
@@ -4069,7 +4076,11 @@ final class TomSecretsVaultSet {
       // What clients reach: the primary only when it is served.
       stores: [
         for (final store in stores)
-          if (_servePrimary || store.name != _primaryName) store,
+          if ((_servePrimary || store.name != _primaryName) &&
+              (_serveDevelopment ||
+                  store.metadata.kind != TomSecretsVaultKind.development ||
+                  (_served?.contains(store.name) ?? false)))
+            store,
       ],
       config: config,
       machine: machine,
@@ -4116,6 +4127,7 @@ final class TomSecretsVaultSet {
     _next.clear();
     _served = null;
     _servePrimary = true;
+    _serveDevelopment = true;
     _primary = null;
     _primaryName = null;
     _primaryKeys?.dispose();

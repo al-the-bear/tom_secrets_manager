@@ -53,7 +53,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.48.1';
+const String tomSecretsServiceVersion = '0.49.0';
 
 /// What a service is started with.
 final class TomSecretsServiceConfig {
@@ -1344,6 +1344,11 @@ final class TomSecretsService
         machine: machine,
         served: settings.servedStores,
         servePrimary: settings.servePrimary,
+        // A server (no desktop session: no input idle time) serves a
+        // development vault only when servedStores names it.
+        serveDevelopment:
+            settings.servedStores != null ||
+            await config.idleSource.idleTime() != null,
       );
       _vaults.checkVersions();
       for (final s in _vaults.status) {
@@ -4698,9 +4703,17 @@ final class _ClientSession {
   }
 
   /// Waits for an unlock as `get` does (protocol.md 5.6 step 3): true when
-  /// the service is unlocked, else the client was answered `locked`.
-  Future<bool> _unlocked(int id, Map<String, Object?> m) async {
-    if (!service.isLocked) return !_injected(id);
+  /// the service is unlocked, else the client was answered `locked`. Unless
+  /// [checkInjection] is false (a value request checks it once it knows
+  /// which vaults it reads), a client carrying an injection variable is
+  /// refused here ([_injected]).
+  Future<bool> _unlocked(
+    int id,
+    Map<String, Object?> m, {
+    bool checkInjection = true,
+  }) async {
+    bool ready() => !checkInjection || !_injected(id);
+    if (!service.isLocked) return ready();
     final wait = m['wait'] != false;
     final timeoutMs = m['timeoutMs'];
     var timeout = service.settings.approvalTimeout;
@@ -4712,7 +4725,7 @@ final class _ClientSession {
     if (wait && service._hasSubscribers) {
       service._emit({'op': 'unlock_needed', 'identity': _identity!.toJson()});
       connection.send({'op': 'progress', 'id': id, 'pending': 'unlock'});
-      if (await service.waitUnlocked(timeout)) return !_injected(id);
+      if (await service.waitUnlocked(timeout)) return ready();
     }
     connection.sendError(id, 'locked', 'the service is locked');
     return false;
@@ -4792,7 +4805,7 @@ final class _ClientSession {
     // An identity slowed down by repeated refusals waits (protocol.md 11).
     final delay = service._rateLimits.delayFor(_admitted!);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
-    if (!await _unlocked(id, m)) return;
+    if (!await _unlocked(id, m, checkInjection: false)) return;
     // The values stay masked until the frame is written from their bytes,
     // and are zeroed right after.
     final held = <TomSecretsFieldValue>[];
@@ -4805,6 +4818,15 @@ final class _ClientSession {
         for (final r in resolved)
           if (r case (final TomSecretsAccessRequest request, null)) request,
       ];
+      // The checks this request's vaults relax: only when every secret it
+      // names is in a development vault relaxing them (protocol.md 7.1).
+      final relaxations = _relaxationsOf(requests);
+      if (!relaxations.contains(
+            TomSecretsDevelopmentRelaxation.injectionVariables,
+          ) &&
+          _injected(id)) {
+        return;
+      }
       // A login picked `once` at this connection's pick prompt is read once
       // without asking again (protocol.md 5.5).
       final picked = <int, TomSecretsAccess>{};
@@ -4854,6 +4876,7 @@ final class _ClientSession {
                 onProgress: (p) =>
                     connection.send({'op': 'progress', 'id': id, ...p}),
                 clientTokenHash: _clientTokenHash,
+                relaxations: relaxations,
               ),
             );
       var nextChecked = 0;
@@ -5792,6 +5815,23 @@ final class _ClientSession {
       ),
       null,
     );
+  }
+
+  /// The checks relaxed for [requests]: those of their vaults' metadata in
+  /// common ([tomSecretsRequestRelaxations]); none without a request.
+  Set<TomSecretsDevelopmentRelaxation> _relaxationsOf(
+    List<TomSecretsAccessRequest> requests,
+  ) {
+    final resolver = service.vaults.resolver;
+    if (resolver == null || requests.isEmpty) return const {};
+    final byName = {for (final s in resolver.stores) s.name: s.metadata};
+    final stores = <TomSecretsMetadata>[];
+    for (final r in requests) {
+      final m = byName[r.resolution.entry.store];
+      if (m == null) return const {};
+      stores.add(m);
+    }
+    return tomSecretsRequestRelaxations(stores);
   }
 
   bool _isSystemStore(TomSecretsResolver resolver, String store) =>

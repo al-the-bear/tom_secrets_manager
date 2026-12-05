@@ -250,6 +250,15 @@ service is unlocked, or `locked` when the approval timeout passes.
   system vault, and no system vault's value by `get`, `getMany` or
   `getFile` (`denied`, reason `system_vault`); every `match` is audited.
   `userName` keeps one user's logins.
+- Development vaults (protocol.md 7.1, 7.3): a `get`, `getMany` or
+  `getFile` whose every secret is in a `development` vault is decided with
+  the checks those vaults relax (`TomSecretsMetadata.relaxations`, their
+  common part, `tomSecretsRequestRelaxations`): injection variables, the
+  folder beside a pinned program, the default pin, a `tsm run` grant's
+  command, the prompts' limits and wait. A request that also names
+  another secret is decided strictly; `approval_needed` names the
+  relaxations (`development`). A machine without a desktop session serves
+  a development vault only when `servedStores` names it.
 - The browser prompt (DP-44): the browser host's `match` that no grant
   covers asks the approvers for the page's logins in the personal and
   shared vaults (`approval_needed` with `browser` and `url`; no prompt

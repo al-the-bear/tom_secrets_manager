@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.49.0
+
+- Development vaults (protocol.md 7.1, 7.3): a request whose every
+  secret is in a `development` vault is decided with the checks those
+  vaults relax (`TomSecretsAccessBatch.relaxations`,
+  `tomSecretsRequestRelaxations`): injection variables allowed, the
+  folder beside a pinned program not compared, a lasting grant written
+  without a pin by default, a `tsm run` grant's command not compared,
+  prompts not rate limited and waiting at least 10 minutes
+  (`tomSecretsDevelopmentApprovalTimeout`). A request that also names
+  another secret is decided strictly. `approval_needed` names the
+  relaxations (`development`). A server (no desktop session) serves a
+  development vault only when `servedStores` names it.
+- Needs `tom_secrets_core` 0.2.60.
+
 ## 0.48.1
 
 - A device key set by hand (`device.change` of kind `slot`) is audited

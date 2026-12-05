@@ -221,6 +221,13 @@ final class _Waiting {
     if (browser) 'browser': true,
     if (passkey) 'passkey': true,
     'passkeyCreate': ?passkeyCreate,
+    // The checks relaxed for this request's development secrets
+    // (protocol.md 7.1), which the prompt names and preselects by.
+    if (batch.relaxations.isNotEmpty)
+      'development': [
+        for (final r in TomSecretsDevelopmentRelaxation.values)
+          if (batch.relaxations.contains(r)) r.id,
+      ],
   };
 
   /// Whether the client asked for a client token.
@@ -771,6 +778,7 @@ final class TomSecretsApprovals
     TomSecretsAccessRequest item, {
     String? clientTokenId,
     TomSecretsSshUse? ssh,
+    Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
   }) async {
     if (ssh != null) return _matchSsh(identity, item, ssh);
     TomSecretsGrant? best;
@@ -793,7 +801,9 @@ final class TomSecretsApprovals
           (rank == bestRank &&
               g.decision == 'never' &&
               best?.decision != 'never')) {
-        if (g.allows && !await _pinHolds(g, identity)) continue;
+        if (g.allows && !await _pinHolds(g, identity, relaxations)) {
+          continue;
+        }
         best = g;
         bestRank = rank;
       }
@@ -918,15 +928,40 @@ final class TomSecretsApprovals
     );
   }
 
-  Future<bool> _pinHolds(TomSecretsGrant g, TomSecretsIdentity identity) async {
+  /// Whether [g]'s pin holds for [identity]. A request of development
+  /// secrets ([relaxations]) may skip parts: `tsm-run-command` a `tsm run`
+  /// grant's pin on its command, `folder-pin` the folder beside the
+  /// program (its file is still compared, and the folder as it is now is
+  /// what is recorded, so a strict request later compares it whole).
+  Future<bool> _pinHolds(
+    TomSecretsGrant g,
+    TomSecretsIdentity identity, [
+    Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
+  ]) async {
     final pin = g.pin;
     if (pin is TomSecretsPinOff) return true;
+    if (relaxations.contains(TomSecretsDevelopmentRelaxation.tsmRunCommand) &&
+        g.subject.startsWith('tsm-run ')) {
+      return true;
+    }
     final current = tomSecretsPinnedState(
       _pinnedFile(g.subject, identity),
       hashes,
       canWrite: canWriteFolder,
     );
     final recorded = service.trust.pins[g.id];
+    if (relaxations.contains(TomSecretsDevelopmentRelaxation.folderPin) &&
+        recorded != null &&
+        current != null) {
+      String own(String state) => state.split(' folder:').first;
+      final check = pin.check(recorded: own(recorded), current: own(current));
+      if (check.record != null ||
+          (check.accepted && own(recorded) != own(current))) {
+        service.trust.pins[g.id] = current;
+        await service.writeTrust();
+      }
+      return check.accepted;
+    }
     // A pin recorded before the folder was pinned (the file's hash alone):
     // the folder as it is now is recorded at this first use (tsm_vuln8).
     if (recorded != null &&
@@ -970,6 +1005,7 @@ final class TomSecretsApprovals
         identity,
         batch.items[i],
         clientTokenId: clientTokenId,
+        relaxations: batch.relaxations,
       );
       if (grant == null) {
         open.add(i);
@@ -1100,7 +1136,12 @@ final class TomSecretsApprovals
     }
     final key = _keyOf(identity);
     final now = DateTime.now();
-    final held = _heldBack[key];
+    // Development secrets may relax the prompts' limits: no hold-back after
+    // refusals, no cap on prompts per program, a longer wait.
+    final relaxedPrompts = batch.relaxations.contains(
+      TomSecretsDevelopmentRelaxation.prompts,
+    );
+    final held = relaxedPrompts ? null : _heldBack[key];
     if (held != null && held.isAfter(now)) {
       return Future.value(
         all(
@@ -1129,7 +1170,8 @@ final class TomSecretsApprovals
         return w.done.future;
       }
     }
-    if (_waiting.values.where((w) => w.key == key).length >= 3) {
+    if (!relaxedPrompts &&
+        _waiting.values.where((w) => w.key == key).length >= 3) {
       return Future.value(
         all(
           const TomSecretsAccessDenied(
@@ -1165,6 +1207,9 @@ final class TomSecretsApprovals
     var limit = connected
         ? service.settings.approvalTimeout
         : service.settings.codeTimeout;
+    if (relaxedPrompts && limit < tomSecretsDevelopmentApprovalTimeout) {
+      limit = tomSecretsDevelopmentApprovalTimeout;
+    }
     if (connected && batch.timeout != null && batch.timeout! < limit) {
       limit = batch.timeout!;
     }
@@ -1544,8 +1589,16 @@ final class TomSecretsApprovals
       stores: [for (final i in w.items) i.resolution.entry.store],
       ssh: w.batch.ssh?.toJson(),
     );
-    // Scripts are pinned by default, executables by path only (DP-18).
-    final pin = a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+    // Scripts are pinned by default, executables by path only (DP-18);
+    // development secrets relaxing `pins` are not pinned unless asked.
+    final pin =
+        a.pin ??
+        (identity.kind == 'script' &&
+                !w.batch.relaxations.contains(
+                  TomSecretsDevelopmentRelaxation.pins,
+                )
+            ? 'hash'
+            : 'off');
     for (final secret in secrets) {
       final grant = await addGrant({
         'host': service.host,
@@ -2388,3 +2441,7 @@ final class TomSecretsDeviceChangeNeedsPassword implements Exception {
       'TomSecretsDeviceChangeNeedsPassword: no other trusted device approves '
       'it; the master password does';
 }
+
+/// How long a prompt for development secrets relaxing `prompts` waits at
+/// least for an answer (the device's approval timeout when longer).
+const Duration tomSecretsDevelopmentApprovalTimeout = Duration(minutes: 10);
