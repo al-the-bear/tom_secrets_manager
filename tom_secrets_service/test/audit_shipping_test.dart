@@ -226,12 +226,12 @@ void main() {
       expect(verified['ok'], isTrue);
       expect(verified['seq'], audit.seq);
 
-      // More comes later: shipped the same way, the head moving on.
+      // More comes later: on its way within seconds, without a tick.
       bigbeast.auditAdd(record('primary/Db/Main'));
-      await bigbeast.auditNow();
       await until(
         () async => (await hostState())['seq'] == audit.seq,
-        'the next entry held',
+        'the next entry held within seconds',
+        within: const Duration(seconds: 10),
       );
       final status = await adminB.request('status');
       expect((status['audit']! as Map)['acked'], isA<int>());

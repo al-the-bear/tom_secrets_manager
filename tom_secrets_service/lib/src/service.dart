@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.59.0';
+const String tomSecretsServiceVersion = '0.59.1';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -91,6 +91,7 @@ final class TomSecretsServiceConfig {
     this.stsEndpoint,
     this.deriveClient,
     this.auditTick = const Duration(minutes: 1),
+    this.auditPushDelay = const Duration(seconds: 3),
     this.auditRepoInterval = const Duration(minutes: 5),
     this.githubRemoteFor,
     this.githubReaderFor,
@@ -169,6 +170,10 @@ final class TomSecretsServiceConfig {
   /// How often the audit chain's head is considered for signing, shipped
   /// over the approval link, and the alerts looked at (protocol.md 7.7).
   final Duration auditTick;
+
+  /// How soon after new audit entries they are sent to the approvers
+  /// connected over the link (the heads follow at the next tick).
+  final Duration auditPushDelay;
 
   /// How often the audit chain goes into the repository while no approver
   /// is connected, and an approver collects its hosts' batches from there.
@@ -1518,7 +1523,7 @@ final class TomSecretsService
       localOnly: beside ? (_) => true : _auditLocalOnly,
       requireAck: () =>
           !beside && (_trust?.approvers.any((a) => a.device != host) ?? false),
-      onEntries: () => _auditChanged = true,
+      onEntries: _auditEntriesCame,
     );
     await audit.open();
     _auditInbox = TomSecretsAuditInbox(
@@ -3195,6 +3200,8 @@ final class TomSecretsService
     await _linkServer?.close();
     _auditTimer?.cancel();
     _auditTimer = null;
+    _auditPushTimer?.cancel();
+    _auditPushTimer = null;
     // The lock's own record signed before the log closes.
     try {
       if (_trust != null && _audit?.localOnly == _auditLocalOnly) {
@@ -5672,6 +5679,23 @@ final class TomSecretsService
 
   /// Whether entries were added or a head signed since the last ship.
   bool _auditChanged = false;
+  Timer? _auditPushTimer;
+
+  /// New entries (or a head): sent to the connected approvers within
+  /// [TomSecretsServiceConfig.auditPushDelay], several at once.
+  void _auditEntriesCame() {
+    _auditChanged = true;
+    if (_auditTimer == null) return; // Not shipping (beside a standalone).
+    _auditPushTimer ??= Timer(config.auditPushDelay, () {
+      _auditPushTimer = null;
+      if (isLocked) return;
+      unawaited(
+        (_approvals?.pushAudit() ?? Future<void>.value()).catchError(
+          (Object e) => log.error('audit_push_failed', e),
+        ),
+      );
+    });
+  }
 
   /// Adds [record] to the audit log, or keeps it until the log opens
   /// (while locked: a failed unlock); at most 1,000 are kept.

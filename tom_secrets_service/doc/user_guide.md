@@ -733,7 +733,8 @@ to the devices that approve for this one:
   head is signed with this device's approver key every 100 records, every
   minute and at least every hour;
 - while an approver is connected over the approval link, the records go to
-  it within the minute; it checks them, keeps them and acknowledges them;
+  it within seconds (their signature within the minute); it checks them,
+  keeps them and acknowledges them;
 - with none connected, they go beside the primary vault every five
   minutes, as `hosts/<this host>.audit/<from>-<to>.tsmx`, sealed to the
   approvers' device keys; an approver takes them from there and deletes

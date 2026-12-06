@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.59.1
+
+- The audit's new entries go to the approvers connected over the link
+  within seconds (`TomSecretsServiceConfig.auditPushDelay`, 3 seconds),
+  their signed head at the next minute.
+
 ## 0.59.0
 
 - The audit a device cannot erase (protocol.md 7.7): the audit log is a

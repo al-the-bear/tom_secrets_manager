@@ -1620,7 +1620,7 @@ reach.
   minute and at least every hour. A missing, reordered or changed record
   breaks the chain where it happened; a head that does not verify, or
   names another hash, breaks it too.
-- **Shipped off the device.** Over the approval link within the minute;
+- **Shipped off the device.** Over the approval link within seconds;
   with no approver connected, every five minutes as a file beside the
   primary vault sealed to the approvers' slot keys
   (`hosts/<host>.audit/<from>-<to>.tsmx`). The approver verifies what
