@@ -202,6 +202,32 @@ Set<TomSecretsDevelopmentRelaxation> tomSecretsProfileDevelopmentRelaxations(
     if (r.development case final d? when vault.contains(d)) d,
 };
 
+/// The injection variables the device setting `allowedInjectionVariables`
+/// ([allowed]) lets a value request carry (protocol.md 7.1, decision 83):
+/// its names only for a request whose every secret is in a `development`
+/// vault relaxing the injection check ([vault], the relaxations its vaults
+/// have in common, [tomSecretsProfileDevelopmentRelaxations]' input) on a
+/// device whose [profile] allows that relaxation; none for any other
+/// request, on any profile. Within those bounds the setting narrows the
+/// development relaxation (a device that turned it off with
+/// `security.injectionVariables: false` still lets the named ones through);
+/// it never loosens the check for a personal, shared or system secret, nor
+/// on `production`.
+Set<String> tomSecretsAllowedInjectionVariables(
+  Iterable<String> allowed, {
+  required TomSecretsSecurityProfile profile,
+  required Set<TomSecretsDevelopmentRelaxation> vault,
+}) =>
+    profile.allowed.contains(TomSecretsProfileRelaxation.injectionVariables) &&
+        vault.contains(TomSecretsDevelopmentRelaxation.injectionVariables)
+    ? allowed.toSet()
+    : const {};
+
+/// The device setting `allowedInjectionVariables`, named in status'
+/// `securityProfile.ignored` on a profile that allows no injection
+/// relaxation (`production`), where it never applies (decision 83).
+const tomSecretsAllowedInjectionVariablesSetting = 'allowedInjectionVariables';
+
 /// A security-profile statement (`tsm-profile-v1`): [device]'s profile
 /// [profile], set by [approver] (a device name) at [set], signed with its
 /// approver [key].

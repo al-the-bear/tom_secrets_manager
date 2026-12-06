@@ -158,6 +158,53 @@ void main() {
       );
     });
 
+    test('allowedInjectionVariables: honoured only for development secrets '
+        'relaxing the injection check on a development profile (decision '
+        '83)', () {
+      const named = ['PYTHONPATH'];
+      Set<String> allowed(
+        TomSecretsSecurityProfile profile,
+        Set<TomSecretsDevelopmentRelaxation> vault,
+      ) => tomSecretsAllowedInjectionVariables(
+        named,
+        profile: profile,
+        vault: vault,
+      );
+
+      for (final profile in [
+        TomSecretsSecurityProfile.devServer,
+        TomSecretsSecurityProfile.devWorkstation,
+      ]) {
+        expect(
+          allowed(profile, TomSecretsDevelopmentRelaxation.defaults),
+          {'PYTHONPATH'},
+          reason: profile.id,
+        );
+        expect(
+          allowed(profile, {TomSecretsDevelopmentRelaxation.folderPin}),
+          isEmpty,
+          reason: '${profile.id}: a vault that keeps the injection check',
+        );
+        expect(
+          allowed(profile, const {}),
+          isEmpty,
+          reason: '${profile.id}: a personal, shared or system secret',
+        );
+      }
+      expect(
+        allowed(
+          TomSecretsSecurityProfile.production,
+          TomSecretsDevelopmentRelaxation.defaults,
+        ),
+        isEmpty,
+        reason: 'production: never',
+      );
+      expect(
+        tomSecretsAllowedInjectionVariablesSetting,
+        'allowedInjectionVariables',
+      );
+    });
+
     test('the device settings keep the switches', () {
       final settings = TomSecretsDeviceSettings.fromJson({
         'security': {'injectionVariables': false, 'other': 'x'},

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.74
+
+- `tomSecretsAllowedInjectionVariables` (protocol.md 7.1, decision 83):
+  the device setting `allowedInjectionVariables` counts only for a request
+  whose every secret is in a `development` vault relaxing the injection
+  check, on a profile allowing that relaxation; none otherwise.
+  `tomSecretsAllowedInjectionVariablesSetting` names it in
+  `status.securityProfile.ignored`.
+
 ## 0.2.73
 
 - The maximum age of system secrets (protocol.md 7.3, decision 82):
