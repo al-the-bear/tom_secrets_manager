@@ -133,6 +133,30 @@ Future<String?> tomSecretsDeviceChangeProblem(
   return accepted == null ? 'the signatures do not verify' : null;
 }
 
+/// **[C]** Why the revocation of [record] (a revoked device record) is not
+/// accepted, or null when it is: its approved device change revokes that
+/// device and verifies ([tomSecretsDeviceChangeProblem]) under the
+/// approver key of its approver's own record in [byDevice] (the primary's
+/// records by device). A revocation nobody approved takes nothing away.
+Future<String?> tomSecretsRevocationProblem(
+  TomSecretsDeviceRecord record,
+  Map<String, TomSecretsDeviceRecord> byDevice,
+) async {
+  final revocation = record.revocation;
+  if (revocation == null) return 'no approval';
+  if (revocation['device'] != record.device ||
+      revocation['action'] != TomSecretsDeviceChangeAction.revoke.name) {
+    return 'the approval is for another change';
+  }
+  final signer = byDevice[revocation['approver']]?.approverKey;
+  return tomSecretsDeviceChangeProblem(
+    revocation,
+    signerKey: signer == null
+        ? null
+        : TomSecretsApproverPublicKey.fromJson(signer),
+  );
+}
+
 /// **[C]** The slot public keys a format-2 write carries, from the device
 /// [records] of the primary ([tomSecretsSlotDeviceSet]): the devices every
 /// vault gets a slot for. A server in server mode is not among them; it
@@ -175,20 +199,7 @@ tomSecretsSlotDeviceSet(
       continue;
     }
     if (r.isRevoked) {
-      final revocation = r.revocation;
-      final signer = byDevice[revocation?['approver']]?.approverKey;
-      final problem = revocation == null
-          ? 'no approval'
-          : revocation['device'] != r.device ||
-                revocation['action'] != TomSecretsDeviceChangeAction.revoke.name
-          ? 'the approval is for another change'
-          : await tomSecretsDeviceChangeProblem(
-              revocation,
-              signerKey: signer == null
-                  ? null
-                  : TomSecretsApproverPublicKey.fromJson(signer),
-            );
-      if (problem == null) continue;
+      if (await tomSecretsRevocationProblem(r, byDevice) == null) continue;
       unapproved?.add(r.device);
     }
     if (r.serverMode) {

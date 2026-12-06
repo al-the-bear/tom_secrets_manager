@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.71
+
+- "This device was compromised" (protocol.md 6.13): the device record keeps
+  when it was declared compromised (`TomSecretsDeviceRecord.compromised`,
+  `revoke(..., compromised: true)`); the report `TomSecretsCompromiseReport`
+  (served, derived, reachable, the incomplete note, what was done; JSON and
+  `toMarkdown`) with `TomSecretsServedSecret`, `TomSecretsLiveDerived` and
+  `tomSecretsServedFromAudit`; `tomSecretsMarkForRotation`,
+  `tomSecretsTagsOf` and `tomSecretsRotateTag`.
+- The guided rotation's prepare, shared by the app and the service:
+  `tomSecretsPrepareGuidedRotation` and `tomSecretsRepositoryOf`.
+- `tomSecretsRevocationProblem`: whether a revoked device's revocation
+  stands.
+
 ## 0.2.70
 
 - The audit chain (protocol.md 7.7): `TomSecretsAuditEntry` (hash-linked

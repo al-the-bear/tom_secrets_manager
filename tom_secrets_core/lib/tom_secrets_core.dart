@@ -13,6 +13,7 @@ export 'src/audit_chain.dart';
 export 'src/auto_type.dart';
 export 'src/bcrypt_pbkdf.dart';
 export 'src/compaction.dart';
+export 'src/compromise.dart';
 export 'src/config.dart';
 export 'src/device_change.dart';
 export 'src/device_records.dart';

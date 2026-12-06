@@ -15,12 +15,15 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
 import 'device_records.dart';
+import 'key_file.dart';
 import 'locator.dart';
+import 'outer.dart';
 import 'primary.dart';
 import 'stored_vault.dart';
 
@@ -383,4 +386,127 @@ bool tomSecretsTakeServerKeys(
     changed = true;
   }
   return changed;
+}
+
+/// The repository a vault at [locator] belongs to for a repository-key
+/// rotation: `github:<owner>/<name>`, or the folder of a `file:` vault.
+String tomSecretsRepositoryOf(String locator) {
+  final parsed = TomSecretsVaultLocator.parse(locator);
+  return switch (parsed) {
+    TomSecretsGitHubLocator() => 'github:${parsed.repositorySlug}',
+    TomSecretsFileLocator() => 'file:${_folderOf(parsed.path)}',
+    _ => locator,
+  };
+}
+
+String _folderOf(String path) {
+  final i = path.replaceAll(r'\', '/').lastIndexOf('/');
+  return i < 0 ? '' : path.substring(0, i);
+}
+
+/// Prepares a guided rotation of [store]'s keys in the primary vault
+/// [primary] (step 1 of part-key-rotation's guided rotation): a new key
+/// file ([newKeyFile]; [keyFile] when given, else generated) and/or, for a
+/// `.tsmx` vault, a new repository key ([newRepositoryKey]; [outerKey] when
+/// given, so several vaults of one repository share one) written beside the
+/// old ones (each affected vault's entry in the primary's list, the
+/// primary's own `next-keys` entry), nothing re-encrypted, and the rotation
+/// record started with its 14-day migration period and every device not
+/// revoked as pending. [oldKeyFile] and [oldOuterKey] are [store]'s keys
+/// now (their ids go into the record). The primary is [primaryStore] at
+/// [primaryLocation] under [primaryOuterKey]. A new repository key reaches
+/// every vault of the same repository under the same key; with the primary
+/// among them, prepare the primary last (its `next-keys` entry is written
+/// whole). The caller saves the primary. Throws [ArgumentError] (neither
+/// key, a repository key for a plain `.kdbx`), [StateError] (the primary
+/// lists no [store]) and [TomSecretsRotationException] (a rotation of the
+/// same target runs).
+TomSecretsRotation tomSecretsPrepareGuidedRotation(
+  KdbxFile primary, {
+  required String primaryStore,
+  required String primaryLocation,
+  required String? primaryOuterKey,
+  required String store,
+  bool newKeyFile = false,
+  bool newRepositoryKey = false,
+  required List<int>? oldKeyFile,
+  required String? oldOuterKey,
+  required String by,
+  required DateTime now,
+  Uint8List? keyFile,
+  String? outerKey,
+}) {
+  if (!newKeyFile && !newRepositoryKey) {
+    throw ArgumentError('a new key file or a new repository key');
+  }
+  final list = TomSecretsPrimaryVaults(primary);
+  final isPrimary = store == primaryStore;
+  final location = isPrimary ? primaryLocation : list.byName(store)?.locator;
+  if (location == null) throw StateError('the primary lists no $store');
+  if (newRepositoryKey && !location.endsWith(tomSecretsOuterSuffix)) {
+    throw ArgumentError('$store is not outer encrypted');
+  }
+  final at = now.toUtc();
+  final newFile = newKeyFile
+      ? keyFile ?? TomSecretsKeyFile.generate().toBytes()
+      : null;
+  final newOuter = newRepositoryKey
+      ? outerKey ?? TomSecretsRepositoryKey.generate().toBase64()
+      : null;
+  String id({List<int>? keyFile, String? outerKey}) =>
+      tomSecretsVaultKeyIds(keyFile: keyFile, outerKey: outerKey).firstOrNull ??
+      'none';
+  final record = TomSecretsRotation(
+    kind: newKeyFile
+        ? TomSecretsRotationKind.vaultKeys
+        : TomSecretsRotationKind.repositoryKey,
+    target: newKeyFile ? store : tomSecretsRepositoryOf(location),
+    oldKeyId: newKeyFile ? id(keyFile: oldKeyFile) : id(outerKey: oldOuterKey),
+    newKeyId: newKeyFile ? id(keyFile: newFile) : id(outerKey: newOuter),
+    started: at,
+    endsAt: at.add(tomSecretsRotationPeriod),
+    by: by,
+    pending: [
+      for (final r in TomSecretsDeviceRecords(primary).list())
+        if (!r.isRevoked) r.device,
+    ],
+  );
+  // The record first: its lock refuses before anything is written.
+  TomSecretsRotations(primary).start(record);
+  // The vaults it changes: [store], and for a new repository key every
+  // vault of the same repository under the same key (the primary among
+  // them when it is one).
+  final outer = isPrimary ? primaryOuterKey : list.byName(store)!.outerKey;
+  final repository = tomSecretsRepositoryOf(location);
+  final further = <String>[
+    if (!isPrimary) store,
+    if (newRepositoryKey)
+      for (final v in list.list())
+        if (v.name != store &&
+            v.outerKey == outer &&
+            tomSecretsRepositoryOf(v.locator) == repository)
+          v.name,
+  ];
+  final primaryToo =
+      isPrimary ||
+      (newRepositoryKey &&
+          primaryOuterKey == outer &&
+          tomSecretsRepositoryOf(primaryLocation) == repository);
+  for (final name in further) {
+    list.put(
+      list
+          .byName(name)!
+          .copyWith(
+            nextKeyFile: name == store ? newFile : null,
+            nextOuterKey: newOuter,
+          ),
+    );
+  }
+  if (primaryToo) {
+    TomSecretsPrimaryNextKeys(
+      keyFile: isPrimary ? newFile : null,
+      outerKey: newOuter,
+    ).writeTo(primary);
+  }
+  return record;
 }

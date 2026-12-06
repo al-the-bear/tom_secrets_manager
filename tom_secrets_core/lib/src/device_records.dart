@@ -38,6 +38,7 @@ const _addressesSeen = KdbxKey('tsm.addresses-seen');
 const _labels = KdbxKey('tsm.labels');
 const _serverMode = KdbxKey('tsm.server-mode');
 const _heldPrimary = KdbxKey('tsm.held-primary');
+const _compromised = KdbxKey('tsm.compromised');
 const _servedVaults = KdbxKey('tsm.served-vaults');
 const _securityProfile = KdbxKey('tsm.security-profile');
 
@@ -87,6 +88,7 @@ final class TomSecretsDeviceRecord {
     this.heldPrimary,
     this.servedVaults = const [],
     this.securityProfile,
+    this.compromised,
   });
 
   /// The device's name.
@@ -164,6 +166,11 @@ final class TomSecretsDeviceRecord {
   /// Cleared once the primary is re-keyed after that time.
   final DateTime? heldPrimary;
 
+  /// When the user declared the device compromised ("This device was
+  /// compromised", protocol.md 6.13): revoked at the same time, its served
+  /// and reachable secrets to be rotated. Null: never.
+  final DateTime? compromised;
+
   /// For a server in server mode: the vaults its key file gives it (their
   /// vault identities, [TomSecretsVaultLocator.vaultIdentity]), written by
   /// the approver that writes the key file. A per-device vault gets a slot
@@ -197,6 +204,7 @@ final class TomSecretsDeviceRecord {
     Object? labels = _keep,
     bool? serverMode,
     Object? heldPrimary = _keep,
+    Object? compromised = _keep,
     List<String>? servedVaults,
     Object? securityProfile = _keep,
     DateTime? paired,
@@ -224,6 +232,7 @@ final class TomSecretsDeviceRecord {
       labels: pick(labels, this.labels),
       serverMode: serverMode ?? this.serverMode,
       heldPrimary: pick(heldPrimary, this.heldPrimary),
+      compromised: pick(compromised, this.compromised),
       servedVaults: servedVaults ?? this.servedVaults,
       securityProfile: pick(securityProfile, this.securityProfile),
     );
@@ -268,6 +277,8 @@ final class TomSecretsDeviceRecord {
     if (serverMode) 'serverMode': true,
     if (heldPrimary != null)
       'heldPrimary': heldPrimary!.toUtc().toIso8601String(),
+    if (compromised != null)
+      'compromised': compromised!.toUtc().toIso8601String(),
     if (servedVaults.isNotEmpty) 'servedVaults': servedVaults,
     'securityProfile': ?securityProfile,
   };
@@ -302,6 +313,7 @@ final class TomSecretsDeviceRecord {
       labels: [for (final l in (json['labels'] as List? ?? const [])) '$l'],
       serverMode: json['serverMode'] == true,
       heldPrimary: time('heldPrimary'),
+      compromised: time('compromised'),
       servedVaults: [
         for (final v in (json['servedVaults'] as List? ?? const [])) '$v',
       ],
@@ -387,6 +399,7 @@ final class TomSecretsDeviceRecords {
         labels: r.labels.isNotEmpty ? r.labels : joined.labels,
         serverMode: r.serverMode || joined.serverMode,
         heldPrimary: r.heldPrimary ?? joined.heldPrimary,
+        compromised: r.compromised ?? joined.compromised,
         servedVaults: r.servedVaults.isNotEmpty
             ? r.servedVaults
             : joined.servedVaults,
@@ -451,6 +464,7 @@ final class TomSecretsDeviceRecords {
       set(_labels, record.labels.isEmpty ? null : jsonEncode(record.labels));
       set(_serverMode, record.serverMode ? 'true' : null);
       set(_heldPrimary, time(record.heldPrimary));
+      set(_compromised, time(record.compromised));
       set(
         _servedVaults,
         record.servedVaults.isEmpty ? null : jsonEncode(record.servedVaults),
@@ -582,11 +596,23 @@ final class TomSecretsDeviceRecords {
   ];
 
   /// Marks [device] revoked at [at], with the approved device change
-  /// [approval] that revoked it (**[C]**); whether it had a record.
-  bool revoke(String device, DateTime at, {Map<String, Object?>? approval}) {
+  /// [approval] that revoked it (**[C]**), and when [compromised] declared
+  /// compromised at that time; whether it had a record.
+  bool revoke(
+    String device,
+    DateTime at, {
+    Map<String, Object?>? approval,
+    bool compromised = false,
+  }) {
     final record = byDevice(device);
     if (record == null) return false;
-    put(record.copy(revoked: at, revocation: approval));
+    put(
+      record.copy(
+        revoked: at,
+        revocation: approval,
+        compromised: compromised ? at : record.compromised,
+      ),
+    );
     return true;
   }
 
@@ -670,6 +696,7 @@ final class TomSecretsDeviceRecords {
       labels: _strings(text(_labels)),
       serverMode: text(_serverMode) == 'true',
       heldPrimary: time(_heldPrimary),
+      compromised: time(_compromised),
       servedVaults: _strings(text(_servedVaults)),
       securityProfile: _json(text(_securityProfile)),
     );

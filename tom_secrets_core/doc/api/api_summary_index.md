@@ -400,6 +400,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsRotationException` | final class | A rotation that cannot start or go on. | [→](api_summary_sharing.md#tomsecretsrotationexception) |
 | `TomSecretsRotation` | final class | One rotation record: its kind and target, the old and new key ids, when it started and switched, when its migration period ends, who started it, who is still to take up the new key. | [→](api_summary_sharing.md#tomsecretsrotation) |
 | `TomSecretsRotations` | final class | The rotation records of a vault (the primary, or a shared vault): the group `.tom-secrets/rotations`; the record is the lock, one rotation per target. | [→](api_summary_sharing.md#tomsecretsrotations) |
+| `TomSecretsServedSecret` | final class | A secret a device's audit shows it served. | [→](api_summary_sharing.md#tomsecretsservedsecret) |
+| `TomSecretsLiveDerived` | final class | A derived credential a device handed out that is still live. | [→](api_summary_sharing.md#tomsecretslivederived) |
+| `TomSecretsCompromiseReport` | final class | The report of "This device was compromised". | [→](api_summary_sharing.md#tomsecretscompromisereport) |
 | `TomSecretsShareFailure` | enum | Why a share could not be written or read. | [→](api_summary_sharing.md#tomsecretssharefailure) |
 | `TomSecretsShareException` | final class | A refused share. | [→](api_summary_sharing.md#tomsecretsshareexception) |
 | `TomSecretsSharedField` | typedef | One field of a shared entry: `({String value, bool protected})`. | [→](api_summary_sharing.md#tomsecretssharedfield) |
@@ -500,6 +503,11 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsNewSharedVault` | A new shared vault `name` (kind `shared`) opened by `keys`' key file alone. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsKeyId` | The key id of `bytes` (a key file's, a repository key's): the first 8 bytes of their SHA-256 in hex. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTakeNextKeys` | A device taking the keys of the guided rotations running in the primary. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRepositoryOf` | The repository a vault's locator lies in. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsPrepareGuidedRotation` | Prepares the guided rotation of a vault in the primary. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsTagsOf` | An entry's tags. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMarkForRotation` | Marks an entry for rotation. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsServedFromAudit` | What a device's audit records show it served. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTakeServerKeys` | What a server holds, recorded by its approver. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShareOf` | The share of `entries`: every field but the product's other `tsm.*` fields and overlay fields, the tags, attachments and expiry. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsImportShare` | The entries of `share` added to `group` of `file` as new entries (new UUIDs). | [→](api_summary_sharing.md#functions) |
@@ -542,6 +550,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsRecipientsSuffix` | `String` | The suffix of a recipients file, after the vault's name: `.keys.age`. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsRotationsGroup` | `String` | The subgroup of the product group holding the rotation records: `rotations`. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsRotationPeriod` | `Duration` | The default migration period of a rotation: 14 days (DP-85). | [→](api_summary_sharing.md#constants) |
+| `tomSecretsRotateTag` | `String` | The tag of an entry marked for rotation. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareFormat` | `String` | The `format` of a share's JSON document: `tsm.share`. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes: 2 (it reads 1 and 2). | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareExtension` | `String` | The extension of a share saved as a file: `.tsmshare`. | [→](api_summary_sharing.md#constants) |
@@ -912,6 +921,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsRotationException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrotationexception) |
 | `TomSecretsRotationKind` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrotationkind) |
 | `TomSecretsRotations` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrotations) |
+| `TomSecretsServedSecret` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsservedsecret) |
+| `TomSecretsLiveDerived` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslivederived) |
+| `TomSecretsCompromiseReport` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretscompromisereport) |
 | `TomSecretsServerRelay` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsserverrelay) |
 | `TomSecretsShare` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsshare) |
 | `TomSecretsSharedAttachment` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharedattachment) |
@@ -1175,6 +1187,11 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsSshKeyCandidates` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSshKeyOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsTakeNextKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsRepositoryOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsPrepareGuidedRotation` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsTagsOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMarkForRotation` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsServedFromAudit` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTakeServerKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsTypedFileField` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsUuidFromHex` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
@@ -1279,6 +1296,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsRetentionTrailer` | Sync, Merge and Compaction | [→](api_summary_sync.md#constants) |
 | `tomSecretsRevocationsGroup` | First Run and Device Settings | [→](api_summary_device.md#constants) |
 | `tomSecretsRotationPeriod` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
+| `tomSecretsRotateTag` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsRotationsGroup` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsSharedVaultKeysFormat` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareExtension` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |

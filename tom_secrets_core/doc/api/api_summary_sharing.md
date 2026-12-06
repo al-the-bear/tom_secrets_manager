@@ -77,6 +77,9 @@
   - [TomSecretsRotationException](#tomsecretsrotationexception)
   - [TomSecretsRotation](#tomsecretsrotation)
   - [TomSecretsRotations](#tomsecretsrotations)
+  - [TomSecretsServedSecret](#tomsecretsservedsecret)
+  - [TomSecretsLiveDerived](#tomsecretslivederived)
+  - [TomSecretsCompromiseReport](#tomsecretscompromisereport)
   - [TomSecretsShareFailure](#tomsecretssharefailure)
   - [TomSecretsShareException](#tomsecretsshareexception)
   - [TomSecretsSharedField](#tomsecretssharedfield)
@@ -162,6 +165,9 @@ Object
 ├── TomSecretsRotationException
 ├── TomSecretsRotation
 ├── TomSecretsRotations
+├── TomSecretsServedSecret
+├── TomSecretsLiveDerived
+├── TomSecretsCompromiseReport
 ├── TomSecretsShareFailure (enum)
 ├── TomSecretsShareException
 ├── TomSecretsSharedField (typedef)
@@ -1570,6 +1576,7 @@ One paired device.
 | `approverKeySince` | `DateTime?` | Since when its approver key pair is in use. |
 | `linkKeySince` | `DateTime?` | Since when its approval-link key pair is in use. |
 | `revoked` | `DateTime?` | When it was revoked, or null. |
+| `compromised` | `DateTime?` | **[C]** When it was declared compromised (protocol.md 6.13; `tsm.compromised`), or null. |
 | `isRevoked` | `bool` | Whether it was revoked. |
 | `githubAuth` | `TomSecretsGitHubAuth?` | How it reaches GitHub: `app` (signed in with the GitHub App) or `token` (a pasted fine-grained token), when it said so. |
 | `githubTokenExpires` | `DateTime?` | When its GitHub token expires (a signed-in device: its refresh token). |
@@ -1636,7 +1643,7 @@ The device records of the primary vault `file`.
 
 ### Device changes (`device_change.dart`)
 
-**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDeviceSet(records, {unapproved})` (who a format-2 write gives a slot: `devices` for every vault, a revoked device left out only for an accepted revocation; a server in server mode in `scoped` instead, under each vault its record lists as served), `tomSecretsSlotDevices(records, {unapproved})` (its `devices`).
+**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDeviceSet(records, {unapproved})` (who a format-2 write gives a slot: `devices` for every vault, a revoked device left out only for an accepted revocation; a server in server mode in `scoped` instead, under each vault its record lists as served), `tomSecretsSlotDevices(records, {unapproved})` (its `devices`), `tomSecretsRevocationProblem(record, byDevice)` (why a revoked device's revocation is not accepted, or null when it stands).
 
 ---
 
@@ -1821,6 +1828,76 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 | `start(rotation)` | `void` | Starts it; refused (`TomSecretsRotationException`) while one of the same kind and target runs. |
 | `update(rotation)` | `void` | Writes it over its record (the switch, who is pending). |
 | `end(kind, target)` | `bool` | Removes the record (finished or cancelled); whether there was one. |
+
+---
+
+### TomSecretsServedSecret
+
+**[C]** A secret a device's audit shows it served (protocol.md 6.13): what "This device was compromised" lists as certain.
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServedSecret({ref, last, count, entry, programs})` | — | A served reference. |
+| `TomSecretsServedSecret.fromJson(json)` | — | From `toJson`. |
+| `ref` | `String` | The reference as the audit names it. |
+| `entry` | `String?` | The entry's UUID (hex), when recorded. |
+| `last` | `DateTime` | The last time it was served. |
+| `count` | `int` | How often. |
+| `programs` | `List<String>` | The programs it was served to, in the order first seen. |
+| `toJson()` | `Map<String, Object?>` | Its JSON. |
+
+---
+
+### TomSecretsLiveDerived
+
+**[C]** A derived credential (protocol.md 5.2) a device handed out that is still within its lifetime.
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsLiveDerived({ref, kind, expires, entry})` | — | A live derived credential. |
+| `TomSecretsLiveDerived.fromJson(json)` | — | From `toJson`. |
+| `ref` | `String` | The source's reference. |
+| `kind` | `String` | `aws` or `github`. |
+| `expires` | `DateTime` | When it expires. |
+| `entry` | `String?` | The source entry's UUID (hex). |
+| `toJson()` | `Map<String, Object?>` | Its JSON. |
+
+---
+
+### TomSecretsCompromiseReport
+
+**[C]** The report of "This device was compromised" (protocol.md 6.13): what the device served (certain), what it could reach (worst case), whether the served list may be incomplete, and what was done (grants revoked, rotations started, entries marked, sources named, its GitHub access).
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsCompromiseReport({device, at, profile, served, derived, reachable, auditHeld, incomplete, state, approvers, grantsRevoked, rotations, rotationsSkipped, marked, markedSkipped, sources, githubAuth, githubTokenExpires, repositories})` | — | A report. |
+| `TomSecretsCompromiseReport.fromJson(json)` | — | From `toJson`. |
+| `device`, `at`, `profile` | `String`, `DateTime`, `String` | The device, when it was declared compromised, its security profile then. |
+| `served` | `List<TomSecretsServedSecret>` | What its audit shows it served. |
+| `derived` | `List<TomSecretsLiveDerived>` | The derived credentials still live. |
+| `reachable` | `List<String>` | The vaults it held keys for. |
+| `auditHeld`, `incomplete` | `bool`, `String?` | Whether this device holds its audit; why the served list may be incomplete. |
+| `state`, `approvers` | `String`, `List<String>` | `pending` while the revocation waits for one of `approvers`, else `done`. |
+| `grantsRevoked` | `int` | Its grants revoked. |
+| `rotations`, `rotationsSkipped` | `List<String>`, `Map<String, String>` | The vaults whose guided rotation started; those not, with why. |
+| `marked`, `markedSkipped` | `List<String>`, `Map<String, String>` | The served entries marked for rotation; those not, with why. |
+| `sources` | `List<String>` | The derivation sources to rotate at their provider. |
+| `githubAuth`, `githubTokenExpires`, `repositories` | `String?`, `DateTime?`, `List<String>` | Its GitHub access, to revoke on GitHub. |
+| `copyWith({state, approvers, grantsRevoked, rotations, rotationsSkipped, marked, markedSkipped, sources})` | `TomSecretsCompromiseReport` | This report with what was done since. |
+| `toJson()` | `Map<String, Object?>` | Its JSON (the `report` of `deviceCompromised`). |
+| `toMarkdown()` | `String` | The report as Markdown, as the user saves it. |
 
 ---
 
@@ -2159,6 +2236,7 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsRecipientsSuffix` | `String` | The suffix of a recipients file, after the vault's name: `.keys.age`. |
 | `tomSecretsRotationsGroup` | `String` | The subgroup of the product group holding the rotation records: `rotations`. |
 | `tomSecretsRotationPeriod` | `Duration` | The default migration period of a rotation: 14 days (DP-85). |
+| `tomSecretsRotateTag` | `String` | **[C]** The tag of an entry marked for rotation: `rotate`. |
 | `tomSecretsShareFormat` | `String` | The `format` of a share's JSON document: `tsm.share`. |
 | `tomSecretsShareVersion` | `int` | The version of the share's JSON document this code writes: 2 (it reads 1 and 2). |
 | `tomSecretsShareExtension` | `String` | The extension of a share saved as a file: `.tsmshare`. |
@@ -2259,6 +2337,11 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsRecipientsFileName` | `String tomSecretsRecipientsFileName(String fileName)` | The recipients file beside the vault file `fileName` (`team.kdbx`, `team.kdbx.tsmx` → `team.keys.age`). |
 | `tomSecretsNewSharedVault` | `KdbxFile tomSecretsNewSharedVault(String name, TomSecretsSharedVaultKeys keys, {String? purpose, KdbxArgon2 argon2 = tomSecretsDefaultArgon2})` | A new shared vault `name` (kind `shared`) opened by `keys`' key file alone. |
 | `tomSecretsKeyId` | `String tomSecretsKeyId(List<int> bytes)` | The key id of `bytes` (a key file's, a repository key's): the first 8 bytes of their SHA-256 in hex. |
+| `tomSecretsRepositoryOf` | `String tomSecretsRepositoryOf(String locator)` | **[C]** The repository a vault's locator lies in (`github:<owner>/<repo>`, or the folder of a `file:` vault): the target of a repository key's rotation. |
+| `tomSecretsPrepareGuidedRotation` | `TomSecretsRotation tomSecretsPrepareGuidedRotation(KdbxFile primary, {required String primaryStore, required String primaryLocation, required String? primaryOuterKey, required String store, required bool newKeyFile, required bool newRepositoryKey, required List<int>? oldKeyFile, required String? oldOuterKey, required String by, required DateTime now, Uint8List? keyFile, String? outerKey})` | **[C]** Prepares the guided rotation of `store` in `primary` (step 1): the record started (the lock), the new key file and/or repository key (`keyFile`, `outerKey`, else generated) written as its next keys (the primary's own into `.tom-secrets/next-keys`). Several vaults of one repository take one repository key: prepare the primary last. The caller saves the primary. |
+| `tomSecretsTagsOf` | `List<String> tomSecretsTagsOf(KdbxEntry entry)` | **[C]** An entry's tags. |
+| `tomSecretsMarkForRotation` | `void tomSecretsMarkForRotation(KdbxEntry entry, DateTime today)` | **[C]** Marks `entry` for rotation: the tag `rotate` (once) and expiring `today`. |
+| `tomSecretsServedFromAudit` | `({List<TomSecretsServedSecret> served, List<TomSecretsLiveDerived> derived}) tomSecretsServedFromAudit(Iterable<Map<String, Object?>> records, {required DateTime now})` | **[C]** What a device's audit records show it served (`allowed`, `allowed:source`; not ssh-agent signatures), newest last time first, and the derived credentials still live at `now`. |
 | `tomSecretsTakeNextKeys` | `bool tomSecretsTakeNextKeys(KdbxFile file, {required String device, required DateTime now, Iterable<String> primaryKeyIds = const []})` | **[C]** A device taking the keys of the guided rotations running in the primary `file`: the ids of the new keys it holds (the vaults' next and, while a rotation runs, current keys, and `primaryKeyIds`) go into its device record, and it leaves every rotation's `pending` whose new key it holds. Whether the primary changed. |
 | `tomSecretsTakeServerKeys` | `bool tomSecretsTakeServerKeys(KdbxFile file, {required String server, required List<TomSecretsVaultKeys> served, required DateTime now})` | **[C]** What a server in server mode holds, recorded by its approver once it wrote `served` into its key file: the ids of those keys, current and next, added to the server's device record, and the server leaves every running rotation's `pending` whose new key it now holds or which is none of its business (a vault or repository it does not serve, a member key). Whether the primary changed. |
 | `tomSecretsShareOf` | `TomSecretsShare tomSecretsShareOf(List<KdbxEntry> entries, {TomSecretsShareSender? from, DateTime? now})` | The share of `entries`: every field but the product's other `tsm.*` fields and overlay fields, the tags, attachments and expiry. |
