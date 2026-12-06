@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.61.0';
+const String tomSecretsServiceVersion = '0.62.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1428,10 +1428,6 @@ final class TomSecretsService
   @override
   String? get knownHostsFile => config.knownHostsFile;
 
-  @override
-  Set<String> get allowedInjectionVariables =>
-      settings.allowedInjectionVariables.toSet();
-
   /// Unlocks with [keys] (the master password and key file, which the
   /// service holds masked while unlocked): opens the primary, the device
   /// settings container (its key where `bootstrap.yaml` says), then the
@@ -1749,6 +1745,14 @@ final class TomSecretsService
       settings.security,
       ignored: ignored,
     );
+    // The local list of injection variables never applies where the
+    // profile allows no injection relaxation (decision 83).
+    if (settings.allowedInjectionVariables.isNotEmpty &&
+        !profile.allowed.contains(
+          TomSecretsProfileRelaxation.injectionVariables,
+        )) {
+      ignored.add(tomSecretsAllowedInjectionVariablesSetting);
+    }
     if (ignored.isNotEmpty && ignored.join() != _profileIgnored.join()) {
       log.info('security_settings_ignored', {'settings': ignored.join(',')});
     }
@@ -7377,10 +7381,11 @@ final class _ClientSession {
   /// `PYTHONPATH`, `NODE_OPTIONS` and the like may run another program's
   /// code inside the one a grant names (tsm_vuln8). Such a request is
   /// answered `denied` (reason `injected`, the variables by name) and
-  /// audited; the device setting `allowedInjectionVariables` lets named
-  /// ones through.
-  bool _injected(int id) {
-    final allowed = service.settings.allowedInjectionVariables.toSet();
+  /// audited. [allowed] are the ones let through: the device setting
+  /// `allowedInjectionVariables` only for a value request of development
+  /// secrets on a development profile ([tomSecretsAllowedInjectionVariables],
+  /// decision 83), none for every other request.
+  bool _injected(int id, {Set<String> allowed = const {}}) {
     final found = _identity!.injectionToCheck.difference(allowed).toList()
       ..sort();
     if (found.isEmpty) return false;
@@ -7461,11 +7466,24 @@ final class _ClientSession {
       ];
       // The checks this request's vaults relax: only when every secret it
       // names is in a development vault relaxing them (protocol.md 7.1).
-      final relaxations = _relaxationsOf(requests);
+      final vaultRelaxations = _vaultRelaxationsOf(requests);
+      // Only what the device's security profile allows (protocol.md 6.12):
+      // none on `production`.
+      final relaxations = tomSecretsProfileDevelopmentRelaxations(
+        vaultRelaxations,
+        service.profileRelaxations,
+      );
       if (!relaxations.contains(
             TomSecretsDevelopmentRelaxation.injectionVariables,
           ) &&
-          _injected(id)) {
+          _injected(
+            id,
+            allowed: tomSecretsAllowedInjectionVariables(
+              service.settings.allowedInjectionVariables,
+              profile: service.securityProfile,
+              vault: vaultRelaxations,
+            ),
+          )) {
         return;
       }
       // A login picked `once` at this connection's pick prompt is read once
@@ -8492,9 +8510,10 @@ final class _ClientSession {
     );
   }
 
-  /// The checks relaxed for [requests]: those of their vaults' metadata in
-  /// common ([tomSecretsRequestRelaxations]); none without a request.
-  Set<TomSecretsDevelopmentRelaxation> _relaxationsOf(
+  /// The checks the vaults of [requests] relax: those of their metadata in
+  /// common ([tomSecretsRequestRelaxations]), before the device's profile
+  /// is applied; none without a request.
+  Set<TomSecretsDevelopmentRelaxation> _vaultRelaxationsOf(
     List<TomSecretsAccessRequest> requests,
   ) {
     final resolver = service.vaults.resolver;
@@ -8506,12 +8525,7 @@ final class _ClientSession {
       if (m == null) return const {};
       stores.add(m);
     }
-    // Only what the device's security profile allows (protocol.md 6.12):
-    // none on `production`.
-    return tomSecretsProfileDevelopmentRelaxations(
-      tomSecretsRequestRelaxations(stores),
-      service.profileRelaxations,
-    );
+    return tomSecretsRequestRelaxations(stores);
   }
 
   bool _isSystemStore(TomSecretsResolver resolver, String store) =>

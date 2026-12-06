@@ -76,10 +76,6 @@ abstract interface class TomSecretsAgentHost {
 
   /// The user's `known_hosts`, read for the names of a destination.
   String? get knownHostsFile;
-
-  /// The injection variables a peer may carry (the device setting
-  /// `allowedInjectionVariables`, protocol.md 7.1), while unlocked.
-  Set<String> get allowedInjectionVariables;
 }
 
 /// One accepted agent connection, whatever carries it.
@@ -553,15 +549,13 @@ final class _AgentSession implements TomSecretsSshAgentBackend {
     }
   }
 
-  /// The injection variables [identity] carries that the device does not
-  /// allow (protocol.md 7.1, tsm_vuln8), or null: such a peer lists no key
-  /// and signs nothing.
+  /// The injection variables [identity] carries (protocol.md 7.1,
+  /// tsm_vuln8), or null: such a peer lists no key and signs nothing. The
+  /// device setting `allowedInjectionVariables` does not reach the agent: it
+  /// applies to value requests of development secrets on a development
+  /// profile only (decision 83).
   List<String>? _injected(TomSecretsIdentity identity) {
-    final found =
-        identity.injectionToCheck
-            .difference(host.allowedInjectionVariables)
-            .toList()
-          ..sort();
+    final found = identity.injectionToCheck.toList()..sort();
     if (found.isEmpty) return null;
     host.log.info('agent_refused', {
       'reason': 'injected',

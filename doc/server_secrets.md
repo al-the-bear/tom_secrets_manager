@@ -247,8 +247,10 @@ reads the vault.
   changed beside a script asks again.
 - A program started with an environment that runs other code inside it
   (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONPATH`, `NODE_OPTIONS` and
-  similar) is **refused**, unless the device allows that variable
-  (`tsm settings set allowedInjectionVariables=PYTHONPATH`).
+  similar) is **refused**. Start it without the variable (a wrapper that
+  unsets it); only a development device lets a named one through, for
+  development secrets (`tsm settings set
+  allowedInjectionVariables=PYTHONPATH`).
 - `never` beats `allow`; grants **expire** after a year unless used;
   prompts are rate-limited, and three refusals hold the program back for
   ten minutes.

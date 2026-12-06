@@ -218,6 +218,56 @@ void main() {
       await expectLater(injected.get('team/Api/Token'), _refused('injected'));
     });
 
+    test('allowedInjectionVariables on a development profile: the named '
+        'variables let through for development secrets only, also with the '
+        'broad relaxation off; never for a personal secret (decision 83)', () async {
+      await setProfile('dev-workstation', password: primaryPassword);
+      final device = (await admin.request('settings.get'))['device']! as Map;
+      await admin.request('settings.set', {
+        'device': {
+          ...device,
+          'security': {'injectionVariables': false},
+          'allowedInjectionVariables': ['NODE_OPTIONS'],
+        },
+      });
+      expect(
+        (await profileOf())['ignored'],
+        isNull,
+        reason: 'it applies on this profile',
+      );
+      peer.injection = ['NODE_OPTIONS'];
+      final named = await client();
+      expect((await named.get('team/Api/Token')).text, 'demo-api-token');
+      await expectLater(named.get('primary/Db/Main'), _refused('injected'));
+      await expectLater(
+        named.getMany(const [
+          TomSecretRequest('team/Api/Token'),
+          TomSecretRequest('primary/Db/Main'),
+        ]),
+        _refused('injected'),
+      );
+      // One the list does not name is refused, naming it alone.
+      peer.injection = ['NODE_OPTIONS', 'LD_PRELOAD'];
+      final other = await client();
+      await expectLater(
+        other.get('team/Api/Token'),
+        throwsA(
+          isA<TomSecretsClientException>().having(
+            (e) => e.details['variables'],
+            'variables',
+            ['LD_PRELOAD'],
+          ),
+        ),
+      );
+      // Back on production the list applies to nothing and is named.
+      await setProfile('production');
+      // (`security.injectionVariables: false` only tightens: not ignored.)
+      expect((await profileOf())['ignored'], ['allowedInjectionVariables']);
+      peer.injection = ['NODE_OPTIONS'];
+      final back = await client();
+      await expectLater(back.get('team/Api/Token'), _refused('injected'));
+    });
+
     test('dev-server: development vaults only; a served-stores list naming '
         'another kind is refused', () async {
       await setProfile('dev-server', password: primaryPassword);

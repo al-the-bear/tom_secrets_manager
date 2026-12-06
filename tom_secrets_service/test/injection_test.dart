@@ -149,28 +149,31 @@ void main() {
       );
     });
 
-    test('the variables the device allows let it through; one more is '
-        'refused again', () async {
+    test('on production the variables the device allows are refused all '
+        'the same, and status names the setting ignored (decision 83)', () async {
       await start();
       await admin.request('settings.set', {
         'device': {
           'allowedInjectionVariables': ['NODE_OPTIONS', 'PYTHONPATH'],
         },
       });
-      var c = await client();
-      expect((await c.get('team/Api/Token')).text, 'demo-api-token');
-      peer.injection = ['NODE_OPTIONS', 'LD_PRELOAD'];
-      c = await client();
+      final c = await client();
       await expectLater(
         c.get('team/Api/Token'),
         throwsA(
-          isA<TomSecretsClientException>().having(
-            (e) => e.details['variables'],
-            'variables',
-            ['LD_PRELOAD'],
-          ),
+          isA<TomSecretsClientException>()
+              .having((e) => e.details['reason'], 'reason', 'injected')
+              .having((e) => e.details['variables'], 'variables', [
+                'NODE_OPTIONS',
+                'PYTHONPATH',
+              ]),
         ),
       );
+      final profile = (await admin.request('status'))['securityProfile']!;
+      expect(profile, {
+        'profile': 'production',
+        'ignored': ['allowedInjectionVariables'],
+      });
     });
 
     test('settings.set takes injection variables only', () async {

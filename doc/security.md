@@ -1028,9 +1028,20 @@ Windows. So the service reads the environment each process was started
 with (Linux `/proc/<pid>/environ`, macOS `KERN_PROCARGS2`, Windows the
 process parameters block) and keeps the names of the injection variables
 set in it, never their values. A request from a process carrying one is
-refused (`denied`, reason `injected`, the variables named) and audited,
-unless the device setting `allowedInjectionVariables` names it; `tsm settings
-set allowedInjectionVariables=PYTHONPATH` allows one, whatever its value. For
+refused (`denied`, reason `injected`, the variables named) and audited. No
+local setting loosens this for a personal, shared or system secret, nor on a
+`production` device (protocol.md decision 83): the device setting
+`allowedInjectionVariables` (`tsm settings set
+allowedInjectionVariables=PYTHONPATH`) lets a named variable through,
+whatever its value, only for a request whose every secret is in a
+`development` vault relaxing the check, on a `dev-server` or
+`dev-workstation` device; there it narrows the development relaxation when
+`security.injectionVariables: false` turns it off. On `production` it is
+ignored and `tsm status` / the profile's `ignored` names it, and the
+ssh-agent never reads it. A production program that needs such a variable
+is started without it: a wrapper that unsets it before starting the
+program, or the same setting in the program's own configuration (a `.pth`
+file or `sys.path` for Python, the program's own options for Node.js). For
 the service's own `tsm get` the caller's variables count too. macOS hides
 the environment of Apple's own programs (`/bin/bash`, `/bin/zsh`,
 `/usr/bin/perl`): such a process is served as before, and `BASH_ENV` or

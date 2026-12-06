@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.62.0
+
+- The device setting `allowedInjectionVariables` no longer loosens the
+  injection check for every secret (protocol.md 7.1, decision 83): it lets
+  the named variables through only for a `get`, `getMany` or `getFile` of
+  development secrets relaxing the check on a `dev-server` or
+  `dev-workstation` device, also where `security.injectionVariables:
+  false` turned the broad relaxation off. On `production`, for a personal,
+  shared or system secret, for `match`, `propose`, the passkey requests and
+  the ssh-agent it counts for nothing; on `production` status names it in
+  `securityProfile.ignored`. A production program that needs such a
+  variable is started without it.
+
 ## 0.61.0
 
 - Server mode on `production` refuses to unlock, and stops, while core

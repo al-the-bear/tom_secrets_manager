@@ -189,8 +189,9 @@ void main() {
   }, skip: _keygen == null ? 'no ssh-keygen' : false);
 
   test(
-    'a client started with an injection variable the device does not '
-    'allow is listed no key (tsm_vuln8); allowed, it is',
+    'a client started with an injection variable is listed no key '
+    '(tsm_vuln8); the device setting allowedInjectionVariables does not '
+    'reach the agent (decision 83)',
     () async {
       await start();
       final injected = {...env(), 'NODE_OPTIONS': '--require /demo/evil.js'};
@@ -202,6 +203,8 @@ void main() {
         },
       });
       r = await Process.run(_sshAdd!, ['-L'], environment: injected);
+      expect('${r.stdout}', isNot(contains('Deploy key')));
+      r = await Process.run(_sshAdd!, ['-L'], environment: env());
       expect('${r.stdout}', contains('Deploy key'));
       // macOS hides the environment of its own ssh-add: Linux only.
     },
