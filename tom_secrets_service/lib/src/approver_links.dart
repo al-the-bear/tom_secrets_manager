@@ -490,6 +490,14 @@ final class _HostLink {
         (m) => unawaited(_onMessage(s, m)),
         onDone: () => _ended(s),
       );
+      // How far this device holds the host's audit chain (protocol.md
+      // 7.7): the host sends what came after.
+      unawaited(
+        _service
+            .auditHeld(host)
+            .then((seq) => s.send({'op': 'auditHave', 'seq': seq}))
+            .catchError((Object _) {}),
+      );
     } on Object catch (e) {
       await channel?.close();
       links.states.set(
@@ -564,6 +572,18 @@ final class _HostLink {
           ]);
         } on Object catch (e) {
           _service.log.info('renew_failed', {
+            'host': host,
+            'error': e.runtimeType.toString(),
+          });
+        }
+      // The host's audit entries and signed heads (protocol.md 7.7): taken,
+      // verified, acknowledged with how far they are held now.
+      case 'audit' when m['host'] == host:
+        try {
+          final seq = await _service.auditTake(host, m);
+          await s.send({'op': 'auditHave', 'seq': seq});
+        } on Object catch (e) {
+          _service.log.info('audit_take_failed', {
             'host': host,
             'error': e.runtimeType.toString(),
           });

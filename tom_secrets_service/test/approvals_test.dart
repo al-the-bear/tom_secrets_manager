@@ -488,9 +488,16 @@ void main() {
         record(now.subtract(const Duration(days: 10)), '/usr/bin/a', 'x.y'),
       );
     await log.flush();
-    final files = dir.listSync().map((f) => f.uri.pathSegments.last).toList();
-    expect(files, hasLength(1), reason: 'the ten-day-old day is deleted');
-    final text = File(dir.listSync().single.path).readAsStringSync();
+    // The day files (the chain's state sits beside them).
+    final days = [
+      for (final f in dir.listSync())
+        if (RegExp(
+          r'^\d{4}-\d{2}-\d{2}\.log$',
+        ).hasMatch(f.uri.pathSegments.last))
+          f,
+    ];
+    expect(days, hasLength(1), reason: 'the ten-day-old day is deleted');
+    final text = File(days.single.path).readAsStringSync();
     expect(text, isNot(contains('db.main')), reason: 'encrypted');
     final range = (
       from: now.subtract(const Duration(hours: 1)),

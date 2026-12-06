@@ -26,6 +26,7 @@ tests, so they show what the service writes).
 - [Its states](#its-states)
 - [The endpoints](#the-endpoints)
 - [Who may ask: clients and approvals](#who-may-ask-clients-and-approvals)
+- [The audit your approvers hold](#the-audit-your-approvers-hold)
 - [The approval link and relays](#the-approval-link-and-relays)
 - [Remote admin from the manager app](#remote-admin-from-the-manager-app)
 - [The logs](#the-logs)
@@ -278,6 +279,7 @@ and refuses to start in one another user owns.
 <!-- transcript data-directory -->
 ```text
 $ ls -l /home/demo/.local/share/tom-secrets-manager
+drwx------  audit/
 -rw-------  device-settings.kdbx
 -rw-------  device-settings.kdbx.key
 -rw-------  device-settings.kdbx.lock
@@ -301,8 +303,11 @@ service until you compare the new words. The `tsm` user guide says how:
 Where the key's secret half is kept differs per platform; see
 [The identity key and the system install](#the-identity-key-and-the-system-install).
 
-After a while it also holds `bootstrap.yaml`, `audit/` (a file a day),
-`agent_keys.json` (the public keys the ssh-agent lists while locked) and,
+`audit/` is the audit log: a file a day, the chain's state and its signed
+heads (see [The audit your approvers hold](#the-audit-your-approvers-hold)).
+After a while it also holds `bootstrap.yaml`, `audit-hosts/` (on a device
+that approves for others: their audit), `agent_keys.json` (the public keys
+the ssh-agent lists while locked) and,
 while the offline cache is on, `cache/` (the copies of the `github:`
 vaults). Every file is described in the configuration reference's
 [data directory](../../doc/configuration.md#the-data-directory).
@@ -584,6 +589,11 @@ $ tsm status --json
   "securityProfile": {
     "profile": "production"
   },
+  "audit": {
+    "seq": 1,
+    "signedSeq": 0,
+    "acked": 0
+  },
   "quickUnlock": {
     "pin": false,
     "pinArmed": false,
@@ -711,6 +721,35 @@ Allow list, or `tsm grants`.
   `connections`);
 - prompts: one per identity and reference, at most three at a time; three
   refusals in ten minutes hold the identity back ten minutes.
+
+## The audit your approvers hold
+
+Every request, decision, unlock, lock and change is in the audit log
+(the app's Clients › Audit log), never a value. So that root
+on this machine cannot erase or rewrite it unnoticed, the service ships it
+to the devices that approve for this one:
+
+- each record is chained to the one before by its hash, and the chain's
+  head is signed with this device's approver key every 100 records, every
+  minute and at least every hour;
+- while an approver is connected over the approval link, the records go to
+  it within the minute; it checks them, keeps them and acknowledges them;
+- with none connected, they go beside the primary vault every five
+  minutes, as `hosts/<this host>.audit/<from>-<to>.tsmx`, sealed to the
+  approvers' device keys; an approver takes them from there and deletes
+  them, which counts as acknowledged.
+
+The service keeps its own records past the retention (90 days) until an
+approver acknowledged them. `tsm status` (the `status` answer's `audit`)
+shows how far the chain goes, is signed and acknowledged.
+
+On a device that approves for others, the app's Clients › Audit log shows
+each host's shipped records ("This device" or a host), with "Verify the
+audit of …", and the Pairing screen marks a host red when its audit is
+more than 24 hours behind (7 days on a development profile), was changed
+or cut, or carries records no signature covers. A development workstation
+whose setting `security.auditShipDevelopment` is `false` keeps the records
+of development secrets to itself; every other record ships.
 
 ## The approval link and relays
 

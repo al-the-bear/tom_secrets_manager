@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.59.0
+
+- The audit a device cannot erase (protocol.md 7.7): the audit log is a
+  hash chain (`TomSecretsAuditLog`: entries, `chain.state`, signed heads
+  in `heads.log`, signed with the approver key every 100 entries, every
+  minute and at least every hour); shipped to the approvers over the
+  approval link (`auditHave` / `audit`) and, with none connected, into
+  `hosts/<host>.audit/<from>-<to>.tsmx` beside the primary sealed to their
+  slot keys; acknowledged by `auditHave` or the batch's deletion; a day
+  file past the retention kept until acknowledged. An approver verifies,
+  holds (`TomSecretsAuditInbox`, `audit-hosts/`), collects and deletes the
+  batches, and alerts (`audit_alert`: lag after 24 hours, 7 days on a
+  development profile; broken; unsigned). `audit.hosts`,
+  `audit.host.query`, `audit.verify`; `status.audit`. Unlock, lock, failed
+  unlock (kept while locked) and every admin request that changes
+  something are recorded; on a `dev-workstation` keeping development
+  records local they stay outside the chain. `TomSecretsServiceConfig`
+  `auditTick`, `auditRepoInterval`.
+
 ## 0.58.0
 
 - Derived credentials (protocol.md 5.2, decision 78): a program allowed to

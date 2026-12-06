@@ -348,6 +348,9 @@ final class Demo {
     // Derived credentials (protocol.md 5.2): the fake STS and GitHub.
     http.Client? deriveClient,
     Uri? stsEndpoint,
+    // The audit's minute and its repository interval (protocol.md 7.7).
+    Duration auditTick = const Duration(minutes: 1),
+    Duration auditRepoInterval = const Duration(minutes: 5),
     DateTime Function()? clock,
     Duration refreshTick = const Duration(minutes: 1),
     TomSecretsGitRemoteFor? githubRemoteFor,
@@ -414,6 +417,8 @@ final class Demo {
         githubClient: githubClient,
         deriveClient: deriveClient,
         stsEndpoint: stsEndpoint,
+        auditTick: auditTick,
+        auditRepoInterval: auditRepoInterval,
         clock: clock,
         refreshTick: refreshTick,
         githubRemoteFor: githubRemoteFor,

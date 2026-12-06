@@ -14,6 +14,7 @@ export 'src/app_group.dart';
 export 'src/approvals.dart';
 export 'src/approver_links.dart';
 export 'src/audit.dart';
+export 'src/audit_inbox.dart';
 export 'src/bootstrap.dart';
 export 'src/browser_automation.dart';
 export 'src/connection.dart';

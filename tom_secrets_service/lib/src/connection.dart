@@ -190,13 +190,29 @@ final class TomSecretsConnection {
     String kind,
     String message, [
     Map<String, Object?>? details,
-  ]) => send({
-    'op': 'error',
-    'id': ?id,
-    'kind': kind,
-    'message': message,
-    'details': ?details,
-  });
+  ]) {
+    errorsSent++;
+    lastError = (
+      id: id,
+      kind: kind,
+      reason: details?['reason'] is String
+          ? details!['reason']! as String
+          : null,
+    );
+    send({
+      'op': 'error',
+      'id': ?id,
+      'kind': kind,
+      'message': message,
+      'details': ?details,
+    });
+  }
+
+  /// How many errors this connection sent (the audit of admin requests).
+  int errorsSent = 0;
+
+  /// The last error sent: its request id, kind and reason.
+  ({Object? id, String kind, String? reason})? lastError;
 
   /// Ends the connection.
   Future<void> close() async {

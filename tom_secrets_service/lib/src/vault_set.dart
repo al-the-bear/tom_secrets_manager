@@ -2862,6 +2862,22 @@ final class TomSecretsVaultSet {
     );
   }
 
+  /// The files below [folder] beside the primary vault (a host's audit
+  /// batches, protocol.md 7.7), each path relative to the primary's folder
+  /// with its revision; empty when there is none.
+  Future<Map<String, String>> listBesidePrimary(String folder) {
+    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+    return _beside(() => opener.listBeside(location, folder));
+  }
+
+  /// Deletes the files [paths] beside the primary vault (as
+  /// [listBesidePrimary] names them); a `github:` primary in one commit.
+  Future<void> deleteBesidePrimary(List<String> paths) async {
+    if (paths.isEmpty) return;
+    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+    await _beside(() => opener.deleteBeside(location, paths));
+  }
+
   /// Writes [bytes] as the file [path] beside the primary vault over the
   /// revision there ([readBesidePrimary]); null [bytes] deletes it. A
   /// `github:` primary in one commit.

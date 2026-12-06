@@ -28,6 +28,7 @@ import 'agent.dart';
 import 'approvals.dart';
 import 'approver_links.dart';
 import 'audit.dart';
+import 'audit_inbox.dart';
 import 'bootstrap.dart';
 import 'browser_automation.dart';
 import 'connection.dart';
@@ -53,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.58.0';
+const String tomSecretsServiceVersion = '0.59.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -89,6 +90,8 @@ final class TomSecretsServiceConfig {
     this.githubClient,
     this.stsEndpoint,
     this.deriveClient,
+    this.auditTick = const Duration(minutes: 1),
+    this.auditRepoInterval = const Duration(minutes: 5),
     this.githubRemoteFor,
     this.githubReaderFor,
     this.refreshTick = const Duration(minutes: 1),
@@ -162,6 +165,14 @@ final class TomSecretsServiceConfig {
   /// The STS endpoint derived AWS credentials are asked from (null: AWS's,
   /// protocol.md 5.2); tests point it at a fake.
   final Uri? stsEndpoint;
+
+  /// How often the audit chain's head is considered for signing, shipped
+  /// over the approval link, and the alerts looked at (protocol.md 7.7).
+  final Duration auditTick;
+
+  /// How often the audit chain goes into the repository while no approver
+  /// is connected, and an approver collects its hosts' batches from there.
+  final Duration auditRepoInterval;
 
   /// The HTTP client derived credentials are asked through (null:
   /// [githubClient], else its own); the GitHub App's token is asked from
@@ -870,6 +881,20 @@ final class TomSecretsService
   /// service's, not one connection's. Forgotten at the lock.
   final Map<String, Map<String, DateTime>> _browserOnce = {};
 
+  /// The hosts' audit chains this device holds as their approver
+  /// (protocol.md 7.7), while unlocked.
+  TomSecretsAuditInbox? _auditInbox;
+  Timer? _auditTimer;
+  DateTime? _auditRepoAt;
+  bool _auditTicking = false;
+
+  /// Records made while the audit log is closed (locked: a failed unlock),
+  /// written when it opens.
+  final List<TomSecretsAuditRecord> _auditPending = [];
+
+  /// The alert last told per host (its kind), so each is told once.
+  final Map<String, String> _auditAlerted = {};
+
   /// Derived credentials kept per program and secret until 5 minutes
   /// before they expire (protocol.md 5.2); forgotten at the lock.
   late final TomSecretsDerivationCache _derived = TomSecretsDerivationCache(
@@ -1481,10 +1506,44 @@ final class TomSecretsService
   /// approvals with their grants, the approval links, the last-use flush,
   /// the link listener and remote admin.
   Future<void> _startUnlocked() async {
-    _audit = TomSecretsAuditLog(
-      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit',
+    // An in-app service beside a standalone one of the same device keeps
+    // its own records apart and ships none: the standalone service holds
+    // the device's chain and its links (protocol.md 6.7, 7.7).
+    final beside = config.inApp && await _standaloneRunning();
+    final audit = _audit = TomSecretsAuditLog(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+      '${beside ? 'audit-app' : 'audit'}',
+      _trust!.auditKey,
+      now: config.clock,
+      localOnly: beside ? (_) => true : _auditLocalOnly,
+      requireAck: () =>
+          !beside && (_trust?.approvers.any((a) => a.device != host) ?? false),
+      onEntries: () => _auditChanged = true,
+    );
+    await audit.open();
+    _auditInbox = TomSecretsAuditInbox(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit-hosts',
       _trust!.auditKey,
     );
+    for (final r in _auditPending) {
+      audit.add(r);
+    }
+    _auditPending.clear();
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'service'},
+        refs: const [],
+        outcome: 'unlock',
+      ),
+    );
+    if (!beside) {
+      _auditTimer = Timer.periodic(
+        config.auditTick,
+        (_) => unawaited(_auditTick()),
+      );
+    }
     final approvals = _approvals = TomSecretsApprovals(this);
     await approvals.reload();
     // An in-app service leaves the links to a standalone service of the
@@ -1701,7 +1760,7 @@ final class TomSecretsService
       ),
     );
     await savePrimary();
-    _audit?.add(
+    auditAdd(
       TomSecretsAuditRecord(
         time: now,
         host: config.host,
@@ -2705,6 +2764,15 @@ final class TomSecretsService
       }
     }
     if (isLocked) return;
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'service'},
+        refs: [reason],
+        outcome: 'lock',
+      ),
+    );
     _lockTimer.stop();
     _refreshTimer?.cancel();
     _refreshTimer = null;
@@ -2869,7 +2937,7 @@ final class TomSecretsService
       'address': ?address,
     });
     // Audited while unlocked (the audit log's key is the primary's).
-    _audit?.add(
+    auditAdd(
       TomSecretsAuditRecord(
         time: now,
         host: config.host,
@@ -2932,6 +3000,15 @@ final class TomSecretsService
     'mode': serverMode ? 'server' : 'primary',
     // The security profile (protocol.md 6.12), read while unlocked.
     if (!isLocked) 'securityProfile': _profileReport,
+    // This device's audit chain (protocol.md 7.7): how far it goes, is
+    // signed and acknowledged by an approver.
+    if (_audit case final audit?)
+      'audit': {
+        'seq': audit.seq,
+        'signedSeq': audit.signedSeq,
+        'acked': audit.acked,
+        'signedAt': ?audit.signedAt?.toIso8601String(),
+      },
     if (serverMode)
       'hostKeys': {
         'locator': config.bootstrap.hostKeys,
@@ -3116,10 +3193,22 @@ final class TomSecretsService
     _derived.clear();
     await _approvals?.closeLinks();
     await _linkServer?.close();
+    _auditTimer?.cancel();
+    _auditTimer = null;
+    // The lock's own record signed before the log closes.
+    try {
+      if (_trust != null && _audit?.localOnly == _auditLocalOnly) {
+        await _audit?.maybeSign(host, () => trust.approverKey(), force: true);
+      }
+    } on Object catch (e) {
+      log.error('audit_sign_failed', e);
+    }
     await _audit?.close();
     _approvals = null;
     _linkServer = null;
     _audit = null;
+    _auditInbox = null;
+    _auditAlerted.clear();
     _trust = null;
     _slots.clear();
     _pendingStatement = null;
@@ -5113,7 +5202,7 @@ final class TomSecretsService
     await _approvals?.reload();
     _approverLinks?.refresh();
     _relayLinkHost?.refresh();
-    _audit?.add(
+    auditAdd(
       TomSecretsAuditRecord(
         time: now,
         host: config.host,
@@ -5578,6 +5667,383 @@ final class TomSecretsService
       pair.dispose();
     }
   }
+
+  // ── The audit chain (protocol.md 7.7) ─────────────────────────────────
+
+  /// Whether entries were added or a head signed since the last ship.
+  bool _auditChanged = false;
+
+  /// Adds [record] to the audit log, or keeps it until the log opens
+  /// (while locked: a failed unlock); at most 1,000 are kept.
+  void auditAdd(TomSecretsAuditRecord record) {
+    final audit = _audit;
+    if (audit != null) {
+      audit.add(record);
+      return;
+    }
+    if (_auditPending.length < 1000) _auditPending.add(record);
+  }
+
+  /// Whether [record] stays on this device, outside the shipped chain: on
+  /// a device whose profile keeps development records local
+  /// (`security.auditShipDevelopment: false`, `dev-workstation` only), a
+  /// record whose every reference is in a development vault.
+  bool _auditLocalOnly(TomSecretsAuditRecord record) {
+    if (!profileRelaxations.contains(
+          TomSecretsProfileRelaxation.keepDevelopmentAuditLocal,
+        ) ||
+        record.refs.isEmpty) {
+      return false;
+    }
+    for (final ref in record.refs) {
+      final store = _ClientSession._storeOf(ref);
+      if (store == null ||
+          _vaults.kindOf(store) != TomSecretsVaultKind.development) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// The audit's minute: the head signed when due, what is new sent to the
+  /// connected approvers, the repository shipped to or collected from every
+  /// [TomSecretsServiceConfig.auditRepoInterval], the alerts looked at.
+  Future<void> _auditTick() async {
+    if (_auditTicking || isLocked) return;
+    _auditTicking = true;
+    try {
+      final audit = _audit;
+      if (audit == null) return;
+      final head = await audit.maybeSign(host, () => trust.approverKey());
+      if (head != null || _auditChanged) {
+        _auditChanged = false;
+        await _approvals?.pushAudit();
+      }
+      final repoAt = _auditRepoAt;
+      if (repoAt == null ||
+          now.difference(repoAt) >= config.auditRepoInterval) {
+        _auditRepoAt = now;
+        await _auditShipToRepository();
+        await _auditCollect();
+      }
+      await _auditAlerts();
+    } on Object catch (e) {
+      log.error('audit_tick_failed', e);
+    } finally {
+      _auditTicking = false;
+    }
+  }
+
+  /// Runs the audit's work now (tests, and `audit.ship`), the repository
+  /// included.
+  Future<void> auditNow() async {
+    _auditRepoAt = null;
+    await _audit?.maybeSign(host, () => trust.approverKey(), force: true);
+    _auditChanged = true;
+    await _auditTick();
+  }
+
+  /// Whether this device has approvers its audit goes to.
+  bool get _hasAuditApprovers =>
+      _trust?.approvers.any((a) => a.device != host) ?? false;
+
+  /// The entries since the last acknowledged or shipped one, into
+  /// `hosts/<host>.audit/<from>-<to>.tsmx` beside the primary vault, while
+  /// no approver is connected over the link; and the batches written
+  /// before that are gone (an approver took and deleted them) counted as
+  /// acknowledged. A heartbeat head alone goes at most every 6 hours.
+  Future<void> _auditShipToRepository() async {
+    final audit = _audit;
+    if (audit == null ||
+        !_hasAuditApprovers ||
+        (_vaults.primary == null && !serverMode)) {
+      return;
+    }
+    final extra = {...audit.extra};
+    final files = <String, Object?>{
+      ...((extra['repoFiles'] as Map?) ?? const {}).cast<String, Object?>(),
+    };
+    // Batches an approver took: acknowledged.
+    if (files.isNotEmpty) {
+      final present = await _vaults.listBesidePrimary(
+        tomSecretsAuditFolder(host),
+      );
+      var acked = 0;
+      for (final MapEntry(key: path, value: to) in [...files.entries]) {
+        if (!present.containsKey(path)) {
+          files.remove(path);
+          if (to is int && to > acked) acked = to;
+        }
+      }
+      if (acked > 0) await audit.acknowledge(acked);
+    }
+    if (_approvals?.hasApproverLinks ?? false) {
+      extra['repoFiles'] = files;
+      audit.extra = extra;
+      return;
+    }
+    final shipped = extra['repoSeq'] is int ? extra['repoSeq']! as int : 0;
+    final from = shipped > audit.acked ? shipped : audit.acked;
+    final entries = await audit.entriesAfter(from);
+    final heads = audit.headsAfter(from);
+    final lastWrite = DateTime.tryParse('${extra['repoWritten']}');
+    final newestHead = heads.isEmpty
+        ? null
+        : TomSecretsAuditHead.parse(heads.last)?.time;
+    final headWritten = DateTime.tryParse('${extra['repoHead']}');
+    final heartbeatDue =
+        newestHead != null &&
+        (headWritten == null || newestHead.isAfter(headWritten)) &&
+        (lastWrite == null ||
+            now.difference(lastWrite) >= const Duration(hours: 6));
+    if (entries.isEmpty && !heartbeatDue) {
+      extra['repoFiles'] = files;
+      audit.extra = extra;
+      return;
+    }
+    final readers = await _waitingReaders();
+    if (readers.approvers == 0) {
+      log.info('audit_unshipped', {'reason': 'no_approver_slot_key'});
+      return;
+    }
+    final batch = await tomSecretsSealAuditBatch(
+      host: host,
+      entries: entries,
+      heads: heads,
+      readers: readers.keys,
+    );
+    await _serial(() => _vaults.writeBesidePrimary(batch.path, batch.bytes));
+    final to = entries.isEmpty ? from : entries.last.seq;
+    files[batch.path] = to;
+    extra
+      ..['repoFiles'] = files
+      ..['repoSeq'] = to
+      ..['repoWritten'] = now.toUtc().toIso8601String();
+    if (newestHead != null) extra['repoHead'] = newestHead.toIso8601String();
+    audit.extra = extra;
+    log.info('audit_shipped', {'to': to, 'entries': entries.length});
+  }
+
+  /// This device's slot key pair, or null.
+  Future<TomSecretsSlotKeyPair?> _selfSlot() async {
+    final self = _slots.selfSecret;
+    return self == null ? null : TomSecretsSlotKeyPair.fromSecret(self);
+  }
+
+  /// The audit batches the hosts this device approves for wrote beside the
+  /// primary vault: opened, verified, held, and deleted once held.
+  Future<void> _auditCollect() async {
+    final inbox = _auditInbox;
+    if (inbox == null || (_vaults.primary == null && !serverMode)) return;
+    final hosts = [
+      for (final h in trust.hosts)
+        if (h.host != host) h.host,
+    ];
+    if (hosts.isEmpty) return;
+    final pair = await _selfSlot();
+    if (pair == null) return;
+    try {
+      for (final h in hosts) {
+        final Map<String, String> files;
+        try {
+          files = await _vaults.listBesidePrimary(tomSecretsAuditFolder(h));
+        } on ArgumentError {
+          continue;
+        }
+        final batches = [
+          for (final path in files.keys)
+            if (tomSecretsAuditBatchRange(path) case final r?)
+              (path: path, range: r),
+        ]..sort((a, b) => a.range.from.compareTo(b.range.from));
+        final held = <String>[];
+        for (final b in batches) {
+          final file = await _vaults.readBesidePrimary(b.path);
+          if (file == null) continue;
+          try {
+            final opened = await tomSecretsOpenAuditBatch(
+              file.bytes,
+              host: h,
+              path: b.path,
+              secret: pair,
+            );
+            final taken = await _auditTakeEntries(
+              h,
+              opened.entries,
+              opened.heads,
+            );
+            if (taken.state.seq >= b.range.to) held.add(b.path);
+          } on TomSecretsAuditException catch (e) {
+            log.info('audit_batch_refused', {'host': h, 'reason': e.reason});
+          }
+        }
+        if (held.isNotEmpty) {
+          await _serial(() => _vaults.deleteBesidePrimary(held));
+          log.info('audit_collected', {'host': h, 'batches': held.length});
+        }
+      }
+    } finally {
+      pair.dispose();
+    }
+  }
+
+  /// [host]'s approver key, from its device record in the primary (the
+  /// key file's approvers in server mode do not sign hosts' audits).
+  TomSecretsApproverPublicKey? _auditHostKey(String host) {
+    final primary = _vaults.primary;
+    if (primary == null) return null;
+    final record = TomSecretsDeviceRecords(
+      primary.file,
+    ).list().where((r) => r.device == host).firstOrNull;
+    final key = record?.approverKey;
+    if (key == null) return null;
+    try {
+      return TomSecretsApproverPublicKey.fromJson(key);
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<TomSecretsAuditTaken> _auditTakeEntries(
+    String host,
+    List<TomSecretsAuditEntry> entries,
+    List<Map<String, Object?>> heads,
+  ) async {
+    final taken = await _auditInbox!.take(
+      host,
+      entries,
+      heads,
+      hostKey: _auditHostKey(host),
+      now: now,
+    );
+    if (taken.added > 0) {
+      log.info('audit_taken', {'host': host, 'entries': taken.added});
+    }
+    if (taken.brokeNow) await _auditAlerts();
+    return taken;
+  }
+
+  @override
+  Future<int> auditHeld(String host) async {
+    final inbox = _auditInbox;
+    if (inbox == null) return 0;
+    return (await inbox.state(host, since: now)).seq;
+  }
+
+  @override
+  Future<int> auditTake(String host, Map<String, Object?> message) async {
+    if (_auditInbox == null) return 0;
+    final entries = [
+      for (final e in (message['entries'] as List?) ?? const [])
+        TomSecretsAuditEntry.fromJson((e as Map).cast()),
+    ];
+    final heads = [
+      for (final h in (message['heads'] as List?) ?? const [])
+        (h as Map).cast<String, Object?>(),
+    ];
+    return (await _auditTakeEntries(host, entries, heads)).state.seq;
+  }
+
+  @override
+  Future<void> auditAcknowledged(String device, int seq) async {
+    final audit = _audit;
+    if (audit == null || trust.approver(device) == null) return;
+    await audit.acknowledge(seq);
+    log.info('audit_acknowledged', {'device': device, 'seq': audit.acked});
+  }
+
+  /// How long [host] may be behind before its approvers alert: 24 hours,
+  /// 7 days on a development profile (its record's verified statement).
+  Future<Duration> _auditLagOf(String host) async {
+    final primary = _vaults.primary;
+    if (primary == null) return tomSecretsAuditLagProduction;
+    final verified = await tomSecretsRecordedSecurityProfile(
+      host,
+      TomSecretsDeviceRecords(primary.file).list(),
+    );
+    return (verified?.profile.isDevelopment ?? false)
+        ? tomSecretsAuditLagDevelopment
+        : tomSecretsAuditLagProduction;
+  }
+
+  /// The alerts of the hosts this device approves for, each told once to
+  /// the attached apps (`audit_alert`) and logged; one that cleared is
+  /// told as cleared.
+  Future<void> _auditAlerts() async {
+    final inbox = _auditInbox;
+    if (inbox == null || isLocked) return;
+    for (final h in trust.hosts) {
+      if (h.host == host) continue;
+      final state = await inbox.state(h.host, since: now);
+      final alert = state.alert(now, lagAfter: await _auditLagOf(h.host));
+      final kind = alert?.kind.wireName;
+      if (kind == _auditAlerted[h.host]) continue;
+      if (kind == null) {
+        _auditAlerted.remove(h.host);
+        emitToApprovers({'op': 'audit_alert', 'host': h.host, 'kind': null});
+        continue;
+      }
+      _auditAlerted[h.host] = kind;
+      log.info('audit_alert', {'host': h.host, 'kind': kind});
+      emitToApprovers({
+        'op': 'audit_alert',
+        'host': h.host,
+        'kind': kind,
+        'message': alert!.message,
+      });
+    }
+  }
+
+  /// What `audit.hosts` answers: per host this device approves for (and
+  /// any other it holds a chain of), how far its chain is held and
+  /// verified, and its alert.
+  Future<List<Map<String, Object?>>> auditHosts() async {
+    final inbox = _auditInbox;
+    if (inbox == null) return const [];
+    final names = {
+      for (final h in trust.hosts)
+        if (h.host != host) h.host,
+      ...await inbox.hosts(),
+    }.toList()..sort();
+    return [
+      for (final name in names)
+        await () async {
+          final state = await inbox.state(name, since: now);
+          final alert = state.alert(now, lagAfter: await _auditLagOf(name));
+          return {
+            ...state.toJson(),
+            if (alert != null)
+              'alert': {'kind': alert.kind.wireName, 'message': alert.message},
+          };
+        }(),
+    ];
+  }
+
+  /// "Verify the audit of [host]": its held chain walked again.
+  Future<Map<String, Object?>> auditVerify(String host) async {
+    final inbox = _auditInbox;
+    if (inbox == null) throw StateError('locked');
+    final v = await inbox.verify(host, hostKey: _auditHostKey(host), now: now);
+    final state = await inbox.state(host, since: now);
+    return {
+      'host': host,
+      'ok': v.broken == null && v.seq == state.seq,
+      'baseSeq': state.baseSeq,
+      'seq': v.seq,
+      'signedSeq': v.signedSeq,
+      'signedTime': ?v.signedTime?.toIso8601String(),
+      if (v.broken case final b?) ...{
+        'brokenSeq': b.seq,
+        'brokenReason': b.reason.wireName,
+      },
+      if (v.broken == null && v.seq != state.seq) ...{
+        'brokenSeq': v.seq + 1,
+        'brokenReason': 'gap',
+      },
+    };
+  }
+
+  /// The hosts' audit chains this device holds, while unlocked.
+  TomSecretsAuditInbox? get auditInbox => _auditInbox;
 
   @override
   void emitToApprovers(Map<String, Object?> event) {
@@ -7889,7 +8355,15 @@ final class _AdminSession {
       } on Object catch (e) {
         service.log.error('device_take_up_failed', e);
       }
+      final errors = connection.errorsSent;
       await _request(id as int, op, m);
+      _auditAdmin(
+        op,
+        m,
+        connection.errorsSent != errors && connection.lastError?.id == id
+            ? connection.lastError
+            : null,
+      );
     } on Object catch (e) {
       // A request never goes unanswered, and its failure never ends the
       // service.
@@ -7898,6 +8372,85 @@ final class _AdminSession {
         'code': e.runtimeType.toString(),
       });
     }
+  }
+
+  /// The admin requests that change nothing: not audited.
+  static const Set<String> _readOnlyOps = {
+    'status',
+    'subscribe',
+    'vaultKeys',
+    'vaultFile',
+    'settings.get',
+    'grants.list',
+    'audit.query',
+    'audit.hosts',
+    'audit.host.query',
+    'audit.verify',
+    'approvals.list',
+    'approvals.watch',
+    'keys',
+    'pair.list',
+    'vault.candidates',
+    'vault.recipients',
+    'inbox.list',
+    'inbox.read',
+    'relay.list',
+    'relay.read',
+    'relay.revision',
+    'relay.token.list',
+    'host.keys.get',
+    'github.app',
+    'remote.list',
+    'device.changes',
+    'link.settings.get',
+    // Recorded by the lock itself (`lock`), whoever asked.
+    'lock',
+  };
+
+  /// Audits an admin request that changes something (protocol.md 7.7):
+  /// `admin:<op>`, `admin:<op>:<error kind>` when it was refused; an
+  /// unlock that failed as `unlock_failed:<reason>` (one that worked is
+  /// audited by the unlock). The record names the request's store, host,
+  /// device or repository, never a value.
+  void _auditAdmin(
+    String op,
+    Map<String, Object?> m,
+    ({Object? id, String kind, String? reason})? error,
+  ) {
+    if (_readOnlyOps.contains(op)) return;
+    final String outcome;
+    if (op == 'unlock') {
+      if (error == null) return;
+      outcome = 'unlock_failed:${error.reason ?? error.kind}';
+    } else {
+      outcome = error == null ? 'admin:$op' : 'admin:$op:${error.kind}';
+    }
+    service.auditAdd(
+      TomSecretsAuditRecord(
+        time: service.now,
+        host: service.host,
+        identity: {
+          'kind': 'admin',
+          'exe': isApp
+              ? 'app'
+              : isTsm
+              ? 'tsm'
+              : _exeName,
+          'remoteDevice': ?remoteDevice,
+        },
+        refs: [
+          for (final k in const [
+            'store',
+            'host',
+            'device',
+            'vault',
+            'repository',
+          ])
+            if (m[k] is String) '$k:${m[k]}',
+        ],
+        outcome: outcome,
+      ),
+    );
   }
 
   Future<void> _fail(String reason, String message) async {
@@ -8502,6 +9055,62 @@ final class _AdminSession {
           'id': id,
           'records': [for (final r in records) r.toJson()],
         });
+      // The hosts' audit chains this device holds (protocol.md 7.7).
+      case 'audit.hosts':
+        connection.send({
+          'op': 'auditHosts',
+          'id': id,
+          'hosts': await service.auditHosts(),
+        });
+      case 'audit.host.query':
+        final host = m['host'];
+        final DateTime from;
+        final DateTime to;
+        try {
+          from = DateTime.parse(m['from']! as String).toUtc();
+          to = DateTime.parse(m['to']! as String).toUtc();
+        } on Object {
+          return malformed('time');
+        }
+        if (host is! String) return malformed('host');
+        final inbox = service.auditInbox;
+        if (inbox == null) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final List<({int seq, TomSecretsAuditRecord record})> records;
+        try {
+          records = await inbox.query(
+            host,
+            from: from,
+            to: to,
+            subject: m['subject'] as String?,
+            ref: m['ref'] as String?,
+            outcome: m['outcome'] as String?,
+          );
+        } on ArgumentError {
+          return malformed('host');
+        }
+        connection.send({
+          'op': 'auditRecords',
+          'id': id,
+          'host': host,
+          'records': [
+            for (final r in records) {'seq': r.seq, ...r.record.toJson()},
+          ],
+        });
+      case 'audit.verify':
+        final host = m['host'];
+        if (host is! String) return malformed('host');
+        try {
+          connection.send({
+            'op': 'auditVerified',
+            'id': id,
+            ...await service.auditVerify(host),
+          });
+        } on ArgumentError {
+          return malformed('host');
+        }
     }
   }
 
@@ -10967,6 +11576,9 @@ final class _AdminSession {
           'device.label' ||
           'approvers.cliSwitch' ||
           'audit.query' ||
+          'audit.hosts' ||
+          'audit.host.query' ||
+          'audit.verify' ||
           'approvals.watch' ||
           'approvals.watch.answer':
         try {

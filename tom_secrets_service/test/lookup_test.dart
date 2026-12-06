@@ -225,7 +225,7 @@ void main() {
     });
     final records = (audit['records']! as List).cast<Map>();
     final lookup = records.firstWhere(
-      (r) => (r['refs']! as List).first == 'match mail.example.com',
+      (r) => (r['refs']! as List).contains('match mail.example.com'),
     );
     expect(lookup['outcome'], 'matched');
     expect((lookup['entries']! as List), hasLength(3));

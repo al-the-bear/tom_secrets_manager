@@ -355,12 +355,17 @@ void main() {
         for (final f in {...before.keys, ...after.keys})
           if (before[f] != after[f]) f,
       };
-      // Only the device settings container (the switch) and the
-      // operational log (what happened, never the PIN) were written.
+      // Only the device settings container (the switch), the operational
+      // log and the audit log (what happened: the lock and the unlock,
+      // encrypted, never the PIN) were written.
       expect(
         changed.every(
           (f) =>
-              f.endsWith('device-settings.kdbx') || f.endsWith('service.log'),
+              f.endsWith('device-settings.kdbx') ||
+              f.endsWith('service.log') ||
+              f.contains(
+                '${Platform.pathSeparator}audit${Platform.pathSeparator}',
+              ),
         ),
         isTrue,
         reason: 'changed: $changed',

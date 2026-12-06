@@ -127,6 +127,17 @@ abstract interface class TomSecretsApprovalHost {
   /// The audit log, while unlocked.
   TomSecretsAuditLog? get audit;
 
+  /// How far this device holds [host]'s audit chain (protocol.md 7.7): the
+  /// last entry verified.
+  Future<int> auditHeld(String host);
+
+  /// Takes the `audit` [message] [host] sent over the approval link;
+  /// answers how far this device now holds its chain.
+  Future<int> auditTake(String host, Map<String, Object?> message);
+
+  /// The approver [device] holds this device's audit chain up to [seq].
+  Future<void> auditAcknowledged(String device, int seq);
+
   /// The operational log.
   TomSecretsLog get log;
 
@@ -1935,6 +1946,43 @@ final class TomSecretsApprovals
   final Map<String, Map<String, Object?>> _held = {};
 
   /// Sends [message] to every approver connected over the approval link.
+  /// Whether an approver is connected over the approval link.
+  bool get hasApproverLinks => _links.isNotEmpty;
+
+  /// Sends every connected approver that said how far it holds this
+  /// device's audit chain (`auditHave`) what came after it, with the signed
+  /// heads (`audit`, protocol.md 7.7).
+  Future<void> pushAudit() async {
+    for (final peer in [..._links]) {
+      try {
+        await _sendAudit(peer);
+      } on Object catch (e) {
+        service.log.info('audit_send_failed', {
+          'device': peer.session.peerDevice,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
+  }
+
+  Future<void> _sendAudit(_LinkPeer peer) async {
+    final log = service.audit;
+    final from = peer.auditSent;
+    if (log == null || from == null) return;
+    final entries = await log.entriesAfter(from);
+    final heads = log.headsAfter(from);
+    final newest = heads.isEmpty ? null : heads.last;
+    if (entries.isEmpty && identical(newest, peer.auditHeadSent)) return;
+    if (entries.isNotEmpty) peer.auditSent = entries.last.seq;
+    peer.auditHeadSent = newest;
+    await peer.session.send({
+      'op': 'audit',
+      'host': service.host,
+      'entries': [for (final e in entries) e.toJson()],
+      'heads': heads,
+    });
+  }
+
   void _sendToApprovers(Map<String, Object?> message) {
     for (final link in _links) {
       unawaited(
@@ -2736,6 +2784,14 @@ final class TomSecretsApprovals
         });
     try {
       switch (m['op']) {
+        // How far the approver holds this device's audit chain (protocol.md
+        // 7.7): an acknowledgement, and the start of what it is sent next.
+        case 'auditHave' when m['seq'] is int:
+          final seq = m['seq']! as int;
+          await service.auditAcknowledged(session.peerDevice, seq);
+          final sent = peer.auditSent;
+          peer.auditSent = sent == null || seq > sent ? seq : sent;
+          await _sendAudit(peer);
         // The approver's answer to what this host sent it (its new link
         // key): nothing to answer.
         case 'ok' || 'error':
@@ -2962,6 +3018,13 @@ final class _LinkPeer {
   _LinkPeer(this.session);
 
   final TomSecretsLinkSession session;
+
+  /// The last entry of this device's audit chain sent to the approver
+  /// (null: it has not said how far it holds it yet).
+  int? auditSent;
+
+  /// The newest signed head sent to it.
+  Map<String, Object?>? auditHeadSent;
 }
 
 /// **[C]** A device change that waits for an approval.
