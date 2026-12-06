@@ -60,7 +60,7 @@ By default the app runs a service of its own: the service it carries, as its chi
 
 Before the app or `tsm` sends anything to the admin endpoint, it checks who answers: the runtime directory and the socket are the user's alone, and the process at the other end runs as the user and is the expected service executable. The service then proves itself with its own identity key (ML-DSA-65 with Ed25519). Its fingerprint is shown as eight words, and each admin pins it, as SSH pins a host key (`tsm trust <words>`). A service that fails a check is refused as untrusted, and one with another key than the one pinned as changed, before any password is typed. The master password of a first claim is sealed to a one-time key that only that service process opens.
 
-The service never takes a program's word for who it is: it asks the operating system which process is on the other end of the socket, and reads that process's executable (or, for a Python or Node.js program, the script it runs). The measurement stays with the connection: before every request the service checks that every process holding it is still the program it measured, so a process cannot connect and then turn into a granted program while another drives the socket. A program started with an environment that runs other code inside it (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS` and the like) is refused unless the device allows that variable. Every value it hands out is written to an encrypted audit log, without the value itself. It locks itself after 30 minutes without input by default. A lock keeps only the primary's keys, sealed in the service's memory, for a quick unlock with a PIN or the fingerprint; "Lock completely", a restart, five wrong PINs or seven days after the last unlock with the master password forget them too.
+The service never takes a program's word for who it is: it asks the operating system which process is on the other end of the socket, and reads that process's executable (or, for a Python or Node.js program, the script it runs). The measurement stays with the connection: before every request the service checks that every process holding it is still the program it measured, so a process cannot connect and then turn into a granted program while another drives the socket. A program started with an environment that runs other code inside it (`LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS` and the like) is refused; only a development device lets a named variable through, and only for development secrets. Every value it hands out is written to an encrypted audit log, without the value itself; the log is a signed hash chain that the service ships to the devices approving for it, so the device itself cannot rewrite what it already reported. It locks itself after 30 minutes without input by default. A lock keeps only the primary's keys, sealed in the service's memory, for a quick unlock with a PIN or the fingerprint; "Lock completely", a restart, five wrong PINs or seven days after the last unlock with the master password forget them too.
 
 A service running on its own can also be administered from the manager app on another machine. `tsm remote enable` makes it listen on an address the user names, and `tsm remote pair` shows a one-time code that pairs one app device with it. The app then administers it over the **admin link**, the approval link's hybrid handshake under its own name: only a device paired by the code completes it, and failed handshakes block the address. Programs still reach the service only on the machine itself.
 
@@ -88,7 +88,7 @@ This diagram shows `tsm` between a shell or script and the service.
 
 ![The command line tsm](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/overview/5-tsm.png)
 
-`tsm` is the command line. `tsm get db.main` prints a value; `tsm run --map DB_PASSWORD=db.main -- ./deploy.sh` starts a command with secrets in its environment instead of keeping them in a shell profile. On a server without a screen, `tsm` starts and unlocks the service, pairs the machine with the user's desktop, shows the status and the keys that are due, and handles approvals by code. `tsm install` sets the service up to run on its own, `tsm trust` pins a service's identity by its words, and `tsm settings get` and `set` read and change the device settings. Under other names it is git's and Docker's credential helper, and it answers AWS's and kubectl's credential requests.
+`tsm` is the command line. `tsm get db.main` prints a value; `tsm run --map DB_PASSWORD=db.main -- ./deploy.sh` starts a command with secrets in its environment instead of keeping them in a shell profile. Its grant names the command it starts, the folder and the arguments. A value in a command's environment is readable by the user's other processes while the command runs, so `tsm run --pipe` hands one over through a named pipe the command reads once instead. On a server without a screen, `tsm` starts and unlocks the service, pairs the machine with the user's desktop, shows the status and the keys that are due, and handles approvals by code. `tsm install` sets the service up to run on its own, `tsm trust` pins a service's identity by its words, and `tsm settings get` and `set` read and change the device settings. Under other names it is git's and Docker's credential helper, and it answers AWS's and kubectl's credential requests.
 
 ### The client libraries
 
@@ -106,7 +106,7 @@ This diagram shows how a web page's login reaches the vaults, and that the exten
 
 The extension, for the Chromium browsers and Firefox, finds the login fields of a page and puts a small shield in them. A click, a shortcut or the toolbar button opens the page's logins in the extension's own list, drawn where the page cannot read it; nothing is filled by itself. The extension talks to `tsm-browser-host`, a small program the browser starts, which asks the service like any other client: the service decides which logins match the page's site and hands over only the one the user picked. The first time a browser asks, the app asks the user to approve it. When the user signs in with a login the vaults do not hold, or changes a password, the extension offers to save it, and the app takes it as a proposal. The extension also answers a site's passkey requests with passkeys from the vaults. Logins of system vaults never reach a browser.
 
-The service admits only the published extensions, which it reads from the browser host's command line; a development build of the extension only a development build of the service admits. It also reads the browser's own command line and refuses a browser under remote control (DevTools, Marionette, automation flags). A browser's approval names the browser and the extension, so it never covers another extension in the same browser.
+The service admits only the published extensions, which it reads from the browser host's command line; a development build of the extension only a development build of the service admits. It also reads the browser's own command line and refuses a browser under remote control (DevTools, Marionette, automation flags). A browser's approval names the browser and the extension, so it never covers another extension in the same browser. A page cannot steer the user's click onto the shield, the list or the save bar by hiding, fading, covering or moving them: a click counts only when what was clicked is drawn as it should be and uncovered, and a login goes only into fields the user can see.
 
 ### Safari
 
@@ -156,11 +156,13 @@ This diagram shows a program's first request for a secret no grant covers yet, a
 
 A **reference** names a secret: a path (`fleet/Cloud/AWS/root`), an entry's flat key (`db.main`) or its id, a field (`#UserName`; the password by default) and, in brackets, the values of dimensions such as the environment (`[env:prod]`). The program sends it and waits; it never sees the vault.
 
-The service first measures who is asking: the executable, or the script and its interpreter. Then it resolves the reference to one entry and looks for a **grant**: a signed line in the primary vault that says "this program may read this secret (or this vault, or everything) on this host". If none answers, it asks the user's approvers: the desktop app on this machine, and, for a server without a screen, the desktop app of a paired machine over the approval link. The user sees the program and the secret, and allows it once, always, or for a folder, or refuses it. A lasting answer is written as a new grant, signed by the approving device's key, so it holds on the next request and survives restarts.
+The service first measures who is asking: the executable, or the script and its interpreter. Then it resolves the reference to one entry and looks for a **grant**: a signed line in the primary vault that says "this program may read this secret (or this vault, or everything) on this host". If none answers, it asks the user's approvers: the desktop app on this machine, and, for a server without a screen, the desktop app of a paired machine over the approval link. The user sees the program and the secret, and allows it once, always, always with a confirmation at each use, or for a folder, or refuses it. A lasting answer is written as a new grant, signed by the approving device's key, so it holds on the next request and survives restarts. A grant is pinned to the program's file by default and, for a program a systemd unit runs on Linux, to that unit, so the same program started outside it is refused. It ends after a year unused; the app's Clients › Grants and `tsm grants` find grants by device, program, secret and use, and revoke or renew a selection at once.
 
-With no approver within reach, the request shows an **approval code** that a trusted device can answer. A request that nobody answers ends with a refusal, never with a value.
+With no approver within reach, the request shows an **approval code** that a trusted device turns into a one-time token. A server that starts many programs with no approver connected publishes its waiting requests, signed and sealed, beside the primary vault, and a trusted device watching them answers each through the vault. A request that nobody answers ends with a refusal, never with a value.
 
-The [flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md#a-clients-get) show every variant step by step.
+Some keys need not reach a program at all: an AWS key or a GitHub App key marked as a **source** is never served, and the service hands programs only short-lived credentials it derives from it (an STS session, an installation token), which expire by themselves.
+
+The [developer article](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#approvals-every-case) describes every way of approving and what is refused; the [flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md#a-clients-get) show every variant step by step.
 
 ## How a person uses it
 
@@ -174,7 +176,9 @@ Passkeys are kept in the login of their site, in the fields KeePassXC uses, so t
 
 ## Vaults and environments
 
-A vault has a **kind**. A **personal** vault holds one person's secrets; a **shared** vault is shared with other people; a **system** vault holds the secrets of programs, which never reach a browser or an autofill dialog and which the phone does not edit.
+A vault has a **kind**. A **personal** vault holds one person's secrets; a **shared** vault is shared with other people; a **system** vault holds the secrets of programs, which never reach a browser or an autofill dialog and which the phone does not edit. A system secret has a maximum age, a year unless the vault or the entry says otherwise, and the app reminds the user from 30 days before it. A **development** vault holds the secrets of a development setup and names the checks it relaxes for them, such as the pin on a program's folder or the refusal of injection variables.
+
+Each device runs a **security profile**, signed by the device that set it: `production`, the default, serves every vault with every check; `dev-server` serves development vaults only; `dev-workstation` serves development, personal and shared vaults, but no system vault. A development vault's relaxations apply only on a development profile, and never to any other secret.
 
 One vault is the **primary**. It lists every other vault with its keys, and holds the grants, the paired devices and the shared configuration. Unlocking the primary with the master password opens everything else.
 
@@ -192,7 +196,9 @@ Every entry at that logical path is a candidate. A candidate bound to another va
 
 A new machine joins by **pairing** with one the user already has. The giving side opens a pairing window and shows a short code such as `7-guitar-orbit` (through a relay three words, and on a relay server a join ticket after the number: `7kqfm-guitar-orbit-maple`); the user types it on the new machine (or a phone scans it as a QR code). The two run SPAKE2, a password-authenticated key exchange, with a post-quantum ML-KEM-768 exchange inside it, so the short code is enough and an eavesdropper learns nothing. The giving side then sends a bundle: the vaults, their keys, the tokens and the public keys of the approvers. The new device is recorded in the primary vault with its platform and its public keys, so every device can write it a key slot. The window closes after five minutes.
 
-A server pairs as a server (`tsm pair --server`) and gets no vault and no key in the pairing: it runs in **server mode** and holds only the keys of the vaults it serves, in a key file of its own that the desktop writes next to the primary. It never opens the primary and unlocks without a password. A server paired before server mode is moved with "Make it a server…" on the desktop and `tsm server switch` on the server, after which the primary's keys it held are rotated.
+A server pairs as a server (`tsm pair --server`) and gets no vault and no key in the pairing: it runs in **server mode** and holds only the keys of the vaults it serves, in a key file of its own that the desktop writes next to the primary. It never opens the primary and unlocks without a password. A server paired before server mode is moved with "Make it a server…" on the desktop and `tsm server switch` on the server, after which the primary's keys it held are rotated. `tsm start --unlock` starts and unlocks a server after a reboot with nothing secret kept for it, and on `production` it refuses to unlock while core dumps are on or another process of the user could attach to it.
+
+A phone usually scans the code as a QR code. A wrong code closes the window, so there is one guess per window; the user opens a new one. The [password manager article](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md#adding-your-other-devices) describes every route from the person's side, the [developer article](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#pairing-every-case) from the server's.
 
 This diagram shows pairing on the same network, where the code finds the other device by itself.
 
@@ -218,7 +224,7 @@ This diagram shows a server's approval prompt reaching the user's desktop.
 
 Paired machines keep an **approval link**: while the user's desktop is unlocked, its service holds an encrypted connection to every paired host it approves for, directly or through a relay server. When a program on a server asks for a secret no grant covers, the prompt appears in the desktop app, and the answer goes back the same way. The link is a Noise KK handshake, which both sides authenticate with keys exchanged at pairing, with an ML-KEM-768 exchange beside every Diffie-Hellman.
 
-The same link carries the device settings of a paired host, which the desktop reads and changes, and the approvals of device changes: a device is revoked, its slot key set or its pairing forgotten only once another trusted device approved it, or with the master password when there is no other.
+The same link carries the device settings of a paired host, which the desktop reads and changes, and the approvals of device changes: a device is revoked, its slot key set or its pairing forgotten only once another trusted device approved it, or with the master password when there is no other. A device key set by hand is shown by its id in the approving device's prompt, to compare with what that device's own status shows.
 
 ### Sharing with other people
 
@@ -228,7 +234,7 @@ This diagram shows a shared vault and the file that lets each member open it.
 
 Each person has a **member key**, a hybrid `age` key (X25519 and ML-KEM-768) kept in their primary vault, and shares its public half as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key; the standard `age` tool can open it too. Adding a member writes that file again; removing one re-keys the vault and offers to rotate the secrets they saw.
 
-A single entry can be shared without a shared vault: as an encrypted **share** for chosen members, or under a passphrase, handed over as text, a QR code, a file, or dropped into the member's inbox folder of a shared vault or a relay server's mailbox, where it expires after 30 days.
+A single entry can be shared without a shared vault: as an encrypted **share** for chosen members, or under a passphrase, handed over as text, a QR code, a file, or dropped into the member's inbox folder of a shared vault or a relay server's mailbox, where it expires after 30 days. A share is signed by its sender's member key, and the receiving app says whether it comes from the member it names; one signed by another key is refused.
 
 ## Security in brief
 
@@ -251,6 +257,8 @@ This diagram shows who holds which key.
 The **master password** is only in the user's head. After an unlock with it, the service keeps the primary's keys sealed in its memory, so a PIN (six characters or more) or Touch ID, Face ID or Windows Hello undoes an idle or screen lock; five wrong PINs, "Lock completely", a re-keyed primary, a restart or seven days end it. This quick unlock is set in the app, not in `tsm`. The app can also keep the primary's key, never the password, behind Touch ID or Windows Hello to skip the password after a restart. The **key files** and **repository keys** are in each device's OS keychain and on a printed **emergency sheet** as QR codes; a vault with a slot per device has a recovery key that only the emergency sheet holds. Each device has its own key pairs for approving, for the approval link and for its key slot in vault files, kept in its device settings under a key in the keychain, and never synced. The primary vault holds the keys of every other vault, so one unlock opens them all.
 
 **Post-quantum from the start.** Everything that travels between devices and could be recorded today is protected against a future quantum computer: pairing, the approval link and member keys use ML-KEM-768 beside the classical exchange, and grants are signed with both Ed25519 and ML-DSA-65. The reason is "harvest now, decrypt later": a pairing bundle carries vault keys, and someone who records it now must not be able to read it in ten years. The vault files themselves use symmetric ciphers with 256-bit keys, which a quantum computer does not break. What lies outside the product stays classical: GitHub's TLS, SSH keys and passkeys, whose algorithms the servers choose.
+
+**Watching for trouble.** Each service's audit log is a hash chain whose head it signs, shipped to the devices that approve for it within seconds over the approval link, or every few minutes through a sealed file beside the primary. A record changed, cut or held back shows that device red on the approvers. The approvers read the shipped audit for unusual use (a secret served to a program for the first time, many secrets read at once, repeated refusals) and alert the user. For a stolen or broken-into device, "This device was compromised…" revokes it and every grant at once, reports what its audit shows it was served and which vaults it could reach, and starts their rotation.
 
 **What it does not protect against.** The product protects the vaults at rest, on GitHub and in transit, and decides which program reads which secret. It cannot protect against:
 
@@ -315,8 +323,11 @@ Releases are built for macOS, Windows and Linux.
 | Approval code | A short code a waiting request shows when no approver is within reach; a trusted device answers it |
 | Approval link | The encrypted connection over which a paired desktop approves a server's requests |
 | Approval token | What a trusted device turns an approval code into; the waiting machine redeems it once |
+| Approval watch | A server's waiting requests published beside the primary vault, answered by a trusted device through the vault |
 | Approver | A device whose app may answer approval prompts, recorded at pairing |
+| Derived credential | A short-lived credential (an AWS STS session, a GitHub App installation token) the service makes from a source entry that no program receives |
 | Desktop app | The manager app on macOS, Windows and Linux; the guides also call it the manager app |
+| Development vault | A vault for a development setup, naming the checks it relaxes for its secrets on a development profile |
 | Dimension | Something a value may depend on: `host`, `platform`, `env` or one the user declares |
 | Emergency sheet | A printout of a vault's keys (as QR codes) and a blank line for its master password |
 | Grant | A signed line in the primary vault allowing (or refusing) a program a secret on a host |
@@ -330,6 +341,8 @@ Releases are built for macOS, Windows and Linux.
 | Relay | A server, a GitHub repository or a magic-wormhole server that carries encrypted traffic between devices |
 | Repository key | The key of a vault's outer encryption |
 | Secrets service | The background program on each desktop and server that holds the unlocked vaults |
+| Security profile | A device's signed profile: `production`, `dev-server` or `dev-workstation`, deciding which vaults it serves and whether development checks are relaxed |
+| Server mode | A server that holds only its own vaults' keys, in a key file beside the primary, and unlocks without a password |
 | Share | Chosen entries encrypted for chosen members or a passphrase |
 | Store | A vault as the service serves it, by its name (`team` in `team/Api/Token`) |
 | Vault | A KDBX file of secrets: personal, shared or system |

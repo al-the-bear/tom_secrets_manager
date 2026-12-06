@@ -2,7 +2,7 @@
 
 # Tom Secrets Manager as your password manager
 
-*Your logins, passkeys and one-time codes in KeePass files that you own, kept in a private GitHub repository, filled in the browser, on the phone and in the operating system's own dialogs, with post-quantum protection between your devices. This article follows one person from the first start to the daily use, and names the security feature at work in each step.*
+*Your logins, passkeys and one-time codes in KeePass files that you own, kept in a private GitHub repository, filled in the browser, on the phone and in the operating system's own dialogs, with post-quantum protection between your devices. This article follows one person from the first start to the daily use, describes every way to add a device and to answer what asks for a secret, and names the security feature at work in each step.*
 
 ## Why another password manager
 
@@ -85,7 +85,7 @@ A small shield appears in the login fields. A click on it, the shortcut Ctrl+Shi
 - The list is drawn in the extension's own page inside a **closed shadow root**, where the page's scripts cannot read it. The page gets only the values of the login you picked, and only into that one frame.
 - A page **cannot trick your click** onto the shield, the list or the save bar by hiding, fading, covering or moving them: a click counts only when what you clicked is shown as it should be, uncovered and not just moved, and a login goes only into fields you can see.
 - The **browser host** is a separate program that the browser starts. The service measures it, the browser above it and the extension that started it. A release admits only the published extensions; a browser under remote control (DevTools, Marionette, automation flags) is refused.
-- A **browser grant** names the browser and the extension, so one extension's approval never covers another in the same browser.
+- A **browser grant** names the browser and the extension, so one extension's approval never covers another in the same browser. It covers all your personal and shared logins by default, the widest answer the app offers, since a browser asks for many sites; choose "These logins" or "Their vaults" for a browser you trust less.
 - **System vaults**, the ones meant for programs, never reach a browser.
 
 ## Saving a new login
@@ -128,18 +128,85 @@ The entry editor shows the current one-time code. It takes the secret as an `otp
 - A copied password is cleared from the clipboard after 30 seconds. On Windows it is kept out of the clipboard history and the cloud clipboard.
 - The QR code of a screen capture is decoded in memory and never saved.
 
+## Answering what asks for a secret
+
+Whatever reads a secret through the service asks you first, once: a browser, git or Docker through their credential helpers, ssh through the agent, Windows' passkey dialog, and the programs and scripts of the [developer article](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#approvals-every-case). The prompt comes on top of the desktop app, or as a notification while its window is closed.
+
+This diagram shows the ways a request reaches you.
+
+![The ways a request reaches you](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/12-approvals.png)
+
+- **On this computer:** the app attached to its service shows the prompt.
+- **On a paired server:** while your desktop is unlocked, the prompt comes over the encrypted **approval link** and you answer it there.
+- **Nobody within reach:** the request shows a ten-character **approval code**; on a trusted device the app's Clients › Approval code turns it into a token, typed on the waiting machine (`tsm approve`).
+- **A server starting many programs:** it publishes its waiting requests beside the primary vault, and Clients › Waiting on a server (the switch "Watch my servers") lists and answers them.
+
+The prompt shows who asks as the service measured it (the program and its hash, or the browser and the extension), the secret and the machine. The answers are "Once" (or "This time"), "Always", "Always, confirm each use" (a one-click confirmation at every later use), "Always for this folder" for a program, and "Never". A browser's answer covers these logins, their vaults or all logins; a program's, this secret, its vault or all. A lasting answer is a **grant**, kept in the primary vault.
+
+Clients › Grants lists every grant, with filters by device, program, secret, decision and use, and revokes, confirms or renews a selection at once; the app reminds you of grants unused for six months. Clients › Audit log shows what each device handed out, and Clients › Alerts what looked unusual (below).
+
+**Security at this step.**
+
+- The service measures who asks through the operating system and keeps the measurement pinned to the connection; a program's claim about its name counts for nothing. A program started with an environment that runs other code inside it (`LD_PRELOAD`, `PYTHONPATH` and the like) is refused.
+- A grant counts only when one of your devices signed it with **Ed25519 and ML-DSA-65**. A grant for a program is pinned to its file by default, so a replaced program asks again, and ends after a year unused.
+- Prompts are rate-limited: three refusals in ten minutes hold a program back for ten minutes.
+- An approval token is made under a key only the two paired devices hold, and is used once.
+- `tsm` on the command line answers and gives grants only where you switched **command-line approvals** on (Settings, off by default), so a program running `tsm` cannot approve itself.
+
+## Adding your other devices
+
+Every further device joins by **pairing** with one you have: a desktop with the manager app and the primary vault unlocked gives, the new device receives. On the giving desktop, the Pairing screen's "Pair a device" opens a **window** and shows a code such as `7-guitar-orbit` (a number and two words), its QR code and the desktop's address. The window takes the first device that connects and closes after five minutes.
+
+This diagram shows the routes a pairing can take.
+
+![The routes of a pairing](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/11-pair-routes.png)
+
+**A new desktop.** Its First run wizard offers "Pair with another desktop":
+
+- **On the same network**, type the code alone: the window announces its number by mDNS, and the wizard finds it.
+- **Over the VPN**, which mDNS does not cross, type the desktop's address as well.
+- **Anywhere else**, through a relay: on the giving desktop choose one under "Also through a relay" before you open the window. The code then has three words, and on a relay server a join ticket after its number (`7kqfm-guitar-orbit-maple`). The relay is a **relay server** (`tsm:`, the product's own, no token needed), one of your **GitHub vault repositories** (`github:`; the new device needs its own token for it) or a **magic-wormhole server** (`wormhole:`; the public one is run by volunteers and not always up).
+
+**A phone.** The mobile app scans the QR code, which carries the window's addresses, its port, the code and the relay when one is chosen. Without the camera, type the code on the same network, the address and the code over the VPN, or the code and the relay; a GitHub relay asks for the phone's own token.
+
+**A server.** A machine without a screen is paired with `tsm pair` and runs in server mode: it receives no vault in the pairing and holds only the vaults you tick on the Pairing screen, which says "This is a server". The [server article](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#pairing-every-case) describes it from the server's side.
+
+**What travels.** The vaults you tick with their keys, the shared configuration, the GitHub tokens and the public keys of both devices. The new device is recorded in the primary vault, and from then on each side knows the other's service by its identity key.
+
+**What can go wrong, and what to do.**
+
+- **A wrong code** closes the window: there is one guess per window. Open a new one and type the new code.
+- **The window expired** after five minutes: open a new one.
+- **A relay that cannot host** is named in red on the Pairing screen; the window still waits on your network. Choose another relay, or pair on the same network.
+- **The phone does not find the desktop:** the two are on different networks, or the network blocks mDNS; scan the QR code or type the address.
+
+**Security at this step.**
+
+- **SPAKE2** turns the short code into a strong key, with an **ML-KEM-768** exchange inside, so a recording of the pairing stays unreadable even to a future quantum computer.
+- The window listens on private addresses only, and burns the code on the first connection, right or wrong. A relay sees encrypted frames only. Three words make a guess 1 in 16.7 million, and a relay server's join ticket keeps strangers from even reaching the window.
+- The bundle never carries a private key, the master password, the allow list or the audit log.
+
+### Your devices after pairing
+
+The Pairing screen lists every device with its platform, when it was paired, its keys and its security profile.
+
+- **Revoke** a device you no longer use. Another of your trusted devices approves it with a prompt on top (or, with no other, your master password), and every vault with a slot per device is written again without its slot.
+- **"Set its device key…"** gives a device that has none its key for the per-device slots. The approving device's prompt shows the key's id; compare it with the device's own Status › Device key before you approve.
+- **"This device was compromised…"** is for a stolen or broken-into device: below, under When something goes wrong.
+
+The desktop app can also administer a secrets service on another machine ("Pair with a service…" with the code `tsm remote pair` shows there). It shows that service's identity as eight words: compare them with what `tsm status` prints there; "Not the same" forgets the service at once.
+
 ## On your phone
 
 This diagram shows a phone set up by pairing with your desktop.
 
 ![Setting up the phone by pairing](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/8-phone.png)
 
-A phone joins by **pairing** with the desktop app: the app shows a short code such as `7-guitar-orbit` and its QR code, and the phone scans it. On the same network the phone finds the desktop by itself; across networks a relay carries the exchange. After the first unlock with the master password, Face ID, Touch ID or the fingerprint opens the app. It refreshes while open, writes an edit at once and merges what other devices changed. On Android it is the system's Autofill service and passkey provider.
+A phone joins by **pairing** with the desktop app, as above: it scans the QR code, or finds the desktop by the code on the same network, or goes through a relay. After the first unlock with the master password, Face ID, Touch ID or the fingerprint opens the app. It refreshes while open, writes an edit at once and merges what other devices changed. On Android it is the system's Autofill service and passkey provider.
 
 **Security at this step.**
 
-- **SPAKE2** turns the short code into a strong key, with an **ML-KEM-768** exchange inside, so a recording of the pairing stays unreadable even to a future quantum computer. One wrong guess burns the code; the window closes after five minutes.
-- The bundle never carries a private key, the master password or the allow list.
+- The pairing is the one above: one guess per window, post-quantum, no private key in the bundle.
 - The vaults are fetched at each unlock and held **in memory only**; the app locks 30 seconds after it goes to the background.
 - On Android the app's screens cannot be captured; on iOS a cover hides them when the app leaves the foreground. A copied value goes to the local clipboard, marked sensitive, never to other devices.
 - Android Autofill fills a web form only from browsers on an allow-list and only the focused frame; an app is served only when the site's Digital Asset Links name it.
@@ -173,17 +240,20 @@ This diagram shows a vault shared with another person.
 
 ![A vault shared with another person](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/10-share.png)
 
-Each person has a **member key**, which the Sharing screen makes the first time it opens and shows as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key. A single entry can be shared without a shared vault: as an encrypted share for chosen members, or under a passphrase.
+Each person has a **member key**, which the Sharing screen makes the first time it opens and shows as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key. A single entry can be shared without a shared vault: as an encrypted **share** for chosen members, or under a passphrase, handed over as text, a QR code, a file, or put into the member's inbox beside a shared vault or on a relay server, where it waits 30 days. The Sharing screen lists what arrived ("1 entry, says it is from Bob") to import or decline.
 
 **Security at this step.**
 
 - A member key is a hybrid **`age`** key: X25519 and ML-KEM-768. The standard `age` tool opens the recipients file with a member's key too.
 - You compare the first 20 characters of the other person's **fingerprint** before you add them; the date you checked it is kept.
 - Removing a member **re-keys** the vault and offers to rotate the passwords they saw.
+- A share is **signed** by its sender's member key (Ed25519 and ML-DSA-65), and the fingerprint you compare covers that signing key. The app says whether a share comes from the member it names, was passed on by someone else, or is unsigned (a QR code); one signed by another key, or whose signature does not verify, is refused.
 
 ## When something goes wrong
 
-- **A lost phone or laptop.** Another of your devices revokes it (or the master password does, when there is no other). Vaults with per-device slots are written again without its slot, and its GitHub access is withdrawn. It held no vault on its disk.
+- **A lost phone or laptop.** Another of your devices revokes it (or the master password does, when there is no other). Vaults with per-device slots are written again without its slot, and you withdraw its GitHub access on GitHub. It held no vault on its disk.
+- **A stolen or broken-into device.** "This device was compromised…" on the Pairing screen, with the master password and another trusted device's approval, ends its links and revokes it with every grant at once. Its report lists what its audit shows it was served and every vault it held keys for, and a guided rotation of those vaults starts, the served secrets tagged for rotation.
+- **An alert.** The app watches what your servers' audit shows: a secret served to a program for the first time, many secrets read at once, or repeated refusals. Clients › Alerts offers "Revoke this grant", "This device was compromised…" or "Expected".
 - **A device that cannot unlock.** The emergency sheet holds the key files and repository keys; with the master password they open the vaults anywhere, in any KeePass app once the outer encryption is removed.
 - **A forgotten master password.** Nothing recovers it: it exists only in your head and on the blank line of your sheet, if you wrote it there.
 - **A key that is due.** The Keys screen shows every key with its age and rotates it: a guided rotation adds the new key beside the old one, waits until every device has it, switches and then drops the old one.

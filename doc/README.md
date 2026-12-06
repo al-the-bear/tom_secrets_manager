@@ -165,7 +165,12 @@ internals outside its closing links.
 
 The two companion articles follow one flow each and name the security
 feature at work in every step, under a paragraph headed **Security at this
-step**. Each article's diagrams' PNGs are in `article/images/<document>/`.
+step**. Both describe every way of pairing a device, the password manager
+from the person's side and the developer article from the server's; the
+developer article also describes every way a request is approved (on the
+same machine, over the approval link, by an approval code, through the
+approval watch, from the command line), the answers and what is refused.
+Each article's diagrams' PNGs are in `article/images/<document>/`.
 From `tom_secrets_build`:
 
 ```text
