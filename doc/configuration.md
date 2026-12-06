@@ -105,6 +105,17 @@ public key in base64, `source` how the pin came to be (`start`, `pairing`,
 removes the pin of this machine's service in this runtime directory, and
 `tsm trust --remove --host <name>` every pin of that host.
 
+Beside it, `alerts.json` holds what an approver keeps about the alerts on
+unusual use (protocol.md 7.8), shared by the app and `tsm alerts`, 0600:
+`{"version": 1, "since": {<host>: <seq>}, "told": {<alert id>: <time>},
+"decisions": {<alert id>: {"decision", "at"}}}`. `since` is the record
+watching began after (the records before it are learnt from, never
+alerted), `told` the alerts already notified (kept 30 days), `decision`
+`expected`, `revoked` or `compromised`. An alert id is
+`<host>:<kind>:<seq>`; the file names no program and no secret, which are
+read again from the held audit at every start. Deleting it starts
+watching anew, from the records held then.
+
 ### The runtime directory
 
 | OS | Path |
@@ -285,6 +296,12 @@ e.g. `serviceLock.idleSeconds`.
 | `browserDevelopmentExtension` | bool | `false` | a development build (`-Dtsm.development=true`) admits the browser extension's development build, whose key is public; a release build refuses to turn it on (`release_build`) |
 | `allowedInjectionVariables` | list of names (`tsm`: comma-separated), may be cleared | none | the injection variables (protocol.md 7.1) a requesting process may carry on this device, whatever their values; a request carrying another is refused (`injected`) |
 | `security.<feature>` | bool, may be cleared | the profile's | turns a relaxation of the device's security profile (protocol.md 6.12) off, or on where the profile allows it; never looser than the profile (a looser value is ignored and named in `status`). The features: `injectionVariables`, `folderPin`, `pins`, `tsmRunCommand`, `prompts`, `folderDecision` (a development vault's relaxed checks), `serveDerivationSource`, `quieterAlerts`, `ageReminders` (`false` relaxes), `auditShipDevelopment` (`false` relaxes, `dev-workstation` only) |
+| `security.alerts.firstUse` | bool, may be cleared | `false` | on an approver: a first use of a development secret on a host of a development profile alerts too (protocol.md 7.8) |
+| `security.alerts.volumeLimit` | int, 1..20, may be cleared | 20 | on an approver: distinct secrets a program may read in 10 minutes before it alerts |
+| `security.alerts.volumeFactor` | int, 1..3, may be cleared | 3 | on an approver: times its 7-day hourly median a program may read in an hour before it alerts |
+| `security.alerts.volumeFloor` | int, 1..10, may be cleared | 10 | on an approver: the hourly limit is at least this |
+| `security.alerts.developmentFactor` | int, 1..5, may be cleared | 5 | on an approver: how many times higher development secrets' volume limits are on a host of a development profile |
+| `security.alerts.refusals` | int, 1..5, may be cleared | 5 | on an approver: refusals of one program in 10 minutes that alert |
 | `quickUnlockPin` | bool | `false` | quick unlock with a PIN is on; set by `quickUnlock.set` and `.remove`, never by `settings.set`, and not listed by `tsm settings`. The PIN (6 characters or more, letters allowed) and the keys it seals live in the service's memory only |
 
 A lock policy holds:
@@ -295,6 +312,14 @@ A lock policy holds:
 | `idleSeconds` | int, 60..604800 | 1800 (service), 600 (app) | the input idle time |
 | `maxUnlockedSeconds` | int, 60..604800, may be cleared | not set | the longest unlocked time, whatever the input; on a server too |
 | `lockOnSleep` | bool | `false` | the app locks the service (`serviceLock`) or itself (`appLock`) when the system sleeps |
+
+The `security.alerts.*` settings are the thresholds of the alerts on
+unusual use an approver computes for its hosts from their shipped audit
+(protocol.md 7.8; the app's Clients › Alerts, `tsm alerts`): set on the
+approver, they apply to every host it watches, each only stricter than
+its default (the range ends at the default). `security.quieterAlerts`
+`false` on an approver takes the production rules for development secrets
+too. They are kept in the container as `security: {alerts: {...}}`.
 
 The container also holds `memoryOnlyApplied`, a marker the service keeps
 itself: settings stored without it have the offline cache turned off and

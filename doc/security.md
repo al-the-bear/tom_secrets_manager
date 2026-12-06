@@ -1645,6 +1645,51 @@ lag after a day) and can record lies from that moment on; the audit shows
 when the device fell silent, not what happened after.
 (`core/audit_chain.dart`, `service/audit.dart`, `service/audit_inbox.dart`.)
 
+### Alerts on unusual use
+
+A broad grant (a folder, a store, every secret) serves new combinations
+without asking, and a program reading many secrets in a short time is
+refused nothing. The approvers watch for both in the audit their hosts
+ship to them (protocol.md 7.8): computed in the manager app and in `tsm
+alerts --watch`, never on the host, so a host under an attacker's control
+can suppress an alert only by stopping its audit, which shows as lag.
+
+- **First use.** A host served a secret to a program (its measured
+  identity: path and hash, or interpreter and script) that never received
+  it before under the same grant, with no person answering a prompt for
+  it: "bigbeast served `fleet/Db/main` to `/usr/bin/python3 deploy.py` for
+  the first time (store grant)." The first uses of one host within a
+  minute make one alert, so a starting batch is one notification.
+- **Volume.** A program read more than 20 distinct secrets in 10 minutes,
+  or in an hour more than 3 times its own 7-day hourly median (at least
+  10).
+- **Refusals.** A program was refused 5 times in 10 minutes.
+
+Each alert is a notification and an entry in Clients › Alerts with the
+audit records behind it and three answers: "Revoke this grant", "This
+device was compromised…" and "Expected", which teaches the approver: the
+program's volume limit rises to the peak of that burst for 7 days (a first
+use is never alerted twice). On a host of a development profile, the
+secrets of a development vault the approver has open raise no first-use
+alert and have 5 times the volume limits; every other secret keeps the
+production rules on every profile, and a key reference, which names no
+vault, does too. The approver's `security.alerts.*` settings make each
+kind stricter, never looser. The approver keeps only alert ids,
+decisions and times on its disk (`alerts.json` beside the pins); the
+programs and secrets are read again from the audit it holds.
+
+**What they cannot see.** What a host never recorded: after a takeover
+it may record lies (the audit chain above). A program that reads a
+secret it has read before, at its usual pace, under a grant that covers
+it: a stolen program or token used the way the real one is used looks
+the same. The reads of the approver's own service, whose audit it does
+not ship to itself. Alerts come when the records reach the approver:
+within seconds over the approval link, within minutes through the files
+beside the primary, not at all while no approver runs. A new approver
+learns from the records it receives at first and alerts only what comes
+after. (`client/admin/usage_alerts.dart`, the app's
+`state/usage_alerts.dart`, `tsm`'s `usage_alerts.dart`.)
+
 ### The response to a compromised device
 
 A device that was stolen, broken into or lost to an attacker (a desktop, a

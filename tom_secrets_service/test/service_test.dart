@@ -1320,6 +1320,44 @@ void main() {
         'locked',
       );
     });
+
+    test('the security.alerts settings are kept, only stricter values than '
+        'the defaults taken; no development vault named (protocol.md '
+        '7.8)', () async {
+      final (_, admin) = await unlocked();
+      expect((await admin.request('settings.get'))['development'], isEmpty);
+      await admin.request('settings.set', {
+        'device': {
+          'security': {
+            'quieterAlerts': false,
+            'alerts': {'firstUse': true, 'refusals': 3, 'volumeLimit': 12},
+          },
+        },
+      });
+      final device = (await admin.request('settings.get'))['device']! as Map;
+      expect(device['security'], {
+        'quieterAlerts': false,
+        'alerts': {'firstUse': true, 'refusals': 3, 'volumeLimit': 12},
+      });
+      for (final bad in <Object>[
+        'loud',
+        {'refusals': 6},
+        {'volumeLimit': 0},
+        {'volumeFactor': 4},
+        {'volumeFloor': 11},
+        {'developmentFactor': '2'},
+        {'firstUse': 1},
+      ]) {
+        final e = await _refusedRequest(
+          admin.request('settings.set', {
+            'device': {
+              'security': {'alerts': bad},
+            },
+          }),
+        );
+        expect(e.kind, 'malformed', reason: '$bad');
+      }
+    });
   });
 }
 

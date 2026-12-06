@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.60.0';
+const String tomSecretsServiceVersion = '0.60.1';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -5772,17 +5772,26 @@ final class TomSecretsService
   }
 
   /// The device settings of `settings.get` (protocol.md 6.3): the settings,
-  /// the command-line approval switch and the stores the primary names.
+  /// the command-line approval switch, the stores the primary names and
+  /// which of the open ones are development vaults (the unusual-use alerts
+  /// an approver computes, 7.8).
   @override
-  Map<String, Object?> settingsReport() => {
-    'device': settings.toJson(),
-    'cliApprovals': _trust?.cliApprovals ?? false,
-    'stores': [
+  Map<String, Object?> settingsReport() {
+    final stores = [
       ?_vaults.primaryName,
       for (final k in _vaults.listed) k.name,
       for (final k in _vaults.unserved) k.name,
-    ],
-  };
+    ];
+    return {
+      'device': settings.toJson(),
+      'cliApprovals': _trust?.cliApprovals ?? false,
+      'stores': stores,
+      'development': [
+        for (final s in stores)
+          if (_vaults.kindOf(s) == TomSecretsVaultKind.development) s,
+      ],
+    };
+  }
 
   /// Checks [device] (a `settings.set`'s `device`, from the admin endpoint
   /// or a trusted approver over the approval link) and writes it: the
@@ -6679,6 +6688,27 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
   }
   if (device['offlineCache'] case final v? when v is! bool) {
     return 'offlineCache is true or false';
+  }
+  // The unusual-use alerts' thresholds (protocol.md 7.8): only stricter
+  // than the defaults, so their largest value is the default.
+  if (device['security'] case {'alerts': final Object alerts}) {
+    if (alerts is! Map) return 'security.alerts is an object';
+    const limits = {
+      'volumeLimit': 20,
+      'volumeFactor': 3,
+      'volumeFloor': 10,
+      'developmentFactor': 5,
+      'refusals': 5,
+    };
+    for (final MapEntry(:key, :value) in alerts.entries) {
+      final max = limits[key];
+      if (key == 'firstUse' && value is! bool) {
+        return 'security.alerts.firstUse is true or false';
+      }
+      if (max != null && (value is! int || value < 1 || value > max)) {
+        return 'security.alerts.$key is 1..$max';
+      }
+    }
   }
   return lock('serviceLock') ??
       lock('appLock') ??

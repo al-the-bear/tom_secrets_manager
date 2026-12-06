@@ -157,6 +157,14 @@ void main() {
     return event;
   }
 
+  test('settings.get names the open development vaults, for the alerts an '
+      'approver computes (protocol.md 7.8)', () async {
+    await start(profile: null);
+    final answer = await admin.request('settings.get');
+    expect(answer['stores'], ['primary', 'team']);
+    expect(answer['development'], ['team']);
+  });
+
   group('injection variables', () {
     test('relaxed by default: a development secret is served to a program '
         'carrying one; a primary secret, or a request mixing both, is '

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.60.1
+
+- The unusual-use alerts (protocol.md 7.8) are computed by the approvers
+  (the app, `tsm alerts`); the service only keeps their settings and
+  answers what they read: `settings.get` names the open development vaults
+  (`development`), and the device settings keep `security.alerts`
+  (`firstUse`, `volumeLimit`, `volumeFactor`, `volumeFloor`,
+  `developmentFactor`, `refusals`), each refused above its default
+  (`malformed`), over `tom_secrets_core` 0.2.72.
+
 ## 0.60.0
 
 - "This device was compromised" (protocol.md 6.13, decision 80):
