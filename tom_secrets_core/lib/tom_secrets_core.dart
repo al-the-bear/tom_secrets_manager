@@ -9,6 +9,7 @@ library;
 export 'src/admin_link.dart';
 export 'src/approval_code.dart';
 export 'src/approval_link.dart';
+export 'src/audit_chain.dart';
 export 'src/auto_type.dart';
 export 'src/bcrypt_pbkdf.dart';
 export 'src/compaction.dart';

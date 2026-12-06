@@ -78,6 +78,10 @@ abstract final class TomSecretsSignedLabels {
   /// A device's security profile (protocol.md 6.12), signed by the
   /// approver device that set it.
   static const securityProfile = 'tsm-profile-v1';
+
+  /// The head of a device's audit chain (protocol.md 7.7): its sequence
+  /// number and hash, signed by the device's own approver key.
+  static const auditHead = 'tsm-audithead-v1';
 }
 
 /// The members of each signed object, in the order they are signed (9.4).
@@ -123,6 +127,7 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'config',
   ],
   TomSecretsSignedLabels.share: ['body'],
+  TomSecretsSignedLabels.auditHead: ['host', 'seq', 'hash', 'time'],
   TomSecretsSignedLabels.securityProfile: [
     'device',
     'profile',

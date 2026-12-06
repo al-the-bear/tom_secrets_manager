@@ -362,6 +362,7 @@ The domain labels of the signed objects.
 | `hostKeys` | `String` | A server's key file, signed by the approver that wrote it (`tsm-hostkeys-v1`). |
 | `share` | `String` | **[C]** A share's body, signed by its sender's member signing key (`tsm-share-v2`). |
 | `securityProfile` | `String` | A device's security profile, signed by the approver device that set it (`tsm-profile-v1`). |
+| `auditHead` | `String` | The head of a device's audit chain, signed by its own approver key (`tsm-audithead-v1`, protocol.md 7.7). |
 
 ---
 
@@ -2109,6 +2110,22 @@ Short-lived credentials derived from a source entry (protocol.md 5.2, decision 7
 - `tomSecretsJwtRs256(key, {payload, header})` → `Future<String>`: a JWT signed with RS256 by an RSA `TomSecretsSshPrivateKey`; `tomSecretsGitHubAppJwt({appId, pem, now})` → `Future<String>`: a GitHub App's JWT (issued a minute back, 9 minutes ahead).
 - `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`: `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS `AssumeRole` / `GetSessionToken`, or GitHub's installation token); throws `TomSecretsDeriveException`.
 - `TomSecretsDerivationCache({now})`: `margin` (5 minutes), `key(program, store, entry)`, `get(key)` (null within `margin` of the expiry), `put(key, credential)`, `clear()`, `length`.
+
+### The audit chain
+
+A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with signed heads, the repository batch, and the approver's view of a host.
+
+- `tomSecretsAuditGenesis` (64 zeros), `tomSecretsAuditFolderSuffix` (`.audit`), `tomSecretsAuditBatchMax` (1,000), `tomSecretsAuditUnsignedAfter` (10 minutes), `tomSecretsAuditLagProduction` (24 hours), `tomSecretsAuditLagDevelopment` (7 days).
+- `tomSecretsAuditFolder(host)` → `hosts/<host>.audit`; `tomSecretsAuditBatchPath(host, from, to)` → `hosts/<host>.audit/<from>-<to>.tsmx` (12 digits); `tomSecretsAuditBatchRange(path)` → `({from, to})?`.
+- `tomSecretsCanonicalJson(value)` → `String`: members sorted at every depth, no white space.
+- `TomSecretsAuditEntry({seq, prev, record})`: `hash` (SHA-256 hex of the canonical `{seq, prev, record}`), `toJson()`, `fromJson(json)` (throws `FormatException`), `after(seq, prev, record)`.
+- `TomSecretsAuditHead`: `host`, `seq`, `hash`, `time`, `object`; `parse(object)` (no signature check); `tomSecretsSignAuditHead({host, seq, hash, time, key})` → the signed `tsm-audithead-v1` object; `tomSecretsVerifyAuditHead(object, {host, key})` → `Future<TomSecretsAuditHead?>`.
+- `TomSecretsAuditBreak` (enum: `gap`, `reordered`, `changed`, `badHead` `bad_head`): `wireName`, `of(name)`.
+- `tomSecretsVerifyAuditChain(entries, {host, afterSeq, afterHash, heads, hostKey, signedSeq, signedTime})` → `Future<TomSecretsAuditVerification>`: `accepted`, `seq`, `hash`, `signedSeq`, `signedTime`, `broken` (`({seq, reason})?`).
+- `tomSecretsSealAuditBatch({host, entries, heads, readers})` → `Future<({path, bytes})>`; `tomSecretsOpenAuditBatch(file, {host, path, secret})` → `Future<({entries, heads})>`; `TomSecretsAuditException(reason, message)` (`no_slot`, `malformed`).
+- `TomSecretsAuditAlertKind` (enum: `lag`, `broken`, `unsigned`): `wireName`; `TomSecretsAuditAlert` (typedef `({host, kind, message})`).
+- `TomSecretsAuditHostState(host, {since})`: `baseSeq`, `seq`, `hash`, `signedSeq`, `signedTime`, `received`, `unsignedSince`, `broken`; `take(verification, now, {base})`; `alert(now, {lagAfter})` → `TomSecretsAuditAlert?`; `toJson()`, `fromJson(json)`.
+- `TomSecretsSignedLabels.auditHead` (`tsm-audithead-v1`).
 
 ## Global Functions and Constants
 

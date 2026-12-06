@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.70
+
+- The audit chain (protocol.md 7.7): `TomSecretsAuditEntry` (hash-linked
+  entries over canonical JSON, `tomSecretsCanonicalJson`), the signed head
+  `tsm-audithead-v1` (`tomSecretsSignAuditHead`, `tomSecretsVerifyAuditHead`),
+  `tomSecretsVerifyAuditChain` (gap, reordered, changed, bad head), the
+  repository batch `hosts/<host>.audit/<from>-<to>.tsmx`
+  (`tomSecretsSealAuditBatch`, `tomSecretsOpenAuditBatch`) and the
+  approver's `TomSecretsAuditHostState` with its lag, broken and unsigned
+  alerts.
+
 ## 0.2.69
 
 - Derived credentials (protocol.md 5.2, decision 78): a source entry's
