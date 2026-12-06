@@ -17,8 +17,96 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
+import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 void main() {
+  group('server mode (tsm_vuln28)', () {
+    test('a production server requires core dumps off and attaching '
+        'denied, each OS by its own measure', () {
+      expect(
+        tomSecretsHardeningGaps({
+          'noCoreDumps': true,
+          'notDumpable': true,
+        }, os: 'linux'),
+        isEmpty,
+      );
+      // Not dumpable failed: a Yama scope of 2 or more still denies it.
+      expect(
+        tomSecretsHardeningGaps(
+          {'noCoreDumps': true, 'notDumpable': false},
+          os: 'linux',
+          ptraceScope: 2,
+        ),
+        isEmpty,
+      );
+      final linux = tomSecretsHardeningGaps(
+        {'noCoreDumps': false, 'notDumpable': false},
+        os: 'linux',
+        ptraceScope: 1,
+      );
+      expect(linux.map((g) => g.measure), ['core_dumps', 'attach']);
+      expect(linux.first.fix, contains('LimitCORE=0'));
+      expect(linux.last.fix, contains('ptrace_scope'));
+      expect(
+        tomSecretsHardeningGaps({
+          'noCoreDumps': true,
+          'notAttachable': false,
+        }, os: 'macos').map((g) => g.measure),
+        ['attach'],
+      );
+      expect(
+        tomSecretsHardeningGaps({
+          'noCoreDumps': true,
+          'memoryAccessDenied': true,
+        }, os: 'windows'),
+        isEmpty,
+      );
+      expect(
+        tomSecretsHardeningGaps(const {}, os: 'windows').first.fix,
+        contains('crash dumps'),
+      );
+    });
+
+    test('the memory lock and swap are warnings naming the fix', () {
+      const low = TomSecretsServerHardening(
+        memoryLocked: false,
+        memlockLimit: 8388608,
+        unencryptedSwap: ['/dev/sda2'],
+      );
+      expect(low.warnings.map((w) => w['kind']), ['memory_lock', 'swap']);
+      expect(low.warnings.first['message'], contains('LimitMEMLOCK=infinity'));
+      expect(low.warnings.first['limit'], 8388608);
+      expect(low.warnings.last['areas'], ['/dev/sda2']);
+      expect(
+        const TomSecretsServerHardening(memoryLocked: true).warnings,
+        isEmpty,
+      );
+    });
+
+    test('swap: zram and the areas on dm-crypt are encrypted', () {
+      const swaps =
+          'Filename\tType\tSize\tUsed\tPriority\n'
+          '/dev/zram0  partition 4000 0 100\n'
+          '/dev/dm-1   partition 8000 0 -2\n'
+          '/dev/sda3   partition 8000 0 -3\n'
+          '/swapfile   file      2000 0 -4\n';
+      expect(
+        tomSecretsUnencryptedSwapIn(
+          swaps,
+          encrypted: (area, _) => area == '/dev/dm-1',
+        ),
+        ['/dev/sda3', '/swapfile'],
+      );
+      expect(
+        tomSecretsUnencryptedSwapIn(
+          'Filename Type Size Used Priority\n',
+          encrypted: (_, _) => false,
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   test('a hardened process is what status.hardening says, seen from '
       'outside', () async {
     final scratch = Directory('.dart_tool/hardening_test')
@@ -66,8 +154,31 @@ void main() {
         '/proc/$hardened/environ',
       ]);
       expect((owner.stdout as String).trim(), '0');
+      // Server mode: memory locked exactly where the limit is unlimited
+      // (a finite one would fail later allocations), else the warning.
+      final server = report['server'] as Map;
+      expect(server['memoryLockSupported'], isTrue);
+      expect(server['memoryLocked'], server['memlockLimit'] == null);
+      if (server['memoryLocked'] != true) {
+        expect(server['warnings'], contains('memory_lock'));
+        final locked = RegExp(
+          r'VmLck:\s+(\d+)',
+        ).firstMatch(File('/proc/$hardened/status').readAsStringSync());
+        expect(locked?.group(1), '0');
+      }
+      if (File('/proc/sys/kernel/yama/ptrace_scope').existsSync()) {
+        expect(server['ptraceScope'], isA<int>());
+      }
     } else if (Platform.isMacOS) {
-      expect(achieved, {'noCoreDumps': true, 'privateFiles': true});
+      expect(achieved, {
+        'noCoreDumps': true,
+        'notAttachable': true,
+        'privateFiles': true,
+      });
+      // macOS locks no memory and encrypts its own swap.
+      final server = report['server'] as Map;
+      expect(server['memoryLockSupported'], isFalse);
+      expect(server['warnings'], ['memory_lock']);
     } else if (Platform.isWindows) {
       expect(achieved, {'noCoreDumps': true, 'memoryAccessDenied': true});
       final kernel32 = DynamicLibrary.open('kernel32.dll');

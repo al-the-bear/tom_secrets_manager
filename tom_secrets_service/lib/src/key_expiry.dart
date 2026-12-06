@@ -51,7 +51,8 @@ final class TomSecretsExpiringKey {
 
   /// [key] when a reminder is due for it at [now], else null: from
   /// [firstDays] before [expiresAt], then 7 and 1 day before, and once a
-  /// day once expired.
+  /// day once expired; [weekly] (a secret's age, tsm_vuln28): from
+  /// [firstDays] before, once a week, before and after [expiresAt] alike.
   static TomSecretsExpiringKey? due({
     required String kind,
     required String key,
@@ -59,12 +60,16 @@ final class TomSecretsExpiringKey {
     required DateTime now,
     required int firstDays,
     String? vault,
+    bool weekly = false,
   }) {
     final at = expiresAt.toUtc();
     final utcNow = now.toUtc();
     final daysLeft = (at.difference(utcNow).inMinutes / (24 * 60)).floor();
     final String step;
-    if (!utcNow.isBefore(at)) {
+    if (weekly) {
+      if (daysLeft > firstDays) return null;
+      step = 'week ${(firstDays - daysLeft) ~/ 7}';
+    } else if (!utcNow.isBefore(at)) {
       step = 'expired ${utcNow.toIso8601String().substring(0, 10)}';
     } else if (daysLeft <= 1) {
       step = '1';
@@ -86,13 +91,15 @@ final class TomSecretsExpiringKey {
   }
 
   /// `github_token`, `github_app`, `vault_keys`, `approver_key`, `link_key`
-  /// or **[C]** `member_key`, `certificate`, `pgp_key`.
+  /// or **[C]** `member_key`, `certificate`, `pgp_key`, or `secret_age` (a
+  /// system secret's maximum age, tsm_vuln28).
   final String kind;
 
   /// The key's id: `github-token:<owner>/<repository>`,
   /// `vault-keys:<vault>`, `approver-key:<device>`, `link-key:<device>`,
   /// `member-key:<the first 16 characters of its fingerprint>`,
-  /// `certificate:<store>/<title>`, `pgp-key:<store>/<title>`.
+  /// `certificate:<store>/<title>`, `pgp-key:<store>/<title>`,
+  /// `secret-age:<store>/<group path>/<title>` (its reference).
   final String key;
 
   /// The vault the key belongs to, when one.
@@ -104,7 +111,8 @@ final class TomSecretsExpiringKey {
   /// Whole days left (negative once expired).
   final int daysLeft;
 
-  /// The reminder step: `first`, `7`, `1`, or `expired <date>` (one a day).
+  /// The reminder step: `first`, `7`, `1`, or `expired <date>` (one a day);
+  /// `week <n>` for a weekly one.
   final String step;
 
   /// As `statusReport.expiring[]` writes it.
@@ -138,7 +146,12 @@ final class TomSecretsKeyDate {
     required this.firstDays,
     this.vault,
     this.own = false,
+    this.weekly = false,
   });
+
+  /// Whether its reminders come once a week rather than at the steps
+  /// (a secret's age, tsm_vuln28).
+  final bool weekly;
 
   /// Whether it is one of this device's own key pairs (rotated here,
   /// `keys.rotate`).
@@ -167,6 +180,7 @@ final class TomSecretsKeyDate {
     expiresAt: expiresAt,
     now: now,
     firstDays: firstDays,
+    weekly: weekly,
   );
 
   /// As `keyList.keys[]` writes it at [now]: [expiresAt], the whole

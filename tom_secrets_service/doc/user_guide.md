@@ -509,6 +509,43 @@ approvers' public keys and the configuration of its vaults (protocol.md
   `tsm settings set` (a paired desktop changes the settings over the
   approval link).
 
+### Process hardening a server needs
+
+On the `production` profile a server refuses to unlock, and stops, while
+one of two protections is missing (protocol.md 6.11): `tsm start --unlock`
+exits with the reason `hardening` and what to fix.
+
+| Protection | Measure (`status.hardening`) | The fix when it is missing |
+| --- | --- | --- |
+| No core dumps | `noCoreDumps` | `LimitCORE=0` in the systemd unit (or `ulimit -c 0` before the start); on Windows turn off Windows Error Reporting's local dumps for the service |
+| No other process of the user attaches | Linux `notDumpable` (or a Yama `ptrace_scope` of 2 or more); macOS `notAttachable`; Windows `memoryAccessDenied` | Linux: `sysctl kernel.yama.ptrace_scope=2`, or allow `prctl` in the unit's seccomp filter; macOS: start it outside a debugger; Windows: run it as the user it serves or `tsm install --system` |
+
+Two more are warnings only, in `tsm status` (`warning memory_lock: …`,
+`warning swap: …`) and on your desktop's Pairing screen beside the server:
+
+- **The memory lock.** On Linux the service locks its memory (`mlockall`,
+  every page as it is touched, so no key is swapped out) when its
+  memory-lock limit is unlimited. A finite limit would make a later
+  allocation fail, so then it locks nothing and warns. Set it in the unit:
+
+  ```ini
+  [Service]
+  LimitMEMLOCK=infinity
+  LimitCORE=0
+  ```
+
+  macOS and Windows lock no memory; the warning says so.
+- **Swap.** Swap that is neither zram nor on dm-crypt (a swap file by the
+  device of its file system; Windows: `NtfsEncryptPagingFile`, or a
+  BitLocker system drive the service cannot see) is a warning: memory
+  written there, a hibernation image too, outlives the service. macOS
+  encrypts its swap itself.
+
+On `dev-server` and `dev-workstation` the two required protections are
+warnings too (`core_dumps`, `attach`). A desktop is not held to any of it.
+The warnings go into the server's audit at every unlock, which is how
+its approvers see them.
+
 ## Security profiles
 
 Every device runs a security profile (protocol.md 6.12), shown by `tsm

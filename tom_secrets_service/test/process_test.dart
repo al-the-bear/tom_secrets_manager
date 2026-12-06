@@ -173,6 +173,9 @@ void main() {
       status['hardening'],
       Platform.isLinux
           ? {'noCoreDumps': true, 'notDumpable': true, 'privateFiles': true}
+          : Platform.isMacOS
+          // macOS also denies attaching (PT_DENY_ATTACH, tsm_vuln28).
+          ? {'noCoreDumps': true, 'notAttachable': true, 'privateFiles': true}
           : {'noCoreDumps': true, 'privateFiles': true},
       reason: 'hardened at start, before the handover was read',
     );

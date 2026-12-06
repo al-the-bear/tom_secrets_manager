@@ -228,6 +228,90 @@ void main() {
     expect((await c.get('team/Api/Token')).text, 'demo-api-token');
   });
 
+  group('process hardening (tsm_vuln28)', () {
+    const protectedProcess = {
+      'noCoreDumps': true,
+      'notDumpable': true,
+      'notAttachable': true,
+      'memoryAccessDenied': true,
+      'privateFiles': true,
+    };
+
+    test('production: core dumps not off refuses the unlock, naming the '
+        'fix, and the service stops', () async {
+      final service = await demo.start(
+        policy: null,
+        harden: () => {...protectedProcess, 'noCoreDumps': false},
+        serverHardening: () =>
+            const TomSecretsServerHardening(memoryLocked: true),
+      );
+      final a = await admin();
+      expect((await a.request('status'))['hardeningWarnings'], isEmpty);
+      await expectLater(
+        a.request('unlock'),
+        throwsA(
+          isA<TomSecretsAdminException>()
+              .having((e) => e.kind, 'kind', 'unavailable')
+              .having((e) => e.details['reason'], 'reason', 'hardening')
+              .having((e) => e.message, 'message', contains('LimitCORE=0')),
+        ),
+      );
+      await service.done.timeout(const Duration(seconds: 10));
+    });
+
+    test('production: attaching not denied refuses it too', () async {
+      final service = await demo.start(
+        policy: null,
+        harden: () => const {'noCoreDumps': true},
+      );
+      final a = await admin();
+      await expectLater(a.request('unlock'), refusedFor('hardening'));
+      await service.done.timeout(const Duration(seconds: 10));
+    });
+
+    test('a low memory-lock limit and unencrypted swap are warnings: '
+        'unlocked, in status and in the audit its approvers get', () async {
+      final service = await demo.start(
+        policy: null,
+        harden: () => protectedProcess,
+        serverHardening: () => const TomSecretsServerHardening(
+          memoryLocked: false,
+          memlockLimit: 65536,
+          unencryptedSwap: ['/dev/sda3'],
+          ptraceScope: 1,
+        ),
+      );
+      final a = await admin();
+      await a.request('unlock');
+      final status = await a.request('status');
+      expect(status['locked'], isFalse);
+      final warnings = (status['hardeningWarnings']! as List).cast<Map>();
+      expect(warnings.map((w) => w['kind']), ['memory_lock', 'swap']);
+      expect(warnings.first['message'], contains('LimitMEMLOCK=infinity'));
+      expect(warnings.first['limit'], 65536);
+      expect(status['hardening'], containsPair('memoryLocked', false));
+      final records =
+          (await a.request('audit.query', {
+                'from': DateTime.utc(2000).toIso8601String(),
+                'to': DateTime.utc(2100).toIso8601String(),
+              }))['records']!
+              as List;
+      final hardening = records.cast<Map>().lastWhere(
+        (r) => r['outcome'] == 'hardening',
+      );
+      expect(hardening['refs'], ['memory_lock', 'swap']);
+      expect(service.hardeningGaps, isEmpty);
+    });
+
+    test('an in-process service (not hardened) and a desktop are not held '
+        'to it', () async {
+      await demo.start(policy: null);
+      final a = await admin();
+      await a.request('unlock');
+      expect((await a.request('status'))['hardeningWarnings'], isEmpty);
+    });
+  });
+
   test('a request waiting with an approval code is published beside the '
       'primary for the approvers the key file names; the key file is fetched '
       'quickly meanwhile, and an approval record written into it answers '

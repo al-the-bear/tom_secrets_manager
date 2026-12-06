@@ -1455,6 +1455,48 @@ what the user relies on; it shows a selection of more than one grant and
 changes it only with `--yes`. (`client/admin/grant_filter.dart`,
 `service/approvals.dart` `revokeGrants`, `updateGrants`.)
 
+### Grants pinned to the systemd unit
+
+A program's measured identity (path and hash, or interpreter and script)
+is the same wherever it is started from, so a grant made for a daemon
+also serves the same program run by hand, or by another program of the
+user that starts it. On Linux the service also reads the systemd system
+unit a process runs in, from `/proc/<pid>/cgroup`: the first `.service`
+of its cgroup path (a unit's delegated sub-cgroups cannot name another
+one), none under a user manager (`user@<uid>.service`, whose units a user
+names as he likes) or in a login session. A grant may name that unit
+(`unit`, signed as `tsm-grant-v3`, so a version that does not check it
+refuses the grant): the app preselects "Only when started by `<unit>`" at
+the approval of a program a unit started (the user may untick it), the
+watch of a server's requests and `tsm approvals --answer` pin it by
+default, and `tsm allow --unit` names it. The same program started outside
+that unit, or in another, is refused (`denied`, reason `unit`) without a
+prompt and audited. What it does not stop: root, or a unit with
+`Delegate=` for the same user moving one of its own processes, can place
+a process in the unit's cgroup; a process of the user cannot, since
+cgroup v2 asks for write access to the common ancestor's `cgroup.procs`,
+which is root's. (`service/identity.dart` `tomSecretsSystemdUnitOf`,
+`service/approvals.dart`.)
+
+### The maximum age of system secrets
+
+The secrets programs use (API keys, tokens, database passwords) tend to
+live for years. Every entry of a `system` vault has a maximum age: its own
+`tsm.maxAgeDays`, else its vault's, else 365 days; a device setting
+(`secretMaxAgeDays`) shortens it, never lengthens it. It counts from the
+last change of the entry's secret (its Password, or the attachments of a
+typed key and of an entry without a Password), as far as the entry's
+history reaches: a history cut by a compaction makes a secret look as old
+as its oldest kept version, never older. From 30 days before it, the
+entry is in the health report, the Keys screen and `tsm keys`, in `tsm
+status` on every service serving it, and in a notification once a week. A
+derivation source counts; its derived credentials are short-lived already.
+A development vault's entries get none unless the device asks
+(`security.ageReminders: true`), on every profile; personal and shared
+vaults get none. A reminder changes nothing by itself: the secret is
+changed where it is issued and then in its entry. (`core/secret_age.dart`,
+`service/key_expiry.dart`.)
+
 ### A server's key file
 
 A server that unlocks the primary vault holds every vault's keys (the
@@ -1910,8 +1952,28 @@ before, and daily once due. (`core/device_settings.dart`,
 - **No core dumps, no reading of the service's memory.** At start the
   service sets `RLIMIT_CORE` to 0 on Linux and macOS and makes itself not
   dumpable on Linux; on Windows it sets the error mode and a process DACL
-  that refuses memory read and write to all but SYSTEM. The macOS app is
-  built with the hardened runtime. (`service/hardening.dart`.)
+  that refuses memory read and write to all but SYSTEM; on macOS it calls
+  `ptrace(PT_DENY_ATTACH)`. The macOS app is built with the hardened
+  runtime. (`service/hardening.dart`.)
+- **A server requires it.** A server (server mode) on the `production`
+  profile refuses to unlock, and stops, while core dumps are on or another
+  process of the user could attach (Linux: not dumpable failed and the
+  Yama `ptrace_scope` is below 2; macOS: `PT_DENY_ATTACH` failed; Windows:
+  the DACL could not be set), naming the fix; a server made production
+  later serves nothing from then on. Its memory is locked (`mlockall` of
+  the current and future pages as they are touched, since the Dart heap
+  moves objects and no single page holds a key) only where the
+  memory-lock limit is unlimited (`LimitMEMLOCK=infinity`): a finite limit
+  would make a later allocation fail, so it then warns. Swap that is
+  neither zram nor on dm-crypt (Windows: the page file unencrypted) is a
+  warning: what is written there, a hibernation image included, outlives
+  the service, the locked pages included. On the development profiles all
+  are warnings. The warnings reach its approvers through its audit and are
+  shown beside it on the Pairing screen. What it cannot do: root, or a
+  kernel debugger, still reads the memory of any process; a desktop's
+  service is held to none of it, since a user's session cannot always
+  give it. (`service/hardening.dart`, `service/service.dart`
+  `hardeningGaps`.)
 - **The data directory is the user's alone** (a Windows system install's:
   its service account's, above). It holds the device
   settings container, the service's identity key (`service-identity.json`;

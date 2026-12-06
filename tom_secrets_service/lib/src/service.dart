@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.60.1';
+const String tomSecretsServiceVersion = '0.61.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -106,6 +106,7 @@ final class TomSecretsServiceConfig {
     this.authDelay = tomSecretsAuthDelay,
     this.remoteAdminLimits,
     this.harden,
+    this.serverHardening,
     TomSecretsLog? log,
     TomSecretsPeerMeasurer? peerMeasurer,
     this.adminExecutables,
@@ -229,6 +230,11 @@ final class TomSecretsServiceConfig {
   /// (`status.hardening`); the binary passes `tomSecretsHardenProcess`, an
   /// in-process service (tests) none.
   final Map<String, bool> Function()? harden;
+
+  /// Server mode only (tsm_vuln28): locks the memory, reads the ptrace
+  /// scope and checks swap at start (`status.hardeningWarnings`); the binary
+  /// passes `tomSecretsHardenServer`, tests a fake.
+  final TomSecretsServerHardening Function()? serverHardening;
 
   /// The operational log (default `<data>/service.log`).
   final TomSecretsLog log;
@@ -504,6 +510,9 @@ final class TomSecretsService
   ) async {
     final service = TomSecretsService._(config);
     service._hardening = config.harden?.call() ?? const {};
+    if (config.bootstrap.serverMode) {
+      service._serverHardening = config.serverHardening?.call();
+    }
     // Why first: everything the service writes (its log, the cache, the
     // audit log, the agent's keys) goes below it.
     var tightened = 0;
@@ -559,6 +568,10 @@ final class TomSecretsService
       'transport': config.inApp ? 'in-app' : runtime.transport.name,
       'host': config.host,
       for (final e in service._hardening.entries) e.key: e.value,
+      if (service._serverHardening case final s?) ...{
+        'memoryLocked': s.memoryLocked,
+        'ptraceScope': ?s.ptraceScope,
+      },
     });
     if (tightened > 0) {
       config.log.info('data_directory_tightened', {
@@ -589,6 +602,35 @@ final class TomSecretsService
   }
 
   Map<String, bool> _hardening = const {};
+
+  /// What a server-mode start measured beyond [_hardening] (tsm_vuln28).
+  TomSecretsServerHardening? _serverHardening;
+
+  /// The protections a server on `production` requires and this process
+  /// lacks (security.md, Process hardening); empty outside server mode and
+  /// where the process was not hardened (an in-process service).
+  List<TomSecretsHardeningGap> get hardeningGaps =>
+      !serverMode || config.harden == null
+      ? const []
+      : tomSecretsHardeningGaps(
+          _hardening,
+          os: Platform.operatingSystem,
+          ptraceScope: _serverHardening?.ptraceScope,
+        );
+
+  /// The server-mode warnings (`status.hardeningWarnings`): the memory
+  /// lock and swap, and on a development profile the protections
+  /// [hardeningGaps] names (production refuses to unlock without them).
+  List<Map<String, Object?>> get hardeningWarnings => [
+    if (securityProfile != TomSecretsSecurityProfile.production)
+      for (final g in hardeningGaps) g.toJson(),
+    ...?_serverHardening?.warnings,
+  ];
+
+  /// Each paired host's hardening warnings from its last server-mode
+  /// unlock (its audit's `hardening` record), read lazily, dropped when its
+  /// audit grows.
+  final Map<String, List<String>> _hostHardening = {};
 
   /// The operational log.
   @override
@@ -1731,6 +1773,14 @@ final class TomSecretsService
         });
       }
     }
+    // A server its approver made production while it lacks the protection
+    // a production server requires (tsm_vuln28) serves nothing from then
+    // on; its start refuses to unlock (unlockServer).
+    if (serverMode &&
+        profile == TomSecretsSecurityProfile.production &&
+        hardeningGaps.isNotEmpty) {
+      kinds = const {};
+    }
     _vaults.servedKinds = kinds;
     if (before != profile) {
       log.info('security_profile', {'profile': profile.id});
@@ -1927,6 +1977,20 @@ final class TomSecretsService
       // before any store is, and once they are open, whether the key file
       // names a vault its profile may not serve.
       await _applyProfile();
+      // A production server serves nothing without core dumps off and
+      // attaching denied (tsm_vuln28); a development profile warns.
+      final gaps = hardeningGaps;
+      if (gaps.isNotEmpty &&
+          securityProfile == TomSecretsSecurityProfile.production) {
+        log.info('hardening_refused', {
+          'missing': [for (final g in gaps) g.measure],
+        });
+        throw TomSecretsServerModeException(
+          'hardening',
+          'a production server needs this protection: '
+              '${gaps.map((g) => g.fix).join('; ')}',
+        );
+      }
       await _vaults.openServerStores(
         keyFileLocator: locator,
         vaults: keys?.served ?? const [],
@@ -1936,6 +2000,17 @@ final class TomSecretsService
       await _applyProfile();
       _vaults.checkVersions();
       await _startUnlocked();
+      // What this server lacks reaches its approvers with its audit
+      // (their Pairing screen): the warning kinds, none when it has all.
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: [for (final w in hardeningWarnings) '${w['kind']}'],
+          outcome: 'hardening',
+        ),
+      );
     } on Object {
       await _dropApprovals();
       _vaults.lock();
@@ -2718,6 +2793,25 @@ final class TomSecretsService
             entry.$2.times.expiryTime.get(),
             vault: store,
           ),
+      // The secrets programs use (tsm_vuln28): every entry of a system
+      // vault served here against its maximum age, reminded of once a week
+      // from 30 days before; a development vault's only where the device
+      // opts in (`security.ageReminders: true`).
+      for (final MapEntry(key: store, value: file) in _vaults.openFiles.entries)
+        for (final age in tomSecretsSecretAges(
+          file,
+          store: store,
+          deviceMaxAgeDays: settings.secretMaxAgeDays,
+          development: settings.security['security.ageReminders'] == true,
+        ))
+          TomSecretsKeyDate(
+            kind: 'secret_age',
+            key: age.key,
+            vault: store,
+            expiresAt: age.due,
+            firstDays: tomSecretsSecretAgeWarningDays,
+            weekly: true,
+          ),
       // [C] The user's member key (part-sharing): its rotation age counted
       // from its entry's creation; one in rotation (the old key kept until
       // the finish) is reminded of by its newest key only.
@@ -3071,7 +3165,13 @@ final class TomSecretsService
         'developmentExtension': admitsDevelopmentExtension,
       },
     'admins': _admins.where((a) => a.authenticated).length,
-    'hardening': _hardening,
+    'hardening': {
+      ..._hardening,
+      if (_serverHardening case final s?) 'memoryLocked': s.memoryLocked,
+    },
+    // Server mode (tsm_vuln28): the memory lock, swap, and on a development
+    // profile the protections production requires.
+    if (serverMode) 'hardeningWarnings': hardeningWarnings,
     // The offline cache this start deleted when it applied the in-memory
     // default to settings stored before it (the app tells the user once).
     'offlineCacheRemoved': ?_offlineCacheRemoved?.toIso8601String(),
@@ -6405,6 +6505,7 @@ final class TomSecretsService
     );
     if (taken.added > 0) {
       log.info('audit_taken', {'host': host, 'entries': taken.added});
+      _hostHardening.remove(host);
     }
     if (taken.brokeNow) await _auditAlerts();
     return taken;
@@ -6497,10 +6598,23 @@ final class TomSecretsService
         await () async {
           final state = await inbox.state(name, since: now);
           final alert = state.alert(now, lagAfter: await _auditLagOf(name));
+          final hardening = _hostHardening[name] ??= await () async {
+            final records = await inbox.query(
+              name,
+              from: DateTime.utc(2000),
+              to: now,
+              outcome: 'hardening',
+            );
+            return records.isEmpty
+                ? const <String>[]
+                : records.last.record.refs;
+          }();
           return {
             ...state.toJson(),
             if (alert != null)
               'alert': {'kind': alert.kind.wireName, 'message': alert.message},
+            // What the server lacked at its last unlock (tsm_vuln28).
+            if (hardening.isNotEmpty) 'hardening': hardening,
           };
         }(),
     ];
@@ -6715,6 +6829,7 @@ String? tomSecretsSettingsProblem(Map<String, Object?> device) {
       range('refreshMinutes', 0, 24 * 60) ??
       range('keyExpiryWarningDays', 1, 365) ??
       range('otherKeyWarningDays', 1, 365) ??
+      range('secretMaxAgeDays', 1, 3650) ??
       range('keyPairAgeMonths', 1, 120) ??
       range('primaryKeyAgeMonths', 1, 120) ??
       range('vaultKeyAgeMonths', 1, 120) ??
@@ -9234,6 +9349,7 @@ final class _AdminSession {
               approver: service.trust.device,
               folder: m['folder'] as String?,
               pin: m['pin'],
+              unit: m['unit'] == true,
             ),
           );
         } on ArgumentError {
@@ -9248,12 +9364,14 @@ final class _AdminSession {
         final clientToken = m['clientToken'];
         final sshHost = m['sshHost'] ?? false;
         final withParent = m['withParent'] ?? false;
+        final unit = m['unit'] ?? false;
         if (approvalId is! String ||
             decision is! String ||
             secret is! String ||
             (clientToken != null && clientToken is! String) ||
             sshHost is! bool ||
-            withParent is! bool) {
+            withParent is! bool ||
+            unit is! bool) {
           return malformed('approve');
         }
         final answer = TomSecretsApprovalAnswer(
@@ -9267,6 +9385,7 @@ final class _AdminSession {
           sshHost: sshHost,
           withParent: withParent,
           pick: m['pick'] is String ? m['pick'] as String : null,
+          unit: unit,
         );
         try {
           // A paired host's prompt goes back over its approval link.
@@ -9504,8 +9623,17 @@ final class _AdminSession {
             return malformed('pin');
           }
         }
+        // A pre-approval pinned to a systemd unit (protocol.md 7.3).
+        final unit = spec['unit'];
+        if (unit != null &&
+            (unit is! String ||
+                !RegExp(r'^[^/\s]+\.service$').hasMatch(unit) ||
+                spec['decision'] == 'never')) {
+          return malformed('unit');
+        }
         await approvals.addGrant({
           'host': spec['host'],
+          'unit': ?unit,
           'subject': subject,
           'secret': ssh != null
               ? TomSecretsSshGrantSecret(
@@ -10582,6 +10710,13 @@ final class _AdminSession {
           connection.sendError(id, 'unavailable', e.message, {
             'reason': e.reason,
           });
+          if (e.reason == 'hardening') {
+            // The start fails (security.md, Process hardening): a
+            // production server without core dumps off and attaching
+            // denied does not wait locked either.
+            await connection.close();
+            await service.stop();
+          }
         } on Object catch (e) {
           _unlockFailed(service, connection, id, e);
         }

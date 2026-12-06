@@ -91,10 +91,10 @@ void main() {
       );
       expect(utf8.decode(cert.bytes), certificate.certificatePem);
       // A field the reference writes wins over the typed default.
-    final named = await client.getFile('team/Web#Title');
-    expect(named.name, 'Title');
-    expect(utf8.decode(named.bytes), 'Web');
-    final secret = await client.getFile('team/Signing');
+      final named = await client.getFile('team/Web#Title');
+      expect(named.name, 'Title');
+      expect(utf8.decode(named.bytes), 'Web');
+      final secret = await client.getFile('team/Signing');
       expect(secret.name, tomSecretsPgpPrivateAttachment);
       expect(utf8.decode(secret.bytes), pgp.privateArmored);
       // A plain get still answers the Password: the PGP key's passphrase.

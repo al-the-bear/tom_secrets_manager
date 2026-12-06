@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.61.0
+
+- Server mode on `production` refuses to unlock, and stops, while core
+  dumps are on or another process of the user could attach
+  (`unavailable`, reason `hardening`, naming the fix); its memory is
+  locked where the memory-lock limit is unlimited and swap is checked
+  (`status.hardeningWarnings`, the audit's `hardening` record,
+  `audit.hosts` `hardening`); macOS denies attaching (`notAttachable`).
+  `tomSecretsHardenServer`, `tomSecretsHardeningGaps` (protocol.md 6.11).
+- Grants pinned to the systemd unit: the identity's `unit` (Linux, from
+  the cgroup, `tomSecretsSystemdUnitOf`), `approve` / `approvals.watch.
+  answer` `unit`, `grants.add` `unit`; the same program outside it is
+  `denied`, reason `unit` (protocol.md 7.3).
+- The maximum age of system secrets in `keys` and `status.expiring`
+  (`secret_age`), `key_expiry` once a week; `settings.set` checks
+  `secretMaxAgeDays` (decision 82).
+
 ## 0.60.1
 
 - The unusual-use alerts (protocol.md 7.8) are computed by the approvers

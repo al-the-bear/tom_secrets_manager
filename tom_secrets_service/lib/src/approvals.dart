@@ -180,7 +180,13 @@ final class TomSecretsApprovalAnswer {
     this.sshHost = false,
     this.withParent = false,
     this.pick,
+    this.unit = false,
   });
+
+  /// The lasting grant holds only while the client runs in the systemd
+  /// unit it was measured in (`unit` of the request's identity,
+  /// protocol.md 7.3); ignored when the identity names none.
+  final bool unit;
 
   /// The decision.
   final String decision;
@@ -504,6 +510,14 @@ final class TomSecretsGrant {
   TomSecretsPin get pin => object['pin'] == null
       ? const TomSecretsPinOff()
       : TomSecretsPin.parse(object['pin']);
+
+  /// The systemd unit it is pinned to (protocol.md 7.3), or null.
+  String? get unit => tomSecretsGrantUnit(object);
+
+  /// Whether its unit pin holds for [identity]: no pin, or the client runs
+  /// in that unit.
+  bool unitHolds(TomSecretsIdentity identity) =>
+      unit == null || identity.unit == unit;
 }
 
 /// Approvals and grants of one unlocked service.
@@ -961,6 +975,7 @@ final class TomSecretsApprovals
       if (!subjectMatches(g.subject, identity, clientTokenId: tokenId)) {
         continue;
       }
+      if (g.allows && !g.unitHolds(identity)) continue;
       if (g.allows && !await _pinHolds(g, identity)) continue;
       final secret = g.secret;
       final named = secret == 'all' || secret.startsWith('store ')
@@ -1089,6 +1104,10 @@ final class TomSecretsApprovals
       );
       if (grant == null) {
         open.add(i);
+      } else if (grant.allows && !grant.unitHolds(identity)) {
+        // Pinned to a systemd unit the program does not run in now: the
+        // same program started outside its unit (protocol.md 7.3).
+        decisions[i] = TomSecretsAccessDenied('unit', grantId: grant.id);
       } else {
         _lastUsed[grant.id] = DateTime.now().toUtc();
         if (grant.decision == 'confirm') {
@@ -1143,6 +1162,8 @@ final class TomSecretsApprovals
     final TomSecretsAccess decision;
     if (grant?.decision == 'never') {
       decision = TomSecretsAccessDenied('never', grantId: grant!.id);
+    } else if (grant != null && !grant.unitHolds(batch.identity)) {
+      decision = TomSecretsAccessDenied('unit', grantId: grant.id);
     } else if (ssh.forwarded && grant == null) {
       decision = const TomSecretsAccessDenied('forwarding');
     } else if (grant != null &&
@@ -1693,6 +1714,7 @@ final class TomSecretsApprovals
           _ => 'allow',
         },
         'pin': pin,
+        if (a.unit && a.decision != 'never') 'unit': ?identity.unit,
       }, save: false);
       if (pin != 'off') {
         final state = tomSecretsPinnedState(
@@ -1730,8 +1752,9 @@ final class TomSecretsApprovals
     if (save) await service.savePrimary();
   }
 
-  /// Adds a grant ([spec]: `host`, `subject`, `secret`, `decision`, `pin?`)
-  /// signed by this device (`grants.add`); for this host it applies at once.
+  /// Adds a grant ([spec]: `host`, `subject`, `secret`, `decision`, `pin?`,
+  /// `unit?`: the systemd unit it holds in, protocol.md 7.3) signed by this
+  /// device (`grants.add`); for this host it applies at once.
   /// A server's grant goes into its key file ([into]: the store of a change
   /// already running there). Returns the signed grant.
   Future<Map<String, Object?>> addGrant(
@@ -1760,6 +1783,7 @@ final class TomSecretsApprovals
       'approver': service.trust.device,
       // Every grant ends (protocol.md 7.3); one in use is signed again.
       'expires': created.add(tomSecretsGrantLifetime).toIso8601String(),
+      'unit': ?tomSecretsGrantUnit(spec),
     });
     if (held) {
       _pending
@@ -1865,6 +1889,7 @@ final class TomSecretsApprovals
             _ => 'allow',
           },
           'pin': pin,
+          if (a.unit && a.decision != 'never') 'unit': ?identity.unit,
         }, into: group);
       }
     }
@@ -2256,8 +2281,7 @@ final class TomSecretsApprovals
       final host = r['host']! as String;
       final delivered =
           host == service.host ||
-          (save &&
-              await service.deliverToHost(host, {'op': 'revoke', ...r}));
+          (save && await service.deliverToHost(host, {'op': 'revoke', ...r}));
       out.add((
         host: host,
         grantId: r['grantId']! as String,

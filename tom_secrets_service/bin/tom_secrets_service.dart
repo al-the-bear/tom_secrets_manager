@@ -245,6 +245,8 @@ Future<void> main() async {
         // vault repository.
         keychain: keychain,
         harden: () => hardening,
+        // Server mode: the memory lock, the ptrace scope, swap (tsm_vuln28).
+        serverHardening: tomSecretsHardenServer,
         // Only tsm and the manager app administer it (protocol.md 6.1).
         adminExecutables: tomSecretsAdminExecutables(
           Platform.resolvedExecutable,

@@ -300,6 +300,9 @@ final class TomSecretsApproverLinks {
             _ => 'allow',
           },
           'pin': pin,
+          // Only when started by the systemd unit it was measured in
+          // (protocol.md 7.3).
+          if (answer.unit && answer.decision != 'never') 'unit': ?identity.unit,
         }, save: false),
     ];
     await service.savePrimary();

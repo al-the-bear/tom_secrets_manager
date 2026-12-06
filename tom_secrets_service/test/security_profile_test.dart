@@ -428,6 +428,41 @@ void main() {
       );
     });
 
+    test('a dev-server lacking core dumps off and attaching denied starts '
+        'with warnings (tsm_vuln28); production would refuse', () async {
+      await adminA.requestSealed(
+        'device.profile',
+        fields: {'device': 'srv', 'profile': 'dev-server'},
+        sealed: {'password': utf8.encode(primaryPassword)},
+      );
+      await adminB.close();
+      await srv.stop();
+      srv = await demoB.start(
+        transport: transport,
+        host: 'srv',
+        harden: () => const {'noCoreDumps': false},
+        serverHardening: () =>
+            const TomSecretsServerHardening(memoryLocked: true),
+      );
+      adminB = await TomSecretsAdminClient.connect(
+        demoB.runtime(transport),
+        demoB.adminKey,
+      );
+      addTearDown(adminB.close);
+      await adminB.request('unlock');
+      final status = await statusB();
+      expect(status['locked'], isFalse);
+      expect((status['securityProfile']! as Map)['profile'], 'dev-server');
+      expect(
+        [
+          for (final w in status['hardeningWarnings']! as List)
+            (w as Map)['kind'],
+        ],
+        ['core_dumps', 'attach'],
+      );
+      expect(srv.vaults.resolver!.stores.map((s) => s.name).toList(), ['team']);
+    });
+
     test('a key file naming a system vault for a dev-server is refused when '
         'the server opens it: nothing is served', () async {
       await adminA.requestSealed(

@@ -293,6 +293,7 @@ e.g. `serviceLock.idleSeconds`.
 | `primaryKeyAgeMonths` | int, 1..120 | 24 | rotation age a new key file or repository key of the primary gets |
 | `vaultKeyAgeMonths` | int, 1..120 | 12 | rotation age a new key file or repository key of every other vault gets |
 | `memberKeyAgeMonths` | int, 1..120 | 24 | rotation age of the member key |
+| `secretMaxAgeDays` | int, 1..3650, may be cleared | not set | the longest a system secret may go unchanged on this machine: shortens every vault's and entry's `tsm.maxAgeDays` (below), never lengthens one |
 | `browserDevelopmentExtension` | bool | `false` | a development build (`-Dtsm.development=true`) admits the browser extension's development build, whose key is public; a release build refuses to turn it on (`release_build`) |
 | `allowedInjectionVariables` | list of names (`tsm`: comma-separated), may be cleared | none | the injection variables (protocol.md 7.1) a requesting process may carry on this device, whatever their values; a request carrying another is refused (`injected`) |
 | `security.<feature>` | bool, may be cleared | the profile's | turns a relaxation of the device's security profile (protocol.md 6.12) off, or on where the profile allows it; never looser than the profile (a looser value is ignored and named in `status`). The features: `injectionVariables`, `folderPin`, `pins`, `tsmRunCommand`, `prompts`, `folderDecision` (a development vault's relaxed checks), `serveDerivationSource`, `quieterAlerts`, `ageReminders` (`false` relaxes), `auditShipDevelopment` (`false` relaxes, `dev-workstation` only) |
@@ -412,6 +413,7 @@ the ceiling alone. A new vault is held to both.
 | `tsm.derive.github.permissions` | `name:level` pairs, comma-separated | the installation's own | the service: the token narrowed to them |
 | `tsm.derive.source` | a reference to a source in the same vault | none | the service: a login whose password is the source's credential (git's GitHub App token) |
 | `tsm.derive.serveSource` | `allowed` | not served | the service: on a development profile, a development vault's source served as stored when a field is named |
+| `tsm.maxAgeDays` | days, a positive whole number | the vault's | a system vault's entry: the longest its secret may go unchanged (protocol.md 7.3); the app's entry editor, "Maximum age" |
 
 Tags: `favorite`, and `rotate` (with Expires today), which the app sets on a
 shared vault's entries after a member left. Expires carries an API token's
@@ -434,6 +436,21 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 | `tsm.ssh-confirm` | `true` | every use of this vault's SSH keys is confirmed |
 | `tsm.github-app-client-id` | the App's client id | GitHub sign-in (primary only) |
 | `tsm.mailbox-relay` | `github:<owner>/<repo>` or `tsm:<url>` | where a shared vault's shares go |
+| `tsm.maxAgeDays` | days, a positive whole number | a system vault's maximum age of its secrets (default 365; an entry's own wins); the vault menu's "Maximum age of its secrets…" |
+
+**The maximum age of system secrets** (protocol.md 7.3). Every entry of a
+`system` vault is reminded of from 30 days before it reaches its maximum
+age: its own `tsm.maxAgeDays`, else the vault's, else 365 days, shortened
+by the device setting `secretMaxAgeDays`. The age counts from the last
+change of the Password, or of the attachments of a typed key and of an
+entry without a Password (a GitHub App source's `github-app.pem`), as far
+as the entry's history reaches; a derivation source counts, its derived
+credentials are no entries. The reminders are the health report's "Past
+their age", the Keys screen and `tsm keys` (kind `secret_age`, key
+`secret-age:<reference>`), `tsm status` on every service serving the vault,
+and a notification once a week. A development vault's entries get them
+only where `security.ageReminders` is `true`; personal and shared vaults
+never.
 
 ### What the product writes itself
 

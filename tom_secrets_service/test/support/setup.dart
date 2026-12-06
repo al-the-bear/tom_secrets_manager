@@ -381,6 +381,9 @@ final class Demo {
     Duration waitingPublishDelay = const Duration(seconds: 2),
     // Server mode with the tests' identity key, kept in a file.
     bool serverModeIdentityFile = true,
+    // The process hardening measured (tsm_vuln28): fakes; null: none run.
+    Map<String, bool> Function()? harden,
+    TomSecretsServerHardening Function()? serverHardening,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -435,6 +438,8 @@ final class Demo {
         inApp: inApp,
         remoteAdminLimits: remoteAdminLimits,
         serverModeIdentityFile: serverModeIdentityFile,
+        harden: harden,
+        serverHardening: serverHardening,
       ),
     );
     addTearDown(service.stop);

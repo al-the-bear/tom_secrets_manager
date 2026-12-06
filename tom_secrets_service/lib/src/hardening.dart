@@ -10,6 +10,8 @@
 /// - `notDumpable` (Linux): `prctl(PR_SET_DUMPABLE, 0)`, read back with
 ///   `PR_GET_DUMPABLE`; other users' and same-user debuggers cannot attach,
 ///   and `/proc/<pid>/` belongs to root;
+/// - `notAttachable` (macOS): `ptrace(PT_DENY_ATTACH)`, so no debugger of
+///   the user attaches to the running service;
 /// - `privateFiles` (Linux and macOS): `umask(077)`, read back by setting it
 ///   again, so every file the service creates (its log, the offline cache,
 ///   the audit log, the agent's keys) is 0600 and every folder 0700: only
@@ -22,6 +24,12 @@
 ///   `PROCESS_VM_WRITE`) or gets there another way.
 ///
 /// The macOS hardened runtime is a signing flag of the build, not a call.
+///
+/// **Server mode** (tsm_vuln28, security.md, Process hardening): a server
+/// on the `production` profile refuses to unlock while core dumps are on or
+/// another process of the user could attach ([tomSecretsHardeningGaps]);
+/// its memory is locked where the memory-lock limit allows it and swap is
+/// checked ([tomSecretsHardenServer]), both warnings only.
 library;
 
 import 'dart:ffi';
@@ -40,7 +48,11 @@ Map<String, bool> tomSecretsHardenProcess() {
     };
   }
   if (Platform.isMacOS) {
-    return {'noCoreDumps': _noCoreDumps(), 'privateFiles': _privateFiles()};
+    return {
+      'noCoreDumps': _noCoreDumps(),
+      'notAttachable': _denyAttach(),
+      'privateFiles': _privateFiles(),
+    };
   }
   if (Platform.isWindows) {
     return {
@@ -125,6 +137,332 @@ bool _notDumpable() {
         >('prctl');
     if (prctl(_prSetDumpable, 0) != 0) return false;
     return prctl(_prGetDumpable, 0) == 0;
+  } on Object {
+    return false;
+  }
+}
+
+/// `PT_DENY_ATTACH` (macOS).
+const int _ptDenyAttach = 31;
+
+bool _denyAttach() {
+  try {
+    final ptrace = DynamicLibrary.process()
+        .lookupFunction<
+          Int32 Function(Int32, Int32, Pointer<Void>, Int32),
+          int Function(int, int, Pointer<Void>, int)
+        >('ptrace');
+    return ptrace(_ptDenyAttach, 0, nullptr, 0) == 0;
+  } on Object {
+    return false;
+  }
+}
+
+// ── Server mode: what a production server requires, and warns of ─────────
+
+/// A protection a server-mode start on `production` requires and does not
+/// have ([measure] `core_dumps` or `attach`), with the fix to name.
+final class TomSecretsHardeningGap {
+  /// [measure] missing; [fix] says what to change.
+  const TomSecretsHardeningGap(this.measure, this.fix);
+
+  /// `core_dumps` or `attach`.
+  final String measure;
+
+  /// What is wrong and how to fix it, for the operator.
+  final String fix;
+
+  /// As in `status.hardeningWarnings`.
+  Map<String, Object?> toJson() => {'kind': measure, 'message': fix};
+}
+
+/// The protections missing from [hardening] (what
+/// [tomSecretsHardenProcess] achieved) on [os] (`linux`, `macos`,
+/// `windows`): core dumps off, and no other process of the user able to
+/// attach (Linux: not dumpable, or a Yama [ptraceScope] of 2 or more;
+/// macOS: `PT_DENY_ATTACH`; Windows: the process DACL). Empty when none is
+/// missing; an OS without these measures misses both.
+List<TomSecretsHardeningGap> tomSecretsHardeningGaps(
+  Map<String, bool> hardening, {
+  required String os,
+  int? ptraceScope,
+}) {
+  final gaps = <TomSecretsHardeningGap>[];
+  if (hardening['noCoreDumps'] != true) {
+    gaps.add(
+      TomSecretsHardeningGap(
+        'core_dumps',
+        os == 'windows'
+            ? 'crash dumps could not be turned off (SetErrorMode); turn '
+                  'off Windows Error Reporting\'s local dumps for the service'
+            : 'core dumps could not be turned off (RLIMIT_CORE 0): allow '
+                  'it, e.g. LimitCORE=0 in the systemd unit or ulimit -c 0 '
+                  'before the start',
+      ),
+    );
+  }
+  final attach = switch (os) {
+    'linux' => hardening['notDumpable'] == true || (ptraceScope ?? 0) >= 2,
+    'macos' => hardening['notAttachable'] == true,
+    'windows' => hardening['memoryAccessDenied'] == true,
+    _ => false,
+  };
+  if (!attach) {
+    gaps.add(
+      TomSecretsHardeningGap('attach', switch (os) {
+        'linux' =>
+          'another process of the user could attach (prctl '
+              'PR_SET_DUMPABLE failed, ptrace_scope ${ptraceScope ?? '?'}): '
+              'set kernel.yama.ptrace_scope=2 (sysctl) or allow prctl in the '
+              'unit\'s seccomp filter',
+        'macos' =>
+          'another process of the user could attach (PT_DENY_ATTACH '
+              'failed): start the service outside a debugger',
+        'windows' =>
+          'the process DACL could not be set: run the service as the user '
+              'it serves (or tsm install --system)',
+        _ => 'this OS has no protection against attaching',
+      }),
+    );
+  }
+  return gaps;
+}
+
+/// What a server-mode start measured beyond [tomSecretsHardenProcess]:
+/// whether its memory is [memoryLocked] (and the memory-lock [memlockLimit]
+/// in bytes, null: unlimited), the swap areas not known to be encrypted
+/// ([unencryptedSwap]) and the Yama [ptraceScope] (Linux).
+final class TomSecretsServerHardening {
+  /// The measurements.
+  const TomSecretsServerHardening({
+    required this.memoryLocked,
+    this.memlockLimit,
+    this.memoryLockSupported = true,
+    this.unencryptedSwap = const [],
+    this.ptraceScope,
+  });
+
+  /// Whether the process's memory is locked (`mlockall`, Linux).
+  final bool memoryLocked;
+
+  /// The memory-lock limit in bytes; null: unlimited.
+  final int? memlockLimit;
+
+  /// Whether this OS's service locks its memory at all (Linux only).
+  final bool memoryLockSupported;
+
+  /// The swap areas not known to be encrypted.
+  final List<String> unencryptedSwap;
+
+  /// `/proc/sys/kernel/yama/ptrace_scope`, or null.
+  final int? ptraceScope;
+
+  /// The warnings it gives (`status.hardeningWarnings`): `memory_lock`
+  /// while the memory is not locked, `swap` for an unencrypted swap.
+  List<Map<String, Object?>> get warnings => [
+    if (!memoryLocked)
+      {
+        'kind': 'memory_lock',
+        'message': !memoryLockSupported
+            ? 'the service does not lock its memory on this OS: pages '
+                  'holding keys may be swapped out'
+            : memlockLimit != null
+            ? 'the memory-lock limit is too low ($memlockLimit bytes): pages '
+                  'holding keys may be swapped out; set LimitMEMLOCK=infinity '
+                  'in the systemd unit'
+            : 'the memory could not be locked (mlockall): pages holding keys '
+                  'may be swapped out',
+        'limit': ?memlockLimit,
+      },
+    if (unencryptedSwap.isNotEmpty)
+      {
+        'kind': 'swap',
+        'message':
+            'swap not known to be encrypted (${unencryptedSwap.join(', ')}): '
+            'memory written there, a hibernation image too, outlives the '
+            'service; encrypt it (dm-crypt, zram) or turn it off',
+        'areas': unencryptedSwap,
+      },
+  ];
+}
+
+/// `RLIMIT_MEMLOCK` on Linux.
+const int _rlimitMemlock = 8;
+
+/// MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT (Linux 4.4 and later).
+const int _mclOnFault = 1 | 2 | 4;
+
+/// MCL_CURRENT | MCL_FUTURE.
+const int _mclAll = 1 | 2;
+
+/// Server mode: locks the process's memory, reads the ptrace scope and
+/// checks swap. Linux locks all of it (`mlockall`, current and future pages
+/// as they are touched: the Dart heap moves objects, so no single page holds
+/// a key) only when the memory-lock limit is unlimited, since a finite one
+/// would make a later allocation fail; other OSes lock nothing. Never
+/// throws.
+TomSecretsServerHardening tomSecretsHardenServer() {
+  if (Platform.isLinux) {
+    final limit = _memlockLimit();
+    var locked = false;
+    if (limit == null) {
+      try {
+        final mlockall = DynamicLibrary.process()
+            .lookupFunction<Int32 Function(Int32), int Function(int)>(
+              'mlockall',
+            );
+        locked = mlockall(_mclOnFault) == 0 || mlockall(_mclAll) == 0;
+      } on Object {
+        locked = false;
+      }
+    }
+    return TomSecretsServerHardening(
+      memoryLocked: locked,
+      memlockLimit: limit,
+      unencryptedSwap: _linuxUnencryptedSwap(),
+      ptraceScope: _ptraceScope(),
+    );
+  }
+  if (Platform.isWindows) {
+    return TomSecretsServerHardening(
+      memoryLocked: false,
+      memoryLockSupported: false,
+      unencryptedSwap: _windowsPagingFileEncrypted() ? const [] : ['pagefile'],
+    );
+  }
+  // macOS encrypts its swap itself.
+  return const TomSecretsServerHardening(
+    memoryLocked: false,
+    memoryLockSupported: false,
+  );
+}
+
+/// The soft memory-lock limit in bytes; null when unlimited (or unread,
+/// which then fails at `mlockall` and warns).
+int? _memlockLimit() {
+  try {
+    final getrlimit = DynamicLibrary.process()
+        .lookupFunction<
+          Int32 Function(Int32, Pointer<_RLimit>),
+          int Function(int, Pointer<_RLimit>)
+        >('getrlimit');
+    final limit = calloc<_RLimit>();
+    try {
+      if (getrlimit(_rlimitMemlock, limit) != 0) return 0;
+      // RLIM_INFINITY is all bits set, -1 as a Dart int.
+      return limit.ref.current == -1 ? null : limit.ref.current;
+    } finally {
+      calloc.free(limit);
+    }
+  } on Object {
+    return 0;
+  }
+}
+
+int? _ptraceScope() {
+  try {
+    return int.tryParse(
+      File('/proc/sys/kernel/yama/ptrace_scope').readAsStringSync().trim(),
+    );
+  } on FileSystemException {
+    return null;
+  }
+}
+
+List<String> _linuxUnencryptedSwap() {
+  try {
+    return tomSecretsUnencryptedSwapIn(
+      File('/proc/swaps').readAsStringSync(),
+      encrypted: _linuxSwapEncrypted,
+    );
+  } on FileSystemException {
+    return const [];
+  }
+}
+
+/// The swap areas of a `/proc/swaps` [text] that [encrypted] does not call
+/// encrypted; zram (memory) always is.
+List<String> tomSecretsUnencryptedSwapIn(
+  String text, {
+  required bool Function(String area, String type) encrypted,
+}) => [
+  for (final line in text.split('\n').skip(1))
+    if (line.trim().split(RegExp(r'\s+')) case [
+      final area,
+      final type,
+      ...,
+    ] when !area.startsWith('/dev/zram') && !encrypted(area, type))
+      area,
+];
+
+/// Whether a Linux swap [area] lies on dm-crypt: the device itself, or for
+/// a swap file the device of the file system holding it, whose device
+/// mapper target (through every layer below it, LVM on LUKS too) is
+/// `CRYPT-`.
+bool _linuxSwapEncrypted(String area, String type) {
+  try {
+    final String block;
+    if (type == 'partition') {
+      final name = File(area).resolveSymbolicLinksSync().split('/').last;
+      block = '/sys/class/block/$name';
+    } else {
+      final device = _mountDeviceOf(area);
+      if (device == null) return false;
+      block = '/sys/dev/block/$device';
+    }
+    return _cryptBlock(Directory(block).resolveSymbolicLinksSync(), 0);
+  } on FileSystemException {
+    return false;
+  }
+}
+
+bool _cryptBlock(String sysBlock, int depth) {
+  if (depth > 8) return false;
+  final uuid = File('$sysBlock/dm/uuid');
+  if (uuid.existsSync() && uuid.readAsStringSync().startsWith('CRYPT-')) {
+    return true;
+  }
+  final slaves = Directory('$sysBlock/slaves');
+  if (!slaves.existsSync()) return false;
+  final below = slaves.listSync();
+  return below.isNotEmpty &&
+      below.every(
+        (s) => _cryptBlock(
+          Directory(s.path).resolveSymbolicLinksSync(),
+          depth + 1,
+        ),
+      );
+}
+
+/// The `major:minor` of the file system holding [path], from
+/// `/proc/self/mountinfo` (the longest mount point above it).
+String? _mountDeviceOf(String path) {
+  String? device;
+  var best = -1;
+  for (final line in File('/proc/self/mountinfo').readAsLinesSync()) {
+    final fields = line.split(' ');
+    if (fields.length < 5) continue;
+    final mount = fields[4];
+    final under = mount == '/' || path == mount || path.startsWith('$mount/');
+    if (under && mount.length > best) {
+      best = mount.length;
+      device = fields[2];
+    }
+  }
+  return device;
+}
+
+/// Whether Windows encrypts its paging file (`NtfsEncryptPagingFile`); a
+/// BitLocker system drive covers it too, which a user cannot read.
+bool _windowsPagingFileEncrypted() {
+  try {
+    final r = Process.runSync('reg', [
+      'query',
+      r'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem',
+      '/v',
+      'NtfsEncryptPagingFile',
+    ]);
+    return r.exitCode == 0 && '${r.stdout}'.contains('0x1');
   } on Object {
     return false;
   }

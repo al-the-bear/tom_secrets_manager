@@ -385,6 +385,16 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
   } on FileSystemException {
     injection = null;
   }
+  // The systemd system unit it runs in (a grant pinned to a unit,
+  // protocol.md 7.3); unreadable reads as none, which no pinned grant takes.
+  String? unit;
+  try {
+    unit = tomSecretsSystemdUnitOf(
+      File('/proc/$pid/cgroup').readAsStringSync(),
+    );
+  } on FileSystemException {
+    unit = null;
+  }
   return TomSecretsProcessInfo(
     pid: pid,
     exe: tomSecretsRealPath(exe, null),
@@ -394,6 +404,7 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
     parentPid: stat.ppid,
     uid: int.parse(uidLine.split(RegExp(r'\s+'))[1]),
     injection: injection,
+    unit: unit,
   );
 }
 

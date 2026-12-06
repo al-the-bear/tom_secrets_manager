@@ -15,12 +15,22 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 Future<void> main(List<String> args) async {
   final achieved = tomSecretsHardenProcess();
+  // Server mode's measures too (tsm_vuln28): the memory lock, swap, the
+  // ptrace scope.
+  final server = tomSecretsHardenServer();
   final file = File(args.first)..writeAsStringSync('demo');
   stdout.writeln(
     jsonEncode({
       'pid': pid,
       'achieved': achieved,
       'fileMode': file.statSync().mode & 0x1FF,
+      'server': {
+        'memoryLocked': server.memoryLocked,
+        'memlockLimit': server.memlockLimit,
+        'memoryLockSupported': server.memoryLockSupported,
+        'ptraceScope': server.ptraceScope,
+        'warnings': server.warnings.map((w) => w['kind']).toList(),
+      },
     }),
   );
   await stdout.flush();

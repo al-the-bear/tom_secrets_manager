@@ -17,7 +17,7 @@ final class TomSecretsProcessInfo {
   /// Process [pid] running [exe] (its real path) with [args] (`argv[1..]`),
   /// in [cwd], started at [startTime] (an OS value, compared only for
   /// equality), child of [parentPid], owned by [uid]; started with the
-  /// injection variables [injection].
+  /// injection variables [injection], in the systemd system [unit].
   const TomSecretsProcessInfo({
     required this.pid,
     required this.exe,
@@ -27,7 +27,13 @@ final class TomSecretsProcessInfo {
     required this.parentPid,
     required this.uid,
     this.injection,
+    this.unit,
   });
+
+  /// The systemd system unit the process runs in (Linux, read from
+  /// `/proc/<pid>/cgroup`: the `.service` its cgroup belongs to, outside
+  /// any user manager), or null (another OS, no unit, a user unit).
+  final String? unit;
 
   /// The process id.
   final int pid;
@@ -78,7 +84,13 @@ final class TomSecretsIdentity {
     this.productTsm = false,
     this.command,
     this.injection,
+    this.unit,
   });
+
+  /// The systemd system unit the client runs in (Linux, protocol.md 7.1),
+  /// or null. A grant pinned to a unit (`unit`, protocol.md 7.3) serves the
+  /// program only inside it.
+  final String? unit;
 
   /// The injection variables the client was started with (protocol.md 7.1),
   /// by name, or null when its environment could not be read. A request
@@ -149,6 +161,7 @@ final class TomSecretsIdentity {
     productTsm: productTsm ?? this.productTsm,
     command: productTsm == null ? this.command : command,
     injection: injection,
+    unit: unit,
   );
 
   /// Whether the arguments and the working directory could be read (an
@@ -233,6 +246,7 @@ final class TomSecretsIdentity {
       productTsm: json['tsm'] == true,
       command: json['command'] as String?,
       injection: (json['injection'] as List?)?.map((n) => '$n').toList(),
+      unit: json['unit'] as String?,
     );
   }
 
@@ -253,6 +267,7 @@ final class TomSecretsIdentity {
     if (productTsm) 'tsm': true,
     'command': ?command,
     'injection': ?injection,
+    'unit': ?unit,
   };
 
   @override
@@ -541,6 +556,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
       parent: parentJson,
       complete: complete,
       injection: process.injection,
+      unit: process.unit,
     );
   }
   final target = _target(rule, args, process.cwd);
@@ -556,6 +572,7 @@ TomSecretsIdentity tomSecretsIdentityOf(
       parent: parentJson,
       complete: complete,
       injection: process.injection,
+      unit: process.unit,
     );
   }
   final script = target.isPath
@@ -576,7 +593,36 @@ TomSecretsIdentity tomSecretsIdentityOf(
     parent: parentJson,
     complete: complete,
     injection: process.injection,
+    unit: process.unit,
   );
+}
+
+final RegExp _userManager = RegExp(r'^user@\d+\.service$');
+
+/// The systemd system unit a process runs in, from its
+/// `/proc/<pid>/cgroup` [text] (protocol.md 7.1): the cgroup v2 line
+/// (`0::<path>`), else cgroup v1's `name=systemd` line; the first `.service`
+/// of its path, so a unit's delegated sub-cgroups cannot name another unit.
+/// Null when the path holds no service, or when it is a user manager's
+/// (`user@<uid>.service`): a user starts units of any name there itself.
+String? tomSecretsSystemdUnitOf(String text) {
+  String? path;
+  for (final line in text.split('\n')) {
+    if (line.startsWith('0::')) {
+      path = line.substring(3);
+      break;
+    }
+    final parts = line.split(':');
+    if (parts.length >= 3 && parts[1] == 'name=systemd') {
+      path = parts.sublist(2).join(':');
+    }
+  }
+  if (path == null) return null;
+  for (final part in path.trim().split('/')) {
+    if (!part.endsWith('.service')) continue;
+    return _userManager.hasMatch(part) ? null : part;
+  }
+  return null;
 }
 
 /// The script [process] runs when it is an interpreter running a file (a
