@@ -190,6 +190,7 @@ final class TomSecretsDeviceSettings {
     this.allowedInjectionVariables = const [],
     this.security = const {},
     this.alerts = const {},
+    this.secretMaxAgeDays,
   });
 
   /// From the stored JSON; a value missing takes its default, and a key
@@ -254,8 +255,17 @@ final class TomSecretsDeviceSettings {
           for (final MapEntry(:key, :value) in m.entries)
             if (value is bool || value is int) 'security.alerts.$key': value!,
       },
+      secretMaxAgeDays: switch (json['secretMaxAgeDays']) {
+        final int days when days > 0 => days,
+        _ => null,
+      },
     );
   }
+
+  /// The longest a system secret may go unchanged on this device, in days
+  /// (tsm_vuln28): shortens every vault's and entry's `tsm.maxAgeDays`,
+  /// never lengthens one; null: the vaults' own ages hold.
+  final int? secretMaxAgeDays;
 
   /// Whether quick unlock with a PIN is on (part-app, Unlocking): the only
   /// thing kept about the PIN. The PIN itself, a verifier and the keys it
@@ -399,6 +409,7 @@ final class TomSecretsDeviceSettings {
     'browserDevelopmentExtension': ?(browserDevelopmentExtension ? true : null),
     if (allowedInjectionVariables.isNotEmpty)
       'allowedInjectionVariables': allowedInjectionVariables,
+    'secretMaxAgeDays': ?secretMaxAgeDays,
     if (security.isNotEmpty || alerts.isNotEmpty)
       'security': {
         for (final MapEntry(:key, :value) in security.entries)

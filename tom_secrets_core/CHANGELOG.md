@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.73
+
+- The maximum age of system secrets (protocol.md 7.3, decision 82):
+  `tomSecretsSecretAges` (an entry's `tsm.maxAgeDays`, else the vault's,
+  else 365 days, a device's `secretMaxAgeDays` shortening it),
+  `tomSecretsSecretChanged` (the Password's last change, a typed key's
+  attachments), the health report's `maxAge` issue (`ages`).
+- `TomSecretsDeviceSettings.secretMaxAgeDays`.
+- A grant pinned to a systemd unit is signed as `tsm-grant-v3`
+  (`TomSecretsSignedLabels.grantUnit`, `tomSecretsGrantUnit`); grants
+  keep their `unit`.
+
 ## 0.2.72
 
 - The device settings keep the `security.alerts.*` thresholds of the

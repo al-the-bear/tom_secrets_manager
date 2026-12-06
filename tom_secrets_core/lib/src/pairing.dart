@@ -1530,8 +1530,7 @@ final class TomSecretsPairingWindow {
     required String device,
     required Future<TomSecretsPairingBundle?> Function(String receiver)
     bundleFor,
-    Future<TomSecretsPairingBundle?> Function(String receiver)?
-    serverBundleFor,
+    Future<TomSecretsPairingBundle?> Function(String receiver)? serverBundleFor,
     int port = 0,
     Duration window = tomSecretsPairingWindow,
     Duration stepTimeout = const Duration(seconds: 30),

@@ -45,6 +45,12 @@ abstract final class TomSecretsSignedLabels {
   /// under this label ([tomSecretsSignedLabelOf]).
   static const grantExpiring = 'tsm-grant-v2';
 
+  /// A grant pinned to the systemd unit its program runs in (`unit`,
+  /// protocol.md 7.3): a grant naming one is signed under this label
+  /// ([tomSecretsSignedLabelOf]), so no version that does not check the
+  /// unit takes it.
+  static const grantUnit = 'tsm-grant-v3';
+
   /// A revocation.
   static const revoke = 'tsm-revoke-v1';
 
@@ -107,6 +113,18 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'approver',
     'expires',
   ],
+  TomSecretsSignedLabels.grantUnit: [
+    'id',
+    'host',
+    'subject',
+    'secret',
+    'decision',
+    'created',
+    'pin',
+    'approver',
+    'expires',
+    'unit',
+  ],
   TomSecretsSignedLabels.revoke: ['host', 'grantId', 'revoked', 'approver'],
   TomSecretsSignedLabels.approval: [
     'host',
@@ -155,12 +173,23 @@ const Map<String, List<String>> tomSecretsSignedFields = {
 };
 
 /// The label [object] is signed under as an object of [label]: a grant
-/// naming `expires` is a [TomSecretsSignedLabels.grantExpiring], every other
-/// object its [label].
-String tomSecretsSignedLabelOf(String label, Map<String, Object?> object) =>
-    label == TomSecretsSignedLabels.grant && object['expires'] != null
-    ? TomSecretsSignedLabels.grantExpiring
-    : label;
+/// naming `unit` is a [TomSecretsSignedLabels.grantUnit], one naming
+/// `expires` a [TomSecretsSignedLabels.grantExpiring], every other object
+/// its [label].
+String tomSecretsSignedLabelOf(String label, Map<String, Object?> object) {
+  if (label != TomSecretsSignedLabels.grant) return label;
+  if (object['unit'] != null) return TomSecretsSignedLabels.grantUnit;
+  if (object['expires'] != null) return TomSecretsSignedLabels.grantExpiring;
+  return label;
+}
+
+/// The systemd unit the grant [object] is pinned to (`unit`, protocol.md
+/// 7.3), or null for a grant without one.
+String? tomSecretsGrantUnit(Map<String, Object?> object) =>
+    switch (object['unit']) {
+      final String unit when unit.isNotEmpty => unit,
+      _ => null,
+    };
 
 /// When the grant [object] expires, or null for a grant without an expiry
 /// (one signed before grants had one) or an `expires` that is no time.

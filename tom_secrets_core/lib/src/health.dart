@@ -12,6 +12,9 @@
 ///   oldAfter] (one year), read from the entry's history;
 /// - **expiring** entries: Expires within [TomSecretsHealthPolicy.
 ///   expiringWithin] (30 days) or past;
+/// - **past their age** (tsm_vuln28): a system vault's secrets from
+///   [tomSecretsSecretAgeWarningDays] before their maximum age
+///   ([tomSecretsSecretAges], passed in as `ages`);
 /// - **short keys** (DP-179): RSA below 3072 bits, elliptic curves below
 ///   256 bits, DSA; flagged, never refused;
 /// - **breached** passwords: from the breach check ([TomSecretsBreachCheck]),
@@ -31,6 +34,7 @@ import 'package:zxcvbn/zxcvbn.dart';
 import 'certificate.dart';
 import 'mapping.dart';
 import 'pgp_key.dart';
+import 'secret_age.dart';
 import 'ssh_key.dart';
 
 /// What the report flags.
@@ -46,6 +50,10 @@ enum TomSecretsHealthIssue {
 
   /// An entry that expires soon, or has expired.
   expiring('Expiring'),
+
+  /// A system secret near or past its maximum age (tsm_vuln28,
+  /// [TomSecretsSecretAge]).
+  maxAge('Past their age'),
 
   /// A key shorter than today's guidance (DP-179).
   shortKey('Short keys'),
@@ -270,12 +278,14 @@ final class TomSecretsHealthReport {
 /// The health report of [entries] at [now]: [breachCount] answers how often
 /// a password was seen in breaches (null: not checked); an entry kept out of
 /// the breach check ([tomSecretsBreachCheckExcluded]) is never listed as
-/// breached.
+/// breached. [ages] are the system secrets' ages ([tomSecretsSecretAges]);
+/// each reminded of at [now] is listed as past its age.
 TomSecretsHealthReport tomSecretsHealthReport(
   Iterable<TomSecretsHealthEntry> entries, {
   required DateTime now,
   TomSecretsHealthPolicy policy = const TomSecretsHealthPolicy(),
   int? Function(TomSecretsHealthEntry entry, String password)? breachCount,
+  Iterable<TomSecretsSecretAge> ages = const [],
 }) {
   final findings = <TomSecretsHealthFinding>[];
   void add(TomSecretsHealthIssue issue, TomSecretsHealthEntry e, String why) =>
@@ -356,6 +366,19 @@ TomSecretsHealthReport tomSecretsHealthReport(
       final why = tomSecretsPgpKeyOf(entry)?.shortness;
       if (why != null) add(TomSecretsHealthIssue.shortKey, e, why);
     }
+  }
+  for (final age in ages) {
+    if (!age.remindedAt(now)) continue;
+    final due = age.due;
+    add(
+      TomSecretsHealthIssue.maxAge,
+      TomSecretsHealthEntry(age.store, age.entry),
+      due.isAfter(now)
+          ? 'Changed on ${_date(age.changed)}: reaches its maximum age of '
+                '${age.maxAgeDays} days on ${_date(due)}'
+          : 'Changed on ${_date(age.changed)}: past its maximum age of '
+                '${age.maxAgeDays} days since ${_date(due)}',
+    );
   }
   for (final shared in byPassword.values) {
     if (shared.length < 2) continue;

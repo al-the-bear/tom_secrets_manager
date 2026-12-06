@@ -487,10 +487,7 @@ final class TomSecretsFirstRun {
         t.repository: (token: t.token, expires: t.expires),
     });
     final host = trust.device == tomSecretsDefaultHost() ? null : trust.device;
-    await _writeBootstrap(
-      hostKeys: receipt.bundle.hostKeys,
-      host: host,
-    );
+    await _writeBootstrap(hostKeys: receipt.bundle.hostKeys, host: host);
     return TomSecretsFirstRunResult(
       bootstrapPath: bootstrapPath,
       created: false,

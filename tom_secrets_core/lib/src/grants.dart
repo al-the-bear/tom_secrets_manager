@@ -38,8 +38,9 @@ enum TomSecretsSignedKind {
   final String label;
 
   /// The members besides the signed ones of its label that the entry keeps
-  /// (`expires` is signed under [TomSecretsSignedLabels.grantExpiring]).
-  static const extraFields = ['lastUsed', 'expires'];
+  /// (`expires` is signed under [TomSecretsSignedLabels.grantExpiring],
+  /// `unit` under [TomSecretsSignedLabels.grantUnit]).
+  static const extraFields = ['lastUsed', 'expires', 'unit'];
 }
 
 /// How long a grant holds from when it is signed (protocol.md 7.3): it
