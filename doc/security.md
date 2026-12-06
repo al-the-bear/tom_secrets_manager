@@ -949,11 +949,17 @@ primary, and with it every vault, from any machine that reaches GitHub.
 On Linux the documented way (the `tsm` guide, `tsm start`) keeps it as a
 systemd credential sealed to the TPM or the host key (`systemd-creds
 encrypt`, `LoadCredentialEncrypted=` in a `oneshot` system unit running
-as the user): systemd decrypts it only for the unit, into memory only the
-unit's user reads, and removes it once the start has finished. A copied
-disk, a backup or another user does not open it; root and the service's
-user do, as they read the unlocked service's memory anyway. The recipe is
-run on a real systemd by `tom_secrets_build`'s `:credential` stage.
+as the user): systemd decrypts it only for the unit, into memory that is
+never swapped and that only root and the unit's user read (systemd 255
+keeps it there while the unit is active, 257 no longer shows it once the
+start has finished). A copied disk, a backup or another user does not
+open it, nor, sealed to the TPM, another machine; root and the service's
+user do, as they read the unlocked service's memory anyway. Sealed to the
+TPM it is also bound to PCR 7 (the Secure Boot state), so a firmware or
+Secure Boot update stops the unattended start until it is sealed again.
+The recipe is run on a real systemd by `tom_secrets_build`'s
+`:credential` stage (the host key) and, with a TPM 2.0, by its
+`tool/sealed_credential_tpm2_check.sh`.
 **Locking**
 forgets the vaults, the index, the device settings and every key held in
 memory; only the admin key and the quick unlock's sealed keys stay ("Lock
