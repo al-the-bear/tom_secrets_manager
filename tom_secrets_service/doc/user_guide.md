@@ -740,8 +740,8 @@ to the devices that approve for this one:
   them, which counts as acknowledged.
 
 The service keeps its own records past the retention (90 days) until an
-approver acknowledged them. `tsm status` (the `status` answer's `audit`)
-shows how far the chain goes, is signed and acknowledged.
+approver acknowledged them. The `status` answer's `audit` member says how
+far the chain goes, is signed and acknowledged.
 
 On a device that approves for others, the app's Clients › Audit log shows
 each host's shipped records ("This device" or a host), with "Verify the
