@@ -1607,6 +1607,43 @@ holds the master password can set any profile, as they can do anything
 else. (`core/security_profile.dart`, `service/service.dart`
 `_applyProfile`, `setSecurityProfile`.)
 
+### The audit chain
+
+The audit log on a device is only as good as the device: root there can
+delete or rewrite it. So every service ships its audit to the devices that
+approve for it (protocol.md 7.7), where it is kept out of the device's
+reach.
+
+- **Chained and signed.** Each record is an entry with a sequence number
+  and the SHA-256 of the entry before it; the device signs the chain head
+  with its approver key (Ed25519 and ML-DSA-65) every 100 entries, every
+  minute and at least every hour. A missing, reordered or changed record
+  breaks the chain where it happened; a head that does not verify, or
+  names another hash, breaks it too.
+- **Shipped off the device.** Over the approval link within the minute;
+  with no approver connected, every five minutes as a file beside the
+  primary vault sealed to the approvers' slot keys
+  (`hosts/<host>.audit/<from>-<to>.tsmx`). The approver verifies what
+  comes, keeps it in its own data directory under its own audit-log key,
+  acknowledges it (or deletes the file), and the device keeps its own
+  records until then, past the retention if need be.
+- **Watched.** An approver shows a host red, with a notification, when its
+  chain broke ("the audit of `<host>` was changed or cut"), when records
+  wait more than ten minutes without a signature, or when nothing signed
+  came for 24 hours (7 days for a host on a development profile).
+- **What is recorded:** every value request (allowed, refused, derived),
+  lookup, approval, grant and grant change, unlock, lock and failed
+  unlock, and every admin request that changes something; never a value.
+  Only a development workstation whose setting asks for it keeps the
+  records of development secrets to itself.
+
+**What it proves, and what not.** What a device shipped before it was
+taken over stays as it was: its approvers hold it and would see a change.
+An attacker in control of the device can stop the shipping (it shows as
+lag after a day) and can record lies from that moment on; the audit shows
+when the device fell silent, not what happened after.
+(`core/audit_chain.dart`, `service/audit.dart`, `service/audit_inbox.dart`.)
+
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are
@@ -1804,8 +1841,8 @@ before, and daily once due. (`core/device_settings.dart`,
   never its message; references and identities appear only at the debug
   level. The audit log records each decision with the reference and the
   identity, never the value, each line XChaCha20-Poly1305 under the
-  audit-log key, one file per day, kept 90 days.
-  (`service/log.dart`, `service/audit.dart`.)
+  audit-log key, one file per day, kept 90 days (until acknowledged, see
+  the audit chain below). (`service/log.dart`, `service/audit.dart`.)
 - **The clipboard.** A copied value is cleared after 30 seconds, and only
   while the clipboard still holds it. On macOS it is marked concealed and
   transient, so clipboard managers skip it; on Android it is marked

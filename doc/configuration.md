@@ -65,7 +65,10 @@ way.
 | `device-settings.kdbx.lock` | held while the container is written, so the app's own service and a service of its own never write it at once | the service |
 | `service-identity.json` | the service's identity key (mode 0600): the public key, when it was made, the statements of the keys it replaced, and where the secret key is (`secret`: the macOS keychain item, the DPAPI blob on Windows) or the secret key itself (`secretKey`, on Linux, or where no store took it) | the service, at its first start; the First run and `tsm pair` when the machine is set up by pairing (with the secret key in it, which the service moves into its store at its next start) |
 | `cache/` | the offline cache, while `offlineCache` is on: `<owner>/<repository>/<path>` and `<path>.tsm-cache.json` beside each file (locator, head, blob id, fetch time) | the service |
-| `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line, kept 90 days | the service |
+| `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line (an entry of the shipped chain, or a record kept local), kept 90 days and, on a device with approvers, until an approver acknowledged every entry in it (protocol.md 7.7) | the service |
+| `audit/chain.state`, `audit/heads.log` | the audit chain's state (its last entry and hash, the acknowledged entry, the last signed head, the repository batches written) and the signed heads, encrypted under the audit-log key | the service |
+| `audit-app/` | the audit log of the manager app's own service while a service of its own runs beside it (protocol.md 6.7): kept apart, never shipped | the app's own service |
+| `audit-hosts/<host>/` | on an approver, the audit chain each host it approves for shipped: `entries.log`, `heads.log` and `state`, encrypted under this device's audit-log key (protocol.md 7.7) | the service |
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
 | `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
@@ -427,6 +430,14 @@ Every vault has a metadata entry, `.tom-secrets`, in its root group.
 A server's key file (`hosts/<host>.tsmx`, protocol.md 6.10) carries the
 server's security profile statement in its grants list, so the server
 reads it from there.
+
+Beside the primary vault, in its repository or folder, a device whose
+approvers are not connected writes its audit as
+`hosts/<host>.audit/<from>-<to>.tsmx` (protocol.md 7.7): the entries
+`from` to `to` (twelve digits each) and their signed heads, sealed to the
+slot keys of its approvers and its own, at most every five minutes. An
+approver deletes a file once it holds it; the history compaction removes
+the old commits.
 
 A vault with per-device keys holds one slot per paired device, at most 254;
 each device opens it with its slot secret (`tsm.slot-key.<device>` in the
