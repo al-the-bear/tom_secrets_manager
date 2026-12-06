@@ -155,6 +155,8 @@ tsm pair 42kqfm-guitar-orbit-maple --relay tsm:https://relay.example \
 
 - A server has no desktop session, so the service does not lock itself on idle and stays unlocked for months, as servers must. A longest unlocked time can be set for a very sensitive server from your desktop (Pairing, the server's **"Settings…"**, `serviceLock.maxUnlockedSeconds`); it then locks and its programs wait until `tsm unlock` runs again.
 - Its device settings open under a key derived from the service's identity key, so they are as safe as that key: behind the macOS keychain item that trusts the service alone, DPAPI or the TPM on Windows, the Linux system install's directory. On Linux without the system install the service refuses to unlock as a server.
+- On the `production` profile it refuses to unlock, and stops, while core dumps are on or another process of the user could attach to it; it names the fix (`LimitCORE=0`, `kernel.yama.ptrace_scope=2`). It locks its memory where the unit says `LimitMEMLOCK=infinity` and warns otherwise, and warns of unencrypted swap; the warnings are in `tsm status` and beside the server on your desktop's Pairing screen (the service guide, Process hardening a server needs).
+- Its system vaults' secrets have a maximum age (365 days unless the vault or the entry says otherwise): `tsm status` lists those within 30 days of it (`expiring … secret_age`), and your desktop reminds you once a week.
 
 ### Approving from your desktop
 
