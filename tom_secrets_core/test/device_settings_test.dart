@@ -41,6 +41,43 @@ void main() {
     expect(old.vaultKeyAgeMonths, 12);
   });
 
+  test('the security.alerts settings are kept beside the security switches '
+      '(protocol.md 7.8)', () {
+    final s = TomSecretsDeviceSettings.fromJson({
+      'security': {
+        'quieterAlerts': false,
+        'alerts': {
+          'firstUse': true,
+          'volumeLimit': 12,
+          'refusals': 3,
+          'unknown': 'text',
+        },
+      },
+    });
+    expect(s.security, {'security.quieterAlerts': false});
+    expect(s.alerts, {
+      'security.alerts.firstUse': true,
+      'security.alerts.volumeLimit': 12,
+      'security.alerts.refusals': 3,
+    });
+    final json = s.toJson();
+    expect(json['security'], {
+      'quieterAlerts': false,
+      'alerts': {'firstUse': true, 'volumeLimit': 12, 'refusals': 3},
+    });
+    expect(TomSecretsDeviceSettings.fromJson(json).alerts, s.alerts);
+    final alone = const TomSecretsDeviceSettings(
+      alerts: {'security.alerts.volumeFloor': 4},
+    ).toJson();
+    expect(alone['security'], {
+      'alerts': {'volumeFloor': 4},
+    });
+    expect(
+      const TomSecretsDeviceSettings().toJson().containsKey('security'),
+      isFalse,
+    );
+  });
+
   test('the primary is served unless servePrimary is off; settings '
       'written before it serve it', () {
     expect(const TomSecretsDeviceSettings().servePrimary, isTrue);

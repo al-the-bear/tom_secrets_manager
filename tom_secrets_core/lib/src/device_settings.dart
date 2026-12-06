@@ -189,6 +189,7 @@ final class TomSecretsDeviceSettings {
     this.browserDevelopmentExtension = false,
     this.allowedInjectionVariables = const [],
     this.security = const {},
+    this.alerts = const {},
   });
 
   /// From the stored JSON; a value missing takes its default, and a key
@@ -248,6 +249,11 @@ final class TomSecretsDeviceSettings {
           for (final MapEntry(:key, :value) in m.entries)
             if (value is bool) 'security.$key': value,
       },
+      alerts: {
+        if (json['security'] case {'alerts': final Map<Object?, Object?> m})
+          for (final MapEntry(:key, :value) in m.entries)
+            if (value is bool || value is int) 'security.alerts.$key': value!,
+      },
     );
   }
 
@@ -275,6 +281,13 @@ final class TomSecretsDeviceSettings {
   /// security profile off (or on, where the profile allows it; a value
   /// looser than the profile is ignored, [tomSecretsEffectiveRelaxations]).
   final Map<String, bool> security;
+
+  /// The `security.alerts.*` settings (protocol.md 7.8), by their full
+  /// setting name: what makes the unusual-use alerts an approver computes
+  /// from its hosts' shipped audit stricter than the hosts' profiles
+  /// (`tom_secrets_client`'s `TomSecretsAlertRules`); a switch (`bool`) or
+  /// a threshold (`int`). The service keeps them; the approvers read them.
+  final Map<String, Object> alerts;
 
   /// The service's lock mode (DP-14).
   final TomSecretsLockPolicy serviceLock;
@@ -386,10 +399,15 @@ final class TomSecretsDeviceSettings {
     'browserDevelopmentExtension': ?(browserDevelopmentExtension ? true : null),
     if (allowedInjectionVariables.isNotEmpty)
       'allowedInjectionVariables': allowedInjectionVariables,
-    if (security.isNotEmpty)
+    if (security.isNotEmpty || alerts.isNotEmpty)
       'security': {
         for (final MapEntry(:key, :value) in security.entries)
           key.substring('security.'.length): value,
+        if (alerts.isNotEmpty)
+          'alerts': {
+            for (final MapEntry(:key, :value) in alerts.entries)
+              key.substring('security.alerts.'.length): value,
+          },
       },
   };
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.72
+
+- The device settings keep the `security.alerts.*` thresholds of the
+  unusual-use alerts (protocol.md 7.8) beside the `security.*` switches
+  (`TomSecretsDeviceSettings.alerts`, `security: {alerts: {...}}`).
+
 ## 0.2.71
 
 - "This device was compromised" (protocol.md 6.13): the device record keeps
