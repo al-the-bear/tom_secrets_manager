@@ -842,5 +842,5 @@ Kept in `app-preferences.json` in the data directory.
 | `relays.list`, `relays.pairing` | — | the relays and the one used for pairing |
 | `service.remembered`, `service.history` | — | the service chosen at the start (`inApp`, `local`, `remote:<id>`) and the ones used before |
 | `service.remotes` | — | the services on other machines paired for remote admin (protocol.md 6.9): id, name, address, when paired, this device's name there, the service's public identity and link keys |
-| `reminders.snoozed`, `reminders.notifiedOn` | — | the key reminders' state |
+| `reminders.snoozed`, `reminders.notifiedOn`, `reminders.ageNotifiedOn` | — | the key reminders' state; `ageNotifiedOn` the day the weekly notification of the system secrets' ages was last shown |
 | `approvalWatch.on` | off | `true`: Clients › "Waiting on a server" polls the paired servers' published requests every 15 seconds (protocol.md 7.5) |
