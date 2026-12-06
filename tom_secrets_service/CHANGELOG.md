@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.60.0
+
+- "This device was compromised" (protocol.md 6.13, decision 80):
+  `device.compromised {device, rotate?, mark?, password}` (the master
+  password typed again; the app, or `tsm` where command-line approvals are
+  on) and `TomSecretsService.declareCompromised`. At once the device's
+  approval links and waiting requests go and it is revoked as a device
+  change (another trusted device approves where one exists), its record
+  marked compromised and its grants revoked in the same write of the
+  primary; the report (served from its audit, the derived credentials still
+  live, the vaults it could reach, the incomplete note, its GitHub access);
+  then the guided rotation of every reachable vault in one write of the
+  primary and the served entries tagged `rotate`. Audited
+  (`device_compromised`), answered as `deviceCompromised {report,
+  markdown}` or, after an approval, the event `device_compromised`.
+- A device whose revocation stands is dropped from this device's approvers
+  and hosts when the primary is read, so its approval-link keys go
+  everywhere.
+
 ## 0.59.1
 
 - The audit's new entries go to the approvers connected over the link

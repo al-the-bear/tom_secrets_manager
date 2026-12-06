@@ -2197,6 +2197,7 @@ final class TomSecretsApprovals
   Future<List<({String host, String grantId, bool delivered})>> revokeGrants(
     List<({String host, String grantId})> ids, {
     String by = 'admin',
+    bool save = true,
   }) async {
     final primary = service.primary;
     if (primary == null) throw StateError('locked');
@@ -2246,14 +2247,17 @@ final class TomSecretsApprovals
     }
     // Kept by the device at once (protocol.md 7.3).
     if (own.isNotEmpty) await service.rememberRevocations(own);
-    if (primaryChanged) await service.savePrimary();
+    // [save] false: the caller writes the primary with its own changes, in
+    // one write ("This device was compromised").
+    if (primaryChanged && save) await service.savePrimary();
     await service.writeTrust();
     final out = <({String host, String grantId, bool delivered})>[];
     for (final r in revocations) {
       final host = r['host']! as String;
       final delivered =
           host == service.host ||
-          await service.deliverToHost(host, {'op': 'revoke', ...r});
+          (save &&
+              await service.deliverToHost(host, {'op': 'revoke', ...r}));
       out.add((
         host: host,
         grantId: r['grantId']! as String,

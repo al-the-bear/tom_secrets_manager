@@ -1515,6 +1515,13 @@ final class TomSecretsVaultSet {
   /// them), or null while locked.
   Uint8List? encodedPrimaryKeys() => _primaryKeys?.encode();
 
+  /// The primary's key file and repository key as held (a guided rotation
+  /// names their ids as its old keys); nulls when locked or absent.
+  ({Uint8List? keyFile, String? outerKey}) primaryHeldKeys() => (
+    keyFile: _primaryKeys?.keyFile?.withRevealed(Uint8List.fromList),
+    outerKey: _primaryKeys?.outerKey?.reveal(),
+  );
+
   /// **[C]** The primary's keys held now with [next] taken up: its key file
   /// (else the one held) and its repository keys (the next one, and the
   /// previous one while the file keeps its slot); the password or the OS

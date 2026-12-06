@@ -448,6 +448,15 @@ reminders' days, are in the configuration reference's
   approval link (the app's Pairing screen), and only where no other device
   can, the master password carries it out.
 
+- **A compromised device.** `device.compromised` (the app's Pairing screen,
+  "This device was compromised…"; `tsm devices compromised <device>`)
+  revokes it at once with its grants, approval links and waiting requests,
+  reports what its audit shows it served and every vault it held keys for,
+  starts the guided rotation of those vaults and tags the served secrets
+  `rotate`. It takes the master password typed again, and the approval of
+  another device where one approves for this host; then the rest follows as
+  the event `device_compromised`.
+
 `tsm status` shows each vault's state, where its copy comes from (`file`,
 `github`, `cache`) and how old it is.
 

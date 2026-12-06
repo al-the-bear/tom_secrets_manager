@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.59.1';
+const String tomSecretsServiceVersion = '0.60.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -723,6 +723,26 @@ final class TomSecretsService
       ..scoped = set.scoped;
     if (unapproved.isNotEmpty) {
       log.info('revocation_unapproved', {'devices': unapproved.length});
+    }
+    // A device whose revocation stands is no approver or host here any
+    // more: its approval-link keys go, and with them its link and prompts.
+    final trust = _trust;
+    if (trust == null) return;
+    final revoked = {
+      for (final r in TomSecretsDeviceRecords(primary.file).list())
+        if (r.isRevoked && !unapproved.contains(r.device)) r.device,
+    };
+    final before = trust.approvers.length + trust.hosts.length;
+    trust.approvers.removeWhere((a) => revoked.contains(a.device));
+    trust.hosts.removeWhere((h) => revoked.contains(h.host));
+    if (trust.approvers.length + trust.hosts.length != before) {
+      await writeTrust();
+      _approverLinks?.refresh();
+      _relayLinkHost?.refresh();
+      await _approvals?.reload();
+      log.info('revoked_links_removed', {
+        'removed': before - trust.approvers.length - trust.hosts.length,
+      });
     }
   }
 
@@ -5071,6 +5091,19 @@ final class TomSecretsService
     required String device,
     String? outerKey,
     bool passwordProven = false,
+  }) => _changeDevice(
+    action: action,
+    device: device,
+    outerKey: outerKey,
+    passwordProven: passwordProven,
+  );
+
+  Future<({String changeId, bool done, List<String> approvers})> _changeDevice({
+    required TomSecretsDeviceChangeAction action,
+    required String device,
+    String? outerKey,
+    bool passwordProven = false,
+    _CompromisePlan? compromise,
   }) async {
     final trust = _trust;
     final primary = _vaults.primary;
@@ -5109,6 +5142,7 @@ final class TomSecretsService
       outerKey: action == TomSecretsDeviceChangeAction.slot ? outerKey : null,
     );
     final changeId = change['id']! as String;
+    if (compromise != null) _compromisePlans[changeId] = compromise;
     final approvers = approvals.deviceChangeApprovers(device);
     if (approvers.isEmpty) {
       if (!passwordProven) throw const TomSecretsDeviceChangeNeedsPassword();
@@ -5149,6 +5183,401 @@ final class TomSecretsService
     return (changeId: changeId, done: false, approvers: approvers);
   }
 
+  // ── "This device was compromised" (protocol.md 6.13) ──────────────────
+
+  /// The compromises waiting for their revocation to be approved, by the
+  /// device change's id.
+  final Map<String, _CompromisePlan> _compromisePlans = {};
+
+  /// "This device was compromised" (`device.compromised`, protocol.md
+  /// 6.13): [device] is revoked as a device change (another trusted
+  /// device's approval where one is recorded, else the master password
+  /// typed now, [passwordProven]), its record marked compromised, its
+  /// grants revoked in the same write of the primary, its approval links
+  /// and waiting prompts dropped at once and its waiting requests removed;
+  /// then the report: the secrets its shipped audit shows it served and
+  /// the derived credentials still live (certain), the vaults it held keys
+  /// for (the worst case), with a note when the audit is behind, broken,
+  /// unsigned or not held here. Once revoked, with [rotate] a guided
+  /// rotation of every reachable vault is started (in one write of the
+  /// primary), and with [mark] the served entries are tagged `rotate`,
+  /// expiring today. Answers the report as it stands: `pending` while the
+  /// approval waits (the rest follows as the `device_compromised` event),
+  /// else done. Throws [ArgumentError] for this device or an unknown one,
+  /// [TomSecretsDeviceChangeNeedsPassword] without the password where no
+  /// other device approves.
+  Future<TomSecretsCompromiseReport> declareCompromised(
+    String device, {
+    required bool passwordProven,
+    bool rotate = true,
+    bool mark = true,
+  }) async {
+    final trust = _trust;
+    final primary = _vaults.primary;
+    if (trust == null || primary == null) throw StateError('locked');
+    if (device == trust.device || device == host) {
+      throw ArgumentError.value(device, 'device', 'this device itself');
+    }
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(device);
+    if (record == null &&
+        trust.approver(device) == null &&
+        trust.host(device) == null) {
+      throw ArgumentError.value(device, 'device', 'no paired device');
+    }
+    final at = now.toUtc();
+    final report = await _compromiseReport(device, record, at);
+    final plan = _CompromisePlan(report, rotate: rotate, mark: mark);
+    // At once, whatever the approval: no session to it, its prompts gone,
+    // its published waiting requests removed.
+    final linked =
+        trust.hosts.any((h) => h.host == device) ||
+        trust.approvers.any((a) => a.device == device);
+    if (linked) {
+      trust.hosts.removeWhere((h) => h.host == device);
+      trust.approvers.removeWhere((a) => a.device == device);
+      await writeTrust();
+      _approverLinks?.refresh();
+      _relayLinkHost?.refresh();
+      await _approvals?.reload();
+    }
+    try {
+      final path = tomSecretsWaitingPath(device);
+      if (await _vaults.readBesidePrimary(path) != null) {
+        await _serial(() => _vaults.writeBesidePrimary(path, null));
+      }
+    } on Object catch (e) {
+      log.error('compromise_waiting_failed', e);
+    }
+    log.info('device_compromised', {'device': device, 'state': 'started'});
+    if (record != null && record.isRevoked) {
+      // Revoked before: marked now, the rest as for a new revocation.
+      records.put(record.copy(compromised: at));
+      await savePrimary();
+      return _finishCompromise(plan, grantsRevoked: 0);
+    }
+    final started = await _changeDevice(
+      action: TomSecretsDeviceChangeAction.revoke,
+      device: device,
+      passwordProven: passwordProven,
+      compromise: plan,
+    );
+    if (started.done) return plan.finished ?? plan.report;
+    return plan.report.copyWith(state: 'pending', approvers: started.approvers);
+  }
+
+  /// The report's first part, before anything is changed: what [device]
+  /// served (from its audit this device holds as its approver), the
+  /// derived credentials still live, the vaults it held keys for, and its
+  /// GitHub access.
+  Future<TomSecretsCompromiseReport> _compromiseReport(
+    String device,
+    TomSecretsDeviceRecord? record,
+    DateTime at,
+  ) async {
+    final inbox = _auditInbox;
+    var held = false;
+    String? incomplete;
+    var served = const <TomSecretsServedSecret>[];
+    var derived = const <TomSecretsLiveDerived>[];
+    if (inbox != null) {
+      final state = await inbox.state(device, since: at);
+      held = state.seq > 0;
+      if (held) {
+        final records = await inbox.query(
+          device,
+          from: DateTime.utc(2000),
+          to: at.add(const Duration(days: 1)),
+        );
+        final r = tomSecretsServedFromAudit([
+          for (final x in records) x.record.toJson(),
+        ], now: at);
+        served = r.served;
+        derived = r.derived;
+        incomplete = state
+            .alert(at, lagAfter: await _auditLagOf(device))
+            ?.message;
+      }
+    }
+    if (!held) {
+      incomplete = 'this device holds no audit of $device';
+    }
+    final primary = _vaults.primary!;
+    final list = TomSecretsPrimaryVaults(primary.file);
+    final primaryName = _vaults.primaryName ?? 'primary';
+    final server = (record?.serverMode ?? false) && record?.heldPrimary == null;
+    final reachable = server
+        ? [
+            for (final v in list.list())
+              if (record!.servedVaults.contains(_identityOf(v.locator))) v.name,
+          ]
+        : [primaryName, for (final v in list.list()) v.name];
+    final repositories = <String>{
+      for (final locator in [
+        primary.locator,
+        for (final v in list.list())
+          if (reachable.contains(v.name)) v.locator,
+      ])
+        if (TomSecretsVaultLocator.parse(locator)
+            case final TomSecretsGitHubLocator g)
+          g.repositorySlug,
+    }.toList()..sort();
+    if (server) repositories.retainWhere((r) => r != _repoOf(primary.locator));
+    final profile = await tomSecretsRecordedSecurityProfile(
+      device,
+      TomSecretsDeviceRecords(primary.file).list(),
+    );
+    return TomSecretsCompromiseReport(
+      device: device,
+      at: at,
+      profile: (profile?.profile ?? TomSecretsSecurityProfile.production).id,
+      served: served,
+      derived: derived,
+      reachable: reachable,
+      auditHeld: held,
+      incomplete: incomplete,
+      githubAuth: record?.githubAuth?.name,
+      githubTokenExpires: record?.githubTokenExpires,
+      repositories: repositories,
+    );
+  }
+
+  static String? _identityOf(String locator) {
+    try {
+      return TomSecretsVaultLocator.parse(locator).vaultIdentity;
+    } on Object {
+      return null;
+    }
+  }
+
+  static String? _repoOf(String locator) {
+    try {
+      final l = TomSecretsVaultLocator.parse(locator);
+      return l is TomSecretsGitHubLocator ? l.repositorySlug : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The compromise's second part, once [plan]'s device is revoked: the
+  /// guided rotations of its reachable vaults, the served entries marked,
+  /// the derivation sources named; audited, told as `device_compromised`.
+  Future<TomSecretsCompromiseReport> _finishCompromise(
+    _CompromisePlan plan, {
+    required int grantsRevoked,
+  }) async {
+    var report = plan.report.copyWith(grantsRevoked: grantsRevoked);
+    if (plan.rotate) report = await _compromiseRotations(report);
+    report = await _compromiseMarks(report, mark: plan.mark);
+    plan.finished = report;
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'device-compromised'},
+        refs: [
+          'device: ${report.device}',
+          for (final s in report.served) s.ref,
+        ],
+        outcome: 'device_compromised',
+        approver: _trust?.device,
+      ),
+    );
+    log.info('device_compromised', {
+      'device': report.device,
+      'served': report.served.length,
+      'rotations': report.rotations.length,
+      'marked': report.marked.length,
+    });
+    _emit({
+      'op': 'device_compromised',
+      'device': report.device,
+      'report': report.toJson(),
+      'markdown': report.toMarkdown(),
+    });
+    return report;
+  }
+
+  /// A guided rotation of each reachable vault, prepared in one write of
+  /// the primary: a new key file, and a new repository key for a `.tsmx`
+  /// vault under a shared key (one per repository and old key; a
+  /// per-device vault lost the device's slot with the revocation), the
+  /// primary prepared last. A
+  /// shared vault (its members re-key it on the Sharing screen), a vault
+  /// whose rotation runs already and one the primary does not list are
+  /// named with why.
+  Future<TomSecretsCompromiseReport> _compromiseRotations(
+    TomSecretsCompromiseReport report,
+  ) async {
+    final primary = _vaults.primary;
+    final trust = _trust;
+    if (primary == null || trust == null) return report;
+    final primaryName = _vaults.primaryName ?? '';
+    final list = TomSecretsPrimaryVaults(primary.file);
+    final rotations = TomSecretsRotations(primary.file);
+    final held = _vaults.primaryHeldKeys();
+    final started = <String>[];
+    final skipped = <String, String>{};
+    final newOuter = <String, String>{};
+    final order = [
+      for (final v in report.reachable)
+        if (v != primaryName) v,
+      if (report.reachable.contains(primaryName)) primaryName,
+    ];
+    for (final name in order) {
+      final isPrimary = name == primaryName;
+      final listed = isPrimary ? null : list.byName(name);
+      if (!isPrimary && listed == null) {
+        skipped[name] = 'the primary does not list it';
+        continue;
+      }
+      final location = isPrimary ? primary.locator : listed!.locator;
+      if (!isPrimary && _vaults.kindOf(name) == TomSecretsVaultKind.shared) {
+        skipped[name] = 'a shared vault: re-key it on the Sharing screen';
+        continue;
+      }
+      final oldOuter = isPrimary ? held.outerKey : listed!.outerKey;
+      // A per-device vault (format 2) has no shared repository key: the
+      // revocation rewrote it without the device's slot.
+      final outer =
+          location.endsWith(tomSecretsOuterSuffix) &&
+          TomSecretsOuterKeyText.parse(oldOuter).recovery == null;
+      final repository = tomSecretsRepositoryOf(location);
+      if (rotations.of(TomSecretsRotationKind.vaultKeys, name) != null ||
+          rotations.of(TomSecretsRotationKind.repositoryKey, repository) !=
+              null) {
+        skipped[name] = 'a guided rotation of it runs already';
+        continue;
+      }
+      try {
+        tomSecretsPrepareGuidedRotation(
+          primary.file,
+          primaryStore: primaryName,
+          primaryLocation: primary.locator,
+          primaryOuterKey: held.outerKey,
+          store: name,
+          newKeyFile: true,
+          newRepositoryKey: outer,
+          oldKeyFile: isPrimary ? held.keyFile : listed!.keyFile,
+          oldOuterKey: oldOuter,
+          by: trust.device,
+          now: now,
+          outerKey: outer
+              ? newOuter.putIfAbsent(
+                  '$repository|$oldOuter',
+                  () => TomSecretsRepositoryKey.generate().toBase64(),
+                )
+              : null,
+        );
+        started.add(name);
+      } on TomSecretsRotationException catch (e) {
+        skipped[name] = e.message;
+      } on Object catch (e) {
+        skipped[name] = '$e';
+      }
+    }
+    if (started.isNotEmpty) {
+      try {
+        await savePrimary();
+      } on Object catch (e) {
+        log.error('compromise_rotation_failed', e);
+        return report.copyWith(
+          rotationsSkipped: {
+            ...skipped,
+            for (final n in started) n: 'the primary could not be written',
+          },
+        );
+      }
+    }
+    return report.copyWith(rotations: started, rotationsSkipped: skipped);
+  }
+
+  /// The served entries (by their UUID in this device's vaults), each
+  /// vault's in one write, marked for rotation when [mark]; the derivation
+  /// sources among the served and derived named for rotation at their
+  /// provider either way.
+  Future<TomSecretsCompromiseReport> _compromiseMarks(
+    TomSecretsCompromiseReport report, {
+    required bool mark,
+  }) async {
+    final resolver = _vaults.resolver;
+    if (resolver == null) return report;
+    final wanted = {
+      for (final s in report.served) ?s.entry,
+      for (final d in report.derived) ?d.entry,
+    };
+    final byStore = <String, List<TomSecretsIndexedEntry>>{};
+    for (final store in resolver.stores) {
+      for (final e in store.entries) {
+        if (wanted.contains(e.uuid)) {
+          byStore.putIfAbsent(store.name, () => []).add(e);
+        }
+      }
+    }
+    String nameOf(TomSecretsIndexedEntry e) =>
+        '${e.store}/${e.entry.label ?? e.uuid}';
+    final sources = <String>[
+      for (final entries in byStore.values)
+        for (final e in entries)
+          if (TomSecretsDerivationSource.isSource(e.entry))
+            '${nameOf(e)} (${_sourceKind(e.entry)})',
+    ];
+    final marked = <String>[];
+    final skipped = <String, String>{};
+    final servedUuids = {for (final s in report.served) ?s.entry};
+    if (mark) {
+      final today = now.toUtc();
+      for (final MapEntry(key: store, value: entries) in byStore.entries) {
+        final uuids = {
+          for (final e in entries)
+            if (servedUuids.contains(e.uuid)) e.uuid,
+        };
+        if (uuids.isEmpty) continue;
+        try {
+          await _serial(
+            () => _vaults.edit(store, (file) {
+              for (final entry in file.body.rootGroup.getAllEntries()) {
+                if (uuids.contains(tomSecretsUuidHex(entry.uuid))) {
+                  tomSecretsMarkForRotation(entry, today);
+                }
+              }
+            }),
+          );
+          marked.addAll([
+            for (final e in entries)
+              if (uuids.contains(e.uuid)) nameOf(e),
+          ]);
+        } on Object catch (e) {
+          log.error('compromise_mark_failed', e);
+          for (final x in entries) {
+            if (uuids.contains(x.uuid)) {
+              skipped[nameOf(x)] = 'its vault could not be written';
+            }
+          }
+        }
+      }
+    }
+    for (final s in report.served) {
+      if (s.entry == null ||
+          !byStore.values.any((l) => l.any((e) => e.uuid == s.entry))) {
+        if (mark) skipped[s.ref] = 'not in a vault this device holds';
+      }
+    }
+    return report.copyWith(
+      marked: marked,
+      markedSkipped: skipped,
+      sources: sources,
+    );
+  }
+
+  static String _sourceKind(KdbxEntry entry) {
+    try {
+      return TomSecretsDerivationSource.of(entry)?.kind.wireName ?? 'source';
+    } on Object {
+      return 'source';
+    }
+  }
+
   /// **[C]** Ends the device change [changeId] this device prepared without
   /// carrying it out; whether one waited.
   bool cancelDeviceChange(String changeId) =>
@@ -5182,12 +5611,35 @@ final class TomSecretsService
     final server =
         action == TomSecretsDeviceChangeAction.revoke &&
         (records.byDevice(device)?.serverMode ?? false);
+    // "This device was compromised" (protocol.md 6.13): its grants revoked
+    // and the record marked in the same write of the primary.
+    final plan = _compromisePlans.remove(changeId);
+    var grantsRevoked = 0;
     switch (action) {
       case TomSecretsDeviceChangeAction.revoke:
         trust.approvers.removeWhere((a) => a.device == device);
         trust.hosts.removeWhere((h) => h.host == device);
         await writeTrust();
-        records.revoke(device, now, approval: signed);
+        records.revoke(
+          device,
+          now,
+          approval: signed,
+          compromised: plan != null,
+        );
+        if (plan != null && server) {
+          // Its grants live in its key file, deleted below.
+          grantsRevoked =
+              (await _approvals?.listGrants(device) ?? const []).length;
+        } else if (plan != null) {
+          final grants = await _approvals?.listGrants(device) ?? const [];
+          final ids = [
+            for (final g in grants)
+              if (g['id'] is String)
+                (host: device, grantId: g['id']! as String),
+          ];
+          await _approvals?.revokeGrants(ids, by: 'compromised', save: false);
+          grantsRevoked = ids.length;
+        }
       case TomSecretsDeviceChangeAction.slot:
         final record = records.byDevice(device);
         if (record != null) {
@@ -5240,6 +5692,9 @@ final class TomSecretsService
       'rewritten': rewritten.length,
     });
     emit('done', {'approver': signed['approver'], 'rewritten': rewritten});
+    if (plan != null) {
+      await _finishCompromise(plan, grantsRevoked: grantsRevoked);
+    }
   }
 
   /// The audit reference of a device change: `<action>: <device>`, and for
@@ -11482,6 +11937,62 @@ final class _AdminSession {
             'hostKeys': e.reason,
           });
         }
+      case 'device.compromised':
+        // "This device was compromised" (protocol.md 6.13): the master
+        // password typed again, always; the revocation approved by another
+        // trusted device where one is recorded.
+        final device = m['device'];
+        final rotate = m['rotate'] ?? true;
+        final mark = m['mark'] ?? true;
+        if (device is! String || rotate is! bool || mark is! bool) {
+          connection.sendError(
+            id,
+            'malformed',
+            'device.compromised names a device (rotate, mark: booleans)',
+            {'reason': 'device_change'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !service.trust.cliApprovals) {
+          connection.sendError(
+            id,
+            'denied',
+            'command-line approvals are off on this device',
+            {'reason': 'cli_approvals_off'},
+          );
+          return;
+        }
+        if (!await _passwordProven(id, 'device.compromised', m, typed: true)) {
+          return;
+        }
+        try {
+          final report = await service.declareCompromised(
+            device,
+            passwordProven: true,
+            rotate: rotate,
+            mark: mark,
+          );
+          connection.send({
+            'op': 'deviceCompromised',
+            'id': id,
+            'report': report.toJson(),
+            'markdown': report.toMarkdown(),
+          });
+        } on ArgumentError catch (e) {
+          if (e.message == 'no paired device') {
+            connection.sendError(id, 'not_found', 'no paired device $device');
+            return;
+          }
+          connection.sendError(id, 'malformed', '${e.message}', {
+            'reason': 'device_change',
+          });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        }
       case 'host.serverMode':
         final host = m['host'];
         final names = m['vaults'];
@@ -11732,4 +12243,22 @@ Future<List<String>> tomSecretsLocalAddresses() async {
   } on Object {
     return const [];
   }
+}
+
+/// A compromise declared ("This device was compromised"), carried until
+/// its device's revocation is carried out.
+final class _CompromisePlan {
+  _CompromisePlan(this.report, {required this.rotate, required this.mark});
+
+  /// The report's first part.
+  final TomSecretsCompromiseReport report;
+
+  /// Start the guided rotation of the reachable vaults.
+  final bool rotate;
+
+  /// Mark the served entries for rotation.
+  final bool mark;
+
+  /// The whole report, once carried out.
+  TomSecretsCompromiseReport? finished;
 }

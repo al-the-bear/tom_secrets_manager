@@ -1425,7 +1425,8 @@ What the revoked device already read, the key files and repository keys it
 received, and its offline copies stay with it (the master password still
 protects those copies), so after losing a device the user rotates the keys
 it held and withdraws its GitHub access on GitHub (the record says whether
-it used a pasted token or the App). The approvals guard the program: a
+it used a pasted token or the App); "This device was compromised" (below)
+does this in one step. The approvals guard the program: a
 device whose own code is changed holds the keys it holds.
 (`core/device_records.dart`, `core/device_change.dart`,
 `service/service.dart`, `service/approvals.dart`.)
@@ -1643,6 +1644,50 @@ An attacker in control of the device can stop the shipping (it shows as
 lag after a day) and can record lies from that moment on; the audit shows
 when the device fell silent, not what happened after.
 (`core/audit_chain.dart`, `service/audit.dart`, `service/audit_inbox.dart`.)
+
+### The response to a compromised device
+
+A device that was stolen, broken into or lost to an attacker (a desktop, a
+phone or a server) is answered from another device with "This device was
+compromised…" (the app's Pairing screen, a device's menu; `tsm devices
+compromised <device>` where command-line approvals are on; protocol.md
+6.13). It needs the master password typed again, and where another trusted
+device approves for this one, that device's approval of the revocation too,
+so whoever holds one unlocked device cannot use it to throw out the others.
+
+1. **At once.** The device's approval-link keys leave this device (its link
+   and prompts end) and its waiting requests are removed. The revocation
+   then marks its record revoked and compromised, with the time, and
+   revokes every one of its grants in the same write of the primary (a
+   server's grants are in its key file, which is deleted); every format-2
+   vault is written again without its slot, those of one GitHub repository
+   in one commit. Every other device drops its approval-link keys once it
+   reads the revocation.
+2. **The report.** *Served (certain)*: what the device's audit, as this
+   device holds it as its approver, shows it handed out, per secret with
+   the last time and the programs, and the derived credentials it handed
+   out that are still valid. *Reachable (worst case)*: every vault it held
+   keys for (a server's key file, or the primary and every vault it lists).
+   When this device holds no audit of it, or the audit is behind, broken or
+   unsigned, the report says that the served list may be incomplete. It
+   names the device's GitHub access to revoke on GitHub.
+3. **The rotation**, both preselected on every profile: a guided rotation
+   of every reachable vault, started at once in one write of the primary (a
+   new key file each, a new repository key for a vault under a shared one;
+   a per-device vault already lost the slot), to be finished after the
+   migration period or with "Finish now"; and every served secret tagged
+   `rotate`, expiring today, the derivation sources named for rotation at
+   their provider. A shared vault is re-keyed by its members on the
+   Sharing screen.
+
+The report is audited and saved as a Markdown file where the user chooses.
+What it cannot undo: what the device read before, and what it handed out
+outside the service's view (copied by hand, read from a program's memory).
+The served list is as good as the audit that reached the approvers; an
+attacker in control of the device since before its audit's last shipment
+may have taken more than it shows, which is why the reachable vaults are
+rotated whole.
+(`core/compromise.dart`, `core/rotation.dart`, `service/service.dart`.)
 
 ### Signed objects
 
