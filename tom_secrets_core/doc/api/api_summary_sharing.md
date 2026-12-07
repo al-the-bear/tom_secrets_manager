@@ -359,6 +359,7 @@ The domain labels of the signed objects.
 | --- | --- | --- |
 | `grant` | `String` | A grant. |
 | `grantExpiring` | `String` | A grant with an expiry (`expires`), `tsm-grant-v2`: a grant naming one is signed and checked under it (`tomSecretsSignedLabelOf`). |
+| `grantUnit` | `String` | A grant pinned to the systemd unit its program runs in (`unit`, protocol.md 7.3), `tsm-grant-v3`: a grant naming one is signed under it, so no version that does not check the unit takes it. |
 | `revoke` | `String` | A revocation. |
 | `approval` | `String` | An approval record. |
 | `keyChange` | `String` | A key-change statement. |
@@ -2275,7 +2276,8 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsSignedBytes` | `Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). |
 | `tomSecretsApproverKeyId` | `String tomSecretsApproverKeyId(List<int> ed25519, List<int> mlDsa65)` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). |
 | `tomSecretsVerifiedBy` | `Future<bool> tomSecretsVerifiedBy(TomSecretsApproverPublicKey key, String label, Uint8List bytes, List<Map<String, Object?>> signatures)` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). |
-| `tomSecretsSignedLabelOf` | `String tomSecretsSignedLabelOf(String label, Map<String, Object?> object)` | The label `object` is signed under as an object of `label`: a grant naming `expires` is a `grantExpiring`, every other object its `label`. `signObject` and `tomSecretsAcceptedBy` use it. |
+| `tomSecretsSignedLabelOf` | `String tomSecretsSignedLabelOf(String label, Map<String, Object?> object)` | The label `object` is signed under as an object of `label`: a grant naming `unit` is a `grantUnit`, one naming `expires` a `grantExpiring`, every other object its `label`. `signObject` and `tomSecretsAcceptedBy` use it. |
+| `tomSecretsGrantUnit` | `String? tomSecretsGrantUnit(Map<String, Object?> object)` | The systemd unit the grant `object` is pinned to (`unit`, protocol.md 7.3), or null for a grant without one. |
 | `tomSecretsGrantExpiry` | `DateTime? tomSecretsGrantExpiry(Map<String, Object?> object)` | When the grant `object` expires, or null for one without an expiry. |
 | `tomSecretsGrantExpired` | `bool tomSecretsGrantExpired(Map<String, Object?> object, DateTime now)` | Whether the grant has expired at `now`. |
 | `tomSecretsAcceptedBy` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(String label, Map<String, Object?> object, Iterable<TomSecretsApproverPublicKey> recorded)` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. |

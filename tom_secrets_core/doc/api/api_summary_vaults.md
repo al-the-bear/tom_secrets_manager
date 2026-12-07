@@ -89,15 +89,16 @@
   - [TomSecretsBreachCheck](#tomsecretsbreachcheck)
   - [TomSecretsBreachCheckException](#tomsecretsbreachcheckexception)
   - [TomSecretsKdf](#tomsecretskdf)
+  - [TomSecretsSecretAge](#tomsecretssecretage)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
 
 ## Overview
 
-The vaults and resolution module covers what a vault is to the product and how a secret reference resolves: the shared configuration `tsm.config` with its dimensions and stores, vault locators (`file:`, `github:`, `git:`), the metadata entry `.tom-secrets`, the product's conventions on standard KDBX fields (flat key, entry type, attachments, passkey fields), new vaults keyed through Argon2id, stores indexed with their overlays, the resolver with its rank vectors and its explanation, TOTP codes in the three KDBX conventions, the password generator, the health report with its breach check, auto-type's sequences and window matching, and the primary vault's list of further vaults.
+The vaults and resolution module covers what a vault is to the product and how a secret reference resolves: the shared configuration `tsm.config` with its dimensions and stores, vault locators (`file:`, `github:`, `git:`), the metadata entry `.tom-secrets`, the product's conventions on standard KDBX fields (flat key, entry type, attachments, passkey fields), new vaults keyed through Argon2id, stores indexed with their overlays, the resolver with its rank vectors and its explanation, TOTP codes in the three KDBX conventions, the password generator, the health report with its breach check, the maximum age of system secrets, auto-type's sequences and window matching, and the primary vault's list of further vaults.
 
-Source files: `lib/src/config.dart`, `lib/src/locator.dart`, `lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`, `lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`, `lib/src/password_generator.dart`, `lib/src/primary.dart`, `lib/src/url_match.dart`, `lib/src/ssh_key.dart`, `lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`, `lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`, `lib/src/kdf_policy.dart`.
+Source files: `lib/src/config.dart`, `lib/src/locator.dart`, `lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`, `lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`, `lib/src/password_generator.dart`, `lib/src/primary.dart`, `lib/src/url_match.dart`, `lib/src/ssh_key.dart`, `lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`, `lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`, `lib/src/kdf_policy.dart`, `lib/src/secret_age.dart`.
 
 ---
 
@@ -164,7 +165,8 @@ Object
 │   └── TomSecretsAutoTypeKeyDelay
 ├── TomSecretsAutoTypeException
 ├── TomSecretsAutoTypeCandidate
-└── TomSecretsKdf
+├── TomSecretsKdf
+└── TomSecretsSecretAge
 ```
 
 ---
@@ -1265,7 +1267,7 @@ An agent grant's `secret` (protocol.md 7.6): `ssh-key [host <fingerprint>[,…]]
 | `parse(String secret)` (static) | `TomSecretsSshGrantSecret?` | The agent secret, or null when `secret` is none |
 | `text` | `String` | As written into the grant |
 | `valid` | `bool` | Forwarding only for one key and named hosts |
-| `prefix` (static) | `String` | `ssh-key `, the prefix of an agent grant's secret |
+| `prefix` (static) | `String` | `ssh-key` followed by a space, the prefix of an agent grant's secret |
 
 ---
 
@@ -1856,6 +1858,40 @@ The key derivation a KDBX file's header names, read before the key is derived (`
 
 ---
 
+### TomSecretsSecretAge
+
+One entry's age against its maximum (configuration.md, The maximum age of system secrets): every entry of a `system` vault has one, its own `tsm.maxAgeDays`, else the vault's, else 365 days; a device's `secretMaxAgeDays` only shortens it. The age counts from the last change of the entry's secret material (`tomSecretsSecretChanged`).
+
+**Kind:** `final class`
+
+#### Constructors
+
+| Constructor | Kind | Description |
+| --- | --- | --- |
+| `TomSecretsSecretAge({required store, required entry, required changed, required maxAgeDays, path = const []})` | const | `entry` of `store`, its material changed at `changed`, allowed `maxAgeDays`. |
+
+#### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `store` | `String` | The store. |
+| `path` | `List<String>` | The groups above the entry, below the root. |
+| `entry` | `KdbxEntry` | The entry. |
+| `changed` | `DateTime` | When its secret material was last changed (UTC). |
+| `maxAgeDays` | `int` | Its maximum age in days, the device setting applied. |
+| `due` | `DateTime` | When it reaches its maximum age (UTC). |
+| `title` | `String` | The entry's title. |
+| `reference` | `String` | `<store>/<group path>/<title>`. |
+| `key` | `String` | The key the reminders name it by: `secret-age:<reference>`. |
+
+#### Methods
+
+| Method | Return Type | Description |
+| --- | --- | --- |
+| `remindedAt(DateTime now)` | `bool` | Whether it is reminded of at `now`: from `tomSecretsSecretAgeWarningDays` (30) before `due` on. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -1892,6 +1928,9 @@ The key derivation a KDBX file's header names, read before the key is derived (`
 | `tomSecretsPkcs12Attachment` | `String` | The attachment holding a certificate entry's PKCS#12 bundle: `certificate.p12`. |
 | `tomSecretsPgpPrivateAttachment` | `String` | The attachment holding a PGP key entry's armoured secret key: `private-key.asc`. |
 | `tomSecretsPgpPublicAttachment` | `String` | The attachment holding a PGP key entry's armoured public key: `public-key.asc`. |
+| `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a maximum age in days: on a vault's metadata entry (every entry of the vault) and on an entry (that entry alone). |
+| `tomSecretsDefaultMaxAgeDays` | `int` | The maximum age of a system secret when neither its vault nor the entry names one: 365 days. |
+| `tomSecretsSecretAgeWarningDays` | `int` | How many days before its maximum age a secret is reminded of: 30. |
 
 ### Functions
 
@@ -1956,3 +1995,7 @@ The key derivation a KDBX file's header names, read before the key is derived (`
 | `tomSecretsAutoTypeEnabled` | `bool tomSecretsAutoTypeEnabled(KdbxEntry entry)` | Whether auto-type is on for an entry (its own setting and the nearest group's). |
 | `tomSecretsAutoTypeSequenceFor` | `String? tomSecretsAutoTypeSequenceFor(KdbxEntry entry, {String? windowTitle})` | The sequence typed for an entry into a window: a matching association's, else the entry's, the group's, the default; null when off. |
 | `tomSecretsAutoTypeCandidates` | `List<TomSecretsAutoTypeCandidate> tomSecretsAutoTypeCandidates(Iterable<(String, KdbxEntry)> entries, String windowTitle)` | The logins and API tokens fitting a window: a matching association first, then titles the window title holds. |
+| `tomSecretsMaxAgeDaysOf` | `int? tomSecretsMaxAgeDaysOf(String? text)` | A maximum age in days read from `text`: a positive whole number, else null (the next level's age holds). |
+| `tomSecretsAgeRemindersApply` | `bool tomSecretsAgeRemindersApply(TomSecretsVaultKind kind, {bool development = false})` | Whether a vault of `kind` gets age reminders: a `system` vault always, a `development` vault only where the device opts in (`security.ageReminders: true`), the others never. |
+| `tomSecretsSecretChanged` | `DateTime? tomSecretsSecretChanged(KdbxEntry entry)` | When the entry's secret material was last changed: its Password, or for a typed key or a password-less entry its attachments; the save time of the oldest version back from the current one that still holds it. Null without times. |
+| `tomSecretsSecretAges` | `List<TomSecretsSecretAge> tomSecretsSecretAges(KdbxFile file, {required String store, int? deviceMaxAgeDays, bool development = false})` | The ages of a vault's entries, each with its maximum (the entry's, the vault's, 365 days; `deviceMaxAgeDays` only shortens); empty for a kind without reminders. The recycle bin, the product's groups, the metadata entry and entries without secret material are left out. |

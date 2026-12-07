@@ -123,6 +123,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsAutoTypeKeyDelay` | final class | The pause between keys from here on (`{DELAY=n}`). | [→](api_summary_vaults.md#tomsecretsautotypekeydelay) |
 | `TomSecretsAutoTypeException` | final class | A sequence that cannot be typed. | [→](api_summary_vaults.md#tomsecretsautotypeexception) |
 | `TomSecretsAutoTypeCandidate` | final class | An entry auto-type may type into a window, and why. | [→](api_summary_vaults.md#tomsecretsautotypecandidate) |
+| `TomSecretsSecretAge` | final class | One system secret's age against its maximum. | [→](api_summary_vaults.md#tomsecretssecretage) |
 
 ### Functions
 
@@ -186,6 +187,10 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsAutoTypeEnabled` | Whether auto-type is on for an entry (its own setting and the nearest group's). | [→](api_summary_vaults.md#functions) |
 | `tomSecretsAutoTypeSequenceFor` | The sequence typed for an entry into a window: a matching association's, else the entry's, the group's, the default; null when off. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsAutoTypeCandidates` | The logins and API tokens fitting a window: a matching association first, then titles the window title holds. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsMaxAgeDaysOf` | A maximum age in days read from a text, or null. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsAgeRemindersApply` | Whether a vault kind gets age reminders. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsSecretChanged` | When an entry's secret material was last changed. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsSecretAges` | The ages of a vault's entries against their maximum. | [→](api_summary_vaults.md#functions) |
 
 ### Global Variables
 
@@ -213,6 +218,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPgpPublicAttachment` | `String` | The attachment holding a PGP key entry's armoured public key: `public-key.asc`. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsNextKeysGroup` | `String` | The subgroup holding the primary's own next keys during a guided rotation. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsStrengthMaxLength` | `int` | The longest prefix of a password the strength estimator reads (100). | [→](api_summary_vaults.md#constants) |
+| `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a vault's or an entry's maximum age. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsDefaultMaxAgeDays` | `int` | The default maximum age of a system secret (365 days). | [→](api_summary_vaults.md#constants) |
+| `tomSecretsSecretAgeWarningDays` | `int` | How many days before its maximum age a secret is reminded of (30). | [→](api_summary_vaults.md#constants) |
 | `tomSecretsBreachCheckField` | `KdbxKey` | `tsm.breachCheck`, the field that keeps an entry out of the breach check (`off`). | [→](api_summary_vaults.md#constants) |
 | `tomSecretsSshAgentMaxMessage` | `int` | The largest message the agent reads, 256 KiB. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsSshAgentMaxBindings` | `int` | At most this many `session-bind`s per connection, 16. | [→](api_summary_vaults.md#constants) |
@@ -652,7 +660,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsBitwardenDecrypt` | Decrypts a type-2 cipher string (AES-256-CBC, HMAC-SHA256 checked first). | [→](api_summary_import_export.md#functions) |
 | `tomSecretsBrowserOfCsv` | The browser a CSV header looks like (Firefox, Safari), or null for Chrome and Edge. | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadBrowserCsv` | Reads a browser's password export (Chrome, Edge, Firefox, Safari), identified by the same hash as an Enpass or 1Password CSV row. | [→](api_summary_import_export.md#functions) |
-| `tomSecretsImportKdbxAsGroup` | Copies another KDBX file's groups and entries into a new group (` (2)` where the name is taken). | [→](api_summary_import_export.md#functions) |
+| `tomSecretsImportKdbxAsGroup` | Copies another KDBX file's groups and entries into a new group (`<name> (2)` where the name is taken). | [→](api_summary_import_export.md#functions) |
 | `tomSecretsImportKdbxMerged` | Merges a copy of the same vault edited elsewhere entry by entry; another vault is refused. | [→](api_summary_import_export.md#functions) |
 | `tomSecretsExportEntries` | The entries an export writes, with their group paths: no recycle bin, product groups or metadata entry. | [→](api_summary_import_export.md#functions) |
 | `tomSecretsExportCsv` | A vault or group as CSV, one row per entry. | [→](api_summary_import_export.md#functions) |
