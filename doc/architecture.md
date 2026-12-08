@@ -906,7 +906,7 @@ engine to the screens.
 
 On Android, `TomSecretsAutofillService.kt` and
 `TomSecretsCredentialService.kt` (in
-`android/app/src/main/kotlin/dev/enterpriseflutter/tom_secrets_mobile/`)
+`android/app/src/main/kotlin/de/kyaw/tomSecretsApp/mobile/`)
 answer the system. When the app is not running, `AutofillUnlockActivity`
 and `PasskeyUnlockActivity` start an engine of their own at the Dart entry
 points `autofillMain` and `passkeyMain` (`lib/main.dart`). On the Dart
