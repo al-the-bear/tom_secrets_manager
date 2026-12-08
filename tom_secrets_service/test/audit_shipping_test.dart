@@ -329,7 +329,9 @@ void main() {
       'acknowledged every entry in it', () async {
     final dir = Directory.systemTemp.createTempSync('tsmaudit');
     addTearDown(() => dir.deleteSync(recursive: true));
-    var now = DateTime.now().toUtc();
+    // A fixed midday: two hours on stay in the same day file (from the
+    // real time they crossed midnight UTC between 22:00 and 24:00).
+    var now = DateTime.utc(2026, 7, 1, 12);
     final log = TomSecretsAuditLog(
       dir.path,
       List.generate(32, (i) => i),
