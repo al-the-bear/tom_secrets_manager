@@ -648,6 +648,7 @@ those.
 | `TSM_TEAM_ID` | `ci.sh :macos-dist` | the Apple team whose Developer ID identities sign the macOS distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
 | `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `ci.sh :macos-dist` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
 | `TSM_NOTARY_PROFILE` | `ci.sh :macos-dist` | the `notarytool` keychain profile (default `tsm-notary`) |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | `ci.sh :mobile` | the Android SDK whose `apksigner` reads the APK's certificate, when `tom_secrets_mobile/android/local.properties` (Flutter writes it) names none |
 | `TSM_ASC_KEY_ID`, `TSM_ASC_ISSUER_ID`, `TSM_ASC_KEY_PATH` | `ci.sh :ios-store` | the App Store Connect API key the iOS store build is uploaded with: its id, its issuer id and its `AuthKey_<key id>.p8` file (outside every repository) |
 | `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
 | `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
