@@ -469,6 +469,9 @@ AllowAgentForwarding yes
         isNotEmpty,
       );
     },
+    // A real sshd and three ssh logins with prompts: under the full suite's
+    // load the default 30 seconds were too few (a prompt came too late).
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: _sshd == null || _ssh == null || _keygen == null ? 'no sshd' : false,
   );
 }
