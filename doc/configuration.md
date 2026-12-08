@@ -645,6 +645,9 @@ those.
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
+| `TSM_TEAM_ID` | `ci.sh :macos-dist` | the Apple team whose Developer ID identities sign the macOS distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
+| `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `ci.sh :macos-dist` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
+| `TSM_NOTARY_PROFILE` | `ci.sh :macos-dist` | the `notarytool` keychain profile (default `tsm-notary`) |
 | `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
 | `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
 | `TSM_PLUGIN_BUILD_TESTS`, `FETCHCONTENT_SOURCE_DIR_TSM_C` | CMake, set by the CI when it builds the Windows passkey plugin | CMake options, not environment variables: the plugin's tests off, and the C client taken from the checked-out `tom_secrets_clients` |
@@ -800,7 +803,12 @@ PKCS#12 file), `certificatePassword` and `publisher`;
 `tom_secrets_build/windows/new_signing_certificate.ps1` makes one. The
 release writes that certificate's public half beside the MSIX package, as
 `tom_secrets_manager-<version>-signing.cer`. On Windows
-the tools are `tsm.exe` and `tom_secrets_service.exe`.
+the tools are `tsm.exe` and `tom_secrets_service.exe`. On macOS
+`ci.sh :macos-dist` signs with the team's Developer ID identities from the
+login keychain and notarises with a `notarytool` keychain profile
+(`TSM_TEAM_ID`, `TSM_MACOS_SIGNING_IDENTITY`,
+`TSM_MACOS_INSTALLER_IDENTITY`, `TSM_NOTARY_PROFILE`); no key is in a
+repository.
 
 ## The apps' own settings
 
