@@ -820,7 +820,8 @@ Kept by the mobile app in its preferences.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `mobile.refreshMinutes` | 15 | 5 or more (5, 15, 30, 60 offered) | the refresh interval while open |
+| `mobile.refreshMinutes` | 15 | 5 or more (5, 15, 30, 60 offered) | the refresh interval in the background (until the lock); while open the app checks every `refresh.whileOpenSeconds` |
+| `refresh.whileOpenSeconds` | 30 | 0 (off) or more (0, 15, 30, 60, 120, 300 offered) | while the app is open and in front, the vaults are checked (the engine's `reload`) this often |
 | `mobile.lockSeconds` | 30 | 0 or more (0, 30, 60, 300 offered) | the lock after going to the background |
 | `mobile.clipboardSeconds` | 30 | 15, 30, 60, 120 offered | when a copied value is cleared |
 | `mobile.biometric` | on | `off` | the biometric unlock |
@@ -843,6 +844,7 @@ Kept in `app-preferences.json` in the data directory.
 | `loginItem.initialised` | — | the login item was set up once |
 | `view.layout` | `list` | the vault browser's `list` or `tree` |
 | `view.vaults` | `aware` | vault-aware or `uniform` views |
+| `refresh.whileOpenSeconds` | 30 | while the app is open and in front, the vaults are checked (the service's `reload`) this often; 0: off (the service's `refreshMinutes` timer only) |
 | `autofill.enabled`, `autofill.quickType` | on | the macOS AutoFill snapshot and its QuickType identities |
 | `health.breachCheck` | on | the breach check |
 | `health.oldAfterDays` | 365 | when a password counts as old |
