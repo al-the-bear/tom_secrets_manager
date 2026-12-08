@@ -136,6 +136,30 @@ void main() {
       );
       final head = server.commits[server.repo(_repo).refs['heads/main']]!;
       expect(head.message, 'tsm: primary.kdbx from iphone');
+      expect(TomSecretsDeviceRecords(file).list(), isEmpty);
+    });
+
+    test('with the maker\'s device record in the first commit', () async {
+      final slot = await TomSecretsSlotKeyPair.generate();
+      await at('github:$_repo/primary.kdbx').createPrimary(
+        _password,
+        argon2: testArgon2,
+        deviceRecord: TomSecretsDeviceRecord(
+          device: 'iphone',
+          platform: 'ios',
+          paired: DateTime.utc(2026, 12, 8),
+          githubAuth: TomSecretsGitHubAuth.token,
+          outerKey: slot.publicKey.toBase64(),
+        ),
+      );
+      final file = await KdbxFormat().read(
+        server.bytesAt(_repo, 'primary.kdbx')!,
+        Credentials(ProtectedValue.fromString(_password)),
+      );
+      final record = TomSecretsDeviceRecords(file).byDevice('iphone')!;
+      expect(record.platform, 'ios');
+      expect(record.githubAuth, TomSecretsGitHubAuth.token);
+      expect(record.outerKey, slot.publicKey.toBase64());
     });
 
     test('a place that holds a file is primaryExists, the file untouched',

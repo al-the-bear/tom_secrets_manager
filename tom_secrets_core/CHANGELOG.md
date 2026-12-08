@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.76
+
+- `TomSecretsGitHubPrimaryLocation.createPrimary` takes `deviceRecord`: the
+  record of the device making the primary (its platform, how it reaches
+  GitHub, its slot public key), written into the new primary's first
+  commit, so devices paired later give it slots.
+
 ## 0.2.75
 
 - `TomSecretsGitHubPrimaryLocation` (part-mobile, Setting up by hand): what

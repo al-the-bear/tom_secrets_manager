@@ -17,6 +17,7 @@ import 'package:tom_core_storage/tom_core_storage.dart';
 import 'package:tom_github_api/tom_github_api.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'device_records.dart';
 import 'first_run.dart';
 import 'locator.dart';
 import 'new_vault.dart';
@@ -184,12 +185,15 @@ final class TomSecretsGitHubPrimaryLocation {
 
   /// Creates a new, empty primary there, opened with [masterPassword] alone
   /// (no key file, no outer encryption), keyed by [argon2]: one commit by
-  /// [device]. Throws [TomSecretsFirstRunException]: `primaryExists` when
-  /// the place is not free, `inconsistent` for a `.tsmx` name, and the
-  /// problems of [inspect].
+  /// [device], holding [deviceRecord] (the record of the device making it,
+  /// with its slot public key) when given. Throws
+  /// [TomSecretsFirstRunException]: `primaryExists` when the place is not
+  /// free, `inconsistent` for a `.tsmx` name, and the problems of
+  /// [inspect].
   Future<void> createPrimary(
     String masterPassword, {
     KdbxArgon2 argon2 = tomSecretsDefaultArgon2,
+    TomSecretsDeviceRecord? deviceRecord,
   }) async {
     if (locator.fileName.endsWith(tomSecretsOuterSuffix)) {
       throw TomSecretsFirstRunException(
@@ -211,6 +215,7 @@ final class TomSecretsGitHubPrimaryLocation {
       'primary',
       argon2: argon2,
     );
+    if (deviceRecord != null) TomSecretsDeviceRecords(file).put(deviceRecord);
     try {
       final unit = await TomSecretsVaultUnit.create(
         locator: locator.text,
