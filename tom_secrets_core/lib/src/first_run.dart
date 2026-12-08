@@ -40,6 +40,7 @@ import 'package:tom_secrets_client/admin.dart'
     show TomSecretsDataDirectoryException, tomSecretsPrepareDataDirectory;
 
 import 'device_settings.dart';
+import 'github_primary_location.dart';
 import 'github_token.dart';
 import 'locator.dart';
 import 'metadata.dart';
@@ -874,42 +875,12 @@ final class _GitHubPrimary extends _Primary {
       tomSecretsOuterCodecFor(locator.fileName, outerKey, cipher: cipher) ??
       const TomSecretsPlainCodec();
 
-  T _mapped<T>(Object error, StackTrace stack) {
-    if (error is TomSecretsFirstRunException) throw error;
-    if (error is TomTokenRejectedException ||
-        error is TomTokenRequiredException ||
-        error is GitHubAuthException) {
-      throw TomSecretsFirstRunException(
-        TomSecretsFirstRunProblem.tokenRefused,
-        'GitHub refused the token for '
-        '${(locator as TomSecretsGitHubLocator).repositorySlug}.',
+  T _mapped<T>(Object error, StackTrace stack) =>
+      tomSecretsThrowGitHubFirstRunProblem(
+        error,
+        stack,
+        (locator as TomSecretsGitHubLocator).repositorySlug,
       );
-    }
-    if (error is GitHubException && error.statusCode == 409) {
-      throw TomSecretsFirstRunException(
-        TomSecretsFirstRunProblem.repositoryEmpty,
-        '${(locator as TomSecretsGitHubLocator).repositorySlug} has no '
-        'commit yet: create it with a README, then try again.',
-      );
-    }
-    if (error is GitHubNotFoundException) {
-      throw TomSecretsFirstRunException(
-        TomSecretsFirstRunProblem.repositoryNotFound,
-        'GitHub knows no repository '
-        '${(locator as TomSecretsGitHubLocator).repositorySlug} (or branch) '
-        'the token can see.',
-      );
-    }
-    if (error is TomUnreachableException ||
-        error is SocketException ||
-        error is http.ClientException) {
-      throw TomSecretsFirstRunException(
-        TomSecretsFirstRunProblem.unreachable,
-        'GitHub could not be reached: $error',
-      );
-    }
-    Error.throwWithStackTrace(error, stack);
-  }
 
   @override
   Future<void> checkAbsent() async {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.75
+
+- `TomSecretsGitHubPrimaryLocation` (part-mobile, Setting up by hand): what
+  a primary's place in a GitHub repository holds as a token sees it
+  (`inspect`: `free`, `vault`, `notAVault`) and a new primary made there
+  when it is free (`createPrimary`: Argon2id, the master password alone,
+  one commit by the device). A repository the token cannot see, a refused
+  token, a repository without a commit and no network are told as
+  `TomSecretsFirstRunException` (`repositoryNotFound`, `tokenRefused`,
+  `repositoryEmpty`, `unreachable`).
+- `tomSecretsThrowGitHubFirstRunProblem`: the GitHub failures the First run
+  and the phone's setup tell, shared; another GitHub answer is
+  `unreachable` with its status.
+- `tomSecretsLooksLikeVault`: a KDBX file by its signature, a `.tsmx` file
+  by its outer header.
+
 ## 0.2.74
 
 - `tomSecretsAllowedInjectionVariables` (protocol.md 7.1, decision 83):
