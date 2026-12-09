@@ -992,7 +992,11 @@ longer lists is dropped. Every change of a store's state is sent as
 
 ### A save while another device moved the branch
 
-This diagram shows a save that meets another device's commit.
+A save of a vault file (up to 4 MiB) is one request to GitHub: the file
+written over the blob it replaces, which GitHub refuses when the file moved
+(about 1.4 s). A larger file goes as a blob, tree and commit with a ref
+update that is not forced. This diagram shows a save that meets another
+device's commit.
 
 ![A save merged with another device's commit](images/diagrams/flows/24-sync-save.svg)
 
@@ -1003,8 +1007,8 @@ sequenceDiagram
   participant S as Service
   participant G as GitHub
   A-&gt;&gt;S: save (store, bytes, baseRevision)
-  S-&gt;&gt;G: blob, tree, commit on the base, update the ref without force
-  G--&gt;&gt;S: refused (the branch moved)
+  S-&gt;&gt;G: write the file over the blob it replaces (one request)
+  G--&gt;&gt;S: refused (the file moved)
   S-&gt;&gt;G: read the new head and file
   Note over S: merge three-way (base, ours, theirs)
   S-&gt;&gt;G: commit again (up to 3 attempts)

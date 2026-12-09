@@ -3,18 +3,18 @@ description: >-
   The core of the Tom Secrets Manager: secret stores over KDBX files,
   overlays, dimensions and the resolution of secret references, the GitHub
   vault cycle and the outer encryption.
-version: 0.2.76
+version: 0.2.77
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
 environment:
-  sdk: ^3.10.0
+  sdk: ^3.10.8
 
 dependencies:
   # The only way into KDBX (repository rule): the store's own KDBX types.
   tom_kdbx_store: ^0.2.6
   # The storage port and its GitHub backend (the REST API, no clone, DP-81).
-  tom_core_storage: ^0.1.2
+  tom_core_storage: ^0.1.5
   # The keyed three-way merge and the sync engine of the GitHub cycle.
   tom_core_sync: ^0.1.0
   # The reference grammar, one implementation for the clients, the core and

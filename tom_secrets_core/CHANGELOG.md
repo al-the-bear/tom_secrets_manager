@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.77
+
+- A vault save reaches GitHub in about 1.4 s in place of about 8:
+  `tom_core_storage` 0.1.5 writes a single-file vault in one contents-API
+  request naming the blob it replaces, with no read before or after it; a
+  vault that moved meanwhile is refused and merged as before
+  (`TomSecretsVaultUnit.push`).
+
 ## 0.2.76
 
 - `TomSecretsGitHubPrimaryLocation.createPrimary` takes `deviceRecord`: the

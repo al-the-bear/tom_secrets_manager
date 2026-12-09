@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.62.1
+
+- A `github:` vault's save reaches GitHub in about 1.4 s in place of
+  about 8 (`tom_core_storage` 0.1.5: one contents-API request per save);
+  conflicts are found and merged as before.
+
 ## 0.62.0
 
 - The device setting `allowedInjectionVariables` no longer loosens the
