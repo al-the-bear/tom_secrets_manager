@@ -685,6 +685,72 @@ void main() {
       expect(service.isLocked, isFalse);
     });
 
+    test('claim on a locked service whose .tsmx primary needs the '
+        'keychain\'s key file and repository key: the claim takes them as '
+        'the unlock does; without them the claim is answered, the service '
+        'keeps running', () async {
+      final demo = await Demo.create(deviceKey: TomSecretsDeviceKeyMode.vault);
+      final keyFile = TomSecretsKeyFile.generate().toBytes();
+      final repositoryKey = TomSecretsRepositoryKey.generate();
+      final path = '${demo.dir}/primary.kdbx.tsmx';
+      final locator = TomSecretsVaultLocator.parse('file:$path');
+      final primary = tomSecretsNewVault(
+        tomSecretsVaultCredentials(password: primaryPassword, keyFile: keyFile),
+        'primary',
+        argon2: testArgon2,
+      );
+      File(path).writeAsBytesSync(
+        await tomSecretsEncodeStored(
+          locator.text,
+          primary,
+          outerKey: repositoryKey.toBase64(),
+        ),
+      );
+      demo.bootstrap = TomSecretsBootstrap(
+        primary: locator.text,
+        dataDirectory: '${demo.dir}/data',
+        deviceKey: TomSecretsDeviceKeyMode.vault,
+      );
+      final keychain = TomInMemorySecretStore();
+      await keychain.write(locator.keyFileHandle, base64.encode(keyFile));
+      await keychain.write(
+        locator.repositoryKeyHandle,
+        repositoryKey.toBase64(),
+      );
+      final programs = ProgramPeerMeasurer('/opt/tsm/bin/tsm');
+      final service = await demo.start(
+        keychain: keychain,
+        peerMeasurer: programs,
+      );
+      final runtime = demo.runtime();
+      // The master password alone: the key file and the repository key are
+      // the keychain's, as at the unlock.
+      final (claimer, key) = await TomSecretsAdminClient.claim(
+        runtime,
+        password: primaryPassword,
+      );
+      expect(key, hasLength(32));
+      await claimer.unlock(primaryPassword);
+      expect(service.isLocked, isFalse);
+      await claimer.request('lock');
+
+      // The repository key gone from the keychain: the primary does not
+      // open; the claim is refused with a reason, and the service runs on.
+      await keychain.delete(locator.repositoryKeyHandle);
+      await expectLater(
+        TomSecretsAdminClient.claim(runtime, password: primaryPassword),
+        throwsA(
+          isA<TomSecretsAdminException>().having(
+            (e) => e.details['reason'],
+            'reason',
+            'needs_key',
+          ),
+        ),
+      );
+      final again = await TomSecretsAdminClient.connect(runtime, demo.adminKey);
+      expect((await again.request('status'))['locked'], isTrue);
+    });
+
     test('a vault whose key does not open is needs_unlock; unlockStore opens '
         'it with its own password', () async {
       final demo = await Demo.create();

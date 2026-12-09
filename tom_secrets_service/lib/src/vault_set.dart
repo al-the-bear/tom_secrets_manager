@@ -4236,7 +4236,11 @@ final class TomSecretsVaultSet {
 
   /// Whether [credentials] open the primary: the copy held while unlocked,
   /// else the primary at [locator] read again.
-  Future<bool> checkPrimary(String locator, Credentials credentials) async {
+  Future<bool> checkPrimary(
+    String locator,
+    Credentials credentials, {
+    String? outerKey,
+  }) async {
     try {
       final primary = _primary;
       if (primary != null) {
@@ -4246,7 +4250,7 @@ final class TomSecretsVaultSet {
           return true;
         }
       }
-      await opener.open(locator, credentials);
+      await opener.open(locator, credentials, outerKey: outerKey);
       return true;
     } on KdbxInvalidKeyException {
       return false;

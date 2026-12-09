@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.62.3
+
+- A claim (the app's "Take over", `tsm`'s own claim) opens a `.tsmx`
+  primary with the keys the unlock takes: the keychain's key file and
+  repository key and this device's slot secret. It opened with the master
+  password alone, and a primary it could not open without them ended the
+  whole service with an unhandled `TomKeyRequiredException`; a primary no
+  held key opens is now answered `denied`, reason `needs_key`, and the
+  service keeps running.
+
 ## 0.62.2
 
 - The Safari Web Extension is admitted again: the service takes

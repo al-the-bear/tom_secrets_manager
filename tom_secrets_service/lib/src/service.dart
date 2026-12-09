@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.2';
+const String tomSecretsServiceVersion = '0.62.3';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -9245,7 +9245,13 @@ final class _AdminSession {
     } on Object {
       return _fail('bad_seal', 'the sealed claim does not open');
     }
-    final keys = _keysOf(opened);
+    final given = _keysOf(opened);
+    // The keys the unlock takes too: the keychain's key file and repository
+    // key, and this device's slot secret for a format-2 primary.
+    final keys = given == null
+        ? null
+        : await service._withKeychainKeys(service._primaryLocator, given);
+    service._slots.selfSecret ??= await service._keychainSlotSecret();
     final bool ok;
     try {
       ok =
@@ -9253,7 +9259,13 @@ final class _AdminSession {
           await service.vaults.checkPrimary(
             service._primaryLocator,
             keys.credentials,
+            outerKey: keys.outerKeyText,
           );
+    } on TomKeyRequiredException {
+      return _fail(
+        'needs_key',
+        'this device holds no key that opens the primary vault\'s file',
+      );
     } finally {
       keys?.dispose();
     }
