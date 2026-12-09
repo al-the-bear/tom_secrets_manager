@@ -644,16 +644,17 @@ those.
 | --- | --- | --- |
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
-| `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
+| `TSM_WINDOWS_SIGNING` | `ci.ps1 :release`, `ci.ps1 :signing` | the Windows signing properties (below) |
 | `TSM_DEMO_VAULT_TOKEN` | `tom_secrets_desktop/tool/demo_vault.dart` | the GitHub token the public demo vault carries, written into it when it is created or reset: a fine-grained token for `al-the-bear/tom_tsm_demo_vault` alone (contents read and write), kept outside every repository |
 | `TSM_DEB_REVISION` | `ci.sh :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
 | `TSM_APT_GNUPGHOME`, `TSM_APT_KEY` | `tom_secrets_build/tool/apt_publish.sh` | the folder holding the APT repository's secret key (default `~/.tom/apt/gnupg`, outside every repository) and the key's fingerprint |
-| `TSM_TEAM_ID` | `ci.sh :macos-dist` | the Apple team whose Developer ID identities sign the macOS distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
-| `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `ci.sh :macos-dist` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
-| `TSM_NOTARY_PROFILE` | `ci.sh :macos-dist` | the `notarytool` keychain profile (default `tsm-notary`) |
+| `TSM_TEAM_ID` | `ci.sh :release`, `ci.sh :macos-dist`, `ci.sh :signing` | the Apple team whose Developer ID identities sign the macOS release (`:release`: the Application identity, ad hoc with a warning without it) and distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
+| `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `ci.sh :release` (the first), `ci.sh :macos-dist`, `ci.sh :signing` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
+| `TSM_NOTARY_PROFILE` | `ci.sh :macos-dist`, `ci.sh :signing` | the `notarytool` keychain profile (default `tsm-notary`) |
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | `ci.sh :mobile` | the Android SDK whose `apksigner` reads the APK's certificate, when `tom_secrets_mobile/android/local.properties` (Flutter writes it) names none |
 | `TSM_ASC_KEY_ID`, `TSM_ASC_ISSUER_ID`, `TSM_ASC_KEY_PATH` | `ci.sh :ios-store` | the App Store Connect API key the iOS store build is uploaded with: its id, its issuer id and its `AuthKey_<key id>.p8` file (outside every repository) |
 | `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
+| `TSM_CHECK_PFX`, `TSM_CHECK_PFX_PASSWORD` | the PowerShell step `ci.ps1 :signing` starts | set by the signing check itself, for opening the `.pfx` in memory; never set by hand |
 | `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
 | `TSM_PLUGIN_BUILD_TESTS`, `FETCHCONTENT_SOURCE_DIR_TSM_C` | CMake, set by the CI when it builds the Windows passkey plugin | CMake options, not environment variables: the plugin's tests off, and the C client taken from the checked-out `tom_secrets_clients` |
 | `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`ci.sh :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
@@ -804,7 +805,9 @@ While `TSM_TEAM_ID` is empty the groups start with `.` and count as none.
 `storePassword`, `keyAlias` and `keyPassword`; without it a release build is
 signed with the debug key and `ci.sh :mobile` refuses to run.
 `TSM_WINDOWS_SIGNING` names a properties file with `certificateFile` (a
-PKCS#12 file), `certificatePassword` and `publisher`;
+PKCS#12 file), `certificatePassword`, `publisher` and optionally
+`timestampServer` (the RFC 3161 server the signature is timestamped by,
+default `http://timestamp.digicert.com`, `none` for none);
 `tom_secrets_build/windows/new_signing_certificate.ps1` makes one. The
 release writes that certificate's public half beside the MSIX package, as
 `tom_secrets_manager-<version>-signing.cer`. On Windows
@@ -812,7 +815,10 @@ the tools are `tsm.exe` and `tom_secrets_service.exe`. On macOS
 `ci.sh :macos-dist` signs with the team's Developer ID identities from the
 login keychain and notarises with a `notarytool` keychain profile
 (`TSM_TEAM_ID`, `TSM_MACOS_SIGNING_IDENTITY`,
-`TSM_MACOS_INSTALLER_IDENTITY`, `TSM_NOTARY_PROFILE`); no key is in a
+`TSM_MACOS_INSTALLER_IDENTITY`, `TSM_NOTARY_PROFILE`); `ci.sh :release`
+signs the app and its tools with the Developer ID Application identity,
+or ad hoc with a warning on a Mac without it. `ci.sh :signing` (`ci.ps1
+:signing`) checks the identities without signing; no key is in a
 repository.
 
 ## The apps' own settings
