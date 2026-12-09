@@ -253,7 +253,15 @@ void main() {
           isA<TomSecretsAdminException>()
               .having((e) => e.kind, 'kind', 'unavailable')
               .having((e) => e.details['reason'], 'reason', 'hardening')
-              .having((e) => e.message, 'message', contains('LimitCORE=0')),
+              .having(
+                (e) => e.message,
+                'message',
+                contains(
+                  Platform.isWindows
+                      ? 'Windows Error Reporting'
+                      : 'LimitCORE=0',
+                ),
+              ),
         ),
       );
       await service.done.timeout(const Duration(seconds: 10));

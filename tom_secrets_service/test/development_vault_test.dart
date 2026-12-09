@@ -212,9 +212,11 @@ void main() {
       expect((await c.get('primary/Db/Main')).text, 'demo-db-pw');
       File('${folder.path}/json.py').writeAsStringSync('planted');
       expect((await c.get('team/Api/Token')).text, 'demo-api-token');
-      final strict = c.get('primary/Db/Main');
+      // The expectation is attached before the answer: the refusal may
+      // reach the client before the approve request's own answer.
+      final strict = expectLater(c.get('primary/Db/Main'), refused('refused'));
       await answerNext('never');
-      await expectLater(strict, refused('refused'));
+      await strict;
       // The program file itself changed: asked again for both.
       File(peer.script!).writeAsStringSync('x=2');
       final changed = c.get('team/Api/Token');

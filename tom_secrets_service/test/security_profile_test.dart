@@ -365,7 +365,11 @@ void main() {
         environment: other.clientEnvironment(),
       );
       addTearDown(c.close);
-      final pending = c.get('primary/Db/Main');
+      // Its refusal handled from the start: it may arrive before the
+      // approve request's own answer.
+      final pending = c
+          .get('primary/Db/Main')
+          .then<void>((_) {}, onError: (Object _) {});
       final event = await prompt;
       expect(event['profile'], 'dev-workstation');
       await a.request('approve', {
@@ -373,7 +377,7 @@ void main() {
         'decision': 'never',
         'secret': 'ref',
       });
-      await pending.then((_) {}, onError: (_) {});
+      await pending;
     });
   });
 

@@ -176,7 +176,8 @@ void main() {
     await adminB.close();
     await srv.done.timeout(const Duration(seconds: 20));
     final bootstrap = File(bootstrapPath).readAsStringSync();
-    expect(bootstrap, contains('host_keys: "$keyFile"'));
+    // Quoted as YAML (and JSON) quote it: a Windows path's \ doubled.
+    expect(bootstrap, contains('host_keys: ${jsonEncode(keyFile)}'));
     expect(bootstrap, isNot(contains('primary:')));
     expect(bootstrap, isNot(contains('device_key:')));
     expect(bootstrap, contains('# Written by the first run'));
