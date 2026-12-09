@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.2
+
+- The Safari Web Extension is admitted again: the service takes
+  `tom_secrets_client` 0.2.54, whose `tomSecretsSafariExtensionId` is the
+  extension's bundle id since the rename (`de.kyaw.tomSecretsApp.safari`);
+  0.2.52 still named `com.althebear.tomSecretsApp.safari`, so every
+  request from Safari was refused (`denied`, `extension`).
+
 ## 0.62.1
 
 - A `github:` vault's save reaches GitHub in about 1.4 s in place of

@@ -1104,6 +1104,37 @@ void main() {
       expect((await helloAs(firefox))['op'], 'welcome');
     });
 
+    test('the product\'s Safari Web Extension is served under the bundle id '
+        'its Xcode target builds (de.kyaw.tomSecretsApp.safari), the id '
+        'from before the rename is refused', () async {
+      final xcode = File(
+        '../../../app_secrets_manager/tom_secrets_app/macos/Runner.xcodeproj/'
+        'project.pbxproj',
+      );
+      if (xcode.existsSync()) {
+        expect(
+          xcode.readAsStringSync(),
+          contains('PRODUCT_BUNDLE_IDENTIFIER = $tomSecretsSafariExtensionId;'),
+        );
+      }
+      final safari = await start(
+        browserHosts: self,
+        hostArgs: const [
+          'safari-web-extension://de.kyaw.tomSecretsApp.safari/',
+        ],
+      );
+      expect((await helloAs(safari))['op'], 'welcome');
+      await safari.stop();
+      final old = await start(
+        browserHosts: self,
+        hostArgs: const [
+          'safari-web-extension://com.althebear.tomSecretsApp.safari/',
+        ],
+      );
+      expectRefused(await helloAs(old));
+      await old.stop();
+    });
+
     test('a browser under remote control or with a command prefix is '
         'refused (browser_automation), and so is one whose command line was '
         'not read; the same browser without them is served', () async {
