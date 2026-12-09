@@ -845,6 +845,7 @@ Kept in `app-preferences.json` in the data directory.
 | --- | --- | --- |
 | `window.captureExcluded` | on | the window is excluded from screen capture |
 | `loginItem.initialised` | — | the login item was set up once |
+| `loginItems.keptOthers` | — | JSON list of the other builds' login items (their paths) the user chose to keep: not offered for removal again |
 | `view.layout` | `list` | the vault browser's `list` or `tree` |
 | `view.vaults` | `aware` | vault-aware or `uniform` views |
 | `refresh.whileOpenSeconds` | 30 | while the app is open and in front, the vaults are checked (the service's `reload`) this often; 0: off (the service's `refreshMinutes` timer only) |

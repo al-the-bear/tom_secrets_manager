@@ -408,12 +408,25 @@ token without sending it:
 1. the launch sends a nonce;
 2. the running app answers an HMAC-SHA256 of it under the token and a nonce
    of its own;
-3. the launch answers an HMAC of that nonce and the entry it names.
+3. the launch asks which build it is (an HMAC of that nonce and `who`);
+4. the running app answers its build, its executable's path, its version
+   and its process id, under an HMAC of its nonce and the build;
+5. a launch of the same build answers an HMAC of that nonce and the entry
+   it names, and the running app comes to the front; a launch of another
+   build hands nothing over and names the running one, and on the user's
+   "Quit it and start this one" sends an HMAC of the nonce and `quit`, and
+   the running app ends.
+
+A build from before step 3 closes the connection there, which names it
+"another build" too; it is ended through the process listening on its port
+(the token proved it is this user's app). A launch of such a build still
+sends step 5 at once, which a newer running app takes.
 
 Another user's process reaches the port but not the token: it can neither
-raise the window nor send it to an entry. Whatever answers on a stale port
-cannot prove the token either, so the launch starts as the app instead of
-ending. (`desktop/single_instance.dart`.)
+raise the window, nor send it to an entry, nor learn the build, nor end it.
+Whatever answers on a stale port cannot prove the token either, so the
+launch starts as the app instead of ending.
+(`desktop/single_instance.dart`.)
 
 ### Remote admin: the admin link and its keys
 
