@@ -645,6 +645,7 @@ those.
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release` | the Windows signing properties (below) |
+| `TSM_DEMO_VAULT_TOKEN` | `tom_secrets_desktop/tool/demo_vault.dart` | the GitHub token the public demo vault carries, written into it when it is created or reset: a fine-grained token for `al-the-bear/tom_tsm_demo_vault` alone (contents read and write), kept outside every repository |
 | `TSM_DEB_REVISION` | `ci.sh :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
 | `TSM_APT_GNUPGHOME`, `TSM_APT_KEY` | `tom_secrets_build/tool/apt_publish.sh` | the folder holding the APT repository's secret key (default `~/.tom/apt/gnupg`, outside every repository) and the key's fingerprint |
 | `TSM_TEAM_ID` | `ci.sh :macos-dist` | the Apple team whose Developer ID identities sign the macOS distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
@@ -658,7 +659,7 @@ those.
 | `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`ci.sh :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
 | `TSM_MANAGER_REPO`, `TSM_CLIENTS_REPO`, `TSM_TPM2_KEEP` | `tom_secrets_build/tool/sealed_credential_tpm2_check.sh`, `tom_secrets_build/tool/deb_in_container.sh` (the first two) | the `tom_secrets_manager` and `tom_secrets_clients` clones it builds from (else the ones the CI's default layout puts beside `tom_secrets_build`'s repository), and, set to anything, the check's virtual machines left running after a failed run |
 | `TSM_SELENIUM`, `TSM_FIREFOX`, `TSM_GECKODRIVER` | the browser extension's clickjacking check in Firefox (`npm run clickjack -- --firefox`) | the `selenium-webdriver` package folder, the Firefox binary (128 or later) and the geckodriver binary; none of them is a dependency of the extension |
-| `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST` | tests | writing transcripts and vectors, and the live checks against GitHub and a wormhole server |
+| `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST`, `TSM_LIVE_DEMO_VAULT` | tests | writing transcripts and vectors, and the live checks against GitHub and a wormhole server |
 
 ## The integrations' files
 
