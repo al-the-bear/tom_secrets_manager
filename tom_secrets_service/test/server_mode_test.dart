@@ -228,6 +228,52 @@ void main() {
     expect((await c.get('team/Api/Token')).text, 'demo-api-token');
   });
 
+  test('a tsm get grant of a script, pinned and bound to its unit, covers '
+      'the same call again (tsm_do16)', () async {
+    final service = await demo.start(policy: null);
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    final dir = Directory.systemTemp.createTempSync('tsm_get_grant');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final script = File('${dir.path}/get.sh')
+      ..writeAsStringSync('#!/bin/bash\ntsm get team/Api/Token\n');
+    final caller = script.resolveSymbolicLinksSync();
+    const tsm = '/opt/tom-secrets-manager/bin/tsm';
+    final created = DateTime.now().toUtc();
+    final grant = await mbpKey.signObject(TomSecretsSignedLabels.grant, {
+      'id': 'g-tsm-get',
+      'host': 'demo-host',
+      'subject': 'tsm-get - => $caller => $tsm',
+      'secret': 'team/Api/Token',
+      'decision': 'allow',
+      'created': created.toIso8601String(),
+      'pin': 'hash',
+      'approver': 'mbp',
+      'expires': created.add(const Duration(days: 30)).toIso8601String(),
+      'unit': 'ssh.service',
+    });
+    await writeKeyFile(teamOnly().withGrants([grant]), await serverSlot(a));
+    await a.request('reload');
+    expect(service.approvals!.grants.map((g) => g.id), ['g-tsm-get']);
+    final identity = TomSecretsIdentity(
+      kind: 'exe',
+      exe: tsm,
+      args: const ['get', 'team/Api/Token'],
+      cwd: '/home/demo',
+      uid: 1000,
+      parent: {'exe': '/usr/bin/bash', 'script': caller},
+      unit: 'ssh.service',
+    ).withTsm(productTsm: true);
+    for (var i = 0; i < 2; i++) {
+      final coverage = await service.approvals!.coverage(
+        identity,
+        entryOf: (_) => (store: 'team', uuid: 'u'),
+      );
+      expect(coverage.hasAllowGrant, isTrue, reason: 'use ${i + 1}');
+    }
+  });
+
   group('process hardening (tsm_vuln28)', () {
     const protectedProcess = {
       'noCoreDumps': true,
