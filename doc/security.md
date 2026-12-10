@@ -134,7 +134,7 @@ compaction cuts them, which happens at once after every key change.
 | Composite key | the primary, for the OS unlock | from password and key file | behind Touch ID or Windows Hello when "Remember the master password" is on, never the password |
 | Quick-unlock secret and token | the primary's keys sealed after a lock | 32 random bytes each | the secret in the service's memory only; the token in the app's session item behind the biometric |
 | Device key | the device settings container | 32 random bytes | the keychain, the vault, or a key file |
-| Admin key | the admin endpoint | 32 random bytes per service start | the keychain of the app and `tsm` |
+| Admin key | the admin endpoint | 32 random bytes per service start | the keychain of the app and `tsm`; where no keychain answers (`tsm` over SSH, a server), `admin-key` in the runtime directory (0600, the directory 0700, tmpfs on Linux; removed when the service stops); alone it administers nothing, the service also checks the program |
 | Bundle key | sealed fields on an admin connection | HKDF-SHA-256 over the admin key and both nonces | nowhere: made again for every connection |
 | Service identity key | who answers on the admin endpoint | ML-DSA-65 + Ed25519, at the service's first start | the login keychain (macOS), DPAPI (Windows), a 0600 file (Linux), or the system install's directory (Linux, Windows); its public key in `service-identity.json` and the admins' pin file |
 | One-time key | a claim's master password | ML-KEM-768 + X25519, per admin connection | the service's memory |
