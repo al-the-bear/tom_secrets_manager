@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.4
+
+- An interpreter started with `-c` (or `-e`) inside a cluster of short
+  options, as `ssh host 'bash -lc "…"'` starts a shell, is measured as the
+  interpreter alone: its inline command was taken for a script path, so a
+  `tsm get` grant named that text as its caller and, pinned, never matched
+  again.
+
 ## 0.62.3
 
 - A claim (the app's "Take over", `tsm`'s own claim) opens a `.tsmx`

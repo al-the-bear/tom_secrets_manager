@@ -129,6 +129,25 @@ void main() {
         at('/work', 'deploy.sh'),
       );
       expect(classify('/bin/sh', ['-c', 'tsm get x']).kind, 'interpreter');
+      // `-c` in a cluster of short options is still the inline command, as
+      // `ssh host 'bash -lc "…"'` starts it: no script of that name.
+      expect(
+        classify('/bin/bash', ['-lc', 'date; tsm get x']).kind,
+        'interpreter',
+      );
+      expect(classify('/bin/zsh', ['-ic', 'tsm get x']).kind, 'interpreter');
+      expect(
+        classify('/usr/bin/perl', ['-ne', 'print', 'in.txt']).kind,
+        'interpreter',
+      );
+      expect(
+        classify('/usr/bin/python3', ['-Ic', 'print(1)']).kind,
+        'interpreter',
+      );
+      expect(
+        classify('/bin/bash', ['-l', 'deploy.sh']).script,
+        at('/work', 'deploy.sh'),
+      );
       expect(
         classify('/usr/bin/pwsh', ['-NoProfile', '-File', 'a.ps1']).script,
         at('/work', 'a.ps1'),

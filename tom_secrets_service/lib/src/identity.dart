@@ -292,7 +292,8 @@ enum TomSecretsInterpreterRule {
   java,
 
   /// `ruby`, `perl`, the shells: the first argument that is no option, `-c`
-  /// / `-e` (no script).
+  /// / `-e`, also in a cluster of short options (`-lc`, `-ne`), (no
+  /// script).
   script,
 
   /// `pwsh -File x.ps1`, `-Command` (no script).
@@ -364,6 +365,20 @@ final class _Target {
 /// The first argument that is no option, after skipping [valueOptions]
 /// (options that take the next argument) and [stop] options (which mean no
 /// script: `-c`, `-e`, `-Command`).
+/// Whether [arg] is a cluster of short options (`-lc`, `-ne`) holding one
+/// of the single-letter [options] (`-c`, `-e`): `bash -lc "…"` runs an
+/// inline command as `bash -c` does, so its next argument is no script.
+bool _clusterHolds(String arg, Set<String> options) {
+  if (arg.length < 3 || !arg.startsWith('-') || arg.startsWith('--')) {
+    return false;
+  }
+  final letters = arg.substring(1);
+  if (!RegExp(r'^[A-Za-z]+$').hasMatch(letters)) return false;
+  return options.any(
+    (o) => o.length == 2 && o.startsWith('-') && letters.contains(o[1]),
+  );
+}
+
 int _firstOperand(
   List<String> args, {
   int from = 0,
@@ -372,7 +387,7 @@ int _firstOperand(
 }) {
   for (var i = from; i < args.length; i++) {
     final a = args[i];
-    if (stop.contains(a)) return -1;
+    if (stop.contains(a) || _clusterHolds(a, stop)) return -1;
     if (a == '--') return i + 1 < args.length ? i + 1 : -1;
     if (a.startsWith('-')) {
       if (valueOptions.contains(a)) i++;
@@ -407,7 +422,9 @@ _Target _target(
     case TomSecretsInterpreterRule.python:
       for (var i = 0; i < args.length; i++) {
         final a = args[i];
-        if (a == '-c') return const _Target();
+        if (a == '-c' || _clusterHolds(a, const {'-c'})) {
+          return const _Target();
+        }
         if (a == '-m' && i + 1 < args.length) {
           return _Target(
             script: args[i + 1],
