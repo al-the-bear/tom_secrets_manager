@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.4';
+const String tomSecretsServiceVersion = '0.62.5';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1115,6 +1115,25 @@ final class TomSecretsService
       );
       count++;
     }
+    // In server mode the key file holds the vaults' keys: without it the
+    // cached copies open nothing.
+    final keyFile = config.bootstrap.hostKeys;
+    final keyBytes = _hostKeysBytes;
+    final keyRevision = _hostKeysRevision;
+    if (keyFile != null &&
+        keyBytes != null &&
+        keyRevision != null &&
+        !keyRevision.startsWith('cache:')) {
+      await cache.put(
+        TomSecretsCachedVault(
+          locator: keyFile,
+          bytes: keyBytes,
+          head: keyRevision,
+          fetchedAt: DateTime.now().toUtc(),
+        ),
+      );
+      count++;
+    }
     return count;
   }
 
@@ -1907,6 +1926,10 @@ final class TomSecretsService
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
   String? _hostKeysRevision;
+
+  /// The bytes of [_hostKeys] as read from the remote (for the offline
+  /// cache), or null.
+  Uint8List? _hostKeysBytes;
   DateTime? _hostKeysNext;
 
   /// The key file's state for `status` (server mode): `current`, or
@@ -1974,6 +1997,7 @@ final class TomSecretsService
       await _takeSlotKey(trust, keychainCopy: false);
       await _takeUpVersions();
       _hostKeys = null;
+      _hostKeysBytes = null;
       _hostKeysRevision = null;
       await _fetchHostKeys();
       final keys = _hostKeys;
@@ -2020,6 +2044,7 @@ final class TomSecretsService
       _vaults.lock();
       _device = null;
       _hostKeys = null;
+      _hostKeysBytes = null;
       rethrow;
     }
     _startTimers();
@@ -2033,59 +2058,41 @@ final class TomSecretsService
   /// with this device's slot key, taken only when an approver recorded at
   /// pairing signed it, it names this host and it is not older than the
   /// version seen (kept in the device settings container). Whether a newer
-  /// one was taken; a refused one leaves the one held.
+  /// one was taken; a refused one leaves the one held. With the offline
+  /// cache on, the file taken is kept in it beside the vaults' copies, and a
+  /// start that cannot reach the remote and holds no key file takes the
+  /// cached one, checked the same way (state `offline` with its age): a
+  /// server then serves its vaults' cached copies read-only, as a desktop
+  /// serves its primary's.
   Future<bool> _fetchHostKeys() async {
     final locator = config.bootstrap.hostKeys!;
-    final trust = _trust;
-    if (trust == null) return false;
+    if (_trust == null) return false;
     _hostKeysNext = now.add(_vaults.refreshInterval);
     try {
       final revision = await _vaults.opener.revision(locator);
       if (_hostKeys != null && revision == _hostKeysRevision) {
         _hostKeysState = {..._hostKeysState, 'state': 'current'}
-          ..remove('reason');
+          ..remove('reason')
+          ..remove('fetchedAt');
         return false;
       }
       final bytes = await _vaults.opener.read(locator);
-      final seen = _device?.knownVersions.of(locator) ?? 0;
-      final held = _hostKeys?.version ?? 0;
-      final slot = await trust.slotKey();
-      TomSecretsHostKeys keys;
-      Future<TomSecretsHostKeys> open() => tomSecretsOpenHostKeys(
-        bytes,
-        host: config.host,
-        secret: slot,
-        trusted: [for (final a in trust.approvers) a.approverKey],
-        versionSeen: seen > held ? seen : held,
-      );
-      try {
-        try {
-          keys = await open();
-        } on TomSecretsHostKeysException catch (e) {
-          // An approver rotated its approver key and signed the file with
-          // the new one: its key-change statement in the file (signed by
-          // the old key this server recorded) is taken first.
-          if (e.reason != 'unsigned' || !await _takeHostKeysKeyChanges(bytes)) {
-            rethrow;
-          }
-          keys = await open();
-        }
-      } finally {
-        slot.dispose();
-      }
-      _hostKeys = keys;
-      _hostKeysRevision = revision;
+      await _takeHostKeysBytes(bytes, revision);
       _hostKeysState = {
         'state': 'current',
-        'version': keys.version,
-        'writer': ?keys.writer,
+        'version': _hostKeys!.version,
+        'writer': ?_hostKeys!.writer,
       };
-      await _device?.seeVersions({locator: keys.version});
-      log.info('host_keys_taken', {
-        'version': keys.version,
-        'vaults': keys.served.length,
-        'grants': keys.grants.length,
-      });
+      if (_device != null && settings.offlineCache) {
+        await _offlineCache.put(
+          TomSecretsCachedVault(
+            locator: locator,
+            bytes: bytes,
+            head: revision,
+            fetchedAt: DateTime.now().toUtc(),
+          ),
+        );
+      }
       return true;
     } on TomSecretsHostKeysException catch (e) {
       _hostKeysState = {
@@ -2099,6 +2106,11 @@ final class TomSecretsService
       final reason = tomSecretsIsFetchFailure(e)
           ? TomSecretsStoreState.offlineFor(e).wireName
           : 'missing';
+      if (_hostKeys == null &&
+          tomSecretsIsFetchFailure(e) &&
+          await _takeCachedHostKeys(locator, reason)) {
+        return true;
+      }
       _hostKeysState = {
         'state': 'unavailable',
         'reason': reason,
@@ -2107,6 +2119,77 @@ final class TomSecretsService
       log.info('host_keys_unavailable', {'reason': reason});
       return false;
     }
+  }
+
+  /// Opens the key file [bytes] read at [revision] and takes it
+  /// ([_fetchHostKeys]); throws [TomSecretsHostKeysException] when it is
+  /// refused.
+  Future<void> _takeHostKeysBytes(Uint8List bytes, String revision) async {
+    final locator = config.bootstrap.hostKeys!;
+    final trust = _trust!;
+    final seen = _device?.knownVersions.of(locator) ?? 0;
+    final held = _hostKeys?.version ?? 0;
+    final slot = await trust.slotKey();
+    TomSecretsHostKeys keys;
+    Future<TomSecretsHostKeys> open() => tomSecretsOpenHostKeys(
+      bytes,
+      host: config.host,
+      secret: slot,
+      trusted: [for (final a in trust.approvers) a.approverKey],
+      versionSeen: seen > held ? seen : held,
+    );
+    try {
+      try {
+        keys = await open();
+      } on TomSecretsHostKeysException catch (e) {
+        // An approver rotated its approver key and signed the file with
+        // the new one: its key-change statement in the file (signed by
+        // the old key this server recorded) is taken first.
+        if (e.reason != 'unsigned' || !await _takeHostKeysKeyChanges(bytes)) {
+          rethrow;
+        }
+        keys = await open();
+      }
+    } finally {
+      slot.dispose();
+    }
+    _hostKeys = keys;
+    _hostKeysRevision = revision;
+    _hostKeysBytes = bytes;
+    await _device?.seeVersions({locator: keys.version});
+    log.info('host_keys_taken', {
+      'version': keys.version,
+      'vaults': keys.served.length,
+      'grants': keys.grants.length,
+    });
+  }
+
+  /// The key file's copy in the offline cache, taken when the remote cannot
+  /// be reached ([reason]) and none is held; whether it was. Its revision is
+  /// not the remote's, so the next refresh that reaches the remote reads
+  /// the file again.
+  Future<bool> _takeCachedHostKeys(String locator, String reason) async {
+    if (_device == null || !settings.offlineCache) return false;
+    final cached = await _offlineCache.get(locator);
+    if (cached == null) return false;
+    try {
+      await _takeHostKeysBytes(cached.bytes, 'cache:${cached.head}');
+    } on TomSecretsHostKeysException catch (e) {
+      log.info('host_keys_cache_refused', {'reason': e.reason});
+      return false;
+    }
+    _hostKeysState = {
+      'state': 'offline',
+      'reason': reason,
+      'version': _hostKeys!.version,
+      'writer': ?_hostKeys!.writer,
+      'fetchedAt': cached.fetchedAt.toIso8601String(),
+    };
+    log.info('host_keys_from_cache', {
+      'version': _hostKeys!.version,
+      'ageMinutes': cached.ageAt(DateTime.now()).inMinutes,
+    });
+    return true;
   }
 
   /// Takes the key-change statements in the key file [bytes] whose old key
@@ -2909,6 +2992,7 @@ final class TomSecretsService
     _vaults.lock();
     _device = null;
     _hostKeys = null;
+    _hostKeysBytes = null;
     _hostKeysRevision = null;
     _hostKeysNext = null;
     _hostKeysState = const {'state': 'unavailable'};

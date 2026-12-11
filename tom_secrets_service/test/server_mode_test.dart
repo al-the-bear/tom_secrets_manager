@@ -16,12 +16,32 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import 'package:tom_core_storage/github.dart';
+import 'package:tom_core_storage/settings.dart';
+import 'package:tom_core_storage/tom_core_storage.dart';
+import 'package:tom_github_api/testing.dart';
+import 'package:tom_github_api/tom_github_api.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
+
+/// The network to the fake GitHub, which a test can take down.
+final class _Network extends http.BaseClient {
+  _Network(this.inner);
+
+  final http.Client inner;
+  bool down = false;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (down) throw const SocketException('demo: the network is down');
+    return inner.send(request);
+  }
+}
 
 Future<TomSecretsApproverKey> _approverKey(int seed) {
   final r = Random(seed);
@@ -272,6 +292,92 @@ void main() {
       );
       expect(coverage.hasAllowGrant, isTrue, reason: 'use ${i + 1}');
     }
+  });
+
+  test('a github: key file goes into the offline cache with the vaults; '
+      'an unlock without GitHub takes it from there and serves read-only, '
+      'state offline with its age (tsm_do16a)', () async {
+    const keyFile = 'github:al-the-bear/demo-vaults/hosts/demo-host.tsmx';
+    final github = FakeGitHubServer()..repo('al-the-bear/demo-vaults');
+    final network = _Network(github.client);
+    final keychain = TomInMemorySecretStore();
+    await keychain.write(
+      tomSecretsGitHubTokenHandle('al-the-bear', 'demo-vaults'),
+      'demo-keychain-token',
+    );
+    demo.bootstrap = TomSecretsBootstrap(
+      hostKeys: keyFile,
+      dataDirectory: '${demo.dir}/data',
+    );
+    final service = await demo.start(
+      policy: null,
+      keychain: keychain,
+      githubClient: network,
+    );
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    final sealed = await tomSecretsSealHostKeys(
+      teamOnly().withGrants([await grantForThisProcess()]),
+      writer: 'mbp',
+      signer: mbpKey,
+      serverSlot: await serverSlot(a),
+      written: DateTime.now().toUtc(),
+    );
+    final storage = TomGitHubStorage.withClient(
+      GitHubApiClient(
+        token: 'demo-seed',
+        httpClient: github.client,
+        baseUrl: FakeGitHubServer.baseUrl,
+        minMutativeInterval: Duration.zero,
+      ),
+      committer: tomSecretsDeviceCommitter('seed'),
+    );
+    await storage.commit(
+      keyFile,
+      TomChangeset.singleFile(sealed.file),
+      message: 'seed',
+    );
+    storage.close();
+    await a.request('reload');
+    expect(
+      service.statusReport()['hostKeys'],
+      containsPair('state', 'current'),
+    );
+
+    // The offline cache switched on (as an approver does over the link):
+    // the key file goes to the disk with the vaults' copies.
+    await service.writeSettings(
+      const TomSecretsDeviceSettings(offlineCache: true),
+    );
+    expect(
+      File(
+        TomSecretsOfflineCache(
+          Directory(demo.bootstrap.cacheDirectory),
+        ).fileFor(keyFile).path,
+      ).existsSync(),
+      isTrue,
+    );
+
+    // GitHub cannot be reached: a new unlock takes the cached key file.
+    network.down = true;
+    await a.request('lock');
+    await a.request('unlock');
+    final hostKeys = (service.statusReport()['hostKeys']! as Map)
+        .cast<String, Object?>();
+    expect(hostKeys['state'], 'offline');
+    expect(hostKeys['version'], 1);
+    expect(hostKeys['fetchedAt'], isA<String>());
+    final c = await client();
+    expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+
+    // Back online, the next refresh reads the remote file again.
+    network.down = false;
+    await a.request('reload');
+    expect(
+      service.statusReport()['hostKeys'],
+      containsPair('state', 'current'),
+    );
   });
 
   group('process hardening (tsm_vuln28)', () {

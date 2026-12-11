@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.62.5
+
+- A server keeps its key file in the offline cache with its vaults' copies
+  while the device setting `offlineCache` is on (also when an approver
+  switches it on over the link), and an unlock that cannot reach GitHub
+  takes the cached key file, checked in full, and serves the cached copies
+  read-only: `status.hostKeys` `state` `offline` with `fetchedAt`
+  (protocol.md 6.11). Before, such a server unlocked serving nothing.
+
 ## 0.62.4
 
 - An interpreter started with `-c` (or `-e`) inside a cluster of short
