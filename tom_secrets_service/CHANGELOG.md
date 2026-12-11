@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.62.6
+
+- A server whose key file is held while the remote cannot be reached
+  reports `status.hostKeys` `state` `offline` (with `fetchedAt` when it
+  came from the offline cache), as its vaults are, also after a refresh;
+  `unavailable` only when it holds none.
+
 ## 0.62.5
 
 - A server keeps its key file in the offline cache with its vaults' copies

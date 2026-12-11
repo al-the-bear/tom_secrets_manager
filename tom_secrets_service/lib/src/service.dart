@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.5';
+const String tomSecretsServiceVersion = '0.62.6';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2110,6 +2110,20 @@ final class TomSecretsService
           tomSecretsIsFetchFailure(e) &&
           await _takeCachedHostKeys(locator, reason)) {
         return true;
+      }
+      final held = _hostKeys;
+      if (held != null && tomSecretsIsFetchFailure(e)) {
+        // The key file held is still served: offline, as the vaults' copies
+        // are; a copy from the cache keeps when it was read.
+        _hostKeysState = {
+          'state': 'offline',
+          'reason': reason,
+          'version': held.version,
+          'writer': ?held.writer,
+          'fetchedAt': ?_hostKeysState['fetchedAt'],
+        };
+        log.info('host_keys_unavailable', {'reason': reason, 'held': true});
+        return false;
       }
       _hostKeysState = {
         'state': 'unavailable',

@@ -371,6 +371,14 @@ void main() {
     final c = await client();
     expect((await c.get('team/Api/Token')).text, 'demo-api-token');
 
+    // A refresh while still offline keeps serving it, and says so.
+    await a.request('reload');
+    final still = (service.statusReport()['hostKeys']! as Map)
+        .cast<String, Object?>();
+    expect(still['state'], 'offline');
+    expect(still['fetchedAt'], hostKeys['fetchedAt']);
+    expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+
     // Back online, the next refresh reads the remote file again.
     network.down = false;
     await a.request('reload');
