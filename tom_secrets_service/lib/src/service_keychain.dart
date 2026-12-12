@@ -54,13 +54,20 @@ bool tomSecretsIsDefaultDataDirectory(
 
 /// The service's keychain for the data directory [dataDirectory]. On macOS,
 /// in the user's default data directory, the legacy items are moved into it
-/// first ([migrated] hears the handles moved).
+/// first ([migrated] hears the handles moved). Elsewhere the OS store under
+/// [tomSecretsOsKeychainService]: the product's name for the user's own data
+/// directory, a name of its own for any other (a test's, the release smoke
+/// run's), so those never touch the user's items (tsm_do16b). [macOS]
+/// defaults to this system's.
 Future<TomSecretStore> tomSecretsServiceKeychain(
   String dataDirectory, {
   void Function(List<String> handles)? migrated,
+  bool? macOS,
 }) async {
-  if (!Platform.isMacOS) {
-    return TomDesktopSecretStore(service: tomSecretsKeychainService);
+  if (!(macOS ?? Platform.isMacOS)) {
+    return TomDesktopSecretStore(
+      service: tomSecretsOsKeychainService(dataDirectory: dataDirectory),
+    );
   }
   final store = TomSecretsKeychainBundleStore(
     TomSecretsKeychainBundle(

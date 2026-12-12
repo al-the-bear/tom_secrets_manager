@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.62.8
+
+- On Windows and Linux the OS keychain of a data directory other than the
+  user's own (a test's, the release smoke run's demo installation) is a
+  service name of its own (`tom-secrets-manager.<16 hex>`), so such a
+  service never reads, writes or deletes the user's own items.
+- An unlock of a `.tsmx` primary no held key opens answers `denied` reason
+  `needs_key` with `key: repositoryKey` (before: `internal`), and
+  `unlock {outerKey}` takes the emergency sheet's repository key (or a
+  format-2 recovery key); a refused password where no key file was held or
+  given says so (`keyFileHeld: false`). A key file and a format-1
+  repository key that opened the primary are kept in the keychain; a
+  recovery key never is.
+- Every keychain write and delete is in the operational log
+  (`keychain_write` / `keychain_delete`, the item's kind and a 12-hex
+  reference, never a value or the handle), and the `start` line names the
+  OS keychain it uses (`TomSecretsLoggedKeychain`).
+
 ## 0.62.7
 
 - `token.set` while locked, for the primary's own repository only: the

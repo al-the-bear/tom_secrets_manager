@@ -157,7 +157,15 @@ none.
 
 The desktop keychain items use the service name `tom-secrets-manager` (the
 macOS login keychain, the Secret Service on Linux, the Windows Credential
-Manager).
+Manager). On Linux and Windows that name is the user's own data
+directory's only: the service, `tsm` and the app with any other data
+directory (`TSM_DATA_DIR`: a test, the release smoke run's demo
+installation) use `tom-secrets-manager.<16 hex>`, the first 16 hex digits
+of SHA-256 over that directory's path (`tomSecretsOsKeychainService`), so
+they never read, write or delete the user's own items. The service logs
+every keychain write and delete (`keychain_write`, `keychain_delete`: the
+item's kind and a 12-hex reference, never a value or the handle), and its
+`start` line names the keychain it uses.
 
 On macOS each program keeps its secrets in **one** item it makes itself
 (`SecItemAdd`; the accounts beginning `tsm.keys.`, never migrated), whose

@@ -9,6 +9,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:io';
+
 import 'package:test/test.dart';
 import 'package:tom_core_storage/io.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
@@ -16,6 +18,17 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 import 'support/setup.dart';
 
 void main() {
+  test('on Windows and Linux the keychain of another data directory than '
+      'the user\'s own is a name of its own (tsm_do16b)', () async {
+    final dir = Directory.systemTemp.createTempSync('tsm_keychain_scope');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final store = await tomSecretsServiceKeychain(dir.path, macOS: false);
+    expect(store, isA<TomDesktopSecretStore>());
+    final service = (store as TomDesktopSecretStore).service;
+    expect(service, isNot(tomSecretsKeychainService));
+    expect(service, tomSecretsOsKeychainService(dataDirectory: dir.path));
+  });
+
   test('the OS keychain of this machine keeps the device key', () async {
     final store = TomDesktopSecretStore(service: 'tom-secrets-manager-test');
     if (!await store.isAvailable()) {

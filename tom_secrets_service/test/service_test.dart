@@ -751,6 +751,79 @@ void main() {
       expect((await again.request('status'))['locked'], isTrue);
     });
 
+    test('an unlock missing the primary\'s repository key is needs_key '
+        'naming it, one missing the key file says this device holds none; '
+        'both given from the emergency sheet unlock and are kept '
+        '(tsm_do16b)', () async {
+      final demo = await Demo.create(deviceKey: TomSecretsDeviceKeyMode.vault);
+      final keyFile = TomSecretsKeyFile.generate().toBytes();
+      final repositoryKey = TomSecretsRepositoryKey.generate();
+      final path = '${demo.dir}/primary.kdbx.tsmx';
+      final locator = TomSecretsVaultLocator.parse('file:$path');
+      final primary = tomSecretsNewVault(
+        tomSecretsVaultCredentials(password: primaryPassword, keyFile: keyFile),
+        'primary',
+        argon2: testArgon2,
+      );
+      File(path).writeAsBytesSync(
+        await tomSecretsEncodeStored(
+          locator.text,
+          primary,
+          outerKey: repositoryKey.toBase64(),
+        ),
+      );
+      demo.bootstrap = TomSecretsBootstrap(
+        primary: locator.text,
+        dataDirectory: '${demo.dir}/data',
+        deviceKey: TomSecretsDeviceKeyMode.vault,
+      );
+      // The keychain lost both (tsm_do16b: a test run deleted them).
+      final keychain = TomInMemorySecretStore();
+      final service = await demo.start(keychain: keychain);
+      final admin = await TomSecretsAdminClient.connect(
+        demo.runtime(),
+        demo.adminKey,
+      );
+      Matcher refused(String reason, String key, Object? value) => throwsA(
+        isA<TomSecretsAdminException>()
+            .having((e) => e.kind, 'kind', 'denied')
+            .having((e) => e.details['reason'], 'reason', reason)
+            .having((e) => e.details[key], key, value),
+      );
+      await expectLater(
+        admin.request('unlock', {'password': primaryPassword}),
+        refused('needs_key', 'key', 'repositoryKey'),
+      );
+      expect(service.isLocked, isTrue);
+      // The repository key alone: the key file is still missing.
+      await expectLater(
+        admin.request('unlock', {
+          'password': primaryPassword,
+          'outerKey': repositoryKey.toBase64(),
+        }),
+        refused('bad_password', 'keyFileHeld', false),
+      );
+      expect(await keychain.read(locator.repositoryKeyHandle), isNull);
+      await admin.request('unlock', {
+        'password': primaryPassword,
+        'keyFile': base64.encode(keyFile),
+        'outerKey': repositoryKey.toBase64(),
+      });
+      expect(service.isLocked, isFalse);
+      expect(
+        await keychain.read(locator.repositoryKeyHandle),
+        repositoryKey.toBase64(),
+      );
+      expect(
+        await keychain.read(locator.keyFileHandle),
+        base64.encode(keyFile),
+      );
+      await admin.request('lock');
+      // Kept: the master password alone unlocks again.
+      await admin.unlock(primaryPassword);
+      expect(service.isLocked, isFalse);
+    });
+
     test('a vault whose key does not open is needs_unlock; unlockStore opens '
         'it with its own password', () async {
       final demo = await Demo.create();

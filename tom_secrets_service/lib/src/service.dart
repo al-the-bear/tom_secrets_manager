@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
+import 'package:tom_core_storage/io.dart' show TomDesktopSecretStore;
 import 'package:tom_core_storage/settings.dart';
 import 'package:tom_core_storage/tom_core_storage.dart'
     show TomKeyRequiredException;
@@ -41,6 +42,7 @@ import 'link_client.dart';
 import 'link_server.dart';
 import 'lock_policy.dart';
 import 'log.dart';
+import 'logged_keychain.dart';
 import 'peer_identity.dart';
 import 'quick_unlock.dart';
 import 'relay_links.dart';
@@ -54,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.7';
+const String tomSecretsServiceVersion = '0.62.8';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -99,7 +101,7 @@ final class TomSecretsServiceConfig {
     DateTime Function()? clock,
     TomSecretsIdleSource? idleSource,
     Future<List<String>> Function()? localAddresses,
-    this.keychain,
+    TomSecretStore? keychain,
     this.policy,
     String? host,
     this.lockCheckInterval = const Duration(seconds: 15),
@@ -137,7 +139,8 @@ final class TomSecretsServiceConfig {
        idleSource = idleSource ?? tomSecretsSystemIdleSource(),
        localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
-       log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel);
+       log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
+       _keychain = keychain;
 
   /// The runtime directory.
   final TomSecretsRuntime runtime;
@@ -206,8 +209,17 @@ final class TomSecretsServiceConfig {
   /// grant maintenance (default [tomSecretsLocalAddresses]).
   final Future<List<String>> Function() localAddresses;
 
-  /// The OS keychain, or null where none is available.
-  final TomSecretStore? keychain;
+  final TomSecretStore? _keychain;
+
+  /// The OS keychain, or null where none is available; every write and
+  /// delete is in the operational log (tsm_do16b), never a value.
+  late final TomSecretStore? keychain = _keychain == null
+      ? null
+      : TomSecretsLoggedKeychain(
+          _keychain,
+          log,
+          name: _keychain is TomDesktopSecretStore ? _keychain.service : null,
+        );
 
   /// Who may read a value; null (the default): the service's own approvals
   /// and grants ([TomSecretsApprovals]).
@@ -567,6 +579,12 @@ final class TomSecretsService
       'platform': Platform.operatingSystem,
       'transport': config.inApp ? 'in-app' : runtime.transport.name,
       'host': config.host,
+      // The OS keychain it writes (Windows, Linux): the user's own, or a
+      // test's or scratch installation's name of its own (tsm_do16b).
+      'keychain': ?switch (config.keychain) {
+        TomSecretsLoggedKeychain(:final name?) => name,
+        _ => null,
+      },
       for (final e in service._hardening.entries) e.key: e.value,
       if (service._serverHardening case final s?) ...{
         'memoryLocked': s.memoryLocked,
@@ -2589,6 +2607,66 @@ final class TomSecretsService
         await keychain.write(vault.repositoryKeyHandle, outerKey);
       }
       log.info('keychain_keys_replaced', {'store': vault.fileName});
+    } on TomSecretStoreException catch (e) {
+      log.error('keychain_failed', e);
+    }
+  }
+
+  /// Whether the keychain holds the primary's key file (the unlock's
+  /// answer says so when the vault does not open, tsm_do16b).
+  Future<bool> _primaryKeyFileHeld() async {
+    final keychain = config.keychain;
+    if (keychain == null) return false;
+    // A store that says it is not available (a locked keychain) is not
+    // read, as at the unlock.
+    if (keychain is TomSecretStoreAvailability &&
+        !await (keychain as TomSecretStoreAvailability).isAvailable()) {
+      return false;
+    }
+    try {
+      final handle = TomSecretsVaultLocator.parse(
+        _primaryLocator,
+      ).keyFileHandle;
+      final value = await keychain.read(handle);
+      return value != null && value.isNotEmpty;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Keeps the key file and repository key an unlock carried (from the
+  /// emergency sheet, base64) in the keychain once they opened the primary,
+  /// so the next unlock takes the master password alone (tsm_do16b). A
+  /// format-2 primary's recovery key is never kept: it is the emergency
+  /// sheet's alone, and the device gets its own slot by a device change.
+  Future<void> _keepGivenPrimaryKeys({
+    String? keyFile,
+    String? outerKey,
+  }) async {
+    final keychain = config.keychain;
+    if (keychain == null || (keyFile == null && outerKey == null)) return;
+    try {
+      final vault = TomSecretsVaultLocator.parse(_primaryLocator);
+      if (keyFile != null) await keychain.write(vault.keyFileHandle, keyFile);
+      final held = _vaults.primaryName == null
+          ? null
+          : _vaults.heldStored(_vaults.primaryName!);
+      var formatOne = false;
+      if (held != null) {
+        try {
+          formatOne = tomSecretsOuterFormatOf(held) == tomSecretsOuterVersion;
+        } on TomSecretsOuterException {
+          formatOne = false;
+        }
+      }
+      if (outerKey != null && formatOne) {
+        await keychain.write(vault.repositoryKeyHandle, outerKey);
+      }
+      log.info('keychain_keys_given', {
+        'store': vault.fileName,
+        'keyFile': keyFile != null,
+        'repositoryKey': outerKey != null && formatOne,
+      });
     } on TomSecretStoreException catch (e) {
       log.error('keychain_failed', e);
     }
@@ -10911,27 +10989,58 @@ final class _AdminSession {
       case 'quickUnlock.remove':
         await _quickUnlockRemove(id, m);
       case 'unlock':
-        final keys = _keysOf(m);
-        if (keys == null) {
+        final outerKey = m['outerKey'];
+        final password = _keysOf(m);
+        if (password == null || (outerKey != null && outerKey is! String)) {
+          password?.dispose();
           connection.sendError(id, 'malformed', 'unlock needs a password', {
             'reason': 'password',
           });
           return;
         }
+        // The key file and the repository key from the emergency sheet,
+        // where this device does not hold them (tsm_do16b).
+        final keys = TomSecretsHeldKeys(
+          password: password.password,
+          keyFile: password.keyFile,
+          outerKey: outerKey == null
+              ? null
+              : TomProtectedValue.of(outerKey as String),
+        );
         if (!service.isLocked) {
           keys.dispose();
           connection.send({'op': 'ok', 'id': id});
           return;
         }
+        final keyFileHeld =
+            keys.keyFile != null || await service._primaryKeyFileHeld();
+        final given = (
+          keyFile: m['keyFile'] as String?,
+          outerKey: outerKey as String?,
+        );
         try {
           await service.unlockWithPassword(keys);
+          await service._keepGivenPrimaryKeys(
+            keyFile: given.keyFile,
+            outerKey: given.outerKey,
+          );
           connection.send({'op': 'ok', 'id': id});
         } on KdbxInvalidKeyException {
           service._authFailures++;
-          service.log.info('unlock_refused', {'reason': 'bad_password'});
-          connection.sendError(id, 'denied', 'the master password is wrong', {
+          service.log.info('unlock_refused', {
             'reason': 'bad_password',
+            'keyFileHeld': keyFileHeld,
           });
+          connection.sendError(
+            id,
+            'denied',
+            keyFileHeld
+                ? 'the master password is wrong'
+                : 'the master password is wrong, or the primary vault has '
+                      'a key file, which this device does not hold: give it '
+                      'from the emergency sheet',
+            {'reason': 'bad_password', 'keyFileHeld': keyFileHeld},
+          );
         } on Object catch (e) {
           _unlockFailed(service, connection, id, e);
         }
@@ -12572,6 +12681,24 @@ void _unlockFailed(
                 'the primary vault: unlock again once GitHub answers'
           : 'GitHub refused this device\'s token for the primary vault',
       {'reason': 'no_copy', 'repository': ?service.primaryRepository},
+    );
+    return;
+  }
+  if (e is TomKeyRequiredException) {
+    // The primary is outer encrypted and no key held opens it: the
+    // repository key (format 1) or this device's slot key (format 2) is
+    // gone from the keychain; the emergency sheet's repository or recovery
+    // key opens it (tsm_do16b).
+    service.log.info('unlock_refused', {
+      'reason': 'needs_key',
+      'key': 'repositoryKey',
+    });
+    connection.sendError(
+      id,
+      'denied',
+      'this device holds no key that opens the primary vault\'s file: give '
+          'its repository key (or recovery key) from the emergency sheet',
+      {'reason': 'needs_key', 'key': 'repositoryKey', 'detail': e.reason},
     );
     return;
   }

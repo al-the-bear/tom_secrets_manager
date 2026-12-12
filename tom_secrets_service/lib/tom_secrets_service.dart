@@ -38,6 +38,7 @@ export 'src/remote_admin.dart';
 export 'src/secret_frame.dart';
 export 'src/settings_change.dart';
 export 'src/service.dart';
+export 'src/logged_keychain.dart';
 export 'src/service_keychain.dart';
 export 'src/system_mode.dart';
 export 'src/token_check.dart';
