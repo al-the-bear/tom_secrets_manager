@@ -13,6 +13,11 @@ environment:
 executables:
   tom_secrets_service: tom_secrets_service
 
+# RFC 7515 Appendix A.2's published RSA example key, the GitHub App
+# source's test vector (not a secret).
+false_secrets:
+  - /test/derived_credentials_test.dart
+
 dependencies:
   # Vaults, stores, resolution, the vault cycle (the only way into KDBX goes
   # through the core and tom_kdbx_store).
