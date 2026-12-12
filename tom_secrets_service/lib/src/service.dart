@@ -54,7 +54,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.6';
+const String tomSecretsServiceVersion = '0.62.7';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -4418,6 +4418,62 @@ final class TomSecretsService
     _emit({'op': 'store_changed', 'store': store, 'revision': result.revision});
     if (store == _vaults.primaryName) await _approvals?.reload();
     return result;
+  }
+
+  /// Whether [repository] (`owner/name`) holds the primary vault this
+  /// device's bootstrap names (not in server mode).
+  bool isPrimaryRepository(String repository) =>
+      primaryRepository == repository;
+
+  /// The repository (`owner/name`) of the primary vault this device's
+  /// bootstrap names, or null (a `file:` primary, server mode).
+  String? get primaryRepository {
+    final named = config.bootstrap.primary;
+    if (named == null) return null;
+    final at = TomSecretsVaultLocator.parse(named);
+    return at is TomSecretsGitHubLocator ? at.repositorySlug : null;
+  }
+
+  /// `token.set` while locked (protocol.md 6.3): the token of the primary's
+  /// own repository, checked as [setGitHubToken] checks it and kept in the
+  /// device keychain with its expiry, where the next unlock takes it; no
+  /// store is fetched (the unlock does that). Throws as [setGitHubToken].
+  Future<({String where, DateTime? expiresAt})> setPrimaryTokenWhileLocked(
+    String repository,
+    String token,
+  ) async {
+    final at =
+        TomSecretsVaultLocator.parse(config.bootstrap.primary!)
+            as TomSecretsGitHubLocator;
+    final keychain = config.keychain;
+    if (keychain == null) {
+      throw UnsupportedError(
+        'no keychain on this device to keep the token of the primary\'s '
+        'repository in',
+      );
+    }
+    final expiresAt = await tomSecretsCheckGitHubToken(
+      owner: at.owner,
+      repository: at.repository,
+      token: token,
+      baseUrl: config.githubBaseUrl,
+      client: config.githubClient,
+    );
+    await keychain.write(at.tokenHandle, token);
+    if (expiresAt == null) {
+      await keychain.delete(at.tokenExpiryHandle);
+    } else {
+      await keychain.write(
+        at.tokenExpiryHandle,
+        expiresAt.toUtc().toIso8601String(),
+      );
+    }
+    log.info('token_set', {
+      'repository': repository,
+      'where': 'keychain',
+      'locked': true,
+    });
+    return (where: 'keychain', expiresAt: expiresAt);
   }
 
   /// Replaces the GitHub token of [repository] (`owner/name`, the
@@ -11951,12 +12007,19 @@ final class _AdminSession {
           });
           return;
         }
-        if (service.isLocked) {
+        // Locked, only the primary's own repository: an unlock that waits
+        // on a refused token gets a new one before it can open anything.
+        if (service.isLocked && !service.isPrimaryRepository(repository)) {
           connection.sendError(id, 'locked', 'unlock the service first');
           return;
         }
         try {
-          final set = await service.setGitHubToken(repository, token.trim());
+          final set = service.isLocked
+              ? await service.setPrimaryTokenWhileLocked(
+                  repository,
+                  token.trim(),
+                )
+              : await service.setGitHubToken(repository, token.trim());
           connection.send({
             'op': 'tokenSet',
             'id': id,
@@ -12508,7 +12571,7 @@ void _unlockFailed(
           ? 'GitHub cannot be reached, and this device keeps no copy of '
                 'the primary vault: unlock again once GitHub answers'
           : 'GitHub refused this device\'s token for the primary vault',
-      {'reason': 'no_copy'},
+      {'reason': 'no_copy', 'repository': ?service.primaryRepository},
     );
     return;
   }

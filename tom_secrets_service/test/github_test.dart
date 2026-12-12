@@ -2210,6 +2210,55 @@ void main() {
       expect(stores(service)['primary']!['state'], 'current');
     });
 
+    test('while locked, a token for the primary\'s own repository is '
+        'checked and kept for the unlock: an unlock that waited on a refused '
+        'token then opens; another repository waits for the unlock '
+        '(tsm_do16a)', () async {
+      network.refusedTokens.add('demo-keychain-token');
+      await start(unlock: false);
+      final waited = await refused(admin.unlock(primaryPassword));
+      expect(waited.kind, 'token_expired');
+      expect(waited.details['reason'], 'no_copy');
+      expect(waited.details['repository'], _repo);
+
+      // A refused token changes nothing, also while locked.
+      network.refusedTokens.add('demo-bad-token');
+      expect(
+        (await refused(
+          admin.request('token.set', {
+            'repository': _repo,
+            'token': 'demo-bad-token',
+          }),
+        )).details['reason'],
+        'token_refused',
+      );
+      // Another repository needs the primary's list: after the unlock.
+      expect(
+        (await refused(
+          admin.request('token.set', {
+            'repository': _otherRepo,
+            'token': 'demo-other-token-2',
+          }),
+        )).kind,
+        'locked',
+      );
+
+      final answer = await admin.request('token.set', {
+        'repository': _repo,
+        'token': 'demo-new-token',
+      });
+      expect(answer['op'], 'tokenSet');
+      expect(answer['where'], 'keychain');
+      expect(
+        await keychain.read(
+          tomSecretsGitHubTokenHandle('al-the-bear', 'demo-vaults'),
+        ),
+        'demo-new-token',
+      );
+      await admin.unlock(primaryPassword);
+      expect(await get('team/Api/Token'), 'token-1');
+    });
+
     test('malformed, an unknown repository, unreachable', () async {
       await start();
       expect(

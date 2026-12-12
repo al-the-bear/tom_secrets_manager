@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.7
+
+- `token.set` while locked, for the primary's own repository only: the
+  token is checked and kept in the keychain for the next unlock, so an
+  unlock that waits on a refused token (`token_expired`, reason `no_copy`,
+  now naming the `repository`) can be given a new one. Before, the token
+  could only be renewed after an unlock that could not happen.
+
 ## 0.62.6
 
 - A server whose key file is held while the remote cannot be reached
