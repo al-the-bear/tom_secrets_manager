@@ -10,6 +10,11 @@ repository: https://github.com/al-the-bear/tom_secrets_manager
 environment:
   sdk: ^3.10.8
 
+# pub.dev's secret scan: the GnuPG keys made for the PGP tests (demo keys,
+# no real secret) are fixtures, not leaks.
+false_secrets:
+  - /test/fixtures/gnupg/*.priv.asc
+
 dependencies:
   # The only way into KDBX (repository rule): the store's own KDBX types.
   tom_kdbx_store: ^0.2.6
