@@ -177,7 +177,11 @@ final class TomSecretsAccessAllowed extends TomSecretsAccess {
     this.grantId,
     this.approver,
     this.clientToken,
+    this.store,
   });
+
+  /// **[C]** The vault the approver picked for a new passkey.
+  final String? store;
 
   /// The grant that allowed it.
   final String? grantId;

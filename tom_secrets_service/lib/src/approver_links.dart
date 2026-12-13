@@ -232,6 +232,8 @@ final class TomSecretsApproverLinks {
         'approvalId': approvalId,
         'decision': answer.decision,
         'secret': answer.secret,
+        // A new passkey's vault, picked at a prompt without a home (5.8).
+        'store': ?answer.store,
       });
       return;
     }

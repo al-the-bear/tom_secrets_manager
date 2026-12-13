@@ -181,7 +181,12 @@ final class TomSecretsApprovalAnswer {
     this.withParent = false,
     this.pick,
     this.unit = false,
+    this.store,
   });
+
+  /// **[C]** For a new passkey's prompt without a home (protocol.md 5.8):
+  /// the vault the approver picked, one of the prompt's `vaults`.
+  final String? store;
 
   /// The lasting grant holds only while the client runs in the systemd
   /// unit it was measured in (`unit` of the request's identity,
@@ -1416,32 +1421,43 @@ final class TomSecretsApprovals
   /// **[C]** Asks the approvers to confirm a new passkey for [userName] at
   /// [rpId] that the browser host's page [url] creates (protocol.md 5.8,
   /// `approval_needed` with `passkeyCreate` and `confirmOnly`): answered
-  /// once or never, nothing written. Answers the approver, or the reason it
-  /// is not made: `no_approver` (none connected: a page cannot wait for an
-  /// approval code), `refused`, `timeout`.
-  Future<({String? approver, String? refusal})> askPasskeyCreate(
+  /// once or never, nothing written. [vaults] are the vaults that may take
+  /// it, [home] the one holding the site, if any; without it, among several
+  /// vaults, the approver picks one. Answers the approver and the vault
+  /// picked, or the reason it is not made: `no_approver` (none connected: a
+  /// page cannot wait for an approval code), `refused`, `timeout`.
+  Future<({String? approver, String? refusal, String? store})> askPasskeyCreate(
     TomSecretsAccessBatch batch, {
     required String url,
     required String rpId,
     required String userName,
+    List<String> vaults = const [],
+    String? home,
   }) async {
     if (!service.hasLocalApprover && _links.isEmpty) {
-      return (approver: null, refusal: 'no_approver');
+      return (approver: null, refusal: 'no_approver', store: null);
     }
     final answers = await _ask(
       batch,
       const [],
       confirmOnly: true,
       url: url,
-      passkeyCreate: {'rpId': rpId, 'userName': userName, 'url': url},
+      passkeyCreate: {
+        'rpId': rpId,
+        'userName': userName,
+        'url': url,
+        'vaults': vaults,
+        'home': ?home,
+      },
     );
     final answer = answers.firstOrNull;
     if (answer is TomSecretsAccessAllowed) {
-      return (approver: answer.approver, refusal: null);
+      return (approver: answer.approver, refusal: null, store: answer.store);
     }
     return (
       approver: null,
       refusal: answer is TomSecretsAccessDenied ? answer.reason : 'timeout',
+      store: null,
     );
   }
 
@@ -1516,10 +1532,20 @@ final class TomSecretsApprovals
       return;
     }
     if (w.passkeyCreate != null) {
-      // A new passkey: this one only, nothing written as a grant.
+      // A new passkey: this one only, nothing written as a grant. Without
+      // a home among several vaults the approver names the vault.
       if (answer.decision == 'once') {
+        final vaults = (w.passkeyCreate!['vaults'] as List?)?.cast<String>();
+        final home = w.passkeyCreate!['home'] as String?;
+        final store = answer.store;
+        if (store != null && !(vaults ?? const []).contains(store)) {
+          throw ArgumentError('$store is no vault this passkey may go into');
+        }
+        if (store == null && home == null && (vaults?.length ?? 0) > 1) {
+          throw ArgumentError('a new passkey without a home names its store');
+        }
         _close(w, 'approved', [
-          TomSecretsAccessAllowed(approver: answer.approver),
+          TomSecretsAccessAllowed(approver: answer.approver, store: store),
         ]);
       } else if (answer.decision == 'never') {
         _close(w, 'denied', [const TomSecretsAccessDenied('refused')]);
@@ -2839,6 +2865,7 @@ final class TomSecretsApprovals
               pin: m['pin'],
               approver: session.peerDevice,
               pick: m['pick'] as String?,
+              store: m['store'] as String?,
             ),
             // A remote approver's lasting decision comes as its own grant.
             lasting: false,

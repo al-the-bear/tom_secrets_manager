@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.63.0
+
+- `passkeyCreate` (protocol.md 5.8): the prompt names the vaults that may
+  take the new passkey (`passkeyCreate.vaults`) and the one holding the
+  site (`home`), if any. Without a home among several vaults the approver
+  picks the vault: `approve` carries `store` (also over the approval link),
+  and an answer without it, or naming another vault, is refused. The key
+  pair is made before the prompt; a refused prompt keeps nothing of it.
+
 ## 0.62.8
 
 - On Windows and Linux the OS keychain of a data directory other than the

@@ -315,10 +315,14 @@ void main() {
     });
     final event = await needed;
     expect(event['confirmOnly'], isTrue);
+    // The team vault holds the site's login: its home; the system primary
+    // takes no passkey.
     expect(event['passkeyCreate'], {
       'rpId': 'shop.example.org',
       'userName': 'demo-shopper',
       'url': 'https://shop.example.org/signup',
+      'vaults': ['team'],
+      'home': 'team',
     });
     expect(event['refs'], isEmpty);
     await expectLater(
@@ -395,6 +399,69 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('passkeyCreate of a site no vault holds, among several vaults: the '
+      'prompt names the vaults and no home; the answer names the vault, '
+      'which keeps it in a new login', () async {
+    // The primary as a personal vault: two vaults may take a passkey.
+    final primary = await KdbxFormat().read(
+      File(demo.primaryPath).readAsBytesSync(),
+      tomSecretsVaultCredentials(password: primaryPassword),
+    );
+    TomSecretsMetadata(kind: TomSecretsVaultKind.personal).writeTo(primary);
+    File(demo.primaryPath).writeAsBytesSync(await primary.save());
+    final service = await start(policy: null);
+    final raw = await host(service);
+    final needed = admin.events.firstWhere((e) => e['op'] == 'approval_needed');
+    final created = answer(raw, {
+      'op': 'passkeyCreate',
+      'id': 1,
+      'url': 'https://new.example.net/signup',
+      'rpId': 'new.example.net',
+      'userId': _b64(utf8.encode('newcomer-handle')),
+      'userName': 'newcomer',
+      'algorithms': [-7],
+    });
+    final event = await needed;
+    final prompt = (event['passkeyCreate']! as Map).cast<String, Object?>();
+    expect(prompt['vaults'], unorderedEquals(['primary', 'team']));
+    expect(prompt.containsKey('home'), isFalse);
+    // Confirmed without a vault, or with one it may not go into: refused.
+    for (final store in [null, 'nowhere']) {
+      await expectLater(
+        admin.request('approve', {
+          'approvalId': event['approvalId'],
+          'decision': 'once',
+          'secret': 'ref',
+          'store': ?store,
+        }),
+        throwsA(isA<TomSecretsAdminException>()),
+      );
+    }
+    await admin.request('approve', {
+      'approvalId': event['approvalId'],
+      'decision': 'once',
+      'secret': 'ref',
+      'store': 'team',
+    });
+    final made = await created;
+    expect(made['op'], 'passkeyCreated', reason: '$made');
+    final team = await KdbxFormat().read(
+      File(demo.teamPath).readAsBytesSync(),
+      tomSecretsVaultCredentials(password: teamPassword),
+    );
+    final kept = tomSecretsPasskeysIn(
+      team,
+    ).where((p) => p.passkey.relyingParty == 'new.example.net').single;
+    expect(kept.passkey.userName, 'newcomer');
+    final inPrimary = tomSecretsPasskeysIn(
+      await KdbxFormat().read(
+        File(demo.primaryPath).readAsBytesSync(),
+        tomSecretsVaultCredentials(password: primaryPassword),
+      ),
+    ).where((p) => p.passkey.relyingParty == 'new.example.net');
+    expect(inPrimary, isEmpty);
   });
 
   test('passkeyCreate: an excluded credential, an algorithm not made here, '

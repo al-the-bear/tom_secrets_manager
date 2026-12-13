@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.62.8';
+const String tomSecretsServiceVersion = '0.63.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -8541,6 +8541,28 @@ final class _ClientSession {
       });
       return;
     }
+    // The key pair is made before the prompt, so the prompt can name the
+    // vault that holds the site (its home) or ask for one (5.8); a refused
+    // prompt keeps nothing of it.
+    final made = await tomSecretsCreatePasskey(
+      rpId: request.rpId,
+      userHandle: userHandle,
+      userName: userName.isEmpty ? null : userName,
+      algorithms: algorithms.cast<int>(),
+    );
+    final candidates = {
+      for (final store in resolver.stores)
+        if (store.metadata.kind != TomSecretsVaultKind.system)
+          store.name: store.file,
+    };
+    if (candidates.isEmpty) {
+      _auditLookup(what, 'unavailable:no_vault');
+      connection.sendError(id, 'unavailable', 'no vault may take it', {
+        'reason': 'no_vault',
+      });
+      return;
+    }
+    final ownHome = tomSecretsPasskeyHomeOf(candidates, made.passkey);
     final answer = await policy.askPasskeyCreate(
       TomSecretsAccessBatch(
         identity: _identity!,
@@ -8552,6 +8574,8 @@ final class _ClientSession {
       url: request.url,
       rpId: request.rpId,
       userName: userName,
+      vaults: candidates.keys.toList(),
+      home: ownHome,
     );
     if (answer.refusal != null) {
       _auditLookup(what, 'denied:${answer.refusal}');
@@ -8560,20 +8584,8 @@ final class _ClientSession {
       });
       return;
     }
-    final made = await tomSecretsCreatePasskey(
-      rpId: request.rpId,
-      userHandle: userHandle,
-      userName: userName.isEmpty ? null : userName,
-      algorithms: algorithms.cast<int>(),
-    );
-    final vaults = service.vaults.resolver;
-    final candidates = {
-      for (final store in vaults?.stores ?? const <TomSecretsStore>[])
-        if (store.metadata.kind != TomSecretsVaultKind.system)
-          store.name: store.file,
-    };
-    final home = tomSecretsPasskeyHome(candidates, made.passkey);
-    if (home == null) {
+    final home = ownHome ?? answer.store ?? candidates.keys.first;
+    if (!candidates.containsKey(home)) {
       _auditLookup(what, 'unavailable:no_vault');
       connection.sendError(id, 'unavailable', 'no vault may take it', {
         'reason': 'no_vault',
@@ -9644,6 +9656,7 @@ final class _AdminSession {
           withParent: withParent,
           pick: m['pick'] is String ? m['pick'] as String : null,
           unit: unit,
+          store: m['store'] is String ? m['store'] as String : null,
         );
         try {
           // A paired host's prompt goes back over its approval link.
