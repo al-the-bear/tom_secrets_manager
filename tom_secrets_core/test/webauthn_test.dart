@@ -427,6 +427,8 @@ void main() {
     );
     expect(tomSecretsPasskeyHome({}, passkey), isNull);
     expect(tomSecretsPasskeyHome({'a': a, 'b': b}, passkey), 'a');
+    // No vault holds the site: no home of its own (the user is asked).
+    expect(tomSecretsPasskeyHomeOf({'a': a, 'b': b}, passkey), isNull);
     b.body.rootGroup.addEntry(
       KdbxEntry.create(b, b.body.rootGroup)..setString(
         KdbxKeyCommon.URL,
@@ -434,8 +436,10 @@ void main() {
       ),
     );
     expect(tomSecretsPasskeyHome({'a': a, 'b': b}, passkey), 'b');
+    expect(tomSecretsPasskeyHomeOf({'a': a, 'b': b}, passkey), 'b');
     tomSecretsKeepPasskey(c, passkey);
     expect(tomSecretsPasskeyHome({'a': a, 'b': b, 'c': c}, passkey), 'c');
+    expect(tomSecretsPasskeyHomeOf({'a': a, 'b': b, 'c': c}, passkey), 'c');
   });
 
   test('which relying parties a page may use', () {

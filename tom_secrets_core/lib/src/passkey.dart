@@ -401,11 +401,11 @@ bool _ofSite(KdbxEntry e, String relyingParty) {
 }
 
 /// **[C]** The vault of [candidates] (store name → its file, the vaults a
-/// new passkey may go into) that takes [passkey]: the one holding a passkey
-/// of the same relying party and user handle, else one with a login of the
-/// site (outside its recycle bin), else the first. Null without
-/// candidates.
-String? tomSecretsPasskeyHome(
+/// new passkey may go into) that is [passkey]'s own: the one holding a
+/// passkey of the same relying party and user handle, else one with a login
+/// of the site (outside its recycle bin); null when none is. The apps ask
+/// the user for the vault then, unless there is only one candidate.
+String? tomSecretsPasskeyHomeOf(
   Map<String, KdbxFile> candidates,
   TomSecretsPasskey passkey,
 ) {
@@ -426,8 +426,16 @@ String? tomSecretsPasskeyHome(
             g.groups.any(holds));
     if (holds(value.body.rootGroup)) return key;
   }
-  return candidates.keys.firstOrNull;
+  return null;
 }
+
+/// **[C]** The vault of [candidates] that takes [passkey]: its own
+/// ([tomSecretsPasskeyHomeOf]), else the first. Null without candidates.
+String? tomSecretsPasskeyHome(
+  Map<String, KdbxFile> candidates,
+  TomSecretsPasskey passkey,
+) =>
+    tomSecretsPasskeyHomeOf(candidates, passkey) ?? candidates.keys.firstOrNull;
 
 /// **[C]** Keeps [passkey] in [file]: in the login entry of its relying
 /// party and user name that has no passkey yet (its URL's host the relying

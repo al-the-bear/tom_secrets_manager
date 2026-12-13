@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.78
+
+- `tomSecretsPasskeyHomeOf`: a new passkey's own vault (the one holding a
+  passkey of the site and user, else a login of the site), null when no
+  vault holds the site; the apps then ask the user for the vault.
+  `tomSecretsPasskeyHome` keeps answering the first vault as the fallback.
+
 ## 0.2.77
 
 - A vault save reaches GitHub in about 1.4 s in place of about 8:
