@@ -176,7 +176,7 @@ final class TomSecretsDeviceSettings {
     this.offlineCache = false,
     this.memoryOnlyApplied = true,
     this.keyExpiryWarningDays = 14,
-    this.approvalTimeout = const Duration(seconds: 60),
+    this.approvalTimeout = const Duration(minutes: 3),
     this.codeTimeout = const Duration(minutes: 5),
     this.approvalLink,
     this.remoteAdmin,
@@ -350,7 +350,9 @@ final class TomSecretsDeviceSettings {
   /// How many days before a key expires the reminders start.
   final int keyExpiryWarningDays;
 
-  /// How long a request waits for an unlock or an approval.
+  /// How long a request waits for an unlock or an approval: 3 minutes by
+  /// default, time enough to switch to another machine's app, read the
+  /// prompt and decide.
   final Duration approvalTimeout;
 
   /// How long an approval code is valid.

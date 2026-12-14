@@ -1788,6 +1788,19 @@ final class TomSecretsApprovals
     bool save = true,
     TomSecretsGrantStore? into,
   }) async {
+    final grant = await signGrant(spec);
+    if (_held.containsKey(grant['id'])) return grant;
+    await storeGrants(spec['host']! as String, [grant], save: save, into: into);
+    return grant;
+  }
+
+  /// Signs the grant [spec] (as [addGrant] takes it) with this device's
+  /// approver key, without keeping it anywhere yet: [storeGrants] keeps it.
+  /// On a server in server mode a grant of its own is held at once
+  /// (protocol.md 6.11) and sent to its approvers. A paired host's lasting
+  /// answer is signed first, sent over the approval link, then stored, so
+  /// the host has it before a server's key file is written (seconds).
+  Future<Map<String, Object?>> signGrant(Map<String, Object?> spec) async {
     final primary = service.primary;
     // Server mode (protocol.md 6.11): a lasting answer given on the server
     // itself holds for it until its approvers write it into its key file;
@@ -1820,27 +1833,40 @@ final class TomSecretsApprovals
       _held[grant['id']! as String] = grant;
       _sendToApprovers({'op': 'held', 'grant': grant});
       service.log.info('grant_held', {'grantId': grant['id']});
-      return grant;
     }
-    final host = spec['host']! as String;
-    if (into != null) {
-      into.write(host, TomSecretsSignedKind.grant, grant);
-    } else {
-      await _withStore(
-        host,
-        (store) async => store.write(host, TomSecretsSignedKind.grant, grant),
-        save: save,
-      );
-    }
-    if (host == service.host) {
-      _grants.add(TomSecretsGrant._(grant, key.keyId));
-    }
-    service.log.info('grant_added', {
-      'host': spec['host'],
-      'grantId': grant['id'],
-      'decision': spec['decision'],
-    });
     return grant;
+  }
+
+  /// Keeps [grants] of [host], signed by [signGrant]: in a server's key
+  /// file (one write), else in the primary's group ([save]: the primary
+  /// saved after them); [into] is the store of a change already running.
+  Future<void> storeGrants(
+    String host,
+    List<Map<String, Object?>> grants, {
+    bool save = true,
+    TomSecretsGrantStore? into,
+  }) async {
+    if (grants.isEmpty) return;
+    void writeAll(TomSecretsGrantStore store) {
+      for (final grant in grants) {
+        store.write(host, TomSecretsSignedKind.grant, grant);
+      }
+    }
+
+    if (into != null) {
+      writeAll(into);
+    } else {
+      await _withStore(host, (store) async => writeAll(store), save: save);
+    }
+    final keyId = (await service.trust.approverKey()).keyId;
+    for (final grant in grants) {
+      if (host == service.host) _grants.add(TomSecretsGrant._(grant, keyId));
+      service.log.info('grant_added', {
+        'host': host,
+        'grantId': grant['id'],
+        'decision': grant['decision'],
+      });
+    }
   }
 
   /// Answers [request], one of the requests [host] published for its

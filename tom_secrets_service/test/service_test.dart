@@ -1362,7 +1362,7 @@ void main() {
       expect(answer['stores'], ['primary', 'team']);
       final device = (answer['device']! as Map).cast<String, Object?>();
       expect(device['refreshMinutes'], 5);
-      expect(device['approvalTimeoutSeconds'], 60);
+      expect(device['approvalTimeoutSeconds'], 180);
       expect((device['serviceLock']! as Map)['mode'], 'idle');
     });
 

@@ -19,6 +19,20 @@ void main() {
     expect(d.keyExpiryWarningDays, 14);
   });
 
+  test('the approval timeout is 3 minutes by default: time to answer on '
+      'another machine (tsm_ux9)', () {
+    expect(
+      const TomSecretsDeviceSettings().approvalTimeout,
+      const Duration(minutes: 3),
+    );
+    expect(
+      TomSecretsDeviceSettings.fromJson(
+        const {},
+      ).toJson()['approvalTimeoutSeconds'],
+      180,
+    );
+  });
+
   test('a round trip keeps every value; a missing field takes its default', () {
     final s = TomSecretsDeviceSettings.fromJson({
       ...const TomSecretsDeviceSettings().toJson(),

@@ -292,7 +292,7 @@ e.g. `serviceLock.idleSeconds`.
 | `refreshMinutes` | int, 0..1440 | 5 | the refresh interval; 0 switches the timer off |
 | `offlineCache` | bool | `false` | whether fetched files are also kept on the disk, so the service starts without GitHub; off, the vaults are in memory only and a save GitHub cannot take waits in memory; turning it off overwrites and deletes the files |
 | `keyExpiryWarningDays` | int, 1..365 | 14 | days before a GitHub token's expiry the reminders start |
-| `approvalTimeoutSeconds` | int, 5..3600 | 60 | how long a request waits for an unlock while the app is attached, or for the answer of an attached or linked approver |
+| `approvalTimeoutSeconds` | int, 5..3600 | 180 | how long a request waits for an unlock while the app is attached, or for the answer of an attached or linked approver |
 | `codeTimeoutSeconds` | int, 60..3600 | 300 | how long an approval code is valid, and how long a request waits for one when no approver is connected |
 | `approvalLink` | `address:port`, may be cleared | no link | where this host's approval link listens (a VPN or LAN address, never all interfaces; next unlock) |
 | `remoteAdmin` | `address:port`, may be cleared | off | where a standalone service listens for the manager apps paired with it (protocol.md 6.9), locked or not, at once; every interface (`0.0.0.0`) only when written so; the in-app service never listens. `tsm remote enable` / `disable` write it |

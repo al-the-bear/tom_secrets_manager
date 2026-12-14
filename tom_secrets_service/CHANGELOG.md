@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.63.1
+
+- A lasting answer to a paired host's prompt (`always`, `confirm`,
+  `never`, a helper's pick) is signed, sent over the approval link (the
+  grants, then `approve`) and only then kept: before, the grants were
+  written first, and a server's key file takes seconds on GitHub, so a
+  request answered late in its wait timed out on the host although its
+  grant was written. `Approvals.signGrant` and `storeGrants` split
+  `addGrant`; a server's grants of one answer are one key-file write.
+- The approval timeout's default is 3 minutes (tom_secrets_core 0.2.79).
+
 ## 0.63.0
 
 - `passkeyCreate` (protocol.md 5.8): the prompt names the vaults that may

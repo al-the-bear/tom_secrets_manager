@@ -318,6 +318,40 @@ void main() {
     expect(srv.approvals!.grants.map((g) => g.id), [grant['id']]);
   });
 
+  test('an always over the link reaches srv before its key file is '
+      'written: srv answers its request even when the write fails '
+      'afterwards (tsm_ux9)', () async {
+    await pair();
+    await serveTeam();
+    await adminA.request('subscribe');
+    final needed = adminA.events.firstWhere(
+      (e) => e['op'] == 'approval_needed',
+    );
+    final c = await clientOnB();
+    final value = c.get('team/Api/Token');
+    final event = await needed;
+    // The key file cannot be written now: only the order lets srv answer.
+    final file = File(keyFilePath());
+    final folder = file.parent;
+    await Process.run('chmod', ['444', file.path]);
+    await Process.run('chmod', ['555', folder.path]);
+    addTearDown(() async {
+      await Process.run('chmod', ['755', folder.path]);
+      await Process.run('chmod', ['644', file.path]);
+    });
+    final answer = adminA.request('approve', {
+      'approvalId': event['approvalId'],
+      'decision': 'always',
+      'secret': 'ref',
+    });
+    expect(
+      (await value.timeout(const Duration(seconds: 20))).text,
+      'demo-api-token',
+    );
+    await expectLater(answer, throwsA(isA<TomSecretsAdminException>()));
+    expect(await fileGrants(), isEmpty, reason: 'the write failed');
+  }, testOn: '!windows');
+
   test('approvals.watch.answer and approval.issue with a lasting decision '
       'write the server\'s key file', () async {
     await pair(link: false);

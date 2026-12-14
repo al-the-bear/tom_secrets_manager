@@ -1194,7 +1194,7 @@ this machine and the paired approvers over the approval link; the first
 answer wins. A lasting answer becomes a grant signed by the approving
 device. Prompts are rate-limited: one per identity and reference, at most
 three per identity, and three refusals in ten minutes hold the identity
-back ten minutes. The approval timeout is 60 seconds by default.
+back ten minutes. The approval timeout is 3 minutes by default.
 
 **Approval codes.** With no approver within reach, the request shows a
 10-character base32 code derived from the host, the request and its id. A

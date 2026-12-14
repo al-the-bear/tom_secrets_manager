@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.79
+
+- The approval timeout's default (`approvalTimeoutSeconds`) is 3 minutes in
+  place of 60 seconds: an approver often answers on another machine, which
+  takes switching to it, reading the prompt and deciding.
+
 ## 0.2.78
 
 - `tomSecretsPasskeyHomeOf`: a new passkey's own vault (the one holding a

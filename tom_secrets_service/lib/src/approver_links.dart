@@ -200,11 +200,12 @@ final class TomSecretsApproverLinks {
           'a pick is answered once, always or confirm with a login',
         );
       }
+      Map<String, Object?>? grant;
       if (answer.decision == 'always' || answer.decision == 'confirm') {
         final identity = TomSecretsIdentity.fromJson(
           (event['identity']! as Map).cast<String, Object?>(),
         );
-        final grant = await approvals.addGrant({
+        grant = await approvals.signGrant({
           'host': link.host,
           'subject': tomSecretsGrantSubject(identity, answer),
           'secret': answer.pick,
@@ -220,6 +221,8 @@ final class TomSecretsApproverLinks {
         'secret': answer.secret,
         'pick': ?answer.pick,
       });
+      // Kept once the host has it: a server's key file takes seconds.
+      if (grant != null) await approvals.storeGrants(link.host, [grant]);
       return;
     }
     if (event['confirmOnly'] == true) {
@@ -290,9 +293,12 @@ final class TomSecretsApproverLinks {
       ssh: (event['ssh'] as Map?)?.cast<String, Object?>(),
     );
     final pin = answer.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+    // Signed, sent over the link, then kept: the host has the answer before
+    // a server's key file is written (seconds), so its request does not
+    // time out while the approver writes.
     final grants = [
       for (final secret in secrets)
-        await approvals.addGrant({
+        await approvals.signGrant({
           'host': link.host,
           'subject': subject,
           'secret': secret,
@@ -305,9 +311,8 @@ final class TomSecretsApproverLinks {
           // Only when started by the systemd unit it was measured in
           // (protocol.md 7.3).
           if (answer.unit && answer.decision != 'never') 'unit': ?identity.unit,
-        }, save: false),
+        }),
     ];
-    await service.savePrimary();
     for (final (i, grant) in grants.indexed) {
       await link.request({
         'op': 'grant',
@@ -329,6 +334,7 @@ final class TomSecretsApproverLinks {
         'pin': ?answer.pin,
       });
     }
+    await approvals.storeGrants(link.host, grants);
   }
 
   /// **[C]** Answers the paired host's device change [qualified]

@@ -355,7 +355,7 @@ desktop session never locks itself.
 **A client while the service is locked.** With `wait` set and an admin
 subscribed to events, the service sends the admins `unlock_needed`, the
 client `progress` (`unlock`), and answers once unlocked, or `locked` after
-the approval timeout (60 seconds by default). With no subscribed admin, or
+the approval timeout (3 minutes by default). With no subscribed admin, or
 `wait` false, the client gets `locked` at once.
 
 ## A client's `get`
@@ -412,7 +412,7 @@ sequenceDiagram
 `once` answers this request only; `always` and `folder` write a grant;
 `never` refuses. The first approver to answer wins. Fails with: `denied`
 `refused` (three refusals in ten minutes hold the identity back),
-`timeout` (60 seconds by default), `locked` when the service locks
+`timeout` (3 minutes by default), `locked` when the service locks
 meanwhile, `rate_limited` `too_many_prompts`.
 
 ### An approval code

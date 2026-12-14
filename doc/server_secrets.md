@@ -503,7 +503,7 @@ on where the approvers are: the app on the same machine, a paired desktop
 over the approval link, a trusted device that turns an approval code into
 a token, or a trusted device that watches the server through the vault
 repository. The first answer wins, from wherever it comes. A request
-waits 60 seconds by default (`approvalTimeoutSeconds`); a waiting request
+waits 3 minutes by default (`approvalTimeoutSeconds`); a waiting request
 with an approval code waits as long as its code (`codeTimeoutSeconds`,
 five minutes by default).
 
