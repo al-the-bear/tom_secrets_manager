@@ -83,6 +83,21 @@ final class TomSecretsApproverLinks {
       for (final e in l.waiting.entries) l.forApps(e.key, e.value),
   ];
 
+  /// The key file and store states the hosts last sent over their links
+  /// (`hosts.state`, protocol.md 9.7): per host, when it came, whether its
+  /// link is open now, its `hostKeys` (server mode) and `stores`.
+  List<Map<String, Object?>> get hostStates => [
+    for (final l in _links.values)
+      if (l.hostState case final state?)
+        {
+          'host': l.host,
+          'received': l.hostStateReceived!.toUtc().toIso8601String(),
+          'connected': l.session != null,
+          'hostKeys': ?state['hostKeys'],
+          'stores': state['stores'] ?? const <Object?>[],
+        },
+  ]..sort((a, b) => '${a['host']}'.compareTo('${b['host']}'));
+
   /// The hosts a session is open to.
   List<String> get connected => [
     for (final l in _links.values)
@@ -423,6 +438,11 @@ final class _HostLink {
 
   TomSecretsLinkSession? session;
   final Map<String, Map<String, Object?>> waiting = {};
+
+  /// The key file and store states the host last sent (`hostState`), and
+  /// when; kept when its session ends, so the app shows them as of then.
+  Map<String, Object?>? hostState;
+  DateTime? hostStateReceived;
   final Map<int, Completer<Map<String, Object?>>> _answers = {};
   int _nextId = 0;
   bool _stopped = false;
@@ -536,6 +556,13 @@ final class _HostLink {
         if (id is! String || m['host'] != host) return;
         waiting[id] = m;
         _service.emitToApprovers(forApps(id, m));
+      case 'hostState' when m['host'] == host && m['stores'] is List:
+        hostState = {
+          'hostKeys': ?(m['hostKeys'] is Map ? m['hostKeys'] : null),
+          'stores': m['stores'],
+        };
+        hostStateReceived = _service.now;
+        _service.emitToApprovers({'op': 'host_state', 'host': host});
       case 'approval_closed':
         final id = m['approvalId'];
         if (id is! String || waiting.remove(id) == null) return;

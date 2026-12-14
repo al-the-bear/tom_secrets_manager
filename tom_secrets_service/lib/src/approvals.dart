@@ -159,6 +159,12 @@ abstract interface class TomSecretsApprovalHost {
   /// the primary vault quickly while any waits (protocol.md 7.5).
   void waitingChanged();
 
+  /// This host's key file state (server mode, as `status.hostKeys` without
+  /// its locator) and its stores' states (as `status.stores`), which it
+  /// sends its approvers over the approval link (`hostState`, protocol.md
+  /// 9.7) so their apps show a headless server's state.
+  Map<String, Object?> get hostState;
+
   /// Sends [message] (a `revoke` or `grant`) to the paired [host] over its
   /// approval link, when it is open; whether the host took it. Where the
   /// link is not open the host takes it from the primary at its next
@@ -2060,6 +2066,16 @@ final class TomSecretsApprovals
     });
   }
 
+  /// Sends the approvers connected this host's key file and store states
+  /// (`hostState`, protocol.md 9.7): the service calls it when they change.
+  void sendHostState() => _sendToApprovers(_hostStateMessage());
+
+  Map<String, Object?> _hostStateMessage() => {
+    'op': 'hostState',
+    'host': service.host,
+    ...service.hostState,
+  };
+
   void _sendToApprovers(Map<String, Object?> message) {
     for (final link in _links) {
       unawaited(
@@ -2707,6 +2723,8 @@ final class TomSecretsApprovals
     for (final event in waitingEvents) {
       unawaited(session.send(event));
     }
+    // The key file and stores as they stand (protocol.md 9.7).
+    unawaited(session.send(_hostStateMessage()));
     for (final w in _changes.values) {
       if (w.approvers.contains(session.peerDevice)) {
         unawaited(session.send(w.event(service.host)));

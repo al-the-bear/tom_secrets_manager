@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.64.0
+
+- A host tells its approvers its key file's state (server mode) and its
+  stores' states over the approval link (`hostState`, protocol.md 9.7):
+  when an approver connects and whenever they change (`Approvals.
+  sendHostState`, from the store-state events and every key-file fetch).
+  The approver keeps the last per host, tells its apps (`host_state`) and
+  answers `hosts.state` (when it came, whether the link is open, the key
+  file and the stores), so the app shows a headless server offline with
+  its cached copy's age.
+
 ## 0.63.1
 
 - A lasting answer to a paired host's prompt (`always`, `confirm`,

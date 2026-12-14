@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.63.1';
+const String tomSecretsServiceVersion = '0.64.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2082,7 +2082,17 @@ final class TomSecretsService
   /// cached one, checked the same way (state `offline` with its age): a
   /// server then serves its vaults' cached copies read-only, as a desktop
   /// serves its primary's.
+  /// [_fetchHostKeys], then this host's state sent to its approvers when it
+  /// changed (`hostState`, protocol.md 9.7).
   Future<bool> _fetchHostKeys() async {
+    try {
+      return await _fetchHostKeysOnce();
+    } finally {
+      _hostStateChanged();
+    }
+  }
+
+  Future<bool> _fetchHostKeysOnce() async {
     final locator = config.bootstrap.hostKeys!;
     if (_trust == null) return false;
     _hostKeysNext = now.add(_vaults.refreshInterval);
@@ -4454,7 +4464,32 @@ final class TomSecretsService
     }
   }
 
-  void _emitState(TomSecretsStoreStatus status) => _emit({
+  /// What [hostState] answered when it was last sent to the approvers.
+  String? _hostStateSent;
+
+  /// Sends [hostState] to the approvers connected when it differs from what
+  /// was sent last (a store's or the key file's state changed).
+  void _hostStateChanged() {
+    final approvals = _approvals;
+    if (approvals == null) return;
+    final now = jsonEncode(hostState);
+    if (now == _hostStateSent) return;
+    _hostStateSent = now;
+    approvals.sendHostState();
+  }
+
+  @override
+  Map<String, Object?> get hostState => {
+    if (serverMode) 'hostKeys': {..._hostKeysState},
+    'stores': [for (final s in _vaults.status) s.toJson()],
+  };
+
+  void _emitState(TomSecretsStoreStatus status) {
+    _emitStateEvent(status);
+    _hostStateChanged();
+  }
+
+  void _emitStateEvent(TomSecretsStoreStatus status) => _emit({
     'op': 'store_state',
     'store': status.name,
     'state': status.state.wireName,
@@ -6817,6 +6852,11 @@ final class TomSecretsService
       });
     }
   }
+
+  /// What `hosts.state` answers: the key file and store states the hosts
+  /// this device approves for last sent over the approval link.
+  List<Map<String, Object?>> get hostStates =>
+      _approverLinks?.hostStates ?? const [];
 
   /// What `audit.hosts` answers: per host this device approves for (and
   /// any other it holds a chain of), how far its chain is held and
@@ -9266,6 +9306,7 @@ final class _AdminSession {
     'grants.list',
     'audit.query',
     'audit.hosts',
+    'hosts.state',
     'audit.host.query',
     'audit.verify',
     'approvals.list',
@@ -9962,6 +10003,14 @@ final class _AdminSession {
           'op': 'auditRecords',
           'id': id,
           'records': [for (final r in records) r.toJson()],
+        });
+      // The states the hosts this device approves for sent over their
+      // approval links (protocol.md 9.7).
+      case 'hosts.state':
+        connection.send({
+          'op': 'hostsState',
+          'id': id,
+          'hosts': service.hostStates,
         });
       // The hosts' audit chains this device holds (protocol.md 7.7).
       case 'audit.hosts':
@@ -12586,6 +12635,7 @@ final class _AdminSession {
           'approvers.cliSwitch' ||
           'audit.query' ||
           'audit.hosts' ||
+          'hosts.state' ||
           'audit.host.query' ||
           'audit.verify' ||
           'approvals.watch' ||

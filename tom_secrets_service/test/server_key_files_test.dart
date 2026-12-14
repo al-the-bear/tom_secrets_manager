@@ -352,6 +352,59 @@ void main() {
     expect(await fileGrants(), isEmpty, reason: 'the write failed');
   }, testOn: '!windows');
 
+  test('srv sends its key file and vault states over the link (hostState); '
+      'mbp keeps them per host, says so (host_state) and answers hosts.state; '
+      'a change on srv reaches mbp (tsm_ux13)', () async {
+    await pair();
+    await serveTeam();
+    Future<Map<String, Object?>?> srvState() async {
+      final answer = await adminA.request('hosts.state');
+      final hosts = (answer['hosts']! as List).cast<Map<String, Object?>>();
+      return hosts.where((h) => h['host'] == 'srv').firstOrNull;
+    }
+
+    await until(() async {
+      final s = await srvState();
+      final stores = (s?['stores'] as List?) ?? const [];
+      return stores.any((t) => (t as Map)['name'] == 'team');
+    }, 'mbp holds srv\'s state with its vault team');
+    final state = (await srvState())!;
+    expect(state['connected'], isTrue);
+    expect(DateTime.parse(state['received']! as String), isNotNull);
+    expect((state['hostKeys']! as Map)['state'], 'current');
+    final team = (state['stores']! as List).cast<Map>().singleWhere(
+      (t) => t['name'] == 'team',
+    );
+    expect(team['state'], 'current');
+
+    // The key file gone on srv: its state changes, and mbp hears of it.
+    await adminA.request('subscribe');
+    final told = adminA.events.firstWhere(
+      (e) => e['op'] == 'host_state' && e['host'] == 'srv',
+    );
+    final file = File(keyFilePath());
+    final aside = File('${file.path}.aside');
+    await file.rename(aside.path);
+    addTearDown(() async {
+      if (await aside.exists()) await aside.rename(file.path);
+    });
+    try {
+      await adminB.request('reload');
+    } on TomSecretsAdminException {
+      // The reload may say the key file is unavailable; the state follows.
+    }
+    await told.timeout(const Duration(seconds: 15));
+    await until(
+      () async =>
+          ((await srvState())?['hostKeys'] as Map?)?['state'] != 'current',
+      'mbp holds srv\'s new key file state',
+    );
+    final keys = (await srvState())!['hostKeys']! as Map;
+    expect(keys['state'], 'unavailable');
+    expect(keys['reason'], 'missing');
+    expect(keys.containsKey('locator'), isFalse, reason: 'never sent');
+  });
+
   test('approvals.watch.answer and approval.issue with a lasting decision '
       'write the server\'s key file', () async {
     await pair(link: false);
