@@ -212,15 +212,27 @@ final class TomSecretsHostApprover {
       );
 }
 
+/// A relay server a read-only server may put into (protocol.md 6.14): its
+/// id (`tsm:<url>`) and the instance token the approver gave for it.
+typedef TomSecretsServerRelayGrant = ({String relay, String token});
+
+/// How far an approver device holds a server's audit chain (protocol.md
+/// 6.14, `server.auditAcks`).
+typedef TomSecretsAuditAck = ({String device, int seq});
+
 /// The key file's server section (protocol.md 6.14): where the server's
-/// control files are and how its owner laid them out. Members this version
-/// does not know are kept as they were read, so a writer passes them on.
+/// control files are, how its owner laid them out, whether it writes to
+/// any repository, the relays it sends through and the approvers'
+/// acknowledgements of its audit. Members this version does not know are
+/// kept as they were read, so a writer passes them on.
 final class TomSecretsHostKeysServer {
   /// The section with [layout] and [control].
   const TomSecretsHostKeysServer({
     this.layout,
     this.control,
     this.readOnly = false,
+    this.relays = const [],
+    this.auditAcks = const [],
     this.other = const {},
   });
 
@@ -233,8 +245,49 @@ final class TomSecretsHostKeysServer {
   /// Whether the server writes nothing to any repository.
   final bool readOnly;
 
+  /// The relay servers (`tsm:`) whose mailboxes the server may put into,
+  /// each with its instance token.
+  final List<TomSecretsServerRelayGrant> relays;
+
+  /// Per approver device, how far it holds the server's audit chain.
+  final List<TomSecretsAuditAck> auditAcks;
+
   /// The members this version does not read.
   final Map<String, Object?> other;
+
+  /// The highest entry an approver acknowledged here, or 0.
+  int get auditAcked => auditAcks.fold(0, (m, a) => a.seq > m ? a.seq : m);
+
+  /// This section with [readOnly], [relays], [auditAcks], [layout] or
+  /// [control] replaced (a field left out stays).
+  TomSecretsHostKeysServer copyWith({
+    bool? readOnly,
+    List<TomSecretsServerRelayGrant>? relays,
+    List<TomSecretsAuditAck>? auditAcks,
+    TomSecretsServerLayout? layout,
+    String? control,
+  }) => TomSecretsHostKeysServer(
+    layout: layout ?? this.layout,
+    control: control ?? this.control,
+    readOnly: readOnly ?? this.readOnly,
+    relays: relays ?? this.relays,
+    auditAcks: auditAcks ?? this.auditAcks,
+    other: other,
+  );
+
+  /// This section with [device]'s acknowledgement at [seq] (a lower one
+  /// than it gave before is kept as it was).
+  TomSecretsHostKeysServer acknowledged(String device, int seq) {
+    final had = auditAcks.where((a) => a.device == device).firstOrNull;
+    if (had != null && had.seq >= seq) return this;
+    return copyWith(
+      auditAcks: [
+        for (final a in auditAcks)
+          if (a.device != device) a,
+        (device: device, seq: seq),
+      ],
+    );
+  }
 
   /// The section as the key file holds it.
   Map<String, Object?> toJson() => {
@@ -242,6 +295,22 @@ final class TomSecretsHostKeysServer {
     'readOnly': readOnly,
     'layout': ?layout?.wireName,
     'control': ?control,
+    if (relays.isNotEmpty)
+      'relays': [
+        for (final r in relays) {'relay': r.relay, 'token': r.token},
+      ],
+    if (auditAcks.isNotEmpty)
+      'auditAcks': [
+        for (final a in auditAcks) {'device': a.device, 'seq': a.seq},
+      ],
+  };
+
+  static const _known = {
+    'layout',
+    'control',
+    'readOnly',
+    'relays',
+    'auditAcks',
   };
 
   /// The section of [json].
@@ -250,12 +319,29 @@ final class TomSecretsHostKeysServer {
         layout: TomSecretsServerLayout.of(json['layout'] as String?),
         control: json['control'] as String?,
         readOnly: json['readOnly'] == true,
+        relays: [
+          for (final r in (json['relays'] as List? ?? const []))
+            if (r case {
+              'relay': final String relay,
+              'token': final String token,
+            })
+              (relay: relay, token: token),
+        ],
+        auditAcks: [
+          for (final a in (json['auditAcks'] as List? ?? const []))
+            if (a case {'device': final String device, 'seq': final int seq})
+              (device: device, seq: seq),
+        ],
         other: {
           for (final MapEntry(:key, :value) in json.entries)
-            if (!const {'layout', 'control', 'readOnly'}.contains(key))
-              key: value,
+            if (!_known.contains(key)) key: value,
         },
       );
+
+  @override
+  String toString() =>
+      'TomSecretsHostKeysServer(${layout?.wireName}, $control, '
+      'readOnly: $readOnly, ${relays.length} relays, ***)';
 }
 
 /// What a server's key file holds (protocol.md 6.10).

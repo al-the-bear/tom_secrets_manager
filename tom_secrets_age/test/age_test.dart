@@ -340,4 +340,26 @@ void _writer() {
       );
     });
   });
+
+  test('a member key from a seed is the key of that seed', () async {
+    final key = await TomSecretsMemberKey.generate();
+    final seed = key.seed.extractBytes();
+    final again = await TomSecretsMemberKey.fromSeed(seed);
+    expect(again.recipient.fingerprint, key.recipient.fingerprint);
+    final file = await tomSecretsAgeEncrypt(utf8.encode('demo'), [
+      key.recipient,
+    ]);
+    expect(
+      utf8.decode(
+        await tomSecretsAgeDecrypt(file, [TomSecretsAgeHybridIdentity(again)]),
+      ),
+      'demo',
+    );
+    expect(
+      () => TomSecretsMemberKey.fromSeed([1, 2, 3]),
+      throwsA(isA<TomSecretsMemberKeyException>()),
+    );
+    key.dispose();
+    again.dispose();
+  });
 }

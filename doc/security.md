@@ -1631,10 +1631,10 @@ or made a server from now on gets one (L1–L4 below, never in the primary's
 repository), a server on L0 moves off without a stop (`host.control.move`,
 the Pairing screen's "Control location…"), and `tsm doctor` flags a server
 still on L0 and a control location shared with a writable server.
-Read-only servers, the relay route and the server's own token checks are
-specified and not built yet: until then every server writes its waiting
-requests and audit into its control location, and its token is the one its
-pairing gave.
+Read-only servers and the relay route are built too. The server's own
+token checks are specified and not built yet: until then a server's token
+is the one its pairing gave, so make it a read-only one yourself (Contents:
+read, Metadata: read) when you give it.
 
 A new server is **read-only** by default: its token only reads, it refuses
 saves and writes nothing to any repository, and

@@ -2159,12 +2159,43 @@ The key file's server section (protocol.md 6.14); members it does not read are k
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsHostKeysServer({layout, control, readOnly, other})` | constructor | A section. |
+| `TomSecretsHostKeysServer({layout, control, readOnly, relays, auditAcks, other})` | constructor | A section. |
 | `layout` | `TomSecretsServerLayout?` | The layout of the control location. |
 | `control` | `String?` | The control location, or null beside the primary. |
 | `readOnly` | `bool` | Whether the server writes nothing to any repository. |
+| `relays` | `List<TomSecretsServerRelayGrant>` | The relay servers (`tsm:`) whose mailboxes it puts into, each with its instance token. |
+| `auditAcks` | `List<TomSecretsAuditAck>` | Per approver device, how far it holds the server's audit chain. |
+| `auditAcked` | `int` | The highest acknowledged entry, or 0. |
+| `copyWith({readOnly, relays, auditAcks, layout, control})` | `TomSecretsHostKeysServer` | With those replaced. |
+| `acknowledged(device, seq)` | `TomSecretsHostKeysServer` | With `device`'s acknowledgement at `seq` (itself when it acknowledged as far already). |
 | `other` | `Map<String, Object?>` | The members this version does not read. |
 | `toJson()` / `fromJson(json)` | — | As the key file holds it. |
+
+---
+
+### Typedefs of the server section
+
+| Typedef | Definition | Description |
+| --- | --- | --- |
+| `TomSecretsServerRelayGrant` | `({String relay, String token})` | A relay a read-only server may put into, with its instance token. |
+| `TomSecretsAuditAck` | `({String device, int seq})` | How far an approver device holds a server's audit chain. |
+
+---
+
+### Server mail
+
+`lib/src/server_mail.dart`: what a read-only server sends its approvers through their relay mailboxes (protocol.md 6.14), each package an `age` file to one approver device's slot key as a recipient.
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerMailKind` | enum | `waiting`, `withdrawn`, `audit`; `of(text)`. |
+| `TomSecretsServerMail` | final class | `host`, `kind`, `sent`, `waiting` (the signed `tsm-waiting-v1`), `approvalIds`, `entries`, `heads`; factories `waiting(host, object, {sent})`, `withdrawn(host, ids, {sent})`, `audit(host, entries, heads, {sent})`; `toJson()` / `fromJson(json)` (`serverMail`). |
+| `TomSecretsServerMailException` | final class | `reason` (`no_slot`, `malformed`), `message`. |
+| `tomSecretsSlotRecipient(slot)` | `TomSecretsAgeRecipient` | A slot public key as a hybrid `age` recipient. |
+| `tomSecretsSlotMailbox(slot)` | `String` | The relay mailbox of that device: the recipient's fingerprint. |
+| `tomSecretsSlotMemberKey(pair)` | `Future<TomSecretsMemberKey>` | The member key of a slot key pair, which reads and proves its mailbox; the caller disposes it. |
+| `tomSecretsSealServerMail(mail, {to})` | `Future<Uint8List>` | The package to one slot key. |
+| `tomSecretsOpenServerMail(bytes, {me})` | `Future<TomSecretsServerMail>` | The package opened with a slot's member key; throws `TomSecretsServerMailException`. |
 
 ---
 
@@ -2420,6 +2451,8 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsWaitingPath` | `String tomSecretsWaitingPath(String host)` | The file of a host's waiting requests beside the primary vault, `waiting/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |
 | `tomSecretsSealWaiting` | `Future<Uint8List> tomSecretsSealWaiting({required String host, required List<Map<String, Object?>> requests, required DateTime published, required TomSecretsApproverKey signer, required List<TomSecretsSlotPublicKey> readers})` | The file of a host's waiting requests: signed with its own approver key and encrypted as a format-2 outer file to the readers' slot keys (its approvers' and its own); kept within the limits, oldest left out first. |
 | `tomSecretsOpenWaiting` | `Future<TomSecretsWaitingList> tomSecretsOpenWaiting(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required TomSecretsApproverPublicKey hostKey})` | A host's waiting requests from its file, opened with this device's slot secret and taken only when the host's approver key signed them; throws `TomSecretsWaitingException`. |
+| `tomSecretsSignWaiting` | `Future<Map<String, Object?>> tomSecretsSignWaiting({required String host, required List<Map<String, Object?>> requests, required DateTime published, required TomSecretsApproverKey signer})` | The signed object `tsm-waiting-v1` of a host's waiting requests (within the limits): what the waiting file seals and what a read-only server puts into its approvers' relay mailboxes. |
+| `tomSecretsVerifyWaiting` | `Future<TomSecretsWaitingList> tomSecretsVerifyWaiting(Map<String, Object?> object, {required String host, required TomSecretsApproverPublicKey hostKey})` | A host's waiting requests from the signed object, taken only when its approver key signed it; throws `TomSecretsWaitingException`. |
 | `tomSecretsSignedObjectKey` | `String tomSecretsSignedObjectKey(TomSecretsSignedKind kind, Map<String, Object?> o)` | The key a grant store keeps `o` under: a grant's id, `revoke <grantId>`, `approval <code>`, `keychange <newKeyId>`. |
 | `tomSecretsSignedKindOf` | `TomSecretsSignedKind? tomSecretsSignedKindOf(Map<String, Object?> o)` | The kind of a signed object by its members (`code`, `grantId`, `oldKeyId`, `subject`), or null. |
 | `tomSecretsHostKeysPath` | `String tomSecretsHostKeysPath(String host)` | A server's key file beside the primary vault, `hosts/<host>.tsmx`; throws `ArgumentError` for a host name that is no single path segment. |

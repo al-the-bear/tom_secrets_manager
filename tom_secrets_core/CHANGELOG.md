@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.82
+
+- Read-only servers (protocol.md 6.14): the key file's server section holds
+  the relays a server puts into (`relays`, `TomSecretsServerRelayGrant`)
+  and the approvers' acknowledgements of its audit (`auditAcks`,
+  `acknowledged`, `auditAcked`); `server_mail.dart`: the packages it puts
+  into its approvers' relay mailboxes (`TomSecretsServerMail` waiting /
+  withdrawn / audit), sealed with `age` to a slot key as a recipient, the
+  mailbox named by its fingerprint (`tomSecretsSlotMailbox`) and read with
+  the slot's member key (`tomSecretsSlotMemberKey`, tom_secrets_age
+  0.1.2's `fromSeed`); the waiting object signed and verified on its own
+  (`tomSecretsSignWaiting`, `tomSecretsVerifyWaiting`).
+
 ## 0.2.81
 
 - A server's control location (protocol.md 6.14): `TomSecretsServerLayout`

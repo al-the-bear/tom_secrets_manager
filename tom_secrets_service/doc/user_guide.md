@@ -463,8 +463,8 @@ reminders' days, are in the configuration reference's
 ## Server mode
 
 A server can run without the primary vault: its `bootstrap.yaml` names its
-key file instead (`host_keys: <locator of hosts/<host>.tsmx>`, next to the
-primary), which its approvers write and which holds exactly what it serves:
+key file instead (`host_keys: <locator of hosts/<host>.tsmx>`, in its
+control location), which its approvers write and which holds exactly what it serves:
 its vaults' keys and tokens, its grants and approval records, its
 approvers' public keys and the configuration of its vaults (protocol.md
 6.10, 6.11).
@@ -484,8 +484,21 @@ approvers' public keys and the configuration of its vaults (protocol.md
   missing or refused stays unlocked and serves what it took last, nothing
   at first.
 - **The refresh** fetches the key file before the vaults: a newer one adds,
-  re-keys or drops vaults and replaces the grants. Requests waiting with an
-  approval code are published beside the primary as usual.
+  re-keys or drops vaults and replaces the grants. A writable server
+  publishes requests waiting with an approval code in its control location.
+- **Read-only** (protocol.md 6.14; the default for a key file written from
+  now on): the server writes to no repository. Every write is refused
+  (`denied`, reason `read_only`: a save, an edit, a waiting file, an audit
+  batch), the refresh only reads. A request that waits goes to the
+  approvers over the approval link when one is connected, else as a signed
+  package into each approver device's mailbox on the relay servers its key
+  file names (put with the instance token in the file, withdrawn by a
+  second package once it ended), else nowhere: route `no_route` in
+  `approvals.list` and the audit, the approval code shown. Its audit goes
+  over the link, else into the mailboxes every five minutes; an approver
+  that took a batch writes how far it holds the chain into the key file
+  (`server.auditAcks`), which counts as acknowledged. `status.control`
+  names the routes it has (`link`, `relay`, `no_route`).
 - **Moving into it.** A server paired with `tsm pair --server` runs in
   server mode from the start. One paired before unlocks the primary and
   is moved in two steps. On a desktop that approves for it, the Pairing

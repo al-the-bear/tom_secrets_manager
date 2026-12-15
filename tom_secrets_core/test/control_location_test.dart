@@ -176,13 +176,13 @@ void main() {
           const TomSecretsHostKeysServer(
             layout: TomSecretsServerLayout.perType,
             control: 'github:demo-owner/demo-type',
-            other: {'relays': []},
+            other: {'future': []},
           ),
         ),
       );
       expect(read.server!.layout, TomSecretsServerLayout.perType);
       expect(read.server!.control, 'github:demo-owner/demo-type');
-      expect(read.server!.other, {'relays': []});
+      expect(read.server!.other, {'future': []});
       expect(read.moved, isNull);
     });
 

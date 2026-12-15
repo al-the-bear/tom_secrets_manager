@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.65.0';
+const String tomSecretsServiceVersion = '0.66.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2189,14 +2189,191 @@ final class TomSecretsService
         (server?.control == null ? TomSecretsServerLayout.besidePrimary : null);
     final readOnly = server?.readOnly ?? false;
     final linked = _approvals?.approversConnected ?? false;
+    final routes = <String>{
+      if (linked) 'link',
+      for (final r in server?.relays ?? const <TomSecretsServerRelayGrant>[])
+        if (!_unreachableRelays.contains(r.relay)) 'relay',
+      if (!readOnly) 'control',
+    }.toList();
     return {
       'location': tomSecretsControlOfKeyFile(locator),
       'layout': ?layout?.wireName,
       'readOnly': readOnly,
-      'routes': [if (linked) 'link', if (!readOnly) 'control'],
+      'routes': routes.isEmpty ? const ['no_route'] : routes,
       if (layout == TomSecretsServerLayout.besidePrimary)
         'warnings': ['control_beside_primary'],
     };
+  }
+
+  /// Whether this is a server in server mode whose key file says it is
+  /// read-only (protocol.md 6.14): it writes nothing to any repository.
+  bool get readOnlyServer =>
+      serverMode && (_hostKeys?.server?.readOnly ?? false);
+
+  /// How each waiting request of a read-only server reached its approvers
+  /// (`link`, `relay`, `no_route`), by approval id.
+  final Map<String, String> _waitingRoutes = {};
+
+  /// The waiting requests a read-only server put into the relay mailboxes
+  /// and has not withdrawn yet.
+  final Set<String> _mailedWaiting = {};
+
+  /// The relays a put into failed last (not a route in `status.control`
+  /// until one into them works again).
+  final Set<String> _unreachableRelays = {};
+
+  /// How the waiting request [approvalId] reached the approvers, or null
+  /// (not a read-only server's).
+  String? waitingRoute(String approvalId) => _waitingRoutes[approvalId];
+
+  /// The approvers' slot keys a read-only server sends its mail to: those
+  /// its key file lists that it recorded at pairing with the same approver
+  /// key.
+  List<TomSecretsSlotPublicKey> _mailApprovers() => [
+    for (final a in _hostKeys?.approvers ?? const <TomSecretsHostApprover>[])
+      if (trust.approver(a.device) case final recorded?
+          when recorded.approverKey.keyId == a.approverKey.keyId)
+        a.slotKey,
+  ];
+
+  /// The relay server [grant] names, with the instance token the key file
+  /// gives (one client per relay and token while the service runs).
+  TomSecretsRelay _mailRelay(TomSecretsServerRelayGrant grant) {
+    final build = config.linkRelayFor;
+    if (build != null) return build(grant.relay, grant.token);
+    final key = '${grant.relay}\u0000${grant.token}';
+    return _serverRelays[key] ??= TomSecretsServerRelay(
+      TomSecretsRelayId.parse(grant.relay),
+      token: grant.token,
+    );
+  }
+
+  /// Puts [mail] into the mailbox of every approver on every relay the key
+  /// file names; whether at least one put went through.
+  Future<bool> _sendMail(TomSecretsServerMail mail) async {
+    final approvers = _mailApprovers();
+    final relays = _hostKeys?.server?.relays ?? const [];
+    var sent = false;
+    for (final grant in relays) {
+      var reached = false;
+      for (final slot in approvers) {
+        try {
+          await _mailRelay(grant).put(
+            TomSecretsMailboxItem(
+              recipient: tomSecretsSlotMailbox(slot),
+              itemId: tomSecretsNewInboxName(now: now),
+              bytes: await tomSecretsSealServerMail(mail, to: slot),
+              expires: now.add(tomSecretsInboxExpiry),
+            ),
+          );
+          reached = true;
+        } on Object catch (e) {
+          log.info('mail_put_failed', {
+            'relay': grant.relay,
+            'kind': mail.kind.name,
+            'error': e.runtimeType.toString(),
+          });
+        }
+      }
+      if (reached) {
+        _unreachableRelays.remove(grant.relay);
+        sent = true;
+      } else {
+        _unreachableRelays.add(grant.relay);
+      }
+    }
+    return sent;
+  }
+
+  /// A read-only server's waiting requests (protocol.md 6.14): over the
+  /// approval link when an approver is connected (its prompts go there), else
+  /// the signed list into each approver's relay mailbox, once per new
+  /// request, and a withdrawal once a request ended; with neither the
+  /// request waits with its approval code, route `no_route` (also in the
+  /// audit).
+  Future<void> _mailWaiting(TomSecretsApprovals approvals) async {
+    final requests = approvals.publishedRequests;
+    final ids = {for (final r in requests) '${r['approvalId']}'};
+    _waitingRoutes.removeWhere((id, _) => !ids.contains(id));
+    final ended = _mailedWaiting.difference(ids).toList();
+    try {
+      if (ended.isNotEmpty &&
+          await _sendMail(
+            TomSecretsServerMail.withdrawn(host, ended, sent: now),
+          )) {
+        _mailedWaiting.removeAll(ended);
+        log.info('waiting_withdrawn', {'requests': ended.length});
+      }
+      final fresh = ids.difference(_mailedWaiting);
+      if (fresh.isEmpty) return;
+      if (approvals.hasApproverLinks) {
+        for (final id in fresh) {
+          _waitingRoutes[id] = 'link';
+        }
+        return;
+      }
+      final signed = await tomSecretsSignWaiting(
+        host: host,
+        requests: requests,
+        published: now,
+        signer: await trust.approverKey(),
+      );
+      final mailed =
+          _mailApprovers().isNotEmpty &&
+          await _sendMail(
+            TomSecretsServerMail.waiting(host, signed, sent: now),
+          );
+      for (final id in fresh) {
+        final had = _waitingRoutes[id];
+        _waitingRoutes[id] = mailed ? 'relay' : 'no_route';
+        if (mailed) _mailedWaiting.add(id);
+        if (!mailed && had != 'no_route') {
+          auditAdd(
+            TomSecretsAuditRecord(
+              time: now,
+              host: host,
+              identity: const {'kind': 'service'},
+              refs: [id],
+              outcome: 'no_route',
+            ),
+          );
+        }
+      }
+      log.info('waiting_mailed', {
+        'requests': fresh.length,
+        'route': mailed ? 'relay' : 'no_route',
+      });
+    } on Object catch (e) {
+      log.error('waiting_mail_failed', e);
+    }
+  }
+
+  /// A read-only server's audit (protocol.md 6.14): over the approval link
+  /// while an approver is connected (as always), else the entries not yet
+  /// acknowledged or sent into the approvers' relay mailboxes, every
+  /// [TomSecretsServiceConfig.auditRepoInterval]; with neither they stay
+  /// until an approver acknowledges them.
+  Future<void> _mailAudit(TomSecretsAuditLog audit) async {
+    if (_approvals?.hasApproverLinks ?? false) return;
+    if ((_hostKeys?.server?.relays ?? const []).isEmpty) return;
+    final extra = {...audit.extra};
+    final mailed = extra['mailSeq'] is int ? extra['mailSeq']! as int : 0;
+    final from = mailed > audit.acked ? mailed : audit.acked;
+    var entries = await audit.entriesAfter(from);
+    if (entries.length > tomSecretsAuditBatchMax) {
+      entries = entries.sublist(0, tomSecretsAuditBatchMax);
+    }
+    final heads = audit.headsAfter(from);
+    if (entries.isEmpty && heads.isEmpty) return;
+    if (!await _sendMail(
+      TomSecretsServerMail.audit(host, entries, heads, sent: now),
+    )) {
+      return;
+    }
+    final to = entries.isEmpty ? from : entries.last.seq;
+    extra['mailSeq'] = to;
+    audit.extra = extra;
+    log.info('audit_mailed', {'to': to, 'entries': entries.length});
   }
 
   /// The key file held is the pointer its approver left at the old place
@@ -2291,6 +2468,12 @@ final class TomSecretsService
     _hostKeys = keys;
     _hostKeysRevision = revision;
     _hostKeysBytes = bytes;
+    // Read-only (protocol.md 6.14): every write refused from now on.
+    _vaults.readOnlyServer = keys.server?.readOnly ?? false;
+    // An approver's acknowledgement of the audit written into the file.
+    final acked = keys.server?.auditAcked ?? 0;
+    final audit = _audit;
+    if (audit != null && acked > audit.acked) await audit.acknowledge(acked);
     await _device?.seeVersions({locator: keys.version});
     log.info('host_keys_taken', {
       'version': keys.version,
@@ -2593,6 +2776,8 @@ final class TomSecretsService
         // Outside the refresh's turn: a host that did not answer must not
         // hold up the saves.
         if (!isLocked) await deliverToHosts();
+        // What read-only servers sent this device (protocol.md 6.14).
+        if (!isLocked && !serverMode) await readMailboxes();
         if (!isLocked && report.reopened.contains(_vaults.primaryName)) {
           await _takeNextKeys();
           // Another device changed the primary's vault list: the servers'
@@ -3186,6 +3371,12 @@ final class TomSecretsService
     _publishTimer = null;
     _waitingRefreshTimer?.cancel();
     _waitingRefreshTimer = null;
+    _mailboxTimer?.cancel();
+    _mailboxTimer = null;
+    _mailboxWaiting.clear();
+    _hostMailRelays.clear();
+    _mailedWaiting.clear();
+    _waitingRoutes.clear();
     await _dropApprovals();
     _vaults.lock();
     _device = null;
@@ -3820,6 +4011,7 @@ final class TomSecretsService
         versionSeen: _device?.knownVersions.of(_hostKeysSeen(host)) ?? 0,
       );
       await _device?.seeVersions({_hostKeysSeen(host): keys.version});
+      _noteMailRelays(host, keys);
       return (keys: keys, revision: read.revision);
     } finally {
       slot.dispose();
@@ -3929,6 +4121,7 @@ final class TomSecretsService
         continue;
       }
       await _device?.seeVersions({_hostKeysSeen(host): sealed.keys.version});
+      _noteMailRelays(host, sealed.keys);
       log.info('host_keys_written', {
         'host': host,
         'version': sealed.keys.version,
@@ -4039,7 +4232,12 @@ final class TomSecretsService
           primary.file,
         ).byDevice(host)?.effectiveLayout?.wireName,
         'readOnly': keys?.server?.readOnly ?? false,
-        'relays': const <Object?>[],
+        // The relays it sends through, never their tokens.
+        'relays': [
+          for (final r
+              in keys?.server?.relays ?? const <TomSecretsServerRelayGrant>[])
+            r.relay,
+        ],
         'movedFrom': ?TomSecretsDeviceRecords(
           primary.file,
         ).byDevice(host)?.controlMovedFrom,
@@ -4057,7 +4255,12 @@ final class TomSecretsService
   /// longer named removed, the shared configuration with them. Answers the
   /// key file's new version. Throws [TomSecretsSaveException] (`not_found`
   /// with reason `vault` for a name the primary does not list).
-  Future<int> setHostKeys(String host, List<String> names) async {
+  Future<int> setHostKeys(
+    String host,
+    List<String>? names, {
+    bool? readOnly,
+    List<String>? relays,
+  }) async {
     final primary = _vaults.primary;
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
@@ -4065,6 +4268,48 @@ final class TomSecretsService
     final listed = {
       for (final k in TomSecretsPrimaryVaults(primary.file).list()) k.name: k,
     };
+    // The relays a read-only server sends through, with the instance token
+    // this device keeps for each (protocol.md 6.14).
+    final grants = <TomSecretsServerRelayGrant>[];
+    for (final relay in relays ?? const <String>[]) {
+      if (!tomSecretsIsLinkRelay(relay) || !relay.startsWith('tsm:')) {
+        throw TomSecretsSaveException(
+          'malformed',
+          '$relay is no relay server (tsm:<url>)',
+          reason: 'relay',
+        );
+      }
+      final token = await relayToken(relay);
+      if (token == null) {
+        throw TomSecretsSaveException(
+          'not_found',
+          'this device keeps no instance token for $relay',
+          reason: 'relay_token',
+        );
+      }
+      grants.add((relay: relay, token: token));
+    }
+    if (names == null) {
+      final written = await updateServerKeys(host, (keys) async {
+        final had = _serverSectionOf(keys);
+        final next = had.copyWith(
+          readOnly: readOnly,
+          relays: relays == null ? null : grants,
+        );
+        if (next.readOnly == had.readOnly &&
+            _sameRelays(next.relays, had.relays) &&
+            keys.server != null) {
+          return keys;
+        }
+        return keys.withServer(next);
+      });
+      log.info('host_keys_set', {
+        'host': host,
+        'readOnly': written.server?.readOnly,
+        'relays': written.server?.relays.length,
+      });
+      return written.version;
+    }
     for (final name in names) {
       if (!listed.containsKey(name)) {
         throw TomSecretsSaveException(
@@ -4091,12 +4336,35 @@ final class TomSecretsService
         }
       }
       if (next.configYaml != configYaml) next = next.withConfig(configYaml);
+      if (readOnly != null || relays != null) {
+        final had = _serverSectionOf(next);
+        next = next.withServer(
+          had.copyWith(
+            readOnly: readOnly,
+            relays: relays == null ? null : grants,
+          ),
+        );
+      }
       return next;
     });
     await _recordServerKeys(host, written);
     log.info('host_keys_set', {'host': host, 'vaults': names.length});
     return written.version;
   }
+
+  /// [keys]'s server section, or the one a file without it starts from: a
+  /// key file written for the first time is read-only (a server paired or
+  /// made from now on, protocol.md 6.14); one written before the section
+  /// existed stays writable.
+  static TomSecretsHostKeysServer _serverSectionOf(TomSecretsHostKeys keys) =>
+      keys.server ?? TomSecretsHostKeysServer(readOnly: keys.version == 0);
+
+  static bool _sameRelays(
+    List<TomSecretsServerRelayGrant> a,
+    List<TomSecretsServerRelayGrant> b,
+  ) =>
+      a.length == b.length &&
+      [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((x) => x);
 
   /// `host.serverMode` (protocol.md 6.11): the paired device [host], paired
   /// before server mode and holding the primary, becomes a server in server
@@ -4114,6 +4382,7 @@ final class TomSecretsService
     List<String> names, {
     String? control,
     TomSecretsServerLayout? layout,
+    bool readOnly = true,
   }) async {
     final primary = _vaults.primary;
     if (primary == null) {
@@ -4193,7 +4462,8 @@ final class TomSecretsService
         }
         return store.changed ? store.keys : keys;
       });
-      await setHostKeys(host, names);
+      // Read-only unless said otherwise (protocol.md 6.14).
+      await setHostKeys(host, names, readOnly: readOnly);
       written = (await _readHostKeysOf(host))!.keys;
     } on Object {
       // Nothing written for it: it stays a device on the primary.
@@ -4280,11 +4550,9 @@ final class TomSecretsService
       return keys;
     }
     return keys.withServer(
-      TomSecretsHostKeysServer(
+      (had ?? _serverSectionOf(keys)).copyWith(
         layout: layout,
         control: record.control,
-        readOnly: had?.readOnly ?? false,
-        other: had?.other ?? const {},
       ),
     );
   }
@@ -6877,6 +7145,12 @@ final class TomSecretsService
         (_vaults.primary == null && !serverMode)) {
       return;
     }
+    // A read-only server writes nothing: the link, the relay mailboxes or
+    // no route (protocol.md 6.14).
+    if (readOnlyServer) {
+      await _mailWaiting(approvals);
+      return;
+    }
     final requests = approvals.publishedRequests;
     try {
       final path = tomSecretsWaitingPath(host);
@@ -6904,6 +7178,192 @@ final class TomSecretsService
       log.info('waiting_published', {'requests': requests.length});
     } on Object catch (e) {
       log.error('waiting_publish_failed', e);
+    }
+  }
+
+  /// The relays each server's key file names (protocol.md 6.14), from the
+  /// last read or write of it: where this device reads its mailbox.
+  final Map<String, Set<String>> _hostMailRelays = {};
+
+  /// The waiting requests read-only servers put into this device's
+  /// mailboxes, by host, as last sent (withdrawals taken out).
+  final Map<String, TomSecretsWaitingList> _mailboxWaiting = {};
+
+  DateTime? _mailboxReadAt;
+  Future<void>? _mailboxReading;
+  Timer? _mailboxTimer;
+
+  void _noteMailRelays(String host, TomSecretsHostKeys keys) {
+    _hostMailRelays[host] = {
+      for (final r
+          in keys.server?.relays ?? const <TomSecretsServerRelayGrant>[])
+        r.relay,
+    };
+  }
+
+  /// Reads this device's relay mailboxes on every relay a server it
+  /// approves for names (protocol.md 6.14): waiting requests go to the
+  /// approval watch, withdrawals take them out, audit batches into the
+  /// audit intake (acknowledged in the server's key file); each item
+  /// deleted once taken. At each sync, while the approval watch asks (at
+  /// most every [throttle]) and every 20 seconds while a request it knows
+  /// waits. Failures are logged; nothing is thrown.
+  Future<void> readMailboxes({Duration? throttle}) {
+    final at = _mailboxReadAt;
+    if (throttle != null && at != null && now.difference(at) < throttle) {
+      return Future.value();
+    }
+    return _mailboxReading ??= _readMailboxesNow().whenComplete(
+      () => _mailboxReading = null,
+    );
+  }
+
+  Future<void> _readMailboxesNow() async {
+    final primary = _vaults.primary;
+    if (primary == null || serverMode || isLocked) return;
+    _mailboxReadAt = now;
+    final servers = [
+      for (final r in TomSecretsDeviceRecords(primary.file).list())
+        if (r.serverMode && !r.isRevoked && trust.host(r.device) != null)
+          r.device,
+    ];
+    for (final h in servers) {
+      if (_hostMailRelays.containsKey(h)) continue;
+      try {
+        await _readHostKeysOf(h);
+      } on Object catch (e) {
+        _hostMailRelays[h] = const {};
+        log.info('mailbox_relays_unknown', {
+          'host': h,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
+    final relays = {for (final h in servers) ...?_hostMailRelays[h]};
+    if (relays.isEmpty) return;
+    final pair = await _selfSlot();
+    if (pair == null) return;
+    final me = await tomSecretsSlotMemberKey(pair);
+    try {
+      for (final relay in relays) {
+        try {
+          final r = await linkRelay(relay);
+          for (final entry in await r.list(me)) {
+            await _takeMail(r, me, entry.itemId);
+          }
+        } on Object catch (e) {
+          log.info('mailbox_read_failed', {
+            'relay': relay,
+            'error': e.runtimeType.toString(),
+          });
+        }
+      }
+    } finally {
+      me.dispose();
+      pair.dispose();
+      _scheduleMailboxReads();
+    }
+  }
+
+  /// Takes the item [itemId] of this device's mailbox on [relay] and
+  /// deletes it (one that does not open or names no server of this device
+  /// is deleted too: nothing else reads it).
+  Future<void> _takeMail(
+    TomSecretsRelay relay,
+    TomSecretsMemberKey me,
+    String itemId,
+  ) async {
+    try {
+      final mail = await tomSecretsOpenServerMail(
+        await relay.fetch(me, itemId),
+        me: me,
+      );
+      final hostKey = _auditHostKey(mail.host);
+      if (hostKey == null || trust.host(mail.host) == null) {
+        log.info('mail_refused', {'reason': 'unknown_host'});
+      } else {
+        await _takeServerMail(mail, hostKey);
+      }
+    } on TomSecretsServerMailException catch (e) {
+      log.info('mail_refused', {'reason': e.reason});
+    } on TomSecretsWaitingException catch (e) {
+      log.info('mail_refused', {'reason': e.reason});
+    }
+    await relay.delete(me, itemId);
+  }
+
+  Future<void> _takeServerMail(
+    TomSecretsServerMail mail,
+    TomSecretsApproverPublicKey hostKey,
+  ) async {
+    final h = mail.host;
+    switch (mail.kind) {
+      case TomSecretsServerMailKind.waiting:
+        final list = await tomSecretsVerifyWaiting(
+          mail.waiting!,
+          host: h,
+          hostKey: hostKey,
+        );
+        final had = _mailboxWaiting[h];
+        // An older list sent before does not replace a newer one.
+        if (had == null || !list.published.isBefore(had.published)) {
+          _mailboxWaiting[h] = list;
+          _emit({'op': 'approval_watch', 'host': h});
+        }
+        log.info('mail_waiting', {'host': h, 'requests': list.requests.length});
+      case TomSecretsServerMailKind.withdrawn:
+        final had = _mailboxWaiting[h];
+        if (had == null) return;
+        final left = [
+          for (final r in had.requests)
+            if (!mail.approvalIds.contains('${r['approvalId']}')) r,
+        ];
+        if (left.isEmpty) {
+          _mailboxWaiting.remove(h);
+        } else {
+          _mailboxWaiting[h] = TomSecretsWaitingList(h, had.published, left);
+        }
+        _emit({'op': 'approval_watch', 'host': h});
+      case TomSecretsServerMailKind.audit:
+        final taken = await _auditTakeEntries(h, mail.entries, mail.heads);
+        await _acknowledgeInKeyFile(h, taken.state.seq);
+        log.info('mail_audit', {'host': h, 'seq': taken.state.seq});
+    }
+  }
+
+  /// Writes this device's acknowledgement of [h]'s audit up to [seq] into
+  /// its key file (`server.auditAcks`), which a read-only server reads:
+  /// nothing else tells it (protocol.md 6.14).
+  Future<void> _acknowledgeInKeyFile(String h, int seq) async {
+    if (seq <= 0) return;
+    try {
+      await updateServerKeys(h, (keys) async {
+        final had = keys.server ?? const TomSecretsHostKeysServer();
+        final next = had.acknowledged(trust.device, seq);
+        return identical(next, had) ? keys : keys.withServer(next);
+      }, create: false);
+    } on Object catch (e) {
+      log.info('audit_ack_failed', {
+        'host': h,
+        'error': e.runtimeType.toString(),
+      });
+    }
+  }
+
+  /// Every 20 seconds while a request read from a mailbox waits; none
+  /// otherwise.
+  void _scheduleMailboxReads() {
+    final waiting = _mailboxWaiting.values.any(
+      (l) => l.current(now).isNotEmpty,
+    );
+    if (waiting && _mailboxTimer == null) {
+      _mailboxTimer = Timer.periodic(
+        config.waitingRefresh,
+        (_) => unawaited(readMailboxes()),
+      );
+    } else if (!waiting) {
+      _mailboxTimer?.cancel();
+      _mailboxTimer = null;
     }
   }
 
@@ -6951,11 +7411,14 @@ final class TomSecretsService
         reason: 'host',
       );
     }
+    // A read-only server's requests come through the relay mailboxes.
+    await readMailboxes(throttle: const Duration(seconds: 5));
+    final mailed = _mailboxWaiting[watched];
     final file = await _atControl(
       watched,
       (root) => _vaults.readBesidePrimary(path, root: root),
     );
-    if (file == null) return null;
+    if (file == null) return mailed;
     final pair = await TomSecretsSlotKeyPair.fromSecret(self);
     try {
       return await tomSecretsOpenWaiting(
@@ -7077,6 +7540,11 @@ final class TomSecretsService
     if (audit == null ||
         !_hasAuditApprovers ||
         (_vaults.primary == null && !serverMode)) {
+      return;
+    }
+    // A read-only server: the relay mailboxes instead (protocol.md 6.14).
+    if (readOnlyServer) {
+      await _mailAudit(audit);
       return;
     }
     final extra = {...audit.extra};
@@ -11985,6 +12453,9 @@ final class _AdminSession {
               {
                 for (final e in event.entries)
                   if (e.key != 'op') e.key: e.value,
+                // How a read-only server's request reached its approvers
+                // (protocol.md 6.14).
+                'route': ?service.waitingRoute('${event['approvalId']}'),
               },
           ],
         });
@@ -13056,6 +13527,7 @@ final class _AdminSession {
             [for (final n in names) n as String],
             control: checked,
             layout: TomSecretsServerLayout.of(layout as String?),
+            readOnly: m['readOnly'] != false,
           );
           connection.send({
             'op': 'ok',
@@ -13139,28 +13611,41 @@ final class _AdminSession {
       case 'host.keys.get' || 'host.keys.set':
         final host = m['host'];
         final names = m['vaults'];
+        final readOnly = m['readOnly'];
+        final relays = m['relays'];
         if (host is! String ||
             (op == 'host.keys.set' &&
-                (names is! List || names.any((n) => n is! String)))) {
+                ((names != null &&
+                        (names is! List || names.any((n) => n is! String))) ||
+                    (readOnly != null && readOnly is! bool) ||
+                    (relays != null &&
+                        (relays is! List || relays.any((r) => r is! String))) ||
+                    (names == null && readOnly == null && relays == null)))) {
           connection.sendError(
             id,
             'malformed',
             op == 'host.keys.set'
-                ? 'host.keys.set names a host and its vaults'
+                ? 'host.keys.set names a host and its vaults, read-only '
+                      'flag or relays'
                 : 'host.keys.get names a host',
             {'reason': 'host'},
           );
           return;
         }
-        if (op == 'host.keys.set' && !isApp) {
-          connection.sendError(id, 'denied', 'only the manager app', {
-            'reason': 'wrong_executable',
-          });
-          return;
-        }
         if (service.isLocked) {
           connection.sendError(id, 'locked', 'unlock the service first');
           return;
+        }
+        // tsm changes the read-only flag and the relays with the master
+        // password (`tsm server read-only`); the vaults only the app.
+        if (op == 'host.keys.set' && !isApp) {
+          if (names != null) {
+            connection.sendError(id, 'denied', 'only the manager app', {
+              'reason': 'wrong_executable',
+            });
+            return;
+          }
+          if (!await _passwordProven(id, 'host.keys.set', m)) return;
         }
         try {
           if (op == 'host.keys.get') {
@@ -13170,9 +13655,14 @@ final class _AdminSession {
               ...await service.hostKeysReport(host),
             });
           } else {
-            final version = await service.setHostKeys(host, [
-              for (final n in names! as List) n as String,
-            ]);
+            final version = await service.setHostKeys(
+              host,
+              names == null ? null : [for (final n in names as List) '$n'],
+              readOnly: readOnly as bool?,
+              relays: relays == null
+                  ? null
+                  : [for (final r in relays as List) '$r'],
+            );
             connection.send({'op': 'ok', 'id': id, 'version': version});
           }
         } on TomSecretsSaveException catch (e) {

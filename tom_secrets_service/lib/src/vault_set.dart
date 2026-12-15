@@ -1761,6 +1761,7 @@ final class TomSecretsVaultSet {
   /// `offline` / `token_expired`, and the next refresh writes them before it
   /// fetches; the failure is rethrown. Nothing is kept across a lock.
   Future<String> writePrimary() async {
+    _refuseIfReadOnly();
     final primary = _primary!;
     final name = _primaryName;
     if (name != null &&
@@ -2416,6 +2417,7 @@ final class TomSecretsVaultSet {
     TomSecretsHeldKeys? newKeys,
     Uint8List? recipients,
   }) async {
+    _refuseIfReadOnly();
     if (newKeys != null && name != _primaryName) {
       newKeys.dispose();
       throw TomSecretsSaveException(
@@ -2697,6 +2699,7 @@ final class TomSecretsVaultSet {
     required TomSecretsMachine machine,
     Uint8List? recipients,
   }) async {
+    _refuseIfReadOnly();
     final locator = opened.locator;
     final TomSecretsCommitted committed;
     try {
@@ -2801,6 +2804,7 @@ final class TomSecretsVaultSet {
     Uint8List bytes, {
     required String? baseRevision,
   }) async {
+    _refuseIfReadOnly();
     final location = _besideLocation(name);
     return _beside(
       () => opener.writeBeside(
@@ -2870,6 +2874,7 @@ final class TomSecretsVaultSet {
     required String? baseRevision,
     String? root,
   }) async {
+    _refuseIfReadOnly();
     final location = _rootFor(root);
     await _beside(
       () =>
@@ -2888,6 +2893,7 @@ final class TomSecretsVaultSet {
   /// Deletes the files [paths] beside the primary vault (as
   /// [listBesidePrimary] names them); a `github:` primary in one commit.
   Future<void> deleteBesidePrimary(List<String> paths, {String? root}) async {
+    _refuseIfReadOnly();
     if (paths.isEmpty) return;
     final location = _rootFor(root);
     await _beside(() => opener.deleteBeside(location, paths));
@@ -2901,6 +2907,7 @@ final class TomSecretsVaultSet {
     Uint8List? bytes, {
     String? root,
   }) async {
+    _refuseIfReadOnly();
     final location = _rootFor(root);
     final current = await _beside(() => opener.readBeside(location, path));
     if (bytes == null) {
@@ -2916,6 +2923,22 @@ final class TomSecretsVaultSet {
         bytes,
         baseRevision: current?.revision,
       ),
+    );
+  }
+
+  /// Whether this set writes nothing to any repository or file: a server in
+  /// server mode whose key file says it is read-only (protocol.md 6.14).
+  /// Every write refuses then ([_refuseIfReadOnly]); reads go on.
+  bool readOnlyServer = false;
+
+  /// Refuses a write while [readOnlyServer]: `denied`, reason `read_only`.
+  void _refuseIfReadOnly() {
+    if (!readOnlyServer) return;
+    throw TomSecretsSaveException(
+      'denied',
+      'this server is read-only: it writes to no repository. Edit the vault '
+          'on a machine that approves for it.',
+      reason: 'read_only',
     );
   }
 
@@ -3013,6 +3036,7 @@ final class TomSecretsVaultSet {
     Uint8List bytes, {
     DateTime? now,
   }) async {
+    _refuseIfReadOnly();
     final location = _besideLocation(name);
     final file = tomSecretsNewInboxName(now: now);
     for (final member in members) {
@@ -3032,6 +3056,7 @@ final class TomSecretsVaultSet {
     String name,
     List<({String member, String name})> files,
   ) async {
+    _refuseIfReadOnly();
     final location = _besideLocation(name);
     final paths = [for (final f in files) _inboxPath(f.member, f.name)];
     if (paths.isEmpty) return;
@@ -3070,6 +3095,7 @@ final class TomSecretsVaultSet {
     String? baseRevision,
     required TomSecretsHeldKeys newKeys,
   }) async {
+    _refuseIfReadOnly();
     final opened = _opened[name];
     final machine = _machine;
     Never refuse(String kind, String message, [String? reason]) {
@@ -3222,6 +3248,7 @@ final class TomSecretsVaultSet {
     DateTime? keysDue,
     Uint8List? recipients,
   }) async {
+    _refuseIfReadOnly();
     final primary = _primary;
     final machine = _machine;
     Never refuse(String kind, String message, [String? reason]) {
@@ -3395,6 +3422,7 @@ final class TomSecretsVaultSet {
   /// [TomSecretsSaveException] as [listedLocatorOf] does, and `offline` /
   /// `token_expired` when the file cannot be deleted.
   Future<String> deleteVaultFile(String name) async {
+    _refuseIfReadOnly();
     final location = listedLocatorOf(name);
     try {
       await opener.deleteBeside(location, [
@@ -3432,6 +3460,7 @@ final class TomSecretsVaultSet {
     required bool keepKeys,
     required bool deleteFile,
   }) async {
+    _refuseIfReadOnly();
     final primary = _primary;
     final machine = _machine;
     if (primary == null || machine == null || _primaryName == null) {
@@ -3675,6 +3704,7 @@ final class TomSecretsVaultSet {
     String name, {
     required bool takeRemote,
   }) async {
+    _refuseIfReadOnly();
     final opened = _opened[name];
     final machine = _machine;
     if (!_rewritten.containsKey(name) || opened == null || machine == null) {
@@ -3726,6 +3756,7 @@ final class TomSecretsVaultSet {
     String name, {
     required bool keepLocal,
   }) async {
+    _refuseIfReadOnly();
     final held = _opened[name];
     final keys = name == _primaryName ? _primaryKeys : _held[name];
     final machine = _machine;

@@ -232,6 +232,24 @@ final class TomSecretsMemberKey {
     );
   }
 
+  /// The key of the 32-byte X-Wing [seed] (a format-2 slot secret of the
+  /// Tom Secrets Manager is one: a device's mailbox on a relay server is
+  /// named by its slot key as a recipient). [seed] stays the caller's; the
+  /// key holds its own copy.
+  static Future<TomSecretsMemberKey> fromSeed(List<int> seed) async {
+    if (seed.length != MlKem768X25519.secretKeyLength) {
+      throw _malformed('a seed is ${MlKem768X25519.secretKeyLength} bytes');
+    }
+    final copy = Uint8List.fromList(seed);
+    final secret = SecretBytes.fromBytes(copy);
+    copy.fillRange(0, copy.length, 0);
+    final pair = await MlKem768X25519.keyPairFromSeed(secret);
+    return TomSecretsMemberKey._(
+      secret,
+      TomSecretsAgeRecipient.hybrid(pair.publicKey),
+    );
+  }
+
   final SecretBytes _seed;
 
   /// The public key, given to other people.

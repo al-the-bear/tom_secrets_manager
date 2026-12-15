@@ -95,6 +95,22 @@ List<Map<String, Object?>> _withinLimits(List<Map<String, Object?>> requests) {
   return kept;
 }
 
+/// The signed object `tsm-waiting-v1` of [host]'s waiting [requests] at
+/// [published], signed with the host's own approver key [signer], the
+/// requests kept within the limits: what the waiting file seals and what a
+/// read-only server puts into its approvers' relay mailboxes (protocol.md
+/// 6.14).
+Future<Map<String, Object?>> tomSecretsSignWaiting({
+  required String host,
+  required List<Map<String, Object?>> requests,
+  required DateTime published,
+  required TomSecretsApproverKey signer,
+}) => signer.signObject(TomSecretsSignedLabels.waiting, {
+  'host': host,
+  'published': published.toUtc().toIso8601String(),
+  'requests': jsonEncode(_withinLimits(requests)),
+});
+
 /// The file of [host]'s waiting [requests] at [published]: signed with the
 /// host's own approver key [signer] and encrypted to [readers] (the slot
 /// keys of the host's approvers and its own; at least one). The requests
@@ -109,11 +125,12 @@ Future<Uint8List> tomSecretsSealWaiting({
   if (readers.isEmpty) {
     throw ArgumentError.value(readers, 'readers', 'no reader');
   }
-  final signed = await signer.signObject(TomSecretsSignedLabels.waiting, {
-    'host': host,
-    'published': published.toUtc().toIso8601String(),
-    'requests': jsonEncode(_withinLimits(requests)),
-  });
+  final signed = await tomSecretsSignWaiting(
+    host: host,
+    requests: requests,
+    published: published,
+    signer: signer,
+  );
   return tomSecretsOuterEncryptDevices(
     Uint8List.fromList(utf8.encode(jsonEncode(signed))),
     path: tomSecretsWaitingPath(host),
@@ -153,6 +170,18 @@ Future<TomSecretsWaitingList> tomSecretsOpenWaiting(
   } on Object {
     throw const TomSecretsWaitingException('malformed', 'no JSON object');
   }
+  return tomSecretsVerifyWaiting(object, host: host, hostKey: hostKey);
+}
+
+/// [host]'s waiting requests from the signed object [object]
+/// (`tsm-waiting-v1`), taken only when [hostKey] (the host's approver key,
+/// its device record) signed it. Throws [TomSecretsWaitingException]
+/// (`unsigned`, `malformed`).
+Future<TomSecretsWaitingList> tomSecretsVerifyWaiting(
+  Map<String, Object?> object, {
+  required String host,
+  required TomSecretsApproverPublicKey hostKey,
+}) async {
   if (object['host'] != host ||
       await tomSecretsAcceptedBy(TomSecretsSignedLabels.waiting, object, [
             hostKey,

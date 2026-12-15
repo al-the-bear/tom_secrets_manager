@@ -171,6 +171,7 @@ The user's member key: a hybrid `age` identity and its recipient. Holds the 32-b
 
 | Method | Return Type | Description |
 | --- | --- | --- |
+| `fromSeed(seed)` | `Future<TomSecretsMemberKey>` | The key of a 32-byte X-Wing seed (a device's slot secret, whose relay mailbox it opens); the seed stays the caller's. |
 | `revealIdentity()` | `String` | The identity, `AGE-SECRET-KEY-PQ-1…` (what `age -d -i` reads); a `String` the caller writes into the vault and drops. |
 | `dispose()` | `void` | Zeroes the seed. |
 

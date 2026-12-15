@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- `TomSecretsMemberKey.fromSeed`: the key of a 32-byte X-Wing seed, so a
+  device's slot key opens its relay mailbox (tom_secrets_manager
+  tsm_next0c: read-only servers send their waiting requests and audit
+  there).
+
 ## 0.1.1
 
 - The scrypt work factor is capped at 20 (1 GiB of memory) for reading and

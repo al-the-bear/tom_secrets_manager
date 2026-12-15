@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.66.0
+
+- Read-only servers (protocol.md 6.14): a server whose key file says
+  `readOnly` writes to no repository (every write of the vault set refused
+  `denied`, reason `read_only`). Its waiting requests go over the approval
+  link, else into each approver device's relay mailbox on the relays the
+  key file names (signed, one package per new request, withdrawn once
+  ended), else nowhere (`no_route` in `approvals.list`, `status.control`
+  and the audit); its audit over the link, else into the mailboxes every
+  five minutes, acknowledged through the key file (`server.auditAcks`).
+- Approvers read their mailboxes at each sync, while `approvals.watch`
+  asks and every 20 seconds while a request from one waits: waiting lists
+  into the watch, withdrawals out of it, audit batches into the intake
+  with the acknowledgement written into the server's key file.
+- A key file written for the first time is read-only;
+  `host.keys.set {readOnly, relays}` changes it (relays with this device's
+  instance tokens), also from `tsm` with the master password (without
+  `vaults`); `host.serverMode` takes `readOnly` (default true);
+  `host.keys.get` names the relays.
+
 ## 0.65.0
 
 - Control locations (protocol.md 6.14): a server's key file, waiting

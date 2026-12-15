@@ -175,9 +175,12 @@ void main() {
   ).read('srv', TomSecretsSignedKind.grant);
 
   Future<void> serveTeam() async {
+    // A writable server (protocol.md 6.14): it publishes its waiting
+    // requests in its control location, beside the primary here.
     await adminA.request('host.keys.set', {
       'host': 'srv',
       'vaults': ['team'],
+      'readOnly': false,
     });
     await adminB.request('reload');
   }

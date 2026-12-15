@@ -187,10 +187,13 @@ void main() {
       'device_key: keyfile\n'
       'host: srv\n',
     );
-    // Made a server beside the primary (L0), as servers paired before.
+    // Made a server beside the primary (L0), as servers paired before:
+    // writable, so its waiting requests and audit go into its control
+    // location.
     await adminA.request('host.serverMode', {
       'host': 'srv',
       'vaults': ['team'],
+      'readOnly': false,
     });
     expect(
       TomSecretsDeviceRecords(mbp.primary!).byDevice('srv')!.effectiveLayout,
