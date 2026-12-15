@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.67.1
+
+- `host.keys.get` names a server's own token's reach (`server.token`,
+  never the token), for the app's server line and its renewal.
+
 ## 0.67.0
 
 - A server's own GitHub token (protocol.md 6.14): `host.token.set` checks

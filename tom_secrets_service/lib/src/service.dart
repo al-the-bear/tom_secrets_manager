@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.67.0';
+const String tomSecretsServiceVersion = '0.67.1';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -4256,6 +4256,8 @@ final class TomSecretsService
           primary.file,
         ).byDevice(host)?.effectiveLayout?.wireName,
         'readOnly': keys?.server?.readOnly ?? false,
+        // Its own token's reach, never the token (protocol.md 6.14).
+        'token': ?keys?.server?.token?.reach(),
         // The relays it sends through, never their tokens.
         'relays': [
           for (final r

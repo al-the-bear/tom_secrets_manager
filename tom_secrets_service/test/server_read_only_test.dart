@@ -574,6 +574,11 @@ void main() {
     });
     expect(control['warnings'], isNull);
     expect(
+      ((await adminA.request('host.keys.get', {'host': 'srv'}))['server']!
+          as Map)['token'],
+      containsPair('repositories', ['demo/srv-vaults']),
+    );
+    expect(
       jsonEncode(await adminB.request('status')),
       isNot(contains('"read"')),
     );
