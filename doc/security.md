@@ -1626,10 +1626,15 @@ they are.
 
 A server's key file, waiting requests and audit batches live in a **control
 location** of its own (protocol.md 6.14), so a server needs no access to the
-primary vault's repository. This is specified and not built yet: the
-service keeps every server's files beside the primary (layout L0), and a
-server's token reaches the primary's repository, until a release implements
-control locations, read-only servers and the token checks.
+primary vault's repository. Control locations are built: a server paired
+or made a server from now on gets one (L1–L4 below, never in the primary's
+repository), a server on L0 moves off without a stop (`host.control.move`,
+the Pairing screen's "Control location…"), and `tsm doctor` flags a server
+still on L0 and a control location shared with a writable server.
+Read-only servers, the relay route and the server's own token checks are
+specified and not built yet: until then every server writes its waiting
+requests and audit into its control location, and its token is the one its
+pairing gave.
 
 A new server is **read-only** by default: its token only reads, it refuses
 saves and writes nothing to any repository, and

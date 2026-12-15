@@ -739,11 +739,13 @@ on, so the next start needs no watching.
 **The question:** a server whose token may only read cannot write its
 waiting requests anywhere. How does it ask for an approval?
 
-**The answer** (protocol.md 6.14; specified, not built yet: today every
-server writes its waiting requests beside the primary, as above). A server
-keeps its files in a control location of its own, never in the primary's
-repository, and a server made from then on is read-only by default. It
-sends a request that waits by the first of these that works:
+**The answer** (protocol.md 6.14; read-only servers are specified, not
+built yet: today every server writes its waiting requests into its control
+location, as above). A server keeps its files in a control location of its
+own, never in the primary's repository (below, [Where its control files
+go](#where-its-control-files-go)), and a server made from then on is
+read-only by default. It sends a request that waits by the first of these
+that works:
 
 1. **The approval link.** When your desktop is connected to it, the prompt
    comes to your desktop at once, as now.
@@ -1110,8 +1112,10 @@ tsm pair 42kqfm-guitar-orbit-maple --relay tsm:https://relay.example \
   Linux install the service for the system first.
 
 **What a server receives:** no vault and no master password; the
-location of its key file `hosts/<name>.tsmx` beside the primary, the
-GitHub tokens it needs and the approvers' public keys. The desktop then
+location of its key file `hosts/<name>.tsmx` in the control location you
+choose on the Pairing screen ("Choose its control location…", never
+beside the primary), the GitHub tokens it needs and the approvers' public
+keys. The desktop then
 writes the key file with the vaults you tick, and `tsm` starts and
 unlocks the service without a password and waits for that file. **What
 it never receives:** the primary vault, its keys, or the keys of any
@@ -1169,8 +1173,8 @@ flowchart LR
 
 A server holds only the keys of the vaults it serves. It runs in **server
 mode**: `bootstrap.yaml` names `host_keys:
-github:<owner>/<repository>/hosts/<server>.tsmx` (next to the primary) in
-place of `primary:`. That key file holds only the server's vaults' keys
+github:<owner>/<repository>/hosts/<server>.tsmx` (in its control location)
+in place of `primary:`. That key file holds only the server's vaults' keys
 and tokens, its grants and its approvers' public keys, sealed to the
 server's device key and its approvers' keys and signed by the approver
 that wrote it. The server:
@@ -1209,6 +1213,42 @@ primary's keys and starts again in server mode, without a password. It
 held the primary's keys until then, so rotate them: **"Rotate the
 primary's keys…"** on its line in the Pairing screen. Moving a fleet is
 the same two commands per server, the rotation once after the last one.
+
+### Where its control files go
+
+A server's key file, its waiting requests and its audit batches are its
+**control files**. They go to a **control location** of its own, a
+GitHub repository (or a folder in one) that is never the primary vault's,
+so the server's token never reaches the primary. Each server's files stay
+sealed to its own device key and its approvers' keys, so servers that
+share a control location read none of each other's. Four layouts, the
+safest first (the trade-offs in detail: the security guide, "A server's
+control location and read-only servers"):
+
+| Layout | Vaults | Control files | Choose it when |
+| --- | --- | --- | --- |
+| L1, one repository per server | in the server's own repository | in that repository | one server of its kind (the recommendation) |
+| L2, one repository per server type | every instance of one application in one repository | every instance's files in that repository | several instances of one application serve the same vaults (the recommendation then) |
+| L3, a separate control repository | per server or per type | all servers' (or one type's) in one control repository | you keep vaults and control files apart |
+| L4, one repository for all servers | every server's | in that repository | few servers you treat as one |
+
+The Pairing screen asks for it when a server pairs ("Choose its control
+location…") and when you make a server ("Make it a server…"); you pick
+one of the vault repositories, type another, or create one on GitHub
+with a pasted token (private, Actions off). The token for a repository
+that holds no vault is kept in the primary vault, so every approver
+writes there. On the command line: `tsm server make <server> --vault
+<name> --control github:<owner>/<repository> --layout per_server`.
+
+**A server whose files are beside the primary** (L0, paired before
+control locations) keeps working, and `tsm doctor` on your desktop flags
+it. Move it without a stop: **"Control location…"** on its line (or `tsm
+server move-control <server> --to github:<owner>/<repository>`). Your
+desktop writes its key file at the new place, then leaves the old one as
+a pointer to it; the server follows at its next fetch, names the new place
+in its `bootstrap.yaml` and keeps serving; once it reported the new place
+over the approval link, your desktop deletes the old files. The primary's
+repository still holds them in its history: the dialog offers to cut it.
 
 ## Watching for trouble
 
