@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.80
+
+- `TomSecretsRelayException` says why it failed for the app to word in its
+  language: `failure` (the new `TomSecretsRelayFailure`) with `params`, set
+  by every relay (GitHub, relay server, magic-wormhole); `message` stays the
+  English for developers and logs (tom_secrets_manager tsm_i18n14).
+
 ## 0.2.79
 
 - The approval timeout's default (`approvalTimeoutSeconds`) is 3 minutes in

@@ -142,7 +142,13 @@ void main() {
           throwsA(
             isA<TomSecretsRelayException>()
                 .having((e) => e.relay, 'relay', fake.relayId)
-                .having((e) => e.message, 'message', contains('no pairing')),
+                .having((e) => e.message, 'message', contains('no pairing'))
+                .having(
+                  (e) => e.failure,
+                  'failure',
+                  TomSecretsRelayFailure.noPairingWaits,
+                )
+                .having((e) => e.params, 'params', {'nameplate': '42'}),
           ),
         );
         // The empty nameplate the claim made is given back.

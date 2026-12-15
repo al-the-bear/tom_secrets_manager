@@ -379,6 +379,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsRelayKind` | enum | A relay's kind from its id's scheme, with the services it offers | [→](api_summary_sharing.md#tomsecretsrelaykind) |
 | `TomSecretsRelayId` | final class | A relay's id | [→](api_summary_sharing.md#tomsecretsrelayid) |
 | `TomSecretsRelayException` | final class | A relay that failed or refused, naming it | [→](api_summary_sharing.md#tomsecretsrelayexception) |
+| `TomSecretsRelayFailure` | enum | Why a relay failed, for the app to word | [→](api_summary_sharing.md#tomsecretsrelayfailure) |
 | `TomSecretsPairingChannel` | abstract interface class | A pairing's or the approval link's byte channel through a relay | [→](api_summary_sharing.md#tomsecretspairingchannel) |
 | `TomSecretsMailboxItem` | final class | A mailbox item to put | [→](api_summary_sharing.md#tomsecretsmailboxitem) |
 | `TomSecretsMailboxEntry` | final class | A mailbox item waiting | [→](api_summary_sharing.md#tomsecretsmailboxentry) |
@@ -912,6 +913,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsRelayBudget` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelaybudget) |
 | `TomSecretsRelayBudgetSpent` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelaybudgetspent) |
 | `TomSecretsRelayException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelayexception) |
+| `TomSecretsRelayFailure` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelayfailure) |
 | `TomSecretsRelayFileExists` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelayfileexists) |
 | `TomSecretsRelayFolder` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelayfolder) |
 | `TomSecretsRelayId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsrelayid) |

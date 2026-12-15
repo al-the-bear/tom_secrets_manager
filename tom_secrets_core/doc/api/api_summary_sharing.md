@@ -50,6 +50,7 @@
   - [TomSecretsRelayKind](#tomsecretsrelaykind)
   - [TomSecretsRelayId](#tomsecretsrelayid)
   - [TomSecretsRelayException](#tomsecretsrelayexception)
+  - [TomSecretsRelayFailure](#tomsecretsrelayfailure)
   - [TomSecretsPairingChannel](#tomsecretspairingchannel)
   - [TomSecretsMailboxItem](#tomsecretsmailboxitem)
   - [TomSecretsMailboxEntry](#tomsecretsmailboxentry)
@@ -1318,9 +1319,17 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayException
 
-**[C]** A relay that failed or refused, naming it (`relay`, the id), so the app says which relay failed; `unsupported` for a service the relay lacks; `message` for people.
+**[C]** A relay that failed or refused, naming it (`relay`, the id), so the app says which relay failed; `unsupported` for a service the relay lacks; `failure` (a `TomSecretsRelayFailure`) with `params` says why for the app to word in its language; `message` is the same in English, for developers and logs (and what is shown where no `failure` is given).
 
 **Kind:** `final class`
+
+---
+
+### TomSecretsRelayFailure
+
+**[C]** Why a relay failed or refused, for the app to word in its own language (i18n.md § 5), each value with the `params` it names: `timeout` (`seconds`), `unreachable`, `connectionRefused`, `refused` (the relay's own words), `broke`, `closed`, `githubFailed`, `packageRefused`, `mailboxFailed`, `proofFailed`, `refusesClients`, `permissionUnavailable`, `bindingRefused`, `noNameplate` (`detail`); `notANameplate`, `noPairingWaits`, `pairingFull`, `pairingGone`, `nameplateOutOfRange` (`nameplate`); `nobodyJoined` (`nameplate`, `minutes`); `notALinkId` (`link`); `notAMemberId` (`member`); `itemExists`, `itemGone` (`item`); `rateLimited` (`until`); `noServedVault` (`address`); and without values `noFreeNameplate`, `pairingReclaimed`, `codeWithoutTicket`, `itemTooLong`, `proofForeign`, `limitsReached`, `tokenNeeded`, `addressNotServed`, `githubTokenNeeded`, `githubNoLink`, `wormholeNoLink`, `wormholeNoMailbox`.
+
+**Kind:** `enum`
 
 ---
 

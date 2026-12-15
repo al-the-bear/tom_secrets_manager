@@ -235,7 +235,14 @@ void main() {
       throwsA(
         isA<TomSecretsRelayException>()
             .having((e) => e.relay, 'relay', 'tsm:${fake.base}')
-            .having((e) => e.message, 'message', contains('no pairing waits')),
+            .having((e) => e.message, 'message', contains('no pairing waits'))
+            // The app words it from the failure and its nameplate.
+            .having(
+              (e) => e.failure,
+              'failure',
+              TomSecretsRelayFailure.noPairingWaits,
+            )
+            .having((e) => e.params, 'params', {'nameplate': '7abcd'}),
       ),
     );
     expect(() => relay.join('1000'), throwsA(isA<TomSecretsRelayException>()));

@@ -143,25 +143,159 @@ final class TomSecretsRelayId {
   String toString() => text;
 }
 
+/// Why a relay failed or refused, for the app to word in its own language
+/// (i18n.md § 5): each value names the parameters it comes with in
+/// [TomSecretsRelayException.params]. The exception's `message` stays the
+/// English for developers and logs.
+enum TomSecretsRelayFailure {
+  /// No answer in time: `seconds`.
+  timeout,
+
+  /// Not reachable: `detail` (the network's reason).
+  unreachable,
+
+  /// It refused the connection: `detail` (the transport's reason).
+  connectionRefused,
+
+  /// It refused something in its own words: `detail` (the relay's text).
+  refused,
+
+  /// Every nameplate of a GitHub relay is taken.
+  noFreeNameplate,
+
+  /// A code's number is no nameplate: `nameplate`.
+  notANameplate,
+
+  /// No pairing waits under a code: `nameplate`.
+  noPairingWaits,
+
+  /// Two devices are in the pairing already: `nameplate` (may be empty).
+  pairingFull,
+
+  /// The pairing was taken and given up already.
+  pairingReclaimed,
+
+  /// No one joined a pairing in time: `nameplate`, `minutes`.
+  nobodyJoined,
+
+  /// The pairing went from the relay: `nameplate`.
+  pairingGone,
+
+  /// A nameplate outside a pairing code's 1–999: `nameplate`.
+  nameplateOutOfRange,
+
+  /// A relay server's code lacks its join ticket.
+  codeWithoutTicket,
+
+  /// The relay answered no usable nameplate: `detail` (may be empty).
+  noNameplate,
+
+  /// Not a link id: `link`.
+  notALinkId,
+
+  /// Not a member id: `member`.
+  notAMemberId,
+
+  /// A mailbox item asked to be kept longer than 30 days.
+  itemTooLong,
+
+  /// A mailbox item is there already: `item`.
+  itemExists,
+
+  /// A mailbox item is gone: `item`.
+  itemGone,
+
+  /// The relay did not take a package: `detail`.
+  packageRefused,
+
+  /// A mailbox request failed: `detail`.
+  mailboxFailed,
+
+  /// The relay's proof challenge failed: `detail` (may be empty).
+  proofFailed,
+
+  /// The proof challenge is not this relay's for this mailbox.
+  proofForeign,
+
+  /// The device made as many requests as it may for now: `until` (a
+  /// [DateTime]).
+  rateLimited,
+
+  /// The relay's limits are reached.
+  limitsReached,
+
+  /// Approval links need the relay's instance token.
+  tokenNeeded,
+
+  /// The relay does not serve this address.
+  addressNotServed,
+
+  /// The relay closed the connection: `detail` (may be empty).
+  closed,
+
+  /// The connection broke: `detail`.
+  broke,
+
+  /// A GitHub repository is reached with this machine's own token.
+  githubTokenNeeded,
+
+  /// A GitHub repository carries no approval link.
+  githubNoLink,
+
+  /// A GitHub request failed: `detail`.
+  githubFailed,
+
+  /// A magic-wormhole server offers no approval link.
+  wormholeNoLink,
+
+  /// A magic-wormhole server offers no mailbox.
+  wormholeNoMailbox,
+
+  /// A magic-wormhole server refuses clients: `detail`.
+  refusesClients,
+
+  /// It asks for a permission this app cannot give: `detail`.
+  permissionUnavailable,
+
+  /// It did not take this app's binding: `detail`.
+  bindingRefused,
+
+  /// This machine serves no vault in the relay's repository: `address`
+  /// (the app's own check before it uses a GitHub relay).
+  noServedVault,
+}
+
 /// A relay that failed or refused: [relay] names it, so the app says which
 /// relay failed and offers the next one (part-relay: never switching
-/// silently).
+/// silently). [failure] with [params] says why for the app to word;
+/// [message] is the same in English, for developers and logs (and the text
+/// shown where no [failure] is given).
 final class TomSecretsRelayException implements Exception {
-  /// A failure of [relay], told by [message].
+  /// A failure of [relay], told by [message] and, for the app, by
+  /// [failure] with [params].
   const TomSecretsRelayException(
     this.relay,
     this.message, {
     this.unsupported = false,
+    this.failure,
+    this.params = const {},
   });
 
   /// The relay's id.
   final String relay;
 
-  /// For people.
+  /// The English, for developers and logs.
   final String message;
 
   /// Whether the relay does not offer what was asked (a service it lacks).
   final bool unsupported;
+
+  /// Why, for the app to word in its language; null where only [message]
+  /// tells it.
+  final TomSecretsRelayFailure? failure;
+
+  /// The values [failure] names.
+  final Map<String, Object?> params;
 
   @override
   String toString() => 'TomSecretsRelayException($relay): $message';

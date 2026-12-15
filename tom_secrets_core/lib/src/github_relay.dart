@@ -232,8 +232,16 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
   @override
   Set<TomSecretsRelayService> get services => id.services;
 
-  TomSecretsRelayException _failure(String message) =>
-      TomSecretsRelayException(id.text, message);
+  TomSecretsRelayException _failure(
+    String message, [
+    TomSecretsRelayFailure? failure,
+    Map<String, Object?> params = const {},
+  ]) => TomSecretsRelayException(
+    id.text,
+    message,
+    failure: failure,
+    params: params,
+  );
 
   Future<T> _guard<T>(String what, Future<T> Function() body) async {
     try {
@@ -243,7 +251,9 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
     } on TomSecretsRelayFileExists {
       rethrow;
     } on Object catch (e) {
-      throw _failure('$what failed: $e');
+      throw _failure('$what failed: $e', TomSecretsRelayFailure.githubFailed, {
+        'detail': '$e',
+      });
     }
   }
 
@@ -312,7 +322,10 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
           }
           return _GitHubPairingChannel(this, n, host: true);
         }
-        throw _failure('no free nameplate in ${id.text}; try again');
+        throw _failure(
+          'no free nameplate in ${id.text}; try again',
+          TomSecretsRelayFailure.noFreeNameplate,
+        );
       });
 
   @override
@@ -320,7 +333,11 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
       _guard('joining pairing $nameplate', () async {
         final n = int.tryParse(nameplate);
         if (n == null || n < 1 || n > 999) {
-          throw _failure('not a nameplate: $nameplate');
+          throw _failure(
+            'not a nameplate: $nameplate',
+            TomSecretsRelayFailure.notANameplate,
+            {'nameplate': nameplate},
+          );
         }
         final created = await _offerCreated('$n');
         if (created == null ||
@@ -328,6 +345,8 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
           throw _failure(
             'no pairing waits under $n in ${id.text}: is the code from a '
             'pairing opened on this relay, and still open?',
+            TomSecretsRelayFailure.noPairingWaits,
+            {'nameplate': '$n'},
           );
         }
         return _GitHubPairingChannel(this, '$n', host: false);
@@ -340,11 +359,16 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
         'a GitHub repository carries no approval link; it runs over the VPN, '
         'the LAN or a relay server',
         unsupported: true,
+        failure: TomSecretsRelayFailure.githubNoLink,
       );
 
   String _inbox(String member) {
     if (!tomSecretsIsInboxMember(member)) {
-      throw _failure('not a member id: $member');
+      throw _failure(
+        'not a member id: $member',
+        TomSecretsRelayFailure.notAMemberId,
+        {'member': member},
+      );
     }
     return mailboxFolder.isEmpty
         ? '$tomSecretsInboxFolder/$member'
@@ -365,7 +389,10 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
     _checkItemId(item.itemId);
     final days = item.expires.difference(_clock()).inDays;
     if (days > tomSecretsInboxExpiry.inDays) {
-      throw _failure('a mailbox item is kept 30 days at most');
+      throw _failure(
+        'a mailbox item is kept 30 days at most',
+        TomSecretsRelayFailure.itemTooLong,
+      );
     }
     try {
       await folder.create(
@@ -374,7 +401,11 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
         message: 'tsm: a package for ${item.recipient.substring(0, 8)}',
       );
     } on TomSecretsRelayFileExists {
-      throw _failure('the item ${item.itemId} is there already');
+      throw _failure(
+        'the item ${item.itemId} is there already',
+        TomSecretsRelayFailure.itemExists,
+        {'item': item.itemId},
+      );
     }
   });
 
@@ -400,7 +431,13 @@ final class TomSecretsGitHubRelay implements TomSecretsRelay {
         final bytes = await folder.read(
           '${_inbox(me.recipient.fingerprint)}/$itemId',
         );
-        if (bytes == null) throw _failure('the item $itemId is gone');
+        if (bytes == null) {
+          throw _failure(
+            'the item $itemId is gone',
+            TomSecretsRelayFailure.itemGone,
+            {'item': itemId},
+          );
+        }
         return bytes;
       });
 
@@ -464,13 +501,24 @@ final class _GitHubPairingChannel implements TomSecretsPairingChannel {
         );
       } on Object catch (e) {
         _writeError = e;
-        _fail('writing a frame failed: $e');
+        _fail('writing a frame failed: $e', TomSecretsRelayFailure.broke, {
+          'detail': '$e',
+        });
       }
     });
   }
 
-  void _fail(String message) {
-    final error = TomSecretsRelayException(relay.id.text, message);
+  void _fail(
+    String message, [
+    TomSecretsRelayFailure? failure,
+    Map<String, Object?> params = const {},
+  ]) {
+    final error = TomSecretsRelayException(
+      relay.id.text,
+      message,
+      failure: failure,
+      params: params,
+    );
     if (!_joined.isCompleted) {
       _joined.completeError(error);
       // Observed by whoever waits on it; never an unhandled error.
@@ -491,7 +539,11 @@ final class _GitHubPairingChannel implements TomSecretsPairingChannel {
           if (_received > 0 || _otherEnded) {
             unawaited(_in.close());
           } else {
-            _fail('the pairing $nameplate is gone from ${relay.id.text}');
+            _fail(
+              'the pairing $nameplate is gone from ${relay.id.text}',
+              TomSecretsRelayFailure.pairingGone,
+              {'nameplate': nameplate},
+            );
           }
           return;
         }
@@ -514,7 +566,9 @@ final class _GitHubPairingChannel implements TomSecretsPairingChannel {
           }
         }
       } on Object catch (e) {
-        _fail('polling failed: $e');
+        _fail('polling failed: $e', TomSecretsRelayFailure.broke, {
+          'detail': '$e',
+        });
         return;
       }
       await Future<void>.delayed(relay.pollInterval);

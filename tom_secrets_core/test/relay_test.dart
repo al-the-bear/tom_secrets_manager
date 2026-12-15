@@ -444,13 +444,36 @@ void main() {
       await expectLater(
         _relay(folder).link('abc'),
         throwsA(
-          isA<TomSecretsRelayException>().having(
-            (e) => e.unsupported,
-            'unsupported',
-            isTrue,
-          ),
+          isA<TomSecretsRelayException>()
+              .having((e) => e.unsupported, 'unsupported', isTrue)
+              .having(
+                (e) => e.failure,
+                'failure',
+                TomSecretsRelayFailure.githubNoLink,
+              ),
         ),
       );
+    });
+
+    test('a failure names its reason and values for the app; the message '
+        'stays the English', () {
+      const e = TomSecretsRelayException(
+        'tsm:https://relay.example',
+        'not a nameplate: x',
+        failure: TomSecretsRelayFailure.notANameplate,
+        params: {'nameplate': 'x'},
+      );
+      expect(e.failure, TomSecretsRelayFailure.notANameplate);
+      expect(e.params, {'nameplate': 'x'});
+      expect(
+        '$e',
+        'TomSecretsRelayException(tsm:https://relay.example): '
+            'not a nameplate: x',
+      );
+      // Without a failure only the message tells it.
+      const plain = TomSecretsRelayException('github:o/r', 'it failed');
+      expect(plain.failure, isNull);
+      expect(plain.params, isEmpty);
     });
   });
 

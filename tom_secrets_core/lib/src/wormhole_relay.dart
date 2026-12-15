@@ -108,15 +108,26 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
   @override
   Set<TomSecretsRelayService> get services => id.services;
 
-  TomSecretsRelayException _failure(String message) =>
-      TomSecretsRelayException(id.text, message);
+  TomSecretsRelayException _failure(
+    String message, [
+    TomSecretsRelayFailure? failure,
+    Map<String, Object?> params = const {},
+  ]) => TomSecretsRelayException(
+    id.text,
+    message,
+    failure: failure,
+    params: params,
+  );
 
-  TomSecretsRelayException _unsupported(String what) =>
-      TomSecretsRelayException(
-        id.text,
-        'a magic-wormhole server offers pairing only, not $what',
-        unsupported: true,
-      );
+  TomSecretsRelayException _unsupported(
+    String what,
+    TomSecretsRelayFailure failure,
+  ) => TomSecretsRelayException(
+    id.text,
+    'a magic-wormhole server offers pairing only, not $what',
+    unsupported: true,
+    failure: failure,
+  );
 
   String _hex(int bytes) => [
     for (var i = 0; i < bytes; i++)
@@ -130,19 +141,41 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
     try {
       socket = await _connect(Uri.parse(id.address)).timeout(timeout);
     } on TimeoutException {
-      throw _failure('no answer within ${timeout.inSeconds} seconds');
+      throw _failure(
+        'no answer within ${timeout.inSeconds} seconds',
+        TomSecretsRelayFailure.timeout,
+        {'seconds': timeout.inSeconds},
+      );
     } on SocketException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     } on WebSocketException catch (e) {
-      throw _failure('it refused the connection: ${e.message}');
+      throw _failure(
+        'it refused the connection: ${e.message}',
+        TomSecretsRelayFailure.connectionRefused,
+        {'detail': e.message},
+      );
     } on HttpException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     }
     final c = _WormholeConnection(this, socket, _hex(5));
     try {
       final welcome = await c.welcome.future.timeout(timeout);
       final error = welcome['error'];
-      if (error != null) throw _failure('it refuses clients: $error');
+      if (error != null) {
+        throw _failure(
+          'it refuses clients: $error',
+          TomSecretsRelayFailure.refusesClients,
+          {'detail': '$error'},
+        );
+      }
       final permission = welcome['permission-required'];
       if (permission is Map && !permission.containsKey('none')) {
         final hashcash = permission['hashcash'];
@@ -150,12 +183,18 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
           throw _failure(
             'it asks for a permission this app cannot give '
             '(${permission.keys.join(', ')})',
+            TomSecretsRelayFailure.permissionUnavailable,
+            {'detail': permission.keys.join(', ')},
           );
         }
         final bits = hashcash['bits'];
         final resource = hashcash['resource'];
         if (bits is! int || bits < 0 || bits > 32 || resource is! String) {
-          throw _failure('it asks for a proof of work this app cannot read');
+          throw _failure(
+            'it asks for a proof of work this app cannot read',
+            TomSecretsRelayFailure.permissionUnavailable,
+            {'detail': 'hashcash'},
+          );
         }
         c.post('submit-permissions', {
           'method': 'hashcash',
@@ -193,6 +232,8 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
         throw _failure(
           'it allocated the nameplate $nameplate, outside a pairing code\'s '
           '1–999; try again later',
+          TomSecretsRelayFailure.nameplateOutOfRange,
+          {'nameplate': nameplate},
         );
       }
       final mailbox = '${claimed['mailbox']}';
@@ -211,7 +252,11 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
   Future<TomSecretsPairingChannel> join(String nameplate) async {
     final n = int.tryParse(nameplate);
     if (n == null || n < 1 || n > 999) {
-      throw _failure('not a nameplate: $nameplate');
+      throw _failure(
+        'not a nameplate: $nameplate',
+        TomSecretsRelayFailure.notANameplate,
+        {'nameplate': nameplate},
+      );
     }
     final c = await _bound();
     try {
@@ -232,6 +277,8 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
         throw _failure(
           'no pairing is open under $n: is the code from a pairing opened '
           'on this relay, and still open?',
+          TomSecretsRelayFailure.noPairingWaits,
+          {'nameplate': '$n'},
         );
       }
       // Both sides have the mailbox now: the nameplate can go.
@@ -245,23 +292,37 @@ final class TomSecretsWormholeRelay implements TomSecretsRelay {
 
   @override
   Future<TomSecretsPairingChannel> link(String linkId) async =>
-      throw _unsupported('the approval link');
+      throw _unsupported(
+        'the approval link',
+        TomSecretsRelayFailure.wormholeNoLink,
+      );
 
   @override
-  Future<void> put(TomSecretsMailboxItem item) async =>
-      throw _unsupported('the mailbox');
+  Future<void> put(TomSecretsMailboxItem item) async => throw _unsupported(
+    'the mailbox',
+    TomSecretsRelayFailure.wormholeNoMailbox,
+  );
 
   @override
   Future<List<TomSecretsMailboxEntry>> list(TomSecretsMemberKey me) async =>
-      throw _unsupported('the mailbox');
+      throw _unsupported(
+        'the mailbox',
+        TomSecretsRelayFailure.wormholeNoMailbox,
+      );
 
   @override
   Future<Uint8List> fetch(TomSecretsMemberKey me, String itemId) async =>
-      throw _unsupported('the mailbox');
+      throw _unsupported(
+        'the mailbox',
+        TomSecretsRelayFailure.wormholeNoMailbox,
+      );
 
   @override
   Future<void> delete(TomSecretsMemberKey me, String itemId) async =>
-      throw _unsupported('the mailbox');
+      throw _unsupported(
+        'the mailbox',
+        TomSecretsRelayFailure.wormholeNoMailbox,
+      );
 }
 
 /// A Hashcash v1 stamp of [bits] for [resource] (the mailbox protocol's
@@ -367,7 +428,7 @@ final class _WormholeConnection {
       case 'error':
         final orig = m['orig'];
         final asked = orig is Map ? '${orig['type']}' : '';
-        final error = relay._failure(_said('${m['error']}', asked));
+        final error = _said('${m['error']}', asked);
         final answer = _asked[asked];
         final waiting = answer == null ? null : _waiting.remove(answer);
         if (waiting != null) {
@@ -382,21 +443,41 @@ final class _WormholeConnection {
     }
   }
 
-  /// What the server's [error] to [asked] means, for people.
-  static String _said(String error, String asked) => switch (error) {
-    'crowded' => 'two devices are in this pairing already',
-    'reclaimed' => 'this pairing was taken and given up already',
-    'must bind first' ||
-    'already bound' => 'it did not take this app\'s binding ($error)',
-    _ => 'it refused $asked: $error',
+  /// What the server's [error] to [asked] means, as the relay's failure.
+  TomSecretsRelayException _said(String error, String asked) => switch (error) {
+    'crowded' => relay._failure(
+      'two devices are in this pairing already',
+      TomSecretsRelayFailure.pairingFull,
+      {'nameplate': ''},
+    ),
+    'reclaimed' => relay._failure(
+      'this pairing was taken and given up already',
+      TomSecretsRelayFailure.pairingReclaimed,
+    ),
+    'must bind first' || 'already bound' => relay._failure(
+      'it did not take this app\'s binding ($error)',
+      TomSecretsRelayFailure.bindingRefused,
+      {'detail': error},
+    ),
+    _ => relay._failure(
+      'it refused $asked: $error',
+      TomSecretsRelayFailure.refused,
+      {'detail': '$asked: $error'},
+    ),
   };
 
   void _ended({Object? error}) {
-    final failure = relay._failure(
-      error == null
-          ? 'it closed the connection'
-          : 'the connection broke: $error',
-    );
+    final failure = error == null
+        ? relay._failure(
+            'it closed the connection',
+            TomSecretsRelayFailure.closed,
+            {'detail': ''},
+          )
+        : relay._failure(
+            'the connection broke: $error',
+            TomSecretsRelayFailure.broke,
+            {'detail': '$error'},
+          );
     if (!welcome.isCompleted) welcome.completeError(failure);
     for (final w in _waiting.values) {
       w.completeError(failure);
@@ -410,7 +491,13 @@ final class _WormholeConnection {
 
   /// Sends [type] with [fields].
   void post(String type, Map<String, Object?> fields) {
-    if (_disposed) throw relay._failure('the connection is closed');
+    if (_disposed) {
+      throw relay._failure(
+        'the connection is closed',
+        TomSecretsRelayFailure.closed,
+        {'detail': ''},
+      );
+    }
     socket.add(
       jsonEncode({'type': type, 'id': '${side}_${_ids++}', ...fields}),
     );
@@ -432,6 +519,8 @@ final class _WormholeConnection {
       _waiting.remove(answer);
       throw relay._failure(
         'no answer to $type within ${relay.timeout.inSeconds} seconds',
+        TomSecretsRelayFailure.timeout,
+        {'seconds': relay.timeout.inSeconds},
       );
     }
   }
@@ -471,6 +560,8 @@ final class _WormholeChannel implements TomSecretsPairingChannel {
             _c.relay._failure(
               'no one joined pairing $nameplate within '
               '${_c.relay.lifetime.inMinutes} minutes',
+              TomSecretsRelayFailure.nobodyJoined,
+              {'nameplate': nameplate, 'minutes': _c.relay.lifetime.inMinutes},
             ),
           );
         }

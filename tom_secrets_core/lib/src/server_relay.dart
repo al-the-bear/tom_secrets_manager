@@ -105,8 +105,16 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
   Uri _ws(String path) =>
       _url(path).replace(scheme: _base.scheme == 'https' ? 'wss' : 'ws');
 
-  TomSecretsRelayException _failure(String message) =>
-      TomSecretsRelayException(id.text, message);
+  TomSecretsRelayException _failure(
+    String message, [
+    TomSecretsRelayFailure? failure,
+    Map<String, Object?> params = const {},
+  ]) => TomSecretsRelayException(
+    id.text,
+    message,
+    failure: failure,
+    params: params,
+  );
 
   Map<String, String> get _tokenHeader => {
     if (token != null && token!.isNotEmpty) 'authorization': 'Bearer $token',
@@ -132,6 +140,8 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       throw _failure(
         'this device has made as many requests to it as it may for now; '
         'the next one goes at ${e.until.toLocal()}',
+        TomSecretsRelayFailure.rateLimited,
+        {'until': e.until},
       );
     }
   }
@@ -169,11 +179,23 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       final streamed = await _http.send(request).timeout(timeout);
       return await http.Response.fromStream(streamed).timeout(timeout);
     } on TimeoutException {
-      throw _failure('no answer within ${timeout.inSeconds} seconds');
+      throw _failure(
+        'no answer within ${timeout.inSeconds} seconds',
+        TomSecretsRelayFailure.timeout,
+        {'seconds': timeout.inSeconds},
+      );
     } on SocketException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     } on http.ClientException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     }
   }
 
@@ -186,13 +208,13 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       return await _openOnce(path, nameplate, headers);
     } on TomSecretsRelayUpgradeRefused catch (e) {
       if (e.status != 429 || !await pacer.waitOut(e.retryAfter)) {
-        throw _failure(_upgradeRefusal(e, nameplate));
+        throw _upgradeFailure(e, nameplate);
       }
     }
     try {
       return await _openOnce(path, nameplate, headers);
     } on TomSecretsRelayUpgradeRefused catch (e) {
-      throw _failure(_upgradeRefusal(e, nameplate));
+      throw _upgradeFailure(e, nameplate);
     }
   }
 
@@ -209,36 +231,75 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     } on TomSecretsRelayUpgradeRefused {
       rethrow;
     } on WebSocketException catch (e) {
-      throw _failure('it refused the connection: ${e.message}');
+      throw _failure(
+        'it refused the connection: ${e.message}',
+        TomSecretsRelayFailure.connectionRefused,
+        {'detail': e.message},
+      );
     } on TimeoutException {
-      throw _failure('no answer within ${timeout.inSeconds} seconds');
+      throw _failure(
+        'no answer within ${timeout.inSeconds} seconds',
+        TomSecretsRelayFailure.timeout,
+        {'seconds': timeout.inSeconds},
+      );
     } on SocketException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     } on HttpException catch (e) {
-      throw _failure('not reachable: ${e.message}');
+      throw _failure(
+        'not reachable: ${e.message}',
+        TomSecretsRelayFailure.unreachable,
+        {'detail': e.message},
+      );
     }
     return _ServerChannel(this, socket, nameplate);
   }
 
   /// What a refused upgrade means: the relay's own message, else the
   /// status said for people.
-  static String _upgradeRefusal(
+  TomSecretsRelayException _upgradeFailure(
     TomSecretsRelayUpgradeRefused e,
     String nameplate,
   ) {
     final said = e.message;
+    // The relay's own words, where it gave them (data).
+    if (said != null && const {403, 409, 429}.contains(e.status)) {
+      return _failure(said, TomSecretsRelayFailure.refused, {'detail': said});
+    }
     return switch (e.status) {
-      401 =>
+      401 => _failure(
         'it opens approval links only for holders of an instance token: add '
-            'the token to the relay in the relay settings',
-      403 => said ?? 'it does not serve this address',
-      404 =>
+        'the token to the relay in the relay settings',
+        TomSecretsRelayFailure.tokenNeeded,
+      ),
+      403 => _failure(
+        'it does not serve this address',
+        TomSecretsRelayFailure.addressNotServed,
+      ),
+      404 => _failure(
         'no pairing waits under $nameplate: is the code from a pairing '
-            'opened on this relay, still open, and no other device came '
-            'first?',
-      409 => said ?? 'two devices are connected to $nameplate already',
-      429 => said ?? 'its limits are reached; try again later',
-      _ => said ?? 'it refused the connection (HTTP ${e.status})',
+        'opened on this relay, still open, and no other device came '
+        'first?',
+        TomSecretsRelayFailure.noPairingWaits,
+        {'nameplate': nameplate},
+      ),
+      409 => _failure(
+        'two devices are connected to $nameplate already',
+        TomSecretsRelayFailure.pairingFull,
+        {'nameplate': nameplate},
+      ),
+      429 => _failure(
+        'its limits are reached; try again later',
+        TomSecretsRelayFailure.limitsReached,
+      ),
+      _ => _failure(
+        said ?? 'it refused the connection (HTTP ${e.status})',
+        TomSecretsRelayFailure.refused,
+        {'detail': said ?? 'HTTP ${e.status}'},
+      ),
     };
   }
 
@@ -246,17 +307,29 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
   Future<TomSecretsPairingChannel> host() async {
     final r = await _send('POST', '/v1/pair');
     if (r.statusCode != 200) {
-      throw _failure('it allocates no nameplate: ${_reason(r)}');
+      throw _failure(
+        'it allocates no nameplate: ${_reason(r)}',
+        TomSecretsRelayFailure.noNameplate,
+        {'detail': _reason(r)},
+      );
     }
     final String nameplate;
     try {
       final json = jsonDecode(r.body) as Map;
       nameplate = '${json['nameplate'] as String}${json['ticket'] as String}';
     } on Object {
-      throw _failure('it answered no nameplate and join ticket');
+      throw _failure(
+        'it answered no nameplate and join ticket',
+        TomSecretsRelayFailure.noNameplate,
+        {'detail': ''},
+      );
     }
     if (!_ticketed.hasMatch(nameplate)) {
-      throw _failure('it answered no nameplate with a join ticket');
+      throw _failure(
+        'it answered no nameplate with a join ticket',
+        TomSecretsRelayFailure.noNameplate,
+        {'detail': ''},
+      );
     }
     return _open('/v1/pair/$nameplate', nameplate, const {});
   }
@@ -273,6 +346,7 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
         'the code has no join ticket for a relay server (a pairing opened '
         'on a relay server shows a code like 7kqfm-guitar-orbit-maple): '
         'is it from a pairing opened on this relay?',
+        TomSecretsRelayFailure.codeWithoutTicket,
       );
     }
     return _open('/v1/pair/$nameplate', nameplate, const {});
@@ -281,7 +355,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
   @override
   Future<TomSecretsPairingChannel> link(String linkId) {
     if (!RegExp(r'^[A-Za-z0-9_-]{8,128}$').hasMatch(linkId)) {
-      throw _failure('not a link id: $linkId');
+      throw _failure(
+        'not a link id: $linkId',
+        TomSecretsRelayFailure.notALinkId,
+        {'link': linkId},
+      );
     }
     return _open('/v1/link/$linkId', linkId, _tokenHeader);
   }
@@ -305,7 +383,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       body: item.bytes,
     );
     if (r.statusCode != 201 && r.statusCode != 200) {
-      throw _failure('it did not take the package: ${_reason(r)}');
+      throw _failure(
+        'it did not take the package: ${_reason(r)}',
+        TomSecretsRelayFailure.packageRefused,
+        {'detail': _reason(r)},
+      );
     }
   }
 
@@ -319,7 +401,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       body: utf8.encode(me.recipient.encoded),
     );
     if (r.statusCode != 200) {
-      throw _failure('it gave no proof challenge: ${_reason(r)}');
+      throw _failure(
+        'it gave no proof challenge: ${_reason(r)}',
+        TomSecretsRelayFailure.proofFailed,
+        {'detail': _reason(r)},
+      );
     }
     final String text;
     try {
@@ -329,9 +415,17 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
         ]),
       );
     } on TomSecretsAgeException catch (e) {
-      throw _failure('its proof challenge does not open: ${e.message}');
+      throw _failure(
+        'its proof challenge does not open: ${e.message}',
+        TomSecretsRelayFailure.proofFailed,
+        {'detail': e.message},
+      );
     } on FormatException {
-      throw _failure('its proof challenge is no text');
+      throw _failure(
+        'its proof challenge is no text',
+        TomSecretsRelayFailure.proofFailed,
+        {'detail': ''},
+      );
     }
     final proof = tomSecretsRelayProofToken(
       text,
@@ -343,6 +437,7 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
         'its proof challenge is not this relay\'s for this mailbox: nothing '
         'was sent back (a relay passing on another relay\'s challenge, or a '
         'relay older than this app)',
+        TomSecretsRelayFailure.proofForeign,
       );
     }
     return proof;
@@ -371,7 +466,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
     final recipient = me.recipient.fingerprint;
     final r = await _proven(me, 'GET', '/v1/mailbox/$recipient');
     if (r.statusCode != 200) {
-      throw _failure('it lists no mailbox: ${_reason(r)}');
+      throw _failure(
+        'it lists no mailbox: ${_reason(r)}',
+        TomSecretsRelayFailure.mailboxFailed,
+        {'detail': _reason(r)},
+      );
     }
     final items = (jsonDecode(r.body) as Map)['items'] as List;
     return [
@@ -394,7 +493,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       '/v1/mailbox/$recipient/${Uri.encodeComponent(itemId)}',
     );
     if (r.statusCode != 200) {
-      throw _failure('it has no package $itemId: ${_reason(r)}');
+      throw _failure(
+        'it has no package $itemId: ${_reason(r)}',
+        TomSecretsRelayFailure.mailboxFailed,
+        {'detail': _reason(r)},
+      );
     }
     return r.bodyBytes;
   }
@@ -408,7 +511,11 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
       '/v1/mailbox/$recipient/${Uri.encodeComponent(itemId)}',
     );
     if (r.statusCode != 204 && r.statusCode != 200 && r.statusCode != 404) {
-      throw _failure('it did not delete $itemId: ${_reason(r)}');
+      throw _failure(
+        'it did not delete $itemId: ${_reason(r)}',
+        TomSecretsRelayFailure.mailboxFailed,
+        {'detail': _reason(r)},
+      );
     }
   }
 
@@ -436,19 +543,31 @@ final class _ServerChannel implements TomSecretsPairingChannel {
             code != 4000 &&
             code != 1005) {
           _in.addError(
-            TomSecretsRelayException(
-              relay.id.text,
-              socket.closeReason?.isNotEmpty == true
-                  ? socket.closeReason!
-                  : 'it closed the channel ($code)',
-            ),
+            socket.closeReason?.isNotEmpty == true
+                ? TomSecretsRelayException(
+                    relay.id.text,
+                    socket.closeReason!,
+                    failure: TomSecretsRelayFailure.refused,
+                    params: {'detail': socket.closeReason!},
+                  )
+                : TomSecretsRelayException(
+                    relay.id.text,
+                    'it closed the channel ($code)',
+                    failure: TomSecretsRelayFailure.closed,
+                    params: {'detail': '$code'},
+                  ),
           );
         }
         unawaited(_in.close());
       },
       onError: (Object e) {
         _in.addError(
-          TomSecretsRelayException(relay.id.text, 'the channel broke: $e'),
+          TomSecretsRelayException(
+            relay.id.text,
+            'the channel broke: $e',
+            failure: TomSecretsRelayFailure.broke,
+            params: {'detail': '$e'},
+          ),
         );
       },
       cancelOnError: false,
@@ -607,6 +726,7 @@ TomSecretsRelay tomSecretsRelayFor(
           id.text,
           'a GitHub repository is reached with this machine\'s own token for '
           'it',
+          failure: TomSecretsRelayFailure.githubTokenNeeded,
         );
       }
       return TomSecretsGitHubRelay.withToken(
