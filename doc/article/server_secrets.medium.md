@@ -273,15 +273,17 @@ The first line gives each request 15 minutes. The second checks every 15 seconds
 
 **The question:** a server whose token may only read cannot write its waiting requests anywhere. How does it ask for an approval?
 
-**The answer** (protocol.md 6.14; read-only servers are specified, not built yet: today every server writes its waiting requests into its control location, as above). A server keeps its files in a control location of its own, never in the primary's repository (below, [Where its control files go](#where-its-control-files-go)), and a server made from then on is read-only by default. It sends a request that waits by the first of these that works:
+**The answer** (protocol.md 6.14). A server keeps its files in a control location of its own, never in the primary's repository (below, [Where its control files go](#where-its-control-files-go)), and a server paired or made from now on is **read-only**: it writes to no repository, so its token only needs to read, and a save on it is refused (`read_only`: edit its vaults on a machine that approves for it). The Pairing screen's **"Read-only…"** on its line (or `tsm server read-only <server> on|off --relay tsm:<url>`) switches it and names the relay servers it sends through, those your desktop keeps an instance token for; a server moved off the primary's repository is offered the switch. A writable server keeps writing its waiting requests and audit into its control location, as above. A read-only server sends a request that waits by the first of these that works:
 
 1. **The approval link.** When your desktop is connected to it, the prompt comes to your desktop at once, as now.
 2. **The relay mailbox.** Otherwise it puts the signed list of what waits into the mailbox of each of its approvers on the relay servers its key file names, sealed to that approver's device key. Your desktop reads its mailbox at each sync and while "Watch my servers" is on, and shows the request under Clients › Waiting on a server and in `tsm approvals --watch`, as from a control location. Once the request is answered or expired, the server sends a second package that withdraws it.
-3. **Nothing.** With neither, the request waits with its approval code on the server: `tsm approve-code` on your desktop computes the token, and `tsm approve <token>` on the server answers it.
+3. **Nothing.** With neither, the request waits with its approval code on the server (`tsm approvals` there shows it with the route `no_route`, and its audit records it): `tsm approve-code` on your desktop computes the token, and `tsm approve <token>` on the server answers it.
+
+The mailbox is your device's own on the relay: named by its device key, proved with it, so only that device reads it; the relay sees sealed packages, their sizes and times, never their content. The server puts with the relay's instance token, which your desktop wrote into its key file. `tsm status` on the server names its routes now (`link`, `relay`, or `no_route`).
 
 **The answer comes back as today:** your desktop writes the grant or the approval record into the server's key file, which the server reads (every 20 seconds while a request waits). The server writes nothing.
 
-**Its audit** travels the same way: over the approval link, else into the relay mailboxes every five minutes; with neither it stays on the server until an approver takes it, and the approvers' lag alert shows how long.
+**Its audit** travels the same way: over the approval link, else into the relay mailboxes every five minutes; your desktop takes a batch into its audit intake and writes how far it holds the chain into the server's key file, which the server counts as acknowledged. With neither it stays on the server until an approver takes it, and the approvers' lag alert shows how long.
 
 ### Command-line approvals
 
