@@ -499,6 +499,15 @@ records, its approvers' public keys and the configuration of its vaults
   that took a batch writes how far it holds the chain into the key file
   (`server.auditAcks`), which counts as acknowledged. `status.control`
   names the routes it has (`link`, `relay`, `no_route`).
+- **Its own token** (protocol.md 6.14): one fine-grained GitHub token per
+  server machine, `tsm-<host>`, typed on an approving device and kept in
+  the key file (`server.token`), used for every repository the server
+  reads. The approver checks it first (`host.token.set`): it must reach
+  the repositories of the server's vaults and of its control location,
+  never the primary's, and only read for a read-only server (a token that
+  writes is taken only on request, a warning in `status.control`).
+  `status.control.token` shows its reach and expiry, never the token; the
+  key-expiry reminders name it (`server_token`).
 - **Moving into it.** A server paired with `tsm pair --server` runs in
   server mode from the start. One paired before unlocks the primary and
   is moved in two steps. On a desktop that approves for it, the Pairing

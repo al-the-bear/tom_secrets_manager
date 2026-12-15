@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.67.0
+
+- A server's own GitHub token (protocol.md 6.14): `host.token.set` checks
+  it (`tomSecretsCheckServerToken`: the repositories of the server's
+  vaults and control location reached, the primary's not, no write for a
+  read-only server unless `allowWrite`, a write for a writable one, the
+  repositories GitHub lists beyond as a warning) and writes it into the key
+  file's `server.token`, the vault entries then carrying no token of the
+  primary's list; `check` checks only (a server being paired). Refusals:
+  `malformed` reason `token`, `problem` `token_missing_repository`,
+  `token_reaches_primary`, `token_writes`, `token_cannot_write`; reason
+  `control` for a server beside the primary.
+- The server uses its own token for every repository; `status.control`
+  shows its reach (`token`) and the warning `token_writes`.
+- The key-expiry reminders name a server's token (`server_token`, key
+  `server-token:<server>`), on its approvers and on the server; the
+  compromise report names it (`tsm-<server>`).
+
 ## 0.66.0
 
 - Read-only servers (protocol.md 6.14): a server whose key file says

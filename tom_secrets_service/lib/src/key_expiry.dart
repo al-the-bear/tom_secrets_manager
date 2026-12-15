@@ -91,15 +91,18 @@ final class TomSecretsExpiringKey {
   }
 
   /// `github_token`, `github_app`, `vault_keys`, `approver_key`, `link_key`
-  /// or **[C]** `member_key`, `certificate`, `pgp_key`, or `secret_age` (a
-  /// system secret's maximum age, tsm_vuln28).
+  /// or **[C]** `member_key`, `certificate`, `pgp_key`, `secret_age` (a
+  /// system secret's maximum age, tsm_vuln28), or `server_token` (a
+  /// server's own GitHub token, protocol.md 6.14).
   final String kind;
 
   /// The key's id: `github-token:<owner>/<repository>`,
   /// `vault-keys:<vault>`, `approver-key:<device>`, `link-key:<device>`,
   /// `member-key:<the first 16 characters of its fingerprint>`,
   /// `certificate:<store>/<title>`, `pgp-key:<store>/<title>`,
-  /// `secret-age:<store>/<group path>/<title>` (its reference).
+  /// `secret-age:<store>/<group path>/<title>` (its reference),
+  /// `server-token:<server>` (its token's name on GitHub is
+  /// `tsm-<server>`).
   final String key;
 
   /// The vault the key belongs to, when one.

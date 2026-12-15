@@ -188,6 +188,7 @@ void main() {
       sources: ['team/Cloud/Aws (aws)'],
       githubAuth: 'token',
       githubTokenExpires: DateTime.utc(2027, 3),
+      githubTokenName: 'tsm-srv',
       repositories: ['demo/vaults'],
     );
     final md = report.toMarkdown();
@@ -209,7 +210,8 @@ void main() {
       contains('- ops: not started (a guided rotation of ops runs already)'),
     );
     expect(md, contains('tag `rotate`, expires 2026-12-06'));
-    expect(md, contains('Personal access tokens'));
+    expect(md, contains('Personal access tokens › Fine-grained tokens'));
+    expect(md, contains('named `tsm-srv` (until 2027-03-01)'));
     expect(md, contains('its grants (3)'));
     final again = TomSecretsCompromiseReport.fromJson(report.toJson());
     expect(again.toMarkdown(), md);

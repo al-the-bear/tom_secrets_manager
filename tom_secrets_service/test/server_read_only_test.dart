@@ -16,6 +16,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -26,6 +27,7 @@ import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
+import 'support/fine_grained_github.dart';
 import 'support/setup.dart';
 
 const _relay = 'tsm:https://relay.example';
@@ -152,7 +154,11 @@ void main() {
   /// mbp and srv paired (with an approval link when [link]), srv in server
   /// mode; its key file written read-only, serving the team vault, with the
   /// relay when [relay].
-  Future<void> pair({bool link = false, bool relay = true}) async {
+  Future<void> pair({
+    bool link = false,
+    bool relay = true,
+    FineGrainedGitHub? github,
+  }) async {
     mailbox = MemoryMailbox();
     demoA = await Demo.create();
     demoB = await Demo.create();
@@ -166,6 +172,7 @@ void main() {
       keychain: TomInMemorySecretStore(),
       linkRelayFor: mailbox.client,
       waitingRefresh: const Duration(milliseconds: 300),
+      githubClient: github?.client,
     );
     srv = await demoB.start(
       transport: transport,
@@ -174,6 +181,7 @@ void main() {
       linkRelayFor: mailbox.client,
       waitingRefresh: const Duration(milliseconds: 300),
       waitingPublishDelay: const Duration(milliseconds: 100),
+      githubClient: github?.client,
     );
     adminA = await TomSecretsAdminClient.connect(
       demoA.runtime(transport),
@@ -475,5 +483,129 @@ void main() {
       () => File('${demoA.dir}/${tomSecretsWaitingPath('srv')}').existsSync(),
       'a writable server publishes beside the primary',
     );
+  });
+
+  test('its own token (protocol.md 6.14): checked for reach, primary and '
+      'write, written into its key file in place of the vault entries\' '
+      'tokens; its reach and warning in status; named in the reminders and '
+      'the compromise report', () async {
+    final github = FineGrainedGitHub({
+      'read': (
+        repositories: {'demo/srv-vaults'},
+        writes: false,
+        expires: DateTime.utc(2027, 6, 1),
+      ),
+      'write': (repositories: {'demo/srv-vaults'}, writes: true, expires: null),
+      'elsewhere': (repositories: {'demo/web'}, writes: false, expires: null),
+    });
+    await pair(relay: false, github: github);
+    Future<Map<String, Object?>> setToken(
+      String token, {
+      bool allowWrite = false,
+    }) => adminA.requestSealed(
+      'host.token.set',
+      fields: {'host': 'srv', if (allowWrite) 'allowWrite': true},
+      sealed: {'token': utf8.encode(token)},
+    );
+    Matcher refused(String problem) => throwsA(
+      isA<TomSecretsAdminException>()
+          .having((e) => e.kind, 'kind', 'malformed')
+          .having((e) => e.details['problem'], 'problem', problem),
+    );
+    // Beside the primary (L0): a token of its own needs a control location.
+    await expectLater(
+      setToken('read'),
+      throwsA(
+        isA<TomSecretsAdminException>().having(
+          (e) => e.details['reason'],
+          'reason',
+          'control',
+        ),
+      ),
+    );
+    final controlDir = Directory('${demoA.dir}/srv-control')..createSync();
+    await adminA.request('host.control.move', {
+      'host': 'srv',
+      'control': 'file:${controlDir.path}',
+      'layout': 'per_server',
+    });
+    await adminB.request('reload');
+    // A vault of its own in a GitHub repository, with the primary's token.
+    TomSecretsPrimaryVaults(mbp.primary!).put(
+      TomSecretsVaultKeys(
+        name: 'web',
+        locator: 'github:demo/srv-vaults/web.kdbx',
+        password: 'demo-web-pw',
+        githubToken: 'demo-approver-token',
+      ),
+    );
+    await mbp.savePrimary();
+    await adminA.request('host.keys.set', {
+      'host': 'srv',
+      'vaults': ['team', 'web'],
+    });
+
+    // A token that does not reach its repository: named.
+    try {
+      await setToken('elsewhere');
+      fail('taken');
+    } on TomSecretsAdminException catch (e) {
+      expect(e.details['problem'], 'token_missing_repository');
+      expect(e.details['repositories'], ['demo/srv-vaults']);
+    }
+    // A token that writes, for a read-only server: refused, or taken.
+    await expectLater(setToken('write'), refused('token_writes'));
+    var answer = await setToken('write', allowWrite: true);
+    expect(answer['readOnly'], isFalse);
+    await adminB.request('reload');
+    var control = (await adminB.request('status'))['control']! as Map;
+    expect(control['warnings'], contains('token_writes'));
+    // A read-only token: taken.
+    answer = await setToken('read');
+    expect(answer['repositories'], ['demo/srv-vaults']);
+    expect(answer['readOnly'], isTrue);
+    expect(answer['expires'], '2027-06-01T00:00:00.000Z');
+    await adminB.request('reload');
+    control = (await adminB.request('status'))['control']! as Map;
+    expect(control['token'], {
+      'repositories': ['demo/srv-vaults'],
+      'readOnly': true,
+      'expires': '2027-06-01T00:00:00.000Z',
+    });
+    expect(control['warnings'], isNull);
+    expect(
+      jsonEncode(await adminB.request('status')),
+      isNot(contains('"read"')),
+    );
+    // The key file: the token in its section, none in the vault entries.
+    final keys = await tomSecretsOpenHostKeys(
+      File(
+        '${controlDir.path}/${tomSecretsHostKeysPath('srv')}',
+      ).readAsBytesSync(),
+      host: 'srv',
+      secret: await srv.trust.slotKey(),
+      trusted: [(await mbp.trust.approverKey()).publicKey],
+    );
+    expect(keys.server!.token!.token, 'read');
+    expect(keys.vault('web')!.keys!.githubToken, isNull);
+    // A later write of its vaults keeps the primary's token out.
+    await adminA.request('host.keys.set', {
+      'host': 'srv',
+      'vaults': ['team', 'web'],
+    });
+    // The reminder names the server.
+    final reminders = (await adminA.request('keys'))['keys']! as List;
+    expect(
+      reminders.cast<Map>().where((k) => k['kind'] == 'server_token'),
+      contains(containsPair('key', 'server-token:srv')),
+    );
+    // The compromise report names the token to delete.
+    final report = await mbp.declareCompromised(
+      'srv',
+      passwordProven: true,
+      rotate: false,
+      mark: false,
+    );
+    expect(report.toMarkdown(), contains('named `tsm-srv` (until 2027-06-01)'));
   });
 }

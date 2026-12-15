@@ -220,6 +220,76 @@ typedef TomSecretsServerRelayGrant = ({String relay, String token});
 /// 6.14, `server.auditAcks`).
 typedef TomSecretsAuditAck = ({String device, int seq});
 
+/// A server's own GitHub token (protocol.md 6.14, `server.token`): one
+/// fine-grained token per server machine, typed and checked on an approving
+/// device, reaching its vault repositories and its control location and
+/// never the primary's repository.
+final class TomSecretsServerToken {
+  /// The [token], expiring at [expires], that reached [repositories] when it
+  /// was checked; [readOnly] when it could not write; [writes] when it can
+  /// write and was taken anyway for a read-only server (a warning).
+  const TomSecretsServerToken({
+    required this.token,
+    this.expires,
+    this.readOnly = true,
+    this.writes = false,
+    this.repositories = const [],
+  });
+
+  /// The token.
+  final String token;
+
+  /// When it expires, or null.
+  final DateTime? expires;
+
+  /// Whether it could not write when it was checked.
+  final bool readOnly;
+
+  /// Whether it can write and was taken anyway for a read-only server.
+  final bool writes;
+
+  /// The repositories (`owner/name`) it reached when it was checked.
+  final List<String> repositories;
+
+  /// The name it has on GitHub for [host] (the guide names it so).
+  static String nameFor(String host) => 'tsm-$host';
+
+  /// The token as the section holds it.
+  Map<String, Object?> toJson() => {
+    'token': token,
+    'expires': ?expires?.toUtc().toIso8601String(),
+    'readOnly': readOnly,
+    if (writes) 'writes': true,
+    if (repositories.isNotEmpty) 'repositories': repositories,
+  };
+
+  /// Its reach without the token (`status.control.token`, `tokenReach`).
+  Map<String, Object?> reach() => {
+    'repositories': repositories,
+    'readOnly': readOnly,
+    'expires': ?expires?.toUtc().toIso8601String(),
+  };
+
+  /// The token of [json], or null when it is none.
+  static TomSecretsServerToken? fromJson(Object? json) {
+    if (json is! Map || json['token'] is! String) return null;
+    return TomSecretsServerToken(
+      token: json['token']! as String,
+      expires: DateTime.tryParse('${json['expires']}')?.toUtc(),
+      readOnly: json['readOnly'] != false,
+      writes: json['writes'] == true,
+      repositories: [
+        for (final r in (json['repositories'] as List? ?? const [])) '$r',
+      ],
+    );
+  }
+
+  @override
+  String toString() =>
+      'TomSecretsServerToken(${repositories.join(', ')}, '
+      'readOnly: $readOnly, ***)';
+}
+
 /// The key file's server section (protocol.md 6.14): where the server's
 /// control files are, how its owner laid them out, whether it writes to
 /// any repository, the relays it sends through and the approvers'
@@ -233,6 +303,7 @@ final class TomSecretsHostKeysServer {
     this.readOnly = false,
     this.relays = const [],
     this.auditAcks = const [],
+    this.token,
     this.other = const {},
   });
 
@@ -252,6 +323,10 @@ final class TomSecretsHostKeysServer {
   /// Per approver device, how far it holds the server's audit chain.
   final List<TomSecretsAuditAck> auditAcks;
 
+  /// The server's own GitHub token, or null (it takes the tokens its
+  /// pairing gave, or its vault entries').
+  final TomSecretsServerToken? token;
+
   /// The members this version does not read.
   final Map<String, Object?> other;
 
@@ -266,12 +341,14 @@ final class TomSecretsHostKeysServer {
     List<TomSecretsAuditAck>? auditAcks,
     TomSecretsServerLayout? layout,
     String? control,
+    TomSecretsServerToken? token,
   }) => TomSecretsHostKeysServer(
     layout: layout ?? this.layout,
     control: control ?? this.control,
     readOnly: readOnly ?? this.readOnly,
     relays: relays ?? this.relays,
     auditAcks: auditAcks ?? this.auditAcks,
+    token: token ?? this.token,
     other: other,
   );
 
@@ -303,6 +380,7 @@ final class TomSecretsHostKeysServer {
       'auditAcks': [
         for (final a in auditAcks) {'device': a.device, 'seq': a.seq},
       ],
+    'token': ?token?.toJson(),
   };
 
   static const _known = {
@@ -311,6 +389,7 @@ final class TomSecretsHostKeysServer {
     'readOnly',
     'relays',
     'auditAcks',
+    'token',
   };
 
   /// The section of [json].
@@ -332,6 +411,7 @@ final class TomSecretsHostKeysServer {
             if (a case {'device': final String device, 'seq': final int seq})
               (device: device, seq: seq),
         ],
+        token: TomSecretsServerToken.fromJson(json['token']),
         other: {
           for (final MapEntry(:key, :value) in json.entries)
             if (!_known.contains(key)) key: value,

@@ -1896,7 +1896,7 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsCompromiseReport({device, at, profile, served, derived, reachable, auditHeld, incomplete, state, approvers, grantsRevoked, rotations, rotationsSkipped, marked, markedSkipped, sources, githubAuth, githubTokenExpires, repositories})` | — | A report. |
+| `TomSecretsCompromiseReport({device, at, profile, served, derived, reachable, auditHeld, incomplete, state, approvers, grantsRevoked, rotations, rotationsSkipped, marked, markedSkipped, sources, githubAuth, githubTokenExpires, githubTokenName, repositories})` | — | A report. |
 | `TomSecretsCompromiseReport.fromJson(json)` | — | From `toJson`. |
 | `device`, `at`, `profile` | `String`, `DateTime`, `String` | The device, when it was declared compromised, its security profile then. |
 | `served` | `List<TomSecretsServedSecret>` | What its audit shows it served. |
@@ -1909,6 +1909,7 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 | `marked`, `markedSkipped` | `List<String>`, `Map<String, String>` | The served entries marked for rotation; those not, with why. |
 | `sources` | `List<String>` | The derivation sources to rotate at their provider. |
 | `githubAuth`, `githubTokenExpires`, `repositories` | `String?`, `DateTime?`, `List<String>` | Its GitHub access, to revoke on GitHub. |
+| `githubTokenName` | `String?` | A server's own token's name on GitHub (`tsm-<host>`), the one to delete. |
 | `copyWith({state, approvers, grantsRevoked, rotations, rotationsSkipped, marked, markedSkipped, sources})` | `TomSecretsCompromiseReport` | This report with what was done since. |
 | `toJson()` | `Map<String, Object?>` | Its JSON (the `report` of `deviceCompromised`). |
 | `toMarkdown()` | `String` | The report as Markdown, as the user saves it. |
@@ -2159,17 +2160,38 @@ The key file's server section (protocol.md 6.14); members it does not read are k
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsHostKeysServer({layout, control, readOnly, relays, auditAcks, other})` | constructor | A section. |
+| `TomSecretsHostKeysServer({layout, control, readOnly, relays, auditAcks, token, other})` | constructor | A section. |
 | `layout` | `TomSecretsServerLayout?` | The layout of the control location. |
 | `control` | `String?` | The control location, or null beside the primary. |
 | `readOnly` | `bool` | Whether the server writes nothing to any repository. |
 | `relays` | `List<TomSecretsServerRelayGrant>` | The relay servers (`tsm:`) whose mailboxes it puts into, each with its instance token. |
 | `auditAcks` | `List<TomSecretsAuditAck>` | Per approver device, how far it holds the server's audit chain. |
+| `token` | `TomSecretsServerToken?` | The server's own GitHub token, or null. |
 | `auditAcked` | `int` | The highest acknowledged entry, or 0. |
-| `copyWith({readOnly, relays, auditAcks, layout, control})` | `TomSecretsHostKeysServer` | With those replaced. |
+| `copyWith({readOnly, relays, auditAcks, layout, control, token})` | `TomSecretsHostKeysServer` | With those replaced. |
 | `acknowledged(device, seq)` | `TomSecretsHostKeysServer` | With `device`'s acknowledgement at `seq` (itself when it acknowledged as far already). |
 | `other` | `Map<String, Object?>` | The members this version does not read. |
 | `toJson()` / `fromJson(json)` | — | As the key file holds it. |
+
+---
+
+### TomSecretsServerToken
+
+A server's own GitHub token (protocol.md 6.14, `server.token`): one fine-grained token per server machine, checked on an approving device.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerToken({required token, expires, readOnly, writes, repositories})` | constructor | The token as checked. |
+| `token` | `String` | The token. |
+| `expires` | `DateTime?` | Its expiry. |
+| `readOnly` | `bool` | Whether it could not write. |
+| `writes` | `bool` | Whether it can write and was taken anyway for a read-only server (a warning). |
+| `repositories` | `List<String>` | The repositories it reached. |
+| `nameFor(host)` | `String` | Its name on GitHub, `tsm-<host>` (static). |
+| `toJson()` / `fromJson(json)` | — | As the section holds it (`fromJson` answers null for none). |
+| `reach()` | `Map<String, Object?>` | Its reach without the token (`status.control.token`). |
 
 ---
 

@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.66.0';
+const String tomSecretsServiceVersion = '0.67.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2195,13 +2195,20 @@ final class TomSecretsService
         if (!_unreachableRelays.contains(r.relay)) 'relay',
       if (!readOnly) 'control',
     }.toList();
+    final token = server?.token;
+    final warnings = [
+      if (layout == TomSecretsServerLayout.besidePrimary)
+        'control_beside_primary',
+      if (readOnly && token != null && token.writes) 'token_writes',
+    ];
     return {
       'location': tomSecretsControlOfKeyFile(locator),
       'layout': ?layout?.wireName,
       'readOnly': readOnly,
       'routes': routes.isEmpty ? const ['no_route'] : routes,
-      if (layout == TomSecretsServerLayout.besidePrimary)
-        'warnings': ['control_beside_primary'],
+      // Its own token's reach, never the token (protocol.md 6.14).
+      'token': ?token?.reach(),
+      if (warnings.isNotEmpty) 'warnings': warnings,
     };
   }
 
@@ -3051,6 +3058,9 @@ final class TomSecretsService
       // for a vault in that repository.
       // The key file's first: its approvers keep it current (a renewed
       // token, protocol.md 6.10); the pairing's token until it names one.
+      // Its own token first (protocol.md 6.14): one per server machine.
+      final own = _hostKeys?.server?.token;
+      if (own != null) return own.token;
       for (final keys in _hostKeys?.served ?? const <TomSecretsVaultKeys>[]) {
         final at = TomSecretsVaultLocator.parse(keys.locator);
         if (keys.githubToken != null &&
@@ -3237,6 +3247,20 @@ final class TomSecretsService
           expiresAt: at,
           firstDays: settings.keyExpiryWarningDays,
         ),
+      // A server's own token (protocol.md 6.14): on its approvers, per
+      // server; on the server itself, its own.
+      for (final MapEntry(key: server, value: token) in {
+        ..._hostServerTokens,
+        if (serverMode && _hostKeys?.server?.token != null)
+          config.host: _hostKeys!.server!.token!,
+      }.entries)
+        if (token.expires != null)
+          TomSecretsKeyDate(
+            kind: 'server_token',
+            key: 'server-token:$server',
+            expiresAt: token.expires!,
+            firstDays: settings.keyExpiryWarningDays,
+          ),
       if (primaryName != null)
         ?other(
           'vault_keys',
@@ -4330,7 +4354,7 @@ final class TomSecretsService
       }
       for (final name in names) {
         final now = next.vault(name)?.keys;
-        final want = listed[name]!;
+        final want = _servedFor(next, listed[name]!);
         if (now == null || !_sameServedKeys(now, want)) {
           next = next.withVault(want);
         }
@@ -5047,10 +5071,13 @@ final class TomSecretsService
             var next = keys;
             for (final v in keys.vaults) {
               if (v.removed) continue;
-              final want = byName[v.name];
-              if (want == null) {
+              final listedKeys = byName[v.name];
+              if (listedKeys == null) {
                 next = next.withoutVault(v.name);
-              } else if (!_sameServedKeys(v.keys!, want)) {
+                continue;
+              }
+              final want = _servedFor(next, listedKeys);
+              if (!_sameServedKeys(v.keys!, want)) {
                 next = next.withVault(want);
               }
             }
@@ -5093,6 +5120,173 @@ final class TomSecretsService
     'nextKeyFile': k.nextKeyFile == null ? null : base64.encode(k.nextKeyFile!),
     'nextOuterKey': k.nextOuterKey,
   };
+
+  /// The repositories (`owner/name`) a server's own token must reach: the
+  /// GitHub repositories of the vaults [keys] serves and of its control
+  /// location [control] (protocol.md 6.14).
+  static List<String> _serverTokenRepositories(
+    TomSecretsHostKeys keys,
+    String? control,
+  ) => {
+    for (final v in keys.served)
+      if (TomSecretsVaultLocator.parse(v.locator) case TomSecretsGitHubLocator(
+        :final repositorySlug,
+      ))
+        repositorySlug,
+    if (control != null) ?tomSecretsControlRepository(control),
+  }.toList()..sort();
+
+  /// `host.token.set` (protocol.md 6.14): checks the server [host]'s own
+  /// fine-grained [token] against the repositories its layout gives it,
+  /// then writes it into its key file (`server.token`, its vault entries
+  /// then carrying no token of the primary's list). With [check] nothing is
+  /// written and [host] need not be a server yet: [repositories] and
+  /// [readOnly] say what it must reach and whether it may write (a server
+  /// being paired). Answers `{version?, repositories, readOnly, expires?,
+  /// beyond?}`. Throws [TomSecretsServerTokenException] for a token the
+  /// checks refuse, [TomSecretsTokenCheckException] for one GitHub refuses
+  /// or a GitHub not reached, [TomSecretsSaveException] as
+  /// [updateServerKeys] does and `malformed` / `control` for a server whose
+  /// control files are still beside the primary.
+  Future<Map<String, Object?>> setServerToken(
+    String host,
+    String token, {
+    bool allowWrite = false,
+    bool check = false,
+    List<String>? repositories,
+    bool? readOnly,
+  }) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final List<String> expected;
+    final bool readOnlyServer;
+    if (check && repositories != null) {
+      expected = [...repositories]..sort();
+      readOnlyServer = readOnly ?? true;
+    } else {
+      final record = TomSecretsDeviceRecords(primary.file).byDevice(host);
+      if (record == null || !record.serverMode || record.isRevoked) {
+        throw TomSecretsSaveException(
+          'not_found',
+          '$host is no server in server mode',
+          reason: 'not_server',
+        );
+      }
+      if (record.control == null) {
+        throw TomSecretsSaveException(
+          'malformed',
+          '$host keeps its control files beside the primary vault: move '
+              'them first, a token of its own never reaches the primary',
+          reason: 'control',
+        );
+      }
+      final held = await _readHostKeysOf(host);
+      final keys = held?.keys ?? TomSecretsHostKeys(host: host);
+      expected = _serverTokenRepositories(keys, record.control);
+      readOnlyServer = readOnly ?? _serverSectionOf(keys).readOnly;
+    }
+    final own = TomSecretsVaultLocator.parse(_primaryLocator);
+    final primaryRepository = own is TomSecretsGitHubLocator
+        ? own.repositorySlug
+        : null;
+    final reach = await tomSecretsCheckServerToken(
+      token: token,
+      repositories: expected,
+      primary: primaryRepository,
+      baseUrl: config.githubBaseUrl,
+      client: config.githubClient,
+    );
+    if (reach.missing.isNotEmpty) {
+      throw TomSecretsServerTokenException(
+        'token_missing_repository',
+        'the token does not reach ${reach.missing.join(', ')}: grant it '
+            'these repositories',
+        repositories: reach.missing,
+      );
+    }
+    if (reach.reachesPrimary) {
+      throw TomSecretsServerTokenException(
+        'token_reaches_primary',
+        'the token reaches the primary vault\'s repository '
+            '$primaryRepository: a server\'s token never may; choose "Only '
+            'select repositories" without it',
+        repositories: [?primaryRepository],
+      );
+    }
+    if (readOnlyServer && reach.writes && !allowWrite) {
+      throw const TomSecretsServerTokenException(
+        'token_writes',
+        'the token can write, and the server is read-only: give it '
+            'Contents: Read-only, or take it anyway',
+      );
+    }
+    if (!readOnlyServer && !reach.writes) {
+      throw const TomSecretsServerTokenException(
+        'token_cannot_write',
+        'the server writes its waiting requests and audit, and the token '
+            'cannot write: give it Contents: Read and write',
+      );
+    }
+    final answer = <String, Object?>{
+      'repositories': reach.reached,
+      'readOnly': !reach.writes,
+      'expires': ?reach.expires?.toUtc().toIso8601String(),
+      if (reach.beyond.isNotEmpty) 'beyond': reach.beyond,
+    };
+    if (check) return answer;
+    final written = await updateServerKeys(host, (keys) async {
+      var next = keys.withServer(
+        _serverSectionOf(keys).copyWith(
+          token: TomSecretsServerToken(
+            token: token,
+            expires: reach.expires,
+            readOnly: !reach.writes,
+            writes: reach.writes && readOnlyServer,
+            repositories: reach.reached,
+          ),
+        ),
+      );
+      // The primary's tokens leave its vault entries.
+      for (final v in next.vaults) {
+        final k = v.keys;
+        if (k != null && k.githubToken != null) {
+          next = next.withVault(_servedFor(next, k));
+        }
+      }
+      return next;
+    });
+    log.info('server_token_set', {
+      'host': host,
+      'repositories': reach.reached.length,
+      'readOnly': !reach.writes,
+    });
+    return {'version': written.version, ...answer};
+  }
+
+  /// [keys] as the key file [file] serves them: without the GitHub token
+  /// of the primary's list when the server has a token of its own
+  /// (protocol.md 6.14: an approver's token, which reaches the primary, is
+  /// never given to a server).
+  static TomSecretsVaultKeys _servedFor(
+    TomSecretsHostKeys file,
+    TomSecretsVaultKeys keys,
+  ) {
+    if (file.server?.token == null || keys.githubToken == null) return keys;
+    return TomSecretsVaultKeys(
+      name: keys.name,
+      locator: keys.locator,
+      password: keys.password,
+      keyFile: keys.keyFile,
+      outerKey: keys.outerKey,
+      expires: keys.expires,
+      nextPassword: keys.nextPassword,
+      nextKeyFile: keys.nextKeyFile,
+      nextOuterKey: keys.nextOuterKey,
+      previousOuterKey: keys.previousOuterKey,
+    );
+  }
 
   static bool _sameServedKeys(TomSecretsVaultKeys a, TomSecretsVaultKeys b) {
     bool sameBytes(Uint8List? x, Uint8List? y) =>
@@ -6397,6 +6591,16 @@ final class TomSecretsService
     final list = TomSecretsPrimaryVaults(primary.file);
     final primaryName = _vaults.primaryName ?? 'primary';
     final server = (record?.serverMode ?? false) && record?.heldPrimary == null;
+    if (server && !_hostServerTokens.containsKey(device)) {
+      // Its own token, from its key file (named in the report).
+      try {
+        await _readHostKeysOf(device);
+      } on Object catch (e) {
+        log.info('compromise_key_file_unread', {
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
     final reachable = server
         ? [
             for (final v in list.list())
@@ -6427,8 +6631,16 @@ final class TomSecretsService
       reachable: reachable,
       auditHeld: held,
       incomplete: incomplete,
-      githubAuth: record?.githubAuth?.name,
-      githubTokenExpires: record?.githubTokenExpires,
+      // A server's own token (protocol.md 6.14) is the one to delete on
+      // GitHub, by its name `tsm-<host>`.
+      githubAuth: _hostServerTokens.containsKey(device)
+          ? 'token'
+          : record?.githubAuth?.name,
+      githubTokenExpires:
+          _hostServerTokens[device]?.expires ?? record?.githubTokenExpires,
+      githubTokenName: _hostServerTokens.containsKey(device)
+          ? TomSecretsServerToken.nameFor(device)
+          : null,
       repositories: repositories,
     );
   }
@@ -7193,7 +7405,18 @@ final class TomSecretsService
   Future<void>? _mailboxReading;
   Timer? _mailboxTimer;
 
+  /// The servers' own GitHub tokens (their reach and expiry) as their key
+  /// files said when last read or written: the key-expiry reminders name
+  /// each server and its token (protocol.md 6.14).
+  final Map<String, TomSecretsServerToken> _hostServerTokens = {};
+
   void _noteMailRelays(String host, TomSecretsHostKeys keys) {
+    final token = keys.server?.token;
+    if (token == null) {
+      _hostServerTokens.remove(host);
+    } else {
+      _hostServerTokens[host] = token;
+    }
     _hostMailRelays[host] = {
       for (final r
           in keys.server?.relays ?? const <TomSecretsServerRelayGrant>[])
@@ -13535,6 +13758,73 @@ final class _AdminSession {
             'hostKeys': made.locator,
             'version': made.version,
           });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
+      // A server's own GitHub token, checked and written (protocol.md 6.14).
+      case 'host.token.set':
+        final host = m['host'];
+        final repositories = m['repositories'];
+        if (host is! String ||
+            (m['allowWrite'] != null && m['allowWrite'] is! bool) ||
+            (m['check'] != null && m['check'] is! bool) ||
+            (m['readOnly'] != null && m['readOnly'] is! bool) ||
+            (repositories != null &&
+                (repositories is! List ||
+                    repositories.any((r) => r is! String)))) {
+          connection.sendError(id, 'malformed', 'names a host and a token', {
+            'reason': 'host',
+          });
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final key = _bundleKey;
+        if (key == null) {
+          connection.sendError(id, 'denied', 'the token is sealed', {
+            'reason': 'not_sealed',
+          });
+          return;
+        }
+        final sealed = await _sealedField(id, key, op, 'token', m);
+        if (sealed == null) return;
+        final token = utf8.decode(sealed).trim();
+        sealed.fillRange(0, sealed.length, 0);
+        final check = m['check'] == true;
+        // A check alone answers what it found; the write is the app's or
+        // tsm's with the master password.
+        if (!check && !isApp && !await _passwordProven(id, op, m)) return;
+        try {
+          final answer = await service.setServerToken(
+            host,
+            token,
+            allowWrite: m['allowWrite'] == true,
+            check: check,
+            repositories: repositories == null
+                ? null
+                : [for (final r in repositories as List) '$r'],
+            readOnly: m['readOnly'] as bool?,
+          );
+          connection.send({'op': 'ok', 'id': id, ...answer});
+        } on TomSecretsServerTokenException catch (e) {
+          connection.sendError(id, 'malformed', e.message, {
+            'reason': 'token',
+            'problem': e.problem,
+            if (e.repositories.isNotEmpty) 'repositories': e.repositories,
+          });
+        } on TomSecretsTokenCheckException catch (e) {
+          if (e.problem == TomSecretsTokenProblem.unreachable) {
+            connection.sendError(id, 'offline', e.message);
+          } else {
+            connection.sendError(id, 'denied', e.message, {'reason': e.reason});
+          }
         } on TomSecretsSaveException catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
         } on TomSecretsHostKeysException catch (e) {

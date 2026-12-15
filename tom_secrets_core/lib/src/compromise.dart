@@ -218,6 +218,7 @@ final class TomSecretsCompromiseReport {
     this.sources = const [],
     this.githubAuth,
     this.githubTokenExpires,
+    this.githubTokenName,
     this.repositories = const [],
   });
 
@@ -252,6 +253,7 @@ final class TomSecretsCompromiseReport {
       markedSkipped: map(json['markedSkipped']),
       sources: list(json['sources']),
       githubAuth: json['githubAuth'] as String?,
+      githubTokenName: json['githubTokenName'] as String?,
       githubTokenExpires: DateTime.tryParse(
         '${json['githubTokenExpires']}',
       )?.toUtc(),
@@ -290,6 +292,7 @@ final class TomSecretsCompromiseReport {
     sources: sources ?? this.sources,
     githubAuth: githubAuth,
     githubTokenExpires: githubTokenExpires,
+    githubTokenName: githubTokenName,
     repositories: repositories,
   );
 
@@ -350,6 +353,10 @@ final class TomSecretsCompromiseReport {
   /// When its pasted token expires, or null.
   final DateTime? githubTokenExpires;
 
+  /// The name of its own token on GitHub (a server's, `tsm-<host>`), the
+  /// one to delete there, or null.
+  final String? githubTokenName;
+
   /// The GitHub repositories its access reached (`owner/name`).
   final List<String> repositories;
 
@@ -373,6 +380,7 @@ final class TomSecretsCompromiseReport {
     if (sources.isNotEmpty) 'sources': sources,
     'githubAuth': ?githubAuth,
     'githubTokenExpires': ?githubTokenExpires?.toIso8601String(),
+    'githubTokenName': ?githubTokenName,
     if (repositories.isNotEmpty) 'repositories': repositories,
   };
 
@@ -499,9 +507,11 @@ final class TomSecretsCompromiseReport {
             'GitHub › Settings › Applications › Authorized GitHub Apps.',
       'token' =>
         'It used a pasted token'
+            '${githubTokenName == null ? '' : ' named `$githubTokenName`'}'
             '${githubTokenExpires == null ? '' : ' (until ${_day(githubTokenExpires!)})'}'
             ': delete it under GitHub › Settings › Developer settings › '
-            'Personal access tokens.',
+            'Personal access tokens'
+            '${githubTokenName == null ? '' : ' › Fine-grained tokens'}.',
       _ => 'Its record names no GitHub access.',
     });
     if (repositories.isNotEmpty) {

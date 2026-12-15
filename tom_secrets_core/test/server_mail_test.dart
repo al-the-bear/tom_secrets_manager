@@ -142,4 +142,25 @@ void main() {
     expect(back.other, isEmpty);
     expect('$back', isNot(contains('demo-token')));
   });
+
+  test('the server\'s own token in the section: its reach without it', () {
+    final server = const TomSecretsHostKeysServer().copyWith(
+      token: TomSecretsServerToken(
+        token: 'github_pat_demo',
+        expires: DateTime.utc(2027, 6),
+        repositories: const ['demo/srv-vaults'],
+      ),
+    );
+    final back = TomSecretsHostKeysServer.fromJson(server.toJson());
+    expect(back.token!.token, 'github_pat_demo');
+    expect(back.token!.readOnly, isTrue);
+    expect(back.token!.reach(), {
+      'repositories': ['demo/srv-vaults'],
+      'readOnly': true,
+      'expires': '2027-06-01T00:00:00.000Z',
+    });
+    expect('${back.token}', isNot(contains('github_pat_demo')));
+    expect(TomSecretsServerToken.nameFor('srv'), 'tsm-srv');
+    expect(back.other, isEmpty);
+  });
 }

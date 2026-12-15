@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.83
+
+- A server's own GitHub token (protocol.md 6.14): `TomSecretsServerToken`
+  in the key file's server section (`token`: the token, its expiry,
+  whether it can write, the repositories it reached; `reach()` without the
+  token; `nameFor`, `tsm-<host>`); the compromise report names it
+  (`githubTokenName`).
+
 ## 0.2.82
 
 - Read-only servers (protocol.md 6.14): the key file's server section holds
