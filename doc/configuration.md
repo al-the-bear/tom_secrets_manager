@@ -840,6 +840,7 @@ Kept by the mobile app in its preferences.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `mobile.language` | the phone's language when it is `en`, `de`, `fr` or `es`, else `en` | `en`, `de`, `fr`, `es` | the app's language, chosen on the setup screen or in Settings (This app); applied at once |
 | `mobile.refreshMinutes` | 15 | 5 or more (5, 15, 30, 60 offered) | the refresh interval in the background (until the lock); while open the app checks every `refresh.whileOpenSeconds` |
 | `refresh.whileOpenSeconds` | 30 | 0 (off) or more (0, 15, 30, 60, 120, 300 offered) | while the app is open and in front, the vaults are checked (the engine's `reload`) this often |
 | `mobile.lockSeconds` | 30 | 0 or more (0, 30, 60, 300 offered) | the lock after going to the background |
@@ -860,6 +861,7 @@ Kept in `app-preferences.json` in the data directory.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `app.language` | the system's language when it is `en`, `de`, `fr` or `es`, else `en` | the app's language (`en`, `de`, `fr`, `es`), chosen on the First run's first page or in Settings › This app; applied at once |
 | `window.captureExcluded` | on | the window is excluded from screen capture |
 | `loginItem.initialised` | — | the login item was set up once |
 | `loginItems.keptOthers` | — | JSON list of the other builds' login items (their paths) the user chose to keep: not offered for removal again |
