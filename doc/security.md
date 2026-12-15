@@ -1532,7 +1532,8 @@ changed where it is issued and then in its entry. (`core/secret_age.dart`,
 A server that unlocks the primary vault holds every vault's keys (the
 threat model, Not protected against). The format that gives a server
 only its own is its key file `hosts/<host>.tsmx` beside the primary
-(protocol.md 6.10). It holds:
+(protocol.md 6.10; in a control location of its own once those are built,
+below). It holds:
 
 - the keys of the vaults the server serves (locator, password or key
   file, outer key, the GitHub token and its expiry, the next keys of a
@@ -1620,6 +1621,68 @@ trusts the file under the new key. A revoked server's key file is deleted,
 and its record names the vault keys it held, which the app offers to
 rotate: a copy taken before the revocation still opens those vaults until
 they are.
+
+### A server's control location and read-only servers
+
+A server's key file, waiting requests and audit batches live in a **control
+location** of its own (protocol.md 6.14), so a server needs no access to the
+primary vault's repository. This is specified and not built yet: the
+service keeps every server's files beside the primary (layout L0), and a
+server's token reaches the primary's repository, until a release implements
+control locations, read-only servers and the token checks.
+
+A new server is **read-only** by default: its token only reads, it refuses
+saves and writes nothing to any repository, and
+it sends its waiting requests and audit over the approval link or into its
+approvers' relay mailboxes, sealed to their slot keys. Every server machine
+has one fine-grained token of its own, typed and checked on an approving
+device: it reaches the server's vault repositories and its control location,
+never the primary's repository (`token_reaches_primary` is refused).
+
+What a server's token opens is only ever ciphertext: a vault needs its
+composite key (and its repository key when outer encrypted), a control file
+needs a slot secret of the server or one of its approvers. The layouts
+differ in how much ciphertext a token reaches, and in what a token that can
+write may delete or put back (a key file put back older is refused by its
+version, one not signed by a recorded approver is refused, so a writer can
+deny service, not hand a server keys or grants).
+
+| Layout | A stolen read-only server token | A stolen writable server token | A compromised server | A reader of the control repository |
+| --- | --- | --- | --- | --- |
+| L1 `per_server` | that server's encrypted vaults and its sealed control files, with their history | the same, and it can delete or overwrite them: that server stops being served or answered | its own vaults' keys and grants, as with any layout | that server's encrypted vaults and sealed files, and when its requests and batches came |
+| L2 `per_type` | the type's encrypted vaults and every instance's sealed control files (each sealed to its own instance) | the same, and it can delete any instance's files: the whole type stops | the type's vault keys (its instances serve the same vaults) and its own grants, never another instance's file | the type's encrypted vaults, the instances' names, sizes and timing |
+| L3 `separate_control` | its vault repositories' encrypted vaults and the shared control repository's sealed files of every server in it | the same, and it can delete every server's control files in the shared repository; `tsm doctor` flags a control location shared with a writable server | its own vaults' keys and grants | every server's sealed files, names, sizes and timing, no vault |
+| L4 `all_servers` | every server's encrypted vaults and sealed files | the same, and it can delete all of them: every server stops | its own vaults' keys and grants; its token reaches the other servers' encrypted vaults, which their keys alone open | every server's encrypted vaults and sealed files |
+| L0 `beside_primary` | the encrypted primary vault with its history and every server's sealed files | the same, and it can delete or overwrite the primary and every server's files | its own vaults' keys, and its token reads the primary's ciphertext for an offline attack on the master password | the primary and every server's files |
+
+**Read-only against writable.** A read-only token cannot delete or overwrite
+anything, so a stolen one costs confidentiality of ciphertext only; its
+server sends what it must over the link or the relay. A writable server
+(set by an approver, or a token taken with `allowWrite`, which `status` and
+`tsm doctor` then name) keeps writing its waiting requests and audit into
+its control location, so its token can also remove its own audit batches
+before an approver took them: the chain's gap and the approvers' lag alert
+show that, as when a compromised device stops shipping (protocol.md 7.7).
+
+**What the relay sees.** A server's packages go to relay servers the key
+file names (`tsm:` only: GitHub relays would need write access, magic
+wormhole has no mailbox):
+
+- sealed `age` packages to one approver's slot key each (the hybrid X-Wing
+  type of a member key): the relay reads none of them;
+- the approvers' mailbox names, which are their slot keys as recipients: a
+  relay serving several servers learns which servers share an approver
+  device;
+- timing and size: when a request waits on a server (when its programs
+  start), how often its audit ships, the server's address;
+- it can drop or delay a package: an approver then answers nothing (the
+  request waits, its approval code still works) and the audit lag alert
+  fires; it cannot forge one, since a waiting list is signed with the
+  server's approver key and the audit chain's heads are signed too.
+
+The server puts with the relay's instance token, which its key file
+carries; a stolen token lets its holder put packages on that relay, within
+its limits, and nothing more.
 
 ### Security profiles
 

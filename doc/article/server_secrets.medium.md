@@ -269,6 +269,20 @@ The first line gives each request 15 minutes. The second checks every 15 seconds
 - A grant is **pinned** to the program's file by default; a folder or a whole store is granted only when you type it.
 - What the server says waits is the server's word, as its prompts always are: you approve for a server you paired with.
 
+### A read-only server
+
+**The question:** a server whose token may only read cannot write its waiting requests anywhere. How does it ask for an approval?
+
+**The answer** (protocol.md 6.14; specified, not built yet: today every server writes its waiting requests beside the primary, as above). A server keeps its files in a control location of its own, never in the primary's repository, and a server made from then on is read-only by default. It sends a request that waits by the first of these that works:
+
+1. **The approval link.** When your desktop is connected to it, the prompt comes to your desktop at once, as now.
+2. **The relay mailbox.** Otherwise it puts the signed list of what waits into the mailbox of each of its approvers on the relay servers its key file names, sealed to that approver's device key. Your desktop reads its mailbox at each sync and while "Watch my servers" is on, and shows the request under Clients › Waiting on a server and in `tsm approvals --watch`, as from a control location. Once the request is answered or expired, the server sends a second package that withdraws it.
+3. **Nothing.** With neither, the request waits with its approval code on the server: `tsm approve-code` on your desktop computes the token, and `tsm approve <token>` on the server answers it.
+
+**The answer comes back as today:** your desktop writes the grant or the approval record into the server's key file, which the server reads (every 20 seconds while a request waits). The server writes nothing.
+
+**Its audit** travels the same way: over the approval link, else into the relay mailboxes every five minutes; with neither it stays on the server until an approver takes it, and the approvers' lag alert shows how long.
+
 ### Command-line approvals
 
 `tsm` on a trusted device can answer and give grants too, where the manager app switched **command-line approvals** on (Settings, off by default; only the app changes it):
