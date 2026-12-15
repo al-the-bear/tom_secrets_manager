@@ -2176,6 +2176,127 @@ it does:
 The app's editing copies (`vaultFile`) and a vault opened for editing only
 are held in memory.
 
+## A tsm server and realms
+
+This section is specified and not built yet: protocol.md 4.8 and 6.15 to
+6.21 describe it, and the todos that build it follow. It says what the
+design protects against, so the code is held to it.
+
+### Realms on a device
+
+A device may hold several primaries, each a **realm** with its own master
+password, keys, grants, approvals, approval links, audit and security
+profile: a person's own vaults, a family's, an employer's. The isolation
+between them:
+
+- **Separate keys.** In each realm the device makes its own approver,
+  slot and link keys. An approver of one realm is nobody in another: its
+  grants, revocations and device changes do not verify there.
+- **Separate signatures.** A realm made from now on has a uid, written
+  into the signed bytes of every grant, revocation, approval record,
+  key file and statement of that realm. An object copied from one realm
+  into another's primary does not verify, even when one device signed
+  both.
+- **Separate decisions.** A request is decided only by the grants of the
+  realm its reference names; a key reference is looked up only in that
+  realm. A program granted a secret of `acme` gets nothing of `family`.
+- **Separate unlocks.** Each realm opens with its own master password;
+  one owner's password opens nothing of another's.
+- **What is shared:** the device itself (its service, its identity key,
+  the user's account). Whoever controls the device while it is unlocked
+  controls every realm open on it, as for one primary; a realm's owner
+  who must not trust the other owners' devices does not join realms on
+  them.
+
+### A tsm server
+
+A **tsm server** keeps the vaults of its **clients** (a person, a family,
+a team, a company), each client's **realms** in storage of their own: a
+directory the server makes, or a GitHub repository the server reaches
+with a token of its own. Its **owner** runs it and administers the
+clients with an **owner key**.
+
+**What the server sees:** ciphertext (the vault files, encrypted as
+stored), and its own metadata per client: ids and names, sizes, times,
+which device fetched and wrote what, the device lists' public keys.
+
+**What the server can do:**
+
+- **withhold** a write or a vault, or **delay** it: devices serve the
+  copy they hold, and a device that writes finds it cannot;
+- **fork**: show two devices different heads of one vault. This is
+  detected, not prevented: every device signs the heads it takes, the
+  server logs every head in an append-only Merkle log whose tree heads it
+  signs, devices check the log's consistency and their heads' inclusion
+  at every fetch and exchange heads over the approval link. A conflict
+  raises the `split_view` alert, and the device writes nothing more to
+  that vault until its user chose a head;
+- **refuse** service, or lose the files: the devices keep their copies,
+  and the realm moves to another storage.
+
+**What the server cannot do:**
+
+- **read** a vault: it never holds a realm's keys or master password;
+- **forge** a write: every write is signed by a listed device's approver
+  key in that realm, and its devices verify it against the device lists
+  their own admins signed;
+- **roll back** a vault: a write must be a fast-forward with a version
+  above the head's, the version sits inside the encrypted file, and a
+  device compares the two and keeps the highest it has seen;
+- **show one client's data to another:** every request names its
+  client, the signer or session is checked against that client before
+  anything is read, storage paths are made by the server from checked ids,
+  and a request for another client's realm is the same `not_found` as for
+  none. Separate storage per realm means a mistake in one path cannot
+  reach another client's files.
+
+**The owner's power.** The owner key admits, changes, suspends and
+removes clients, sets their policies, and makes and revokes invitations;
+it sees sizes and times per client. It cannot read a vault, sign a device
+list or a write, or admit a device into a realm's lists: only the
+client's own admins sign those. A stolen owner key can therefore deny
+service (suspend or remove a client, refuse its realms) and admit a new
+client, but not reach an existing client's secrets. Suspending and
+removing are logged and shown to the client's admins.
+
+**Invitations.** A client's first device is admitted by an invitation
+the owner makes: a **link** with a 128-bit secret and the server's
+identity key fingerprint, and a separate **verification code** (8 digits
+or 4 words) sent another way. The device runs SPAKE2 with ML-KEM-768
+over both, as pairing does, and the server proves its identity key
+inside the channel:
+
+- the link alone gives nothing: the code is missing, five wrong codes
+  burn the invitation, and an 8-digit code leaves five guesses in about
+  100 million;
+- the code alone gives nothing: the link secret's 128 bits are missing;
+- a server that is not the one in the link cannot sign under its
+  fingerprint, and the device stops;
+- a link and code both stolen and used first admit the thief's device:
+  the owner sees which device used the invitation (its name, platform,
+  time and address) and the client's admins see it in their admin list,
+  so it is revoked; the thief holds an empty client, and no secret the
+  client's own devices did not put there.
+
+**Parallel access.** A realm adopted from GitHub stays reachable directly
+until it is made **server-only**. While devices still write the
+repository with their own tokens, the server cannot enforce its device
+lists, audit their fetches, sign or log their writes or keep their
+tokens out of a stolen device: on that path the protection is the
+GitHub one described above. Both paths keep the version and fast-forward
+rules, so neither rolls the other back. Server-only mode removes the
+devices' tokens (the user revokes them on GitHub) and alerts the client's
+admins on any write the server did not make.
+
+**What remains:**
+
+- the server's metadata, as for GitHub and a relay: who has how many
+  vaults of what size, and when which device wrote;
+- a server that withholds forever: the devices keep working on their
+  copies, but writes do not reach the others until the realm moves;
+- a device of the realm that is compromised while unlocked: it signs
+  writes and heads as that device until its admins revoke it.
+
 ## The threat model
 
 **Protected against:**
