@@ -1257,6 +1257,43 @@ that holds no vault is kept in the primary vault, so every approver
 writes there. On the command line: `tsm server make <server> --vault
 <name> --control github:<owner>/<repository> --layout per_server`.
 
+**Its own token.** Every server machine reads its repositories with a
+fine-grained GitHub token of its own, `tsm-<server>`, which reaches its
+vault repositories and its control location and never the primary vault's.
+You make it on GitHub from your desktop, never on the server, and your
+desktop keeps it in the server's key file. The Pairing screen asks for it
+when a server pairs ("Its own token…", after its control location) and
+after "Make it a server…"; **"Renew its token…"** on its line, the Keys
+screen's reminder and `tsm server token <server>` renew it. Step by step:
+
+1. **The dialog** names the token (`tsm-<server>`), the repositories it must
+   reach and the permissions: Contents Read-only for a read-only server,
+   Read and write for a writable one, Metadata Read-only. Choose how long
+   it lasts (up to 366 days; the reminder comes before it ends).
+2. **"Open GitHub's page"** opens Settings › Developer settings › Personal
+   access tokens › Fine-grained tokens › Generate new token, with the
+   name, the description, the expiry and the permissions filled in.
+3. **On GitHub's page**, check the *Token name* and *Expiration*; under
+   *Resource owner* pick the owner of the repositories (your account or the
+   organisation; an organisation may have to approve the token); under
+   *Repository access* choose **Only select repositories** and pick exactly
+   the repositories the dialog names, never the primary vault's; under
+   *Permissions › Repository permissions* leave **Contents** as the dialog
+   says and **Metadata** Read-only, nothing else. **Generate token** and
+   copy it (GitHub shows it once).
+4. **Paste it** into the dialog and choose **Check and keep**. Your
+   desktop's service checks it: a repository it misses is named; one that
+   reaches the primary's repository is refused; for a read-only server a
+   token that can write is refused, or taken on **Use it anyway** with a
+   warning in the server's status; repositories GitHub lists for it beyond
+   these are named as a warning.
+5. The server takes it at its next fetch; `tsm status` on it shows what
+   the token reaches, whether it writes and until when, never the token.
+
+On the command line: `tsm server token <server>` prints the same steps and
+the page's address; `tsm server token <server> --token-env VAR` checks and
+keeps the token held in that environment variable.
+
 **A server whose files are beside the primary** (L0, paired before
 control locations) keeps working, and `tsm doctor` on your desktop flags
 it. Move it without a stop: **"Control location…"** on its line (or `tsm

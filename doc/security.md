@@ -1631,10 +1631,29 @@ or made a server from now on gets one (L1–L4 below, never in the primary's
 repository), a server on L0 moves off without a stop (`host.control.move`,
 the Pairing screen's "Control location…"), and `tsm doctor` flags a server
 still on L0 and a control location shared with a writable server.
-Read-only servers and the relay route are built too. The server's own
-token checks are specified and not built yet: until then a server's token
-is the one its pairing gave, so make it a read-only one yourself (Contents:
-read, Metadata: read) when you give it.
+Read-only servers, the relay route and the servers' own tokens are built
+too. Each server machine has one fine-grained token of its own,
+`tsm-<host>` on GitHub, typed on an approving device and kept in its key
+file; the approver's service checks it before it keeps it:
+
+- it reaches every repository the server's layout gives it (its vaults'
+  and its control location's), else `token_missing_repository` names the
+  ones it misses;
+- it does not reach the primary vault's repository
+  (`token_reaches_primary`, refused: the primary's ciphertext stays out of
+  an offline attack on the master password from a stolen server token);
+- for a read-only server it cannot write (a short-lived branch is
+  refused), else `token_writes`, taken only when the user chooses "Use it
+  anyway", which leaves a warning in the server's status and `tsm doctor`;
+  for a writable server it can (`token_cannot_write` otherwise);
+- repositories GitHub lists for it beyond these are named as a warning.
+
+With its own token the server's key file carries none of the primary's
+list's tokens, which reach the primary. One token per machine means one
+machine is cut off on GitHub alone: the compromise report and the
+revocation name the token to delete, and the key-expiry reminders name it
+before it runs out. A server still beside the primary (L0) gets no token
+of its own: move its control files first.
 
 A new server is **read-only** by default: its token only reads, it refuses
 saves and writes nothing to any repository, and
