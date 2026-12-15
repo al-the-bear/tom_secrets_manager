@@ -2848,8 +2848,15 @@ final class TomSecretsVaultSet {
 
   /// The file [path] beside the primary vault (the waiting requests,
   /// protocol.md 7.5) with its revision, or null when it is not there.
-  Future<({Uint8List bytes, String revision})?> readBesidePrimary(String path) {
-    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+  ///
+  /// [root] reads it in another folder instead: a locator in that folder
+  /// (a server's control location, protocol.md 6.14,
+  /// [tomSecretsServerRootLocator]).
+  Future<({Uint8List bytes, String revision})?> readBesidePrimary(
+    String path, {
+    String? root,
+  }) {
+    final location = _rootFor(root);
     return _beside(() => opener.readBeside(location, path));
   }
 
@@ -2861,8 +2868,9 @@ final class TomSecretsVaultSet {
     String path,
     Uint8List bytes, {
     required String? baseRevision,
+    String? root,
   }) async {
-    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+    final location = _rootFor(root);
     await _beside(
       () =>
           opener.writeBeside(location, path, bytes, baseRevision: baseRevision),
@@ -2872,24 +2880,28 @@ final class TomSecretsVaultSet {
   /// The files below [folder] beside the primary vault (a host's audit
   /// batches, protocol.md 7.7), each path relative to the primary's folder
   /// with its revision; empty when there is none.
-  Future<Map<String, String>> listBesidePrimary(String folder) {
-    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+  Future<Map<String, String>> listBesidePrimary(String folder, {String? root}) {
+    final location = _rootFor(root);
     return _beside(() => opener.listBeside(location, folder));
   }
 
   /// Deletes the files [paths] beside the primary vault (as
   /// [listBesidePrimary] names them); a `github:` primary in one commit.
-  Future<void> deleteBesidePrimary(List<String> paths) async {
+  Future<void> deleteBesidePrimary(List<String> paths, {String? root}) async {
     if (paths.isEmpty) return;
-    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+    final location = _rootFor(root);
     await _beside(() => opener.deleteBeside(location, paths));
   }
 
   /// Writes [bytes] as the file [path] beside the primary vault over the
   /// revision there ([readBesidePrimary]); null [bytes] deletes it. A
   /// `github:` primary in one commit.
-  Future<void> writeBesidePrimary(String path, Uint8List? bytes) async {
-    final location = _serverRoot ?? _besideLocation(_primaryName ?? '');
+  Future<void> writeBesidePrimary(
+    String path,
+    Uint8List? bytes, {
+    String? root,
+  }) async {
+    final location = _rootFor(root);
     final current = await _beside(() => opener.readBeside(location, path));
     if (bytes == null) {
       if (current != null) {
@@ -2905,6 +2917,31 @@ final class TomSecretsVaultSet {
         baseRevision: current?.revision,
       ),
     );
+  }
+
+  /// The locator the files beside the primary are resolved against: [root]
+  /// when given (another folder), else the server's control location in
+  /// server mode, else the primary's own locator.
+  String _rootFor(String? root) {
+    if (root != null) {
+      if (_primary == null && !_serverMode) {
+        throw TomSecretsSaveException('locked', 'unlock the service first');
+      }
+      return root;
+    }
+    return _serverRoot ?? _besideLocation(_primaryName ?? '');
+  }
+
+  /// The locator of the server's own key file in server mode (the folder
+  /// it reads its control files from), or null.
+  String? get serverRoot => _serverRoot;
+
+  /// Points server mode at the key file [keyFileLocator] (a move of its
+  /// control location, protocol.md 6.14): its control files are read and
+  /// written there from now on.
+  void moveServerRoot(String keyFileLocator) {
+    if (!_serverMode) throw StateError('not in server mode');
+    _serverRoot = tomSecretsServerRootLocator(keyFileLocator);
   }
 
   /// **[C]** The relay folder of the store [name]'s repository (its root,

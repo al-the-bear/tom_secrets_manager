@@ -1601,6 +1601,10 @@ One paired device.
 | `heldPrimary` | `DateTime?` | When it was moved into server mode while it still held the primary's keys: they are to be rotated. Cleared once the primary is re-keyed after that time. |
 | `servedVaults` | `List<String>` | A server in server mode: the vault identities its key file gives it, written by the approver that writes the key file; a per-device vault gives it a slot only when listed here. |
 | `securityProfile` | `Map<String, Object?>?` | Its security profile statement (`tsm-profile-v1`), signed by the approver that set it, or null (`production`); read through `tomSecretsRecordedSecurityProfile`. |
+| `control` | `String?` | A server: its control location (protocol.md 6.14), or null beside the primary (L0). |
+| `layout` | `TomSecretsServerLayout?` | A server: the layout its owner chose. |
+| `controlMovedFrom` | `String?` | A server whose control files moved: the old key file (the pointer), until the server reported the new place. |
+| `effectiveLayout` | `TomSecretsServerLayout?` | `layout`, else L0 for a server without a control location. |
 
 #### Methods
 
@@ -2120,7 +2124,7 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsHostKeys({required host, version, writer, written, vaults, grants, approvers, configYaml})` | constructor | The key file of `host` at `version` (0: never written). |
+| `TomSecretsHostKeys({required host, version, writer, written, vaults, grants, approvers, configYaml, server, moved})` | constructor | The key file of `host` at `version` (0: never written). |
 | `host` | `String` | The server it is for. |
 | `version` | `int` | The version it was written at; every write raises it by one. |
 | `writer` | `String?` | The device that wrote it. |
@@ -2129,6 +2133,8 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 | `grants` | `List<Map<String, Object?>>` | The server's grants, revocations and approval records, as the signed objects of `tsm.grants/<host>` (each still checked on its own). |
 | `approvers` | `List<TomSecretsHostApprover>` | Its approvers. |
 | `configYaml` | `String?` | The shared configuration it needs (`tsm.config` YAML), or null. |
+| `server` | `TomSecretsHostKeysServer?` | The server section (protocol.md 6.14): its control location and layout; null for a file written before it (a writable server on L0). |
+| `moved` | `String?` | The locator of the key file at its new place when this file is the pointer a move left at the old one, else null. |
 | `served` | `List<TomSecretsVaultKeys>` | The keys of the vaults served (removals left out). |
 | `vault(name)` | `TomSecretsHostVault?` | The vault `name` or its removal. |
 | `withVault(keys)` | `TomSecretsHostKeys` | With `keys` served, at the next write's version. |
@@ -2138,6 +2144,45 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 | `withConfig(yaml)` | `TomSecretsHostKeys` | With the shared configuration `yaml` (null: none). |
 | `securityProfiles` | `List<Map<String, Object?>>` | The server's security profile statements in its grants list (the newest that verifies counts). |
 | `withSecurityProfile(statement)` | `TomSecretsHostKeys` | With `statement` in place of the profile statements it held, inside the grants list (covered by the file's signature and version). |
+| `withServer(server)` | `TomSecretsHostKeys` | With the server section `server`. |
+| `pointerTo(locator)` | `TomSecretsHostKeys` | The pointer a move leaves at the old place: no vault, grant or configuration, the approvers kept, `moved` naming `locator`. |
+| `withoutPointer()` | `TomSecretsHostKeys` | Without `moved`. |
+| `atVersion(version)` | `TomSecretsHostKeys` | At `version` (the file at its new place is written one above the pointer). |
+
+---
+
+### TomSecretsHostKeysServer
+
+The key file's server section (protocol.md 6.14); members it does not read are kept in `other` and written again.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostKeysServer({layout, control, readOnly, other})` | constructor | A section. |
+| `layout` | `TomSecretsServerLayout?` | The layout of the control location. |
+| `control` | `String?` | The control location, or null beside the primary. |
+| `readOnly` | `bool` | Whether the server writes nothing to any repository. |
+| `other` | `Map<String, Object?>` | The members this version does not read. |
+| `toJson()` / `fromJson(json)` | — | As the key file holds it. |
+
+---
+
+### Control locations
+
+`lib/src/control_location.dart` (protocol.md 6.14).
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerLayout` | enum | `perServer` (L1, `per_server`), `perType` (L2), `separateControl` (L3), `allServers` (L4), `besidePrimary` (L0); `wireName`, `label`, `of(text)`, `offered` (L1–L4). |
+| `tomSecretsCheckControlLocation(control)` | `String` | `control` checked: `github:<owner>/<repository>[@<branch>][/<path>]` or `file:<absolute folder>`, no trailing `/`; throws `TomSecretsLocatorException`. |
+| `tomSecretsControlKeyFileLocator(control, host)` | `String` | `<control>/hosts/<host>.tsmx`. |
+| `tomSecretsControlOfKeyFile(keyFileLocator)` | `String` | The control location a key file is in. |
+| `tomSecretsFolderOf(locator)` | `String` | The folder a vault is in (L0's control location for a primary). |
+| `tomSecretsControlRepository(control)` | `String?` | Its GitHub repository (`owner/name`), or null. |
+| `tomSecretsControlRepositoriesGroup` | `String` | The product group's subgroup of those tokens: `control-repositories`. |
+| `TomSecretsControlToken` | typedef | `({String repository, String token, DateTime? expires})`. |
+| `TomSecretsControlRepositories(file)` | final class | The approvers' tokens for control repositories that hold no vault, in the primary's `.tom-secrets/control-repositories`: `list()`, `of(repository)`, `put(repository, token, {expires})` (an empty token removes it), `remove(repository)`. |
 
 ---
 

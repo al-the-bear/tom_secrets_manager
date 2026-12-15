@@ -165,6 +165,11 @@ abstract interface class TomSecretsApprovalHost {
   /// 9.7) so their apps show a headless server's state.
   Map<String, Object?> get hostState;
 
+  /// The server [host] reported over its approval link that it reads its
+  /// control files at [location] (`hostState.control`, protocol.md 6.14):
+  /// a move's old files can go.
+  Future<void> serverReportedControl(String host, String location);
+
   /// Sends [message] (a `revoke` or `grant`) to the paired [host] over its
   /// approval link, when it is open; whether the host took it. Where the
   /// link is not open the host takes it from the primary at its next
@@ -559,6 +564,10 @@ final class TomSecretsApprovals
   final Map<String, DateTime> _heldBack = {};
   final Map<String, DateTime> _lastUsed = {};
   final List<_LinkPeer> _links = [];
+
+  /// Whether an approver is connected over the approval link now (a
+  /// server's route `link`, protocol.md 6.14).
+  bool get approversConnected => _links.isNotEmpty;
   int _nextApproval = 1;
 
   /// The grants this host applies (from the vault, and pending copies from

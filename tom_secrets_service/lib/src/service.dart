@@ -56,7 +56,7 @@ import 'token_check.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.64.0';
+const String tomSecretsServiceVersion = '0.65.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1135,7 +1135,7 @@ final class TomSecretsService
     }
     // In server mode the key file holds the vaults' keys: without it the
     // cached copies open nothing.
-    final keyFile = config.bootstrap.hostKeys;
+    final keyFile = hostKeysLocator;
     final keyBytes = _hostKeysBytes;
     final keyRevision = _hostKeysRevision;
     if (keyFile != null &&
@@ -1988,7 +1988,7 @@ final class TomSecretsService
   /// (`status.hostKeys`). Throws [TomSecretsServerModeException] when the
   /// identity key or the key file's locator rules server mode out.
   Future<void> unlockServer() async {
-    final locator = config.bootstrap.hostKeys!;
+    final locator = hostKeysLocator!;
     if (!locator.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
       throw TomSecretsServerModeException(
         'host_keys',
@@ -2038,7 +2038,8 @@ final class TomSecretsService
         );
       }
       await _vaults.openServerStores(
-        keyFileLocator: locator,
+        // Where the key file was taken from: a moved one's new place.
+        keyFileLocator: hostKeysLocator!,
         vaults: keys?.served ?? const [],
         configYaml: keys?.configYaml,
         machine: machine,
@@ -2093,7 +2094,7 @@ final class TomSecretsService
   }
 
   Future<bool> _fetchHostKeysOnce() async {
-    final locator = config.bootstrap.hostKeys!;
+    final locator = hostKeysLocator!;
     if (_trust == null) return false;
     _hostKeysNext = now.add(_vaults.refreshInterval);
     try {
@@ -2106,6 +2107,9 @@ final class TomSecretsService
       }
       final bytes = await _vaults.opener.read(locator);
       await _takeHostKeysBytes(bytes, revision);
+      // The pointer left at the old place (protocol.md 6.14): the key file
+      // at its new place is read from now on.
+      if (_hostKeys!.moved != null) await _followMovedHostKeys();
       _hostKeysState = {
         'state': 'current',
         'version': _hostKeys!.version,
@@ -2163,11 +2167,100 @@ final class TomSecretsService
     }
   }
 
+  /// The key file a moved server reads from now on (protocol.md 6.14),
+  /// before its `bootstrap.yaml` is read again; null when it never moved.
+  String? _movedHostKeys;
+
+  /// Server mode: the locator of this server's key file, where its control
+  /// files are (`bootstrap.yaml`'s `host_keys:`, or the place a pointer
+  /// moved it to); null outside server mode.
+  String? get hostKeysLocator => _movedHostKeys ?? config.bootstrap.hostKeys;
+
+  /// Server mode: where its control files are (`status.control`,
+  /// protocol.md 6.14): the location, its layout as the key file says
+  /// (L0 for a file without one), whether it is read-only, the routes it
+  /// has now and what is to be fixed.
+  Map<String, Object?> get controlStatus {
+    final locator = hostKeysLocator;
+    if (locator == null) return const {};
+    final server = _hostKeys?.server;
+    final layout =
+        server?.layout ??
+        (server?.control == null ? TomSecretsServerLayout.besidePrimary : null);
+    final readOnly = server?.readOnly ?? false;
+    final linked = _approvals?.approversConnected ?? false;
+    return {
+      'location': tomSecretsControlOfKeyFile(locator),
+      'layout': ?layout?.wireName,
+      'readOnly': readOnly,
+      'routes': [if (linked) 'link', if (!readOnly) 'control'],
+      if (layout == TomSecretsServerLayout.besidePrimary)
+        'warnings': ['control_beside_primary'],
+    };
+  }
+
+  /// The key file held is the pointer its approver left at the old place
+  /// (protocol.md 6.14): the file at the new place is read and checked with
+  /// this server's slot key under the approvers it recorded, `bootstrap.yaml`
+  /// names it from now on, the control files are read and written there,
+  /// and the approvers are told (`hostState.control`). A new place that
+  /// cannot be read or does not open leaves the pointer held: the vaults
+  /// it served stay served, and the next fetch tries again.
+  Future<void> _followMovedHostKeys() async {
+    final target = _hostKeys?.moved;
+    if (target == null) return;
+    if (!target.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
+      throw TomSecretsHostKeysException(
+        'malformed',
+        'the pointer names $target, not this host\'s key file',
+      );
+    }
+    final pointer = _hostKeys!;
+    final revision = await _vaults.opener.revision(target);
+    final bytes = await _vaults.opener.read(target);
+    final seen = _device?.knownVersions.of(target) ?? 0;
+    if (seen < pointer.version) {
+      await _device?.seeVersions({target: pointer.version});
+    }
+    await _takeHostKeysBytes(bytes, revision, at: target);
+    if (_hostKeys!.moved != null) {
+      // One step only: a pointer to a pointer is no key file.
+      _hostKeys = pointer;
+      throw const TomSecretsHostKeysException(
+        'malformed',
+        'the key file at the new place is a pointer too',
+      );
+    }
+    _movedHostKeys = target;
+    if (_vaults.serverMode) _vaults.moveServerRoot(target);
+    final bootstrap = File(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}bootstrap.yaml',
+    );
+    if (bootstrap.existsSync()) {
+      try {
+        await bootstrap.writeAsString(
+          tomSecretsBootstrapWithHostKeys(
+            await bootstrap.readAsString(),
+            target,
+          ),
+          flush: true,
+        );
+      } on Object catch (e) {
+        log.error('bootstrap_write_failed', e);
+      }
+    }
+    log.info('control_followed', {'version': _hostKeys!.version});
+  }
+
   /// Opens the key file [bytes] read at [revision] and takes it
   /// ([_fetchHostKeys]); throws [TomSecretsHostKeysException] when it is
   /// refused.
-  Future<void> _takeHostKeysBytes(Uint8List bytes, String revision) async {
-    final locator = config.bootstrap.hostKeys!;
+  Future<void> _takeHostKeysBytes(
+    Uint8List bytes,
+    String revision, {
+    String? at,
+  }) async {
+    final locator = at ?? hostKeysLocator!;
     final trust = _trust!;
     final seen = _device?.knownVersions.of(locator) ?? 0;
     final held = _hostKeys?.version ?? 0;
@@ -2798,7 +2891,10 @@ final class TomSecretsService
         return keys.githubToken;
       }
     }
-    return null;
+    // A control repository that holds no vault (protocol.md 6.14).
+    return TomSecretsControlRepositories(
+      primary.file,
+    ).of(vault.repositorySlug)?.token;
   }
 
   /// The expiry recorded with each repository's GitHub token when it was
@@ -3320,9 +3416,11 @@ final class TomSecretsService
       },
     if (serverMode)
       'hostKeys': {
-        'locator': config.bootstrap.hostKeys,
+        'locator': hostKeysLocator,
         if (!isLocked) ..._hostKeysState,
       },
+    // Where its control files are (protocol.md 6.14).
+    if (serverMode && !isLocked) 'control': controlStatus,
     // The manager app's own service (protocol.md 6.7): no endpoint.
     if (config.inApp) 'inApp': true,
     // The quick unlock (protocol.md 6.4): never a key or a PIN. The switch
@@ -3694,7 +3792,11 @@ final class TomSecretsService
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
     }
-    final read = await _vaults.readBesidePrimary(tomSecretsHostKeysPath(host));
+    final read = await _atControl(
+      host,
+      (root) =>
+          _vaults.readBesidePrimary(tomSecretsHostKeysPath(host), root: root),
+    );
     if (read == null) return null;
     final trusted = <TomSecretsApproverPublicKey>[
       (await trust.approverKey()).publicKey,
@@ -3759,6 +3861,7 @@ final class TomSecretsService
     Future<TomSecretsHostKeys> Function(TomSecretsHostKeys keys) change, {
     bool create = true,
     ({TomSecretsHostKeys keys, String revision})? readBefore,
+    TomSecretsHostKeys? seed,
   }) async {
     final primary = _vaults.primary;
     if (primary == null) {
@@ -3796,8 +3899,8 @@ final class TomSecretsService
           : await _readHostKeysOf(host);
       // Without [create] a server that has no key file yet keeps none.
       if (held == null && !create) return TomSecretsHostKeys(host: host);
-      final base = held?.keys ?? TomSecretsHostKeys(host: host);
-      final changed = await change(base);
+      final base = held?.keys ?? seed ?? TomSecretsHostKeys(host: host);
+      final changed = _withServerSection(await change(base), record);
       if (held != null && identical(changed, base)) return base;
       final next = changed.withApprovers(
         await _withSelfApprover(changed.approvers),
@@ -3810,11 +3913,15 @@ final class TomSecretsService
         written: now,
       );
       try {
-        await _serial(
-          () => _vaults.writeBesidePrimaryOver(
-            tomSecretsHostKeysPath(host),
-            sealed.file,
-            baseRevision: held?.revision,
+        await _atControl(
+          host,
+          (root) => _serial(
+            () => _vaults.writeBesidePrimaryOver(
+              tomSecretsHostKeysPath(host),
+              sealed.file,
+              baseRevision: held?.revision,
+              root: root,
+            ),
           ),
         );
       } on TomSecretsSaveException catch (e) {
@@ -3925,6 +4032,18 @@ final class TomSecretsService
         'approvers': [for (final a in keys.approvers) a.device],
         'grants': keys.grants.length,
       },
+      // Where its control files are (protocol.md 6.14).
+      'server': {
+        'control': _controlOf(host),
+        'layout': ?TomSecretsDeviceRecords(
+          primary.file,
+        ).byDevice(host)?.effectiveLayout?.wireName,
+        'readOnly': keys?.server?.readOnly ?? false,
+        'relays': const <Object?>[],
+        'movedFrom': ?TomSecretsDeviceRecords(
+          primary.file,
+        ).byDevice(host)?.controlMovedFrom,
+      },
       'available': [
         for (final k in TomSecretsPrimaryVaults(primary.file).list())
           {'name': k.name, 'locator': k.locator},
@@ -3992,8 +4111,10 @@ final class TomSecretsService
   /// / `no_slot_key`, `denied` / `not_approver`, and as `host.keys.set`.
   Future<({String locator, int version})> makeServer(
     String host,
-    List<String> names,
-  ) async {
+    List<String> names, {
+    String? control,
+    TomSecretsServerLayout? layout,
+  }) async {
     final primary = _vaults.primary;
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
@@ -4040,7 +4161,24 @@ final class TomSecretsService
         );
       }
     }
-    records.put(record.copy(serverMode: true, heldPrimary: now));
+    if (control != null && _inPrimaryRepository(control)) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'a control location is never in the primary vault\'s repository',
+        reason: 'control',
+      );
+    }
+    records.put(
+      record.copy(
+        serverMode: true,
+        heldPrimary: now,
+        // Its control files where its owner chose (protocol.md 6.14).
+        control: control,
+        layout:
+            layout ??
+            (control == null ? TomSecretsServerLayout.besidePrimary : null),
+      ),
+    );
     await savePrimary();
     final TomSecretsHostKeys written;
     try {
@@ -4081,10 +4219,281 @@ final class TomSecretsService
     // other one is written again without it.
     await _fitServerSlots();
     log.info('server_made', {'host': host, 'vaults': names.length});
-    return (
-      locator: _besidePrimaryLocator(tomSecretsHostKeysPath(host)),
-      version: written.version,
+    return (locator: _keyFileLocatorOf(host), version: written.version);
+  }
+
+  /// The control location of the server [host] (protocol.md 6.14): its
+  /// device record's, else the primary's folder (L0).
+  String _controlOf(String host) {
+    final primary = _vaults.primary;
+    final control = primary == null
+        ? null
+        : TomSecretsDeviceRecords(primary.file).byDevice(host)?.control;
+    return control ?? tomSecretsFolderOf(_primaryLocator);
+  }
+
+  /// Whether the control location [control] is in the primary vault's
+  /// repository (`github:`) or its folder (`file:`), which a server's
+  /// control files leave (protocol.md 6.14).
+  bool _inPrimaryRepository(String control) {
+    final primary = TomSecretsVaultLocator.parse(_primaryLocator);
+    if (primary is TomSecretsGitHubLocator) {
+      return tomSecretsControlRepository(control) == primary.repositorySlug;
+    }
+    return control == tomSecretsFolderOf(_primaryLocator);
+  }
+
+  /// The locator of the server [host]'s key file in its control location.
+  String _keyFileLocatorOf(String host) {
+    final primary = _vaults.primary;
+    final control = primary == null
+        ? null
+        : TomSecretsDeviceRecords(primary.file).byDevice(host)?.control;
+    return control == null
+        ? _besidePrimaryLocator(tomSecretsHostKeysPath(host))
+        : tomSecretsControlKeyFileLocator(control, host);
+  }
+
+  /// The locator the server [host]'s control files are resolved against,
+  /// or null beside the primary (L0, and every file in server mode).
+  String? _controlRootOf(String host) {
+    final primary = _vaults.primary;
+    final control = primary == null
+        ? null
+        : TomSecretsDeviceRecords(primary.file).byDevice(host)?.control;
+    return control == null
+        ? null
+        : tomSecretsServerRootLocator(
+            tomSecretsControlKeyFileLocator(control, host),
+          );
+  }
+
+  /// [keys] with the server section [record] says (its control location
+  /// and layout, protocol.md 6.14): [keys] itself when it says so already.
+  static TomSecretsHostKeys _withServerSection(
+    TomSecretsHostKeys keys,
+    TomSecretsDeviceRecord record,
+  ) {
+    final had = keys.server;
+    final layout = record.effectiveLayout;
+    if (had != null && had.layout == layout && had.control == record.control) {
+      return keys;
+    }
+    return keys.withServer(
+      TomSecretsHostKeysServer(
+        layout: layout,
+        control: record.control,
+        readOnly: had?.readOnly ?? false,
+        other: had?.other ?? const {},
+      ),
     );
+  }
+
+  /// `host.control.move` (protocol.md 6.14): the server [host]'s control
+  /// files move to [control] laid out as [layout]. The key file is written
+  /// at the new place first (its version one above the pointer's), the
+  /// record names the new place and the old key file, and the old key file
+  /// becomes the pointer `moved`, which the server follows at its next
+  /// fetch. The old files are deleted once the server reports the new
+  /// place ([serverReportedControl]). Answers the new key file's version.
+  /// Throws [TomSecretsSaveException]: as [updateServerKeys]; `not_found`
+  /// / `host_keys` (no key file to move), `malformed` / `control`,
+  /// `unavailable` / `control` (either place cannot be reached).
+  Future<int> moveControl(
+    String host,
+    String control,
+    TomSecretsServerLayout layout,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final String target;
+    try {
+      target = tomSecretsCheckControlLocation(control);
+      tomSecretsControlKeyFileLocator(target, host);
+    } on Object catch (e) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'no control location: $e',
+        reason: 'control',
+      );
+    }
+    if (layout == TomSecretsServerLayout.besidePrimary ||
+        _inPrimaryRepository(target)) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'a control location is never in the primary vault\'s repository',
+        reason: 'control',
+      );
+    }
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(host);
+    if (record == null || !record.serverMode || record.isRevoked) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$host is no server in server mode',
+        reason: 'not_server',
+      );
+    }
+    if (record.control == target && record.layout == layout) {
+      final held = await _readHostKeysOf(host);
+      return held?.keys.version ?? 0;
+    }
+    if (record.control == target) {
+      // The same place, another layout: only the record and the section.
+      records.put(record.copy(layout: layout));
+      await savePrimary();
+      final written = await updateServerKeys(host, (k) async => k);
+      return written.version;
+    }
+    final oldLocator = _keyFileLocatorOf(host);
+    final oldRoot = _controlRootOf(host);
+    final held = await _readHostKeysOf(host);
+    if (held == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$host has no key file to move',
+        reason: 'host_keys',
+      );
+    }
+    final newLocator = tomSecretsControlKeyFileLocator(target, host);
+    records.put(
+      record.copy(
+        control: target,
+        layout: layout,
+        // A move begun before and not finished keeps its first old place.
+        controlMovedFrom: record.controlMovedFrom ?? oldLocator,
+      ),
+    );
+    await savePrimary();
+    // 1. The key file at the new place, one version above the pointer.
+    final written = await updateServerKeys(
+      host,
+      (k) async => k,
+      seed: held.keys.withoutPointer().atVersion(held.keys.version + 1),
+    );
+    // 2. The pointer at the old place.
+    final slotText = records.byDevice(host)!.outerKey!;
+    final pointer = await tomSecretsSealHostKeys(
+      held.keys.pointerTo(newLocator),
+      writer: trust.device,
+      signer: await trust.approverKey(),
+      serverSlot: TomSecretsSlotPublicKey.fromBase64(slotText),
+      written: now,
+    );
+    try {
+      await _serial(
+        () => _vaults.writeBesidePrimary(
+          tomSecretsHostKeysPath(host),
+          pointer.file,
+          root: oldRoot,
+        ),
+      );
+    } on TomSecretsSaveException catch (e) {
+      throw TomSecretsSaveException(
+        'unavailable',
+        'the key file is written at $newLocator, the pointer at the old '
+            'place not: ${e.message}',
+        reason: 'control',
+      );
+    }
+    log.info('control_moved', {
+      'host': host,
+      'layout': layout.wireName,
+      'version': written.version,
+    });
+    return written.version;
+  }
+
+  /// The server [host] reported over its approval link that it reads its
+  /// control files at [location] (`hostState.control`, protocol.md 6.14):
+  /// when that is the place its record names and a move left files at the
+  /// old place, they are deleted (the key file's pointer and the waiting
+  /// requests; the audit batches there once taken) and the record no
+  /// longer names the old place.
+  @override
+  Future<void> serverReportedControl(String host, String location) async {
+    final primary = _vaults.primary;
+    if (primary == null || serverMode) return;
+    final records = TomSecretsDeviceRecords(primary.file);
+    final record = records.byDevice(host);
+    final from = record?.controlMovedFrom;
+    if (record == null || from == null || record.control != location) return;
+    final oldRoot = tomSecretsServerRootLocator(from);
+    try {
+      // What its audit left there is taken (and deleted) first.
+      await _auditCollectAt(host, oldRoot);
+      final left = await _vaults.listBesidePrimary(
+        tomSecretsAuditFolder(host),
+        root: oldRoot,
+      );
+      await _serial(() async {
+        await _vaults.writeBesidePrimary(
+          tomSecretsHostKeysPath(host),
+          null,
+          root: oldRoot,
+        );
+        await _vaults.writeBesidePrimary(
+          tomSecretsWaitingPath(host),
+          null,
+          root: oldRoot,
+        );
+      });
+      if (left.isNotEmpty) return;
+    } on TomSecretsSaveException catch (e) {
+      log.info('control_old_place_unreachable', {'host': host, 'kind': e.kind});
+      return;
+    }
+    records.put(record.copy(controlMovedFrom: null));
+    await savePrimary();
+    log.info('control_move_finished', {'host': host});
+  }
+
+  /// Runs [io] on the server [host]'s control location; a control location
+  /// of its own that cannot be reached or refuses the token is
+  /// `unavailable`, reason `control` (protocol.md 6.14).
+  Future<T> _atControl<T>(
+    String host,
+    Future<T> Function(String? root) io,
+  ) async {
+    final root = _controlRootOf(host);
+    // A file: control location whose folder is not there (a disk not
+    // mounted) cannot be read: nothing is created in its place.
+    if (root != null && root.startsWith('file:')) {
+      final folder = tomSecretsControlOfKeyFile(
+        tomSecretsControlKeyFileLocator(_controlOf(host), host),
+      ).substring('file:'.length);
+      if (!Directory(folder).existsSync()) {
+        throw TomSecretsSaveException(
+          'unavailable',
+          'the control location of $host (${_controlOf(host)}) is not there',
+          reason: 'control',
+        );
+      }
+    }
+    try {
+      return await io(root);
+    } on TomSecretsSaveException catch (e) {
+      if (root == null || (e.kind != 'offline' && e.kind != 'token_expired')) {
+        rethrow;
+      }
+      throw TomSecretsSaveException(
+        'unavailable',
+        'the control location of $host (${_controlOf(host)}) cannot be '
+            'read: ${e.message}',
+        reason: 'control',
+      );
+    } on FileSystemException catch (e) {
+      // A file: control location on a disk not there.
+      if (root == null) rethrow;
+      throw TomSecretsSaveException(
+        'unavailable',
+        'the control location of $host (${_controlOf(host)}) cannot be '
+            'read: ${e.message}',
+        reason: 'control',
+      );
+    }
   }
 
   /// The locator of [path] beside the primary vault.
@@ -4481,6 +4890,7 @@ final class TomSecretsService
   @override
   Map<String, Object?> get hostState => {
     if (serverMode) 'hostKeys': {..._hostKeysState},
+    if (serverMode) 'control': controlStatus,
     'stores': [for (final s in _vaults.status) s.toJson()],
   };
 
@@ -4605,8 +5015,9 @@ final class TomSecretsService
   /// primary's own repository).
   Future<({String where, DateTime? expiresAt})> setGitHubToken(
     String repository,
-    String token,
-  ) async {
+    String token, {
+    bool control = false,
+  }) async {
     final primary = _vaults.primary;
     if (primary == null) throw StateError('locked');
     final listed = TomSecretsPrimaryVaults(primary.file).list();
@@ -4621,6 +5032,24 @@ final class TomSecretsService
         vault = parsed;
         break;
       }
+    }
+    // A control repository that holds no vault (protocol.md 6.14): named
+    // by a server's record, or by [control] before a server is moved there.
+    final controlOnly =
+        vault == null &&
+        (control ||
+            TomSecretsDeviceRecords(primary.file).list().any(
+              (r) =>
+                  r.control != null &&
+                  tomSecretsControlRepository(r.control!) == repository,
+            ));
+    if (controlOnly) {
+      final [owner, name] = repository.split('/');
+      vault = TomSecretsGitHubLocator(
+        owner: owner,
+        repository: name,
+        path: tomSecretsHostKeysFolder,
+      );
     }
     if (vault == null) throw StateError(repository);
     final expiresAt = await tomSecretsCheckGitHubToken(
@@ -4654,7 +5083,14 @@ final class TomSecretsService
       }
     }
     final String where;
-    if (keychain != null && (inKeychain || holders.isEmpty)) {
+    if (controlOnly && !inKeychain) {
+      // Kept in the primary, so every approver writes the key files there.
+      TomSecretsControlRepositories(
+        primary.file,
+      ).put(repository, token, expires: expiresAt);
+      await savePrimary();
+      where = 'primary';
+    } else if (keychain != null && (inKeychain || holders.isEmpty)) {
       await keychain.write(vault.tokenHandle, token);
       if (expiresAt == null) {
         await keychain.delete(vault.tokenExpiryHandle);
@@ -5374,7 +5810,14 @@ final class TomSecretsService
     TomSecretsLinkPublicKey? hostLinkKey,
     String? hostAddress,
     ({String relay, String linkId})? link,
-    ({String? platform, List<String> keyIds, bool serverMode})? record,
+    ({
+      String? platform,
+      List<String> keyIds,
+      bool serverMode,
+      String? control,
+      TomSecretsServerLayout? layout,
+    })?
+    record,
     String? serviceKey,
     String? slotKey,
   }) async {
@@ -5415,6 +5858,15 @@ final class TomSecretsService
           // A server pairing in server mode (protocol.md 9.8): its
           // approvers write its key file.
           serverMode: record.serverMode,
+          // Its control location and layout (protocol.md 6.14); a server
+          // paired without one keeps its files beside the primary (L0).
+          control: record.serverMode ? record.control : null,
+          layout: record.serverMode
+              ? record.layout ??
+                    (record.control == null
+                        ? TomSecretsServerLayout.besidePrimary
+                        : null)
+              : null,
         ),
       );
       await savePrimary();
@@ -6047,9 +6499,15 @@ final class TomSecretsService
     );
     if (server) {
       try {
-        await _serial(
-          () =>
-              _vaults.writeBesidePrimary(tomSecretsHostKeysPath(device), null),
+        await _atControl(
+          device,
+          (root) => _serial(
+            () => _vaults.writeBesidePrimary(
+              tomSecretsHostKeysPath(device),
+              null,
+              root: root,
+            ),
+          ),
         );
         log.info('host_keys_deleted', {'host': device});
       } on Object catch (e) {
@@ -6493,7 +6951,10 @@ final class TomSecretsService
         reason: 'host',
       );
     }
-    final file = await _vaults.readBesidePrimary(path);
+    final file = await _atControl(
+      watched,
+      (root) => _vaults.readBesidePrimary(path, root: root),
+    );
     if (file == null) return null;
     final pair = await TomSecretsSlotKeyPair.fromSecret(self);
     try {
@@ -6689,8 +7150,10 @@ final class TomSecretsService
     return self == null ? null : TomSecretsSlotKeyPair.fromSecret(self);
   }
 
-  /// The audit batches the hosts this device approves for wrote beside the
-  /// primary vault: opened, verified, held, and deleted once held.
+  /// The audit batches the hosts this device approves for wrote into their
+  /// control locations (beside the primary vault on L0; a moved server's
+  /// old place too, until it is cleared): opened, verified, held, and
+  /// deleted once held.
   Future<void> _auditCollect() async {
     final inbox = _auditInbox;
     if (inbox == null || (_vaults.primary == null && !serverMode)) return;
@@ -6699,46 +7162,69 @@ final class TomSecretsService
         if (h.host != host) h.host,
     ];
     if (hosts.isEmpty) return;
+    final primary = _vaults.primary;
+    for (final h in hosts) {
+      final roots = <String?>{_controlRootOf(h)};
+      final from = primary == null
+          ? null
+          : TomSecretsDeviceRecords(primary.file).byDevice(h)?.controlMovedFrom;
+      if (from != null) roots.add(tomSecretsServerRootLocator(from));
+      for (final root in roots) {
+        try {
+          await _auditCollectAt(h, root);
+        } on TomSecretsSaveException catch (e) {
+          // One server's control location out of reach holds up no other.
+          if (root == null) rethrow;
+          log.info('audit_control_unreachable', {'host': h, 'kind': e.kind});
+        }
+      }
+    }
+  }
+
+  /// [_auditCollect] for the host [h] in the folder of [root] (null: beside
+  /// the primary).
+  Future<void> _auditCollectAt(String h, String? root) async {
     final pair = await _selfSlot();
     if (pair == null) return;
     try {
-      for (final h in hosts) {
-        final Map<String, String> files;
+      final Map<String, String> files;
+      try {
+        files = await _vaults.listBesidePrimary(
+          tomSecretsAuditFolder(h),
+          root: root,
+        );
+      } on ArgumentError {
+        return;
+      }
+      final batches = [
+        for (final path in files.keys)
+          if (tomSecretsAuditBatchRange(path) case final r?)
+            (path: path, range: r),
+      ]..sort((a, b) => a.range.from.compareTo(b.range.from));
+      final held = <String>[];
+      for (final b in batches) {
+        final file = await _vaults.readBesidePrimary(b.path, root: root);
+        if (file == null) continue;
         try {
-          files = await _vaults.listBesidePrimary(tomSecretsAuditFolder(h));
-        } on ArgumentError {
-          continue;
+          final opened = await tomSecretsOpenAuditBatch(
+            file.bytes,
+            host: h,
+            path: b.path,
+            secret: pair,
+          );
+          final taken = await _auditTakeEntries(
+            h,
+            opened.entries,
+            opened.heads,
+          );
+          if (taken.state.seq >= b.range.to) held.add(b.path);
+        } on TomSecretsAuditException catch (e) {
+          log.info('audit_batch_refused', {'host': h, 'reason': e.reason});
         }
-        final batches = [
-          for (final path in files.keys)
-            if (tomSecretsAuditBatchRange(path) case final r?)
-              (path: path, range: r),
-        ]..sort((a, b) => a.range.from.compareTo(b.range.from));
-        final held = <String>[];
-        for (final b in batches) {
-          final file = await _vaults.readBesidePrimary(b.path);
-          if (file == null) continue;
-          try {
-            final opened = await tomSecretsOpenAuditBatch(
-              file.bytes,
-              host: h,
-              path: b.path,
-              secret: pair,
-            );
-            final taken = await _auditTakeEntries(
-              h,
-              opened.entries,
-              opened.heads,
-            );
-            if (taken.state.seq >= b.range.to) held.add(b.path);
-          } on TomSecretsAuditException catch (e) {
-            log.info('audit_batch_refused', {'host': h, 'reason': e.reason});
-          }
-        }
-        if (held.isNotEmpty) {
-          await _serial(() => _vaults.deleteBesidePrimary(held));
-          log.info('audit_collected', {'host': h, 'batches': held.length});
-        }
+      }
+      if (held.isNotEmpty) {
+        await _serial(() => _vaults.deleteBesidePrimary(held, root: root));
+        log.info('audit_collected', {'host': h, 'batches': held.length});
       }
     } finally {
       pair.dispose();
@@ -10496,6 +10982,12 @@ final class _AdminSession {
                       for (final k in (r['keyIds'] as List? ?? const [])) '$k',
                     ],
                     serverMode: r['serverMode'] == true,
+                    control: r['control'] == null
+                        ? null
+                        : _controlArgument(r['control'], malformed),
+                    layout: r['layout'] == null
+                        ? null
+                        : _layoutArgument(r['layout'], malformed),
                   ),
             serviceKey: r?['serviceKey'] as String?,
             slotKey: r?['slotKey'] as String?,
@@ -12190,7 +12682,13 @@ final class _AdminSession {
                   repository,
                   token.trim(),
                 )
-              : await service.setGitHubToken(repository, token.trim());
+              : await service.setGitHubToken(
+                  repository,
+                  token.trim(),
+                  // A control repository that holds no vault yet
+                  // (protocol.md 6.14).
+                  control: m['control'] == true,
+                );
           connection.send({
             'op': 'tokenSet',
             'id': id,
@@ -12519,9 +13017,13 @@ final class _AdminSession {
       case 'host.serverMode':
         final host = m['host'];
         final names = m['vaults'];
+        final control = m['control'];
+        final layout = m['layout'];
         if (host is! String ||
             names is! List ||
-            names.any((n) => n is! String)) {
+            names.any((n) => n is! String) ||
+            (control != null && control is! String) ||
+            (layout != null && TomSecretsServerLayout.of('$layout') == null)) {
           connection.sendError(
             id,
             'malformed',
@@ -12538,15 +13040,73 @@ final class _AdminSession {
           return;
         }
         try {
-          final made = await service.makeServer(host, [
-            for (final n in names) n as String,
-          ]);
+          final String? checked;
+          try {
+            checked = control == null
+                ? null
+                : tomSecretsCheckControlLocation(control as String);
+          } on TomSecretsLocatorException catch (e) {
+            connection.sendError(id, 'malformed', e.message, {
+              'reason': 'control',
+            });
+            return;
+          }
+          final made = await service.makeServer(
+            host,
+            [for (final n in names) n as String],
+            control: checked,
+            layout: TomSecretsServerLayout.of(layout as String?),
+          );
           connection.send({
             'op': 'ok',
             'id': id,
             'hostKeys': made.locator,
             'version': made.version,
           });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomSecretsHostKeysException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'host_keys',
+            'hostKeys': e.reason,
+          });
+        }
+      // A server's control files moved (protocol.md 6.14).
+      case 'host.control.move':
+        final host = m['host'];
+        final control = m['control'];
+        final layout = TomSecretsServerLayout.of(m['layout'] as String?);
+        if (host is! String) {
+          connection.sendError(id, 'malformed', 'names a host', {
+            'reason': 'host',
+          });
+          return;
+        }
+        if (control is! String) {
+          connection.sendError(id, 'malformed', 'names a control location', {
+            'reason': 'control',
+          });
+          return;
+        }
+        if (layout == null || layout == TomSecretsServerLayout.besidePrimary) {
+          connection.sendError(
+            id,
+            'malformed',
+            'layout is per_server, per_type, separate_control or all_servers',
+            {'reason': 'layout'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'host.control.move', m)) {
+          return;
+        }
+        try {
+          final version = await service.moveControl(host, control, layout);
+          connection.send({'op': 'ok', 'id': id, 'version': version});
         } on TomSecretsSaveException catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
         } on TomSecretsHostKeysException catch (e) {
@@ -12804,3 +13364,25 @@ final class _CompromisePlan {
   /// The whole report, once carried out.
   TomSecretsCompromiseReport? finished;
 }
+
+/// [value] read as a control location (protocol.md 6.14), else
+/// [malformed].
+String _controlArgument(Object? value, Never Function(String) malformed) {
+  if (value is! String) malformed('control is a locator');
+  try {
+    return tomSecretsCheckControlLocation(value);
+  } on TomSecretsLocatorException catch (e) {
+    malformed(e.message);
+  }
+}
+
+/// [value] read as a layout (protocol.md 6.14), else [malformed].
+TomSecretsServerLayout _layoutArgument(
+  Object? value,
+  Never Function(String) malformed,
+) =>
+    TomSecretsServerLayout.of(value is String ? value : null) ??
+    malformed(
+      'layout is one of '
+      '${TomSecretsServerLayout.values.map((l) => l.wireName).join(', ')}',
+    );

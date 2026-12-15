@@ -426,6 +426,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsHostVault` | final class | One vault of a server's key file: its keys or its removal, at a version. | [→](api_summary_sharing.md#tomsecretshostvault) |
 | `TomSecretsHostApprover` | final class | An approver of a server as its key file lists it. | [→](api_summary_sharing.md#tomsecretshostapprover) |
 | `TomSecretsHostKeys` | final class | What a server's key file `hosts/<host>.tsmx` holds. | [→](api_summary_sharing.md#tomsecretshostkeys) |
+| `TomSecretsHostKeysServer` | final class | The key file's server section: control location and layout. | [→](api_summary_sharing.md#tomsecretshostkeysserver) |
+| `TomSecretsServerLayout` | enum | How a server's vaults and control files are laid out (L1–L4, L0). | [→](api_summary_sharing.md#control-locations) |
+| `TomSecretsControlRepositories` | final class | The approvers' tokens for control repositories, in the primary. | [→](api_summary_sharing.md#control-locations) |
 | `TomSecretsHostKeysException` | final class | Why a server's key file was not taken or not written. | [→](api_summary_sharing.md#tomsecretshostkeysexception) |
 | `TomSecretsShare` | final class | A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 2, "body": "...", "signatures": [...]}`, the body signed by the sender's member signing key. | [→](api_summary_sharing.md#tomsecretsshare) |
 | `TomSecretsAdminLink` | final class | An established remote admin link as the byte channel the admin protocol runs over: each piece of bytes one encrypted frame, `rekey` handled. | [→](api_summary_sharing.md#tomsecretsadminlink) |

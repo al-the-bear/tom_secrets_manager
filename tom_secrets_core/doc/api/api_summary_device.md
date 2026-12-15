@@ -28,7 +28,7 @@
 
 The device module sets a machine up and keeps its local settings: the first run (the primary vault created or opened, its protection layers, the machine's settings, the keys in the device keychain, or everything taken from a pairing bundle) and the device settings container with its lock policies and the place its key is kept (OS keychain, primary vault or key file).
 
-Source files: `lib/src/first_run.dart`, `lib/src/device_settings.dart`.
+Source files: `lib/src/first_run.dart`, `lib/src/github_primary_location.dart`, `lib/src/device_settings.dart`.
 
 ---
 
@@ -452,6 +452,31 @@ which keeps them in its own item: `entries`, `isEmpty`, `clear()`; reads and
 writes as `TomSecretStore`; `isAvailable` answers what the `available`
 callback says about the keychain the service will use.
 
+### TomSecretsGitHubLocationState
+
+What a primary's place in a repository holds (the First run).
+
+**Kind:** `enum` · **Values:** `free` (reachable, nothing there: a new primary can be created), `vault` (a KDBX or `.tsmx` vault is there), `notAVault` (a file that is no vault)
+
+---
+
+### TomSecretsGitHubPrimaryLocation
+
+The place a `github:` locator names, seen with a token (the First run's check and its new primary).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsGitHubPrimaryLocation(locator, {required token, required device, httpClient, baseUrl})` | constructor | The place of `locator`; commits made in `device`'s name. |
+| `locator` | `TomSecretsGitHubLocator` | Where the primary is to be. |
+| `device` | `String` | The device the commits are made for. |
+| `inspect()` | `Future<TomSecretsGitHubLocationState>` | What the place holds; throws `TomSecretsFirstRunException` (`tokenRefused`, `repositoryNotFound`, `repositoryEmpty`, `unreachable`). |
+| `createPrimary(...)` | `Future<void>` | A new, empty primary there in one commit; `primaryExists` when the place is not free. |
+| `close()` | `void` | Ends the connections. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -470,5 +495,7 @@ callback says about the keychain the service will use.
 
 | Function | Signature | Description |
 | --- | --- | --- |
+| `tomSecretsThrowGitHubFirstRunProblem` | `Never tomSecretsThrowGitHubFirstRunProblem(Object error, StackTrace stack, String slug)` | The error a GitHub write or read of `slug` failed with, as the `TomSecretsFirstRunException` the user is told; any other error thrown again. |
+| `tomSecretsLooksLikeVault` | `bool tomSecretsLooksLikeVault(String fileName, Uint8List bytes)` | Whether the file is a vault this product reads: KDBX by its signature, `.tsmx` by its outer header. |
 | `tomSecretsDefaultHost` | `String tomSecretsDefaultHost()` | The host name the service goes by when `bootstrap.yaml` names none: the machine's name up to its first dot, in lower case. |
 | `tomSecretsKeysDue` | `DateTime tomSecretsKeysDue(DateTime created, {int months = 24})` | The due date of keys created at `created`: `months` later, the day kept (the last of the month where that month is shorter). |

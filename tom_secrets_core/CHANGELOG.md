@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.81
+
+- A server's control location (protocol.md 6.14): `TomSecretsServerLayout`
+  (L1–L4, L0), the locators of a control location
+  (`tomSecretsCheckControlLocation`, `tomSecretsControlKeyFileLocator`,
+  `tomSecretsControlOfKeyFile`, `tomSecretsFolderOf`,
+  `tomSecretsControlRepository`), the device record's `control`, `layout`
+  and `controlMovedFrom`, the key file's server section
+  (`TomSecretsHostKeysServer`) and the pointer a move leaves (`moved`,
+  `pointerTo`, `atVersion`), and the approvers' tokens for a control
+  repository in the primary (`TomSecretsControlRepositories`).
+
 ## 0.2.80
 
 - `TomSecretsRelayException` says why it failed for the app to word in its

@@ -16,6 +16,7 @@ export 'src/compaction.dart';
 export 'src/compromise.dart';
 export 'src/config.dart';
 export 'src/device_change.dart';
+export 'src/control_location.dart';
 export 'src/device_records.dart';
 export 'src/derived_credentials.dart';
 export 'src/device_settings.dart';

@@ -61,6 +61,18 @@ String tomSecretsBootstrapInServerMode(String yaml, String hostKeys) {
       .replaceAll(RegExp(r'^device_key:[^\n]*\n?', multiLine: true), '');
 }
 
+/// The text of a server's `bootstrap.yaml` [yaml] with its `host_keys:`
+/// naming [hostKeys] (its key file moved to another control location,
+/// protocol.md 6.14); every other line as it was. Throws [FormatException]
+/// for a file that names no key file.
+String tomSecretsBootstrapWithHostKeys(String yaml, String hostKeys) {
+  final line = RegExp(r'^host_keys:[^\n]*$', multiLine: true);
+  if (!line.hasMatch(yaml)) {
+    throw const FormatException('bootstrap.yaml names no host_keys');
+  }
+  return yaml.replaceFirst(line, 'host_keys: ${jsonEncode(hostKeys)}');
+}
+
 /// The bootstrap file.
 final class TomSecretsBootstrap {
   /// A bootstrap of [primary], or of the server key file [hostKeys] (server

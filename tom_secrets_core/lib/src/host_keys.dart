@@ -28,12 +28,16 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'control_location.dart' show TomSecretsServerLayout;
 import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
 import 'security_profile.dart';
 import 'signed_objects.dart';
 import 'waiting_requests.dart' show tomSecretsWaitingPath;
+
+/// What [TomSecretsHostKeys._copy] leaves as it is.
+const Object _keepMember = Object();
 
 /// The folder beside the primary vault the servers' key files go to.
 const String tomSecretsHostKeysFolder = 'hosts';
@@ -208,6 +212,52 @@ final class TomSecretsHostApprover {
       );
 }
 
+/// The key file's server section (protocol.md 6.14): where the server's
+/// control files are and how its owner laid them out. Members this version
+/// does not know are kept as they were read, so a writer passes them on.
+final class TomSecretsHostKeysServer {
+  /// The section with [layout] and [control].
+  const TomSecretsHostKeysServer({
+    this.layout,
+    this.control,
+    this.readOnly = false,
+    this.other = const {},
+  });
+
+  /// The layout of the control location.
+  final TomSecretsServerLayout? layout;
+
+  /// The control location (a folder locator), or null beside the primary.
+  final String? control;
+
+  /// Whether the server writes nothing to any repository.
+  final bool readOnly;
+
+  /// The members this version does not read.
+  final Map<String, Object?> other;
+
+  /// The section as the key file holds it.
+  Map<String, Object?> toJson() => {
+    ...other,
+    'readOnly': readOnly,
+    'layout': ?layout?.wireName,
+    'control': ?control,
+  };
+
+  /// The section of [json].
+  static TomSecretsHostKeysServer fromJson(Map<String, Object?> json) =>
+      TomSecretsHostKeysServer(
+        layout: TomSecretsServerLayout.of(json['layout'] as String?),
+        control: json['control'] as String?,
+        readOnly: json['readOnly'] == true,
+        other: {
+          for (final MapEntry(:key, :value) in json.entries)
+            if (!const {'layout', 'control', 'readOnly'}.contains(key))
+              key: value,
+        },
+      );
+}
+
 /// What a server's key file holds (protocol.md 6.10).
 final class TomSecretsHostKeys {
   /// The key file of [host] at [version], written by [writer] at [written].
@@ -220,6 +270,8 @@ final class TomSecretsHostKeys {
     List<Map<String, Object?>> grants = const [],
     List<TomSecretsHostApprover> approvers = const [],
     this.configYaml,
+    this.server,
+    this.moved,
   }) : vaults = List.unmodifiable(vaults),
        grants = List.unmodifiable(grants),
        approvers = List.unmodifiable(approvers);
@@ -252,6 +304,15 @@ final class TomSecretsHostKeys {
   /// vaults), or null.
   final String? configYaml;
 
+  /// The server section (protocol.md 6.14), or null for a file written
+  /// before it: a writable server on L0.
+  final TomSecretsHostKeysServer? server;
+
+  /// The locator of the key file at its new place when this file is the
+  /// pointer left at the old one (protocol.md 6.14), else null: a server
+  /// that reads it checks the new file and reads from there.
+  final String? moved;
+
   /// The keys of the vaults served (removals left out).
   List<TomSecretsVaultKeys> get served => [for (final v in vaults) ?v.keys];
 
@@ -266,6 +327,8 @@ final class TomSecretsHostKeys {
     String? configYaml,
     bool clearConfig = false,
     int? version,
+    Object? server = _keepMember,
+    Object? moved = _keepMember,
   }) => TomSecretsHostKeys(
     host: host,
     version: version ?? this.version,
@@ -275,7 +338,36 @@ final class TomSecretsHostKeys {
     grants: grants ?? this.grants,
     approvers: approvers ?? this.approvers,
     configYaml: clearConfig ? null : configYaml ?? this.configYaml,
+    server: identical(server, _keepMember)
+        ? this.server
+        : server as TomSecretsHostKeysServer?,
+    moved: identical(moved, _keepMember) ? this.moved : moved as String?,
   );
+
+  /// This content with the server section [server].
+  TomSecretsHostKeys withServer(TomSecretsHostKeysServer? server) =>
+      _copy(server: server);
+
+  /// The pointer to [locator] (the key file at its new place) this content
+  /// becomes at the old place: no vault, grant or configuration, so the
+  /// old place holds no key any more; the approvers stay, so the file is
+  /// sealed to the same slots.
+  TomSecretsHostKeys pointerTo(String locator) => TomSecretsHostKeys(
+    host: host,
+    version: version,
+    writer: writer,
+    written: written,
+    approvers: approvers,
+    server: server,
+    moved: locator,
+  );
+
+  /// This content at [version] (a move writes the file at its new place
+  /// one version above the pointer it leaves at the old one).
+  TomSecretsHostKeys atVersion(int version) => _copy(version: version);
+
+  /// This content without a `moved` pointer.
+  TomSecretsHostKeys withoutPointer() => _copy(moved: null);
 
   /// This content with [keys] served, at the next write's version.
   TomSecretsHostKeys withVault(TomSecretsVaultKeys keys) => _copy(
@@ -458,6 +550,8 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
     'grants': jsonEncode(content.grants),
     'approvers': jsonEncode([for (final a in content.approvers) a._toJson()]),
     'config': content.configYaml ?? '',
+    if (content.server != null) 'server': jsonEncode(content.server!.toJson()),
+    'moved': ?content.moved,
   };
   final signed = await signer.signObject(
     TomSecretsSignedLabels.hostKeys,
@@ -487,6 +581,8 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
       grants: content.grants,
       approvers: content.approvers,
       configYaml: content.configYaml,
+      server: content.server,
+      moved: content.moved,
     ),
   );
 }
@@ -586,6 +682,18 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
       configYaml: switch (object['config']) {
         final String c when c.isNotEmpty => c,
         _ => null,
+      },
+      server: switch (object['server']) {
+        final String json => TomSecretsHostKeysServer.fromJson(
+          (jsonDecode(json) as Map).cast<String, Object?>(),
+        ),
+        null => null,
+        _ => throw const FormatException('server is no JSON text'),
+      },
+      moved: switch (object['moved']) {
+        final String locator => locator,
+        null => null,
+        _ => throw const FormatException('moved is no locator'),
       },
     );
     keys._checkLimits();
@@ -691,5 +799,7 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
     ],
     approvers: [...approvers.values],
     configYaml: newer.configYaml,
+    server: newer.server ?? older.server,
+    moved: newer.moved,
   );
 }

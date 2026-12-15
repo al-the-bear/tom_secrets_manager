@@ -559,10 +559,22 @@ final class _HostLink {
       case 'hostState' when m['host'] == host && m['stores'] is List:
         hostState = {
           'hostKeys': ?(m['hostKeys'] is Map ? m['hostKeys'] : null),
+          'control': ?(m['control'] is Map ? m['control'] : null),
           'stores': m['stores'],
         };
         hostStateReceived = _service.now;
         _service.emitToApprovers({'op': 'host_state', 'host': host});
+        // Where it reads its control files (protocol.md 6.14).
+        if (m['control'] case {'location': final String location}) {
+          try {
+            await _service.serverReportedControl(host, location);
+          } on Object catch (e) {
+            _service.log.info('control_report_failed', {
+              'host': host,
+              'error': e.runtimeType.toString(),
+            });
+          }
+        }
       case 'approval_closed':
         final id = m['approvalId'];
         if (id is! String || waiting.remove(id) == null) return;

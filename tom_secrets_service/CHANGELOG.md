@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.65.0
+
+- Control locations (protocol.md 6.14): a server's key file, waiting
+  requests and audit batches go to the control location its device record
+  names (`host.serverMode` and `pair.record` take `control` and `layout`;
+  never in the primary's repository), and every approver path uses it: the
+  key file written and read (`host.keys.set`, grants, `syncServerKeyFiles`),
+  deleted with a revocation, `approvals.watch` and the audit intake. A
+  server without one keeps L0 beside the primary.
+- `host.control.move`: the key file written at the new place one version
+  above the pointer left at the old one (`moved`); the server follows the
+  pointer at its next fetch (checks the new file, rewrites
+  `bootstrap.yaml`'s `host_keys:`, reads and writes its control files
+  there) and reports the new place in `hostState.control`, after which the
+  approver takes the audit batches left at the old place and deletes the
+  old files (`controlMovedFrom` cleared).
+- `status.control` on a server (location, layout, read-only, routes,
+  warnings); a control location that cannot be read is `unavailable`,
+  reason `control`; `host.keys.get` answers the server section.
+- `token.set` with `control: true` keeps a control repository's token in
+  the primary (`.tom-secrets/control-repositories`), which every approver
+  then uses for it.
+
 ## 0.64.0
 
 - A host tells its approvers its key file's state (server mode) and its

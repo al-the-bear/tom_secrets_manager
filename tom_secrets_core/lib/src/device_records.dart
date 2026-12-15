@@ -14,6 +14,7 @@ import 'dart:convert';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'control_location.dart' show TomSecretsServerLayout;
 import 'primary.dart';
 
 /// The subgroup of the product group holding the device records.
@@ -41,6 +42,9 @@ const _heldPrimary = KdbxKey('tsm.held-primary');
 const _compromised = KdbxKey('tsm.compromised');
 const _servedVaults = KdbxKey('tsm.served-vaults');
 const _securityProfile = KdbxKey('tsm.security-profile');
+const _control = KdbxKey('tsm.control');
+const _layout = KdbxKey('tsm.layout');
+const _controlMovedFrom = KdbxKey('tsm.control-moved-from');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -89,6 +93,9 @@ final class TomSecretsDeviceRecord {
     this.servedVaults = const [],
     this.securityProfile,
     this.compromised,
+    this.control,
+    this.layout,
+    this.controlMovedFrom,
   });
 
   /// The device's name.
@@ -183,6 +190,28 @@ final class TomSecretsDeviceRecord {
   /// which checks the signature.
   final Map<String, Object?>? securityProfile;
 
+  /// For a server: its control location (protocol.md 6.14), the folder
+  /// that holds its key file, waiting requests and audit batches; null
+  /// keeps them beside the primary vault (L0).
+  final String? control;
+
+  /// For a server: the layout its owner chose for [control].
+  final TomSecretsServerLayout? layout;
+
+  /// For a server whose control files were moved: the locator of the key
+  /// file at the old place, which still holds the `moved` pointer until
+  /// the server reported the new place; then the old files are deleted and
+  /// this is cleared.
+  final String? controlMovedFrom;
+
+  /// The layout that holds: [layout], else L0 for a server without a
+  /// control location, else null.
+  TomSecretsServerLayout? get effectiveLayout =>
+      layout ??
+      (serverMode && control == null
+          ? TomSecretsServerLayout.besidePrimary
+          : null);
+
   /// **[C]** This record with the fields given replaced (a field left out
   /// stays; null clears it).
   TomSecretsDeviceRecord copy({
@@ -207,6 +236,9 @@ final class TomSecretsDeviceRecord {
     Object? compromised = _keep,
     List<String>? servedVaults,
     Object? securityProfile = _keep,
+    Object? control = _keep,
+    Object? layout = _keep,
+    Object? controlMovedFrom = _keep,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -235,6 +267,9 @@ final class TomSecretsDeviceRecord {
       compromised: pick(compromised, this.compromised),
       servedVaults: servedVaults ?? this.servedVaults,
       securityProfile: pick(securityProfile, this.securityProfile),
+      control: pick(control, this.control),
+      layout: pick(layout, this.layout),
+      controlMovedFrom: pick(controlMovedFrom, this.controlMovedFrom),
     );
   }
 
@@ -281,6 +316,9 @@ final class TomSecretsDeviceRecord {
       'compromised': compromised!.toUtc().toIso8601String(),
     if (servedVaults.isNotEmpty) 'servedVaults': servedVaults,
     'securityProfile': ?securityProfile,
+    'control': ?control,
+    'layout': ?layout?.wireName,
+    'controlMovedFrom': ?controlMovedFrom,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -318,6 +356,9 @@ final class TomSecretsDeviceRecord {
         for (final v in (json['servedVaults'] as List? ?? const [])) '$v',
       ],
       securityProfile: map('securityProfile'),
+      control: json['control'] as String?,
+      layout: TomSecretsServerLayout.of(json['layout'] as String?),
+      controlMovedFrom: json['controlMovedFrom'] as String?,
     );
   }
 }
@@ -404,6 +445,13 @@ final class TomSecretsDeviceRecords {
             ? r.servedVaults
             : joined.servedVaults,
         securityProfile: r.securityProfile ?? joined.securityProfile,
+        // The later entry's: an approver moves the control files as one
+        // change (location, layout and the old place together).
+        control: r.control ?? joined.control,
+        layout: r.layout ?? joined.layout,
+        controlMovedFrom: r.control != null
+            ? r.controlMovedFrom
+            : joined.controlMovedFrom,
       );
     }
     return joined;
@@ -475,6 +523,9 @@ final class TomSecretsDeviceRecords {
             ? null
             : jsonEncode(record.securityProfile),
       );
+      set(_control, record.control);
+      set(_layout, record.layout?.wireName);
+      set(_controlMovedFrom, record.controlMovedFrom);
     });
   }
 
@@ -699,6 +750,9 @@ final class TomSecretsDeviceRecords {
       compromised: time(_compromised),
       servedVaults: _strings(text(_servedVaults)),
       securityProfile: _json(text(_securityProfile)),
+      control: text(_control),
+      layout: TomSecretsServerLayout.of(text(_layout)),
+      controlMovedFrom: text(_controlMovedFrom),
     );
   }
 
