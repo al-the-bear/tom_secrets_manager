@@ -464,10 +464,10 @@ reminders' days, are in the configuration reference's
 
 A server can run without the primary vault: its `bootstrap.yaml` names its
 key file instead (`host_keys: <locator of hosts/<host>.tsmx>`, in its
-control location), which its approvers write and which holds exactly what it serves:
-its vaults' keys and tokens, its grants and approval records, its
-approvers' public keys and the configuration of its vaults (protocol.md
-6.10, 6.11).
+control location), which its approvers write and which holds exactly
+what it serves: its vaults' keys and tokens, its grants and approval
+records, its approvers' public keys and the configuration of its vaults
+(protocol.md 6.10, 6.11).
 
 - **Unlocking** takes no master password: `tsm start --unlock` or `tsm
   unlock`, also in an unattended start script, which keeps nothing secret
