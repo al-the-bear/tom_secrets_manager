@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2
+
+- The head log (protocol.md 6.21): the RFC 6962 Merkle tree over the
+  signed heads and write records (`tomSecretsLeafHash`,
+  `tomSecretsNodeHash`, `tomSecretsMerkleRoot`, `tomSecretsHeadLeaf`), its
+  audit and consistency paths (`tomSecretsInclusionPath`,
+  `tomSecretsConsistencyProof`), their verification as RFC 9162 states it
+  (`tomSecretsVerifyInclusion`, `tomSecretsVerifyConsistency`), and the
+  tree head `tsm-store-sth-v1` (`tomSecretsTreeHeadBytes`,
+  `tomSecretsTreeHeadSignedBy`).
+
 ## 0.3.1
 
 - Tunnels (protocol.md 6.22): the server link key

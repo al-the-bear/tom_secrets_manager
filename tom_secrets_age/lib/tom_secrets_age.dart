@@ -13,6 +13,7 @@ library;
 export 'src/admission.dart';
 export 'src/age.dart';
 export 'src/handshake.dart';
+export 'src/head_log.dart';
 export 'src/hkdf.dart';
 export 'src/invitation.dart';
 export 'src/recipient.dart';
