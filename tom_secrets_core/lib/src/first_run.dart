@@ -572,6 +572,11 @@ final class TomSecretsFirstRun {
         TomSecretsFirstRunProblem.inconsistent,
         'git: vaults are not offered as the primary in phase A.',
       ),
+      TomSecretsTsmLocator() => throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.inconsistent,
+        'A primary on a tsm server is made by an invitation (tsm invite); '
+        'a tsm: vault is added beside a primary.',
+      ),
     };
     try {
       DateTime? keysDue;

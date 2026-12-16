@@ -53,10 +53,11 @@ import 'service_keychain.dart' show tomSecretsFirstRunKeychainHandle;
 import 'settings_change.dart';
 import 'system_mode.dart' show TomSecretsWindowsSystemMode;
 import 'token_check.dart';
+import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.70.0';
+const String tomSecretsServiceVersion = '0.71.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -890,12 +891,64 @@ final class TomSecretsService
   /// carries, shared by the vault set and the openers.
   final TomSecretsSlotDirectory _slots = TomSecretsSlotDirectory();
 
+  /// **[D]** The `tsm:` opener, when the service built its own: the server
+  /// key and realm key of each vault from the primary's entry, this
+  /// device's approver key to create realms and vaults.
+  late final TomSecretsTsmOpener? _tsm = config.opener == null
+      ? TomSecretsTsmOpener(
+          access: _tsmAccess,
+          admin: _tsmAdmin,
+          cacheDirectory: config.bootstrap.cacheDirectory,
+          useCache: _useOfflineCache,
+          slots: _slots,
+          clock: config.clock,
+        )
+      : null;
+
+  /// **[D]** The access the primary (or a server's key file) keeps for the
+  /// `tsm:` vault [vault]: its own entry, else one of its realm, else the
+  /// copy a move left there.
+  Future<TomSecretsTsmAccess?> _tsmAccess(TomSecretsTsmLocator vault) async {
+    final entries = <TomSecretsVaultKeys>[
+      if (serverMode) ...?_hostKeys?.served,
+      if (_vaults.primary case final primary?)
+        ...TomSecretsPrimaryVaults(primary.file).list(),
+    ];
+    TomSecretsTsmAccess? ofRealm;
+    for (final keys in entries) {
+      if (keys.locator == vault.text) {
+        final own = TomSecretsTsmAccess.of(keys);
+        if (own != null) return own;
+      }
+      final at = TomSecretsVaultLocator.parse(keys.locator);
+      if (ofRealm == null &&
+          at is TomSecretsTsmLocator &&
+          at.repositoryIdentity == vault.repositoryIdentity) {
+        ofRealm = TomSecretsTsmAccess.of(keys);
+      }
+    }
+    if (ofRealm != null) return ofRealm;
+    final moved = _vaults.movedCopyAt(vault.text);
+    return moved == null ? null : TomSecretsTsmAccess.of(moved);
+  }
+
+  /// **[D]** This device's name and approver key: the client admin that
+  /// creates a realm and a vault on a tsm server.
+  Future<({String device, TomSecretsApproverKey key})> _tsmAdmin() async {
+    final trust = _trust;
+    if (trust == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    return (device: config.host, key: await trust.approverKey());
+  }
+
   late final TomSecretsVaultSet _vaults = TomSecretsVaultSet(
     opener:
         config.opener ??
         TomSecretsLocatorOpener(
           file: TomSecretsFileOpener(slots: _slots),
           github: _github,
+          tsm: _tsm,
         ),
     clock: config.clock,
     slots: _slots,
@@ -3086,6 +3139,10 @@ final class TomSecretsService
         return keys.githubToken;
       }
     }
+    // The copy a move to another backend left in its repository (dropped
+    // once the user confirms).
+    final moved = _vaults.movedCopyAt(vault.text);
+    if (moved?.githubToken != null) return moved!.githubToken;
     // A control repository that holds no vault (protocol.md 6.14).
     return TomSecretsControlRepositories(
       primary.file,
@@ -5287,6 +5344,9 @@ final class TomSecretsService
       nextKeyFile: keys.nextKeyFile,
       nextOuterKey: keys.nextOuterKey,
       previousOuterKey: keys.previousOuterKey,
+      serverIdentity: keys.serverIdentity,
+      realmDevice: keys.realmDevice,
+      realmKey: keys.realmKey,
     );
   }
 
@@ -5302,6 +5362,9 @@ final class TomSecretsService
         a.expires == b.expires &&
         a.nextPassword == b.nextPassword &&
         a.nextOuterKey == b.nextOuterKey &&
+        a.serverIdentity == b.serverIdentity &&
+        a.realmDevice == b.realmDevice &&
+        a.realmKey == b.realmKey &&
         sameBytes(a.keyFile, b.keyFile) &&
         sameBytes(a.nextKeyFile, b.nextKeyFile);
   }
@@ -5368,6 +5431,7 @@ final class TomSecretsService
     'store': status.name,
     'state': status.state.wireName,
     'source': status.wireSource,
+    'backend': status.backend,
     'fetchedAt': ?status.fetchedAt?.toUtc().toIso8601String(),
     'notPushed': status.notPushed,
     if (status.rewrittenHead != null)
@@ -5584,6 +5648,9 @@ final class TomSecretsService
             nextKeyFile: k.nextKeyFile,
             nextOuterKey: k.nextOuterKey,
             previousOuterKey: k.previousOuterKey,
+            serverIdentity: k.serverIdentity,
+            realmDevice: k.realmDevice,
+            realmKey: k.realmKey,
           ),
         );
       }
@@ -5943,6 +6010,47 @@ final class TomSecretsService
     return revision;
   }
 
+  /// **[D]** Moves the further vault [store] to [location] on another
+  /// backend (`vault.relocate`, protocol.md 6.4), tells the subscribers
+  /// and logs it; the old copy stays until [dropVaultCopy] unless
+  /// [keepSource] is false. Answers the new revision and the location the
+  /// vault had (`previous`).
+  Future<({String revision, String? previous})> relocateVault(
+    String store,
+    String location, {
+    bool keepSource = true,
+    String? githubToken,
+    String? serverIdentity,
+  }) async {
+    final from = _vaults.statusOf(store)?.locator;
+    final revision = await _serial(
+      () => _tellingStates(
+        () => _vaults.relocate(
+          store,
+          location,
+          keepSource: keepSource,
+          githubToken: githubToken,
+          serverIdentity: serverIdentity,
+        ),
+      ),
+    );
+    log.info('vault_relocated', {
+      'store': store,
+      'from': tomSecretsBackendOf(from ?? ''),
+      'to': tomSecretsBackendOf(location),
+      'keptSource': keepSource,
+    });
+    _emit({'op': 'store_changed', 'store': store, 'revision': revision});
+    return (revision: revision, previous: from);
+  }
+
+  /// **[D]** Removes the copy a [relocateVault] left at [location]
+  /// (`vault.dropCopy`).
+  Future<void> dropVaultCopy(String location) async {
+    await _serial(() => _vaults.dropCopy(location));
+    log.info('vault_copy_dropped', {'backend': tomSecretsBackendOf(location)});
+  }
+
   /// Creates the further vault [store] at [location] (`vault.create`,
   /// protocol.md 6.4) as [TomSecretsVaultSet.create] says: the file written
   /// where it lives, then listed in the primary with its keys. Answers the
@@ -5955,6 +6063,7 @@ final class TomSecretsService
     String? githubToken,
     DateTime? keysDue,
     Uint8List? recipients,
+    String? serverIdentity,
   }) async {
     final revision = await _serial(
       () => _tellingStates(
@@ -5966,11 +6075,13 @@ final class TomSecretsService
           githubToken: githubToken,
           keysDue: keysDue,
           recipients: recipients,
+          serverIdentity: serverIdentity,
         ),
       ),
     );
     log.info('vault_created', {
       'store': store,
+      'backend': tomSecretsBackendOf(location),
       'github': location.startsWith('github:'),
       'outer': location.endsWith(tomSecretsOuterSuffix),
       if (recipients != null) 'shared': true,
@@ -12642,11 +12753,12 @@ final class _AdminSession {
           connection.sendError(
             id,
             'token_expired',
-            'GitHub refused the token',
+            'a store refused its credentials (a GitHub token, a tsm '
+                'server\'s realm key)',
             {'stores': refused},
           );
         } else if (offline.isNotEmpty) {
-          connection.sendError(id, 'offline', 'GitHub could not be reached', {
+          connection.sendError(id, 'offline', 'a store could not be reached', {
             'stores': offline,
           });
         } else {
@@ -12858,6 +12970,83 @@ final class _AdminSession {
             'reason': ?e.reason,
           });
         }
+      case 'vault.relocate':
+        final store = m['store'];
+        final location = m['location'];
+        final keep = m['keepSource'];
+        final token = m['githubToken'];
+        final serverIdentity = m['serverIdentity'];
+        if (store is! String ||
+            location is! String ||
+            (keep != null && keep is! bool) ||
+            (token != null && (token is! String || token.isEmpty)) ||
+            (serverIdentity != null && serverIdentity is! String)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.relocate carries store, location and perhaps keepSource, '
+                'githubToken, serverIdentity',
+            {'reason': 'relocate'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        // The app, or tsm with the master password (as settings.set).
+        if (!isApp && !await _passwordProven(id, 'vault.relocate', m)) return;
+        try {
+          final moved = await service.relocateVault(
+            store,
+            location,
+            keepSource: keep != false,
+            githubToken: token as String?,
+            serverIdentity: serverIdentity as String?,
+          );
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'store': store,
+            'location': location,
+            'revision': moved.revision,
+            'previous': ?moved.previous,
+            'keptSource': keep != false,
+          });
+        } on TomSecretsSaveException catch (e) {
+          service.log.info('relocate_refused', {
+            'store': store,
+            'kind': e.kind,
+            'reason': e.reason,
+          });
+          connection.sendError(id, e.kind, e.message, {
+            if (e.kind == 'offline' || e.kind == 'token_expired')
+              'stores': [store],
+            'reason': ?e.reason,
+          });
+        }
+      case 'vault.dropCopy':
+        final location = m['location'];
+        if (location is! String) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.dropCopy names a location',
+            {'reason': 'location'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'vault.dropCopy', m)) return;
+        try {
+          await service.dropVaultCopy(location);
+          connection.send({'op': 'ok', 'id': id, 'location': location});
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        }
       case 'vault.remove':
         final store = m['store'];
         bool flag(String key) => m[key] == true;
@@ -13003,13 +13192,15 @@ final class _AdminSession {
         final due = m['keysDue'];
         final keysDue = due is String ? DateTime.tryParse(due) : null;
         final wireRecipients = m['recipients'];
+        final serverIdentity = m['serverIdentity'];
         if (store is! String ||
             location is! String ||
             bytes is! String ||
             wireKeys is! Map ||
             (token != null && (token is! String || token.isEmpty)) ||
             (due != null && keysDue == null) ||
-            (wireRecipients != null && wireRecipients is! String)) {
+            (wireRecipients != null && wireRecipients is! String) ||
+            (serverIdentity != null && serverIdentity is! String)) {
           connection.sendError(
             id,
             'malformed',
@@ -13061,6 +13252,7 @@ final class _AdminSession {
             githubToken: token as String?,
             keysDue: keysDue,
             recipients: recipients,
+            serverIdentity: serverIdentity as String?,
           );
           connection.send({
             'op': 'ok',
@@ -14001,6 +14193,7 @@ final class _AdminSession {
     // files follow it (protocol.md 6.10).
     if (const {
       'vault.move',
+      'vault.relocate',
       'vault.remove',
       'vault.add',
       'vault.create',

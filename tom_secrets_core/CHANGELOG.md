@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.88
+
+- The `tsm:` locator (protocol.md 6.16): `TomSecretsTsmLocator`, a vault on
+  a tsm server, direct (`tsm:https://<server>/<client>/<realm>/<path>`,
+  `http://` on loopback only) or through its tunnel
+  (`tsm:tunnel+https://<relay>/<server>/…`), parsed, written back and shown;
+  `TomSecretsVaultLocator.parse` reads it.
+- A vault entry of the primary keeps a `tsm:` vault's server identity key
+  (`tsm.server-identity`) and its realm key (`tsm.realm-device`,
+  `tsm.realm-key`), carried by a server's key file too.
+- `TomSecretsStoreClient` checks the server's identity against the key
+  pinned before any signature (`service_key_changed`), and reads heads,
+  fetches blobs (conditional, checked by their hash), reads the history,
+  deletes a vault and sends signed client-admin requests (`store.realms`,
+  `store.realm.create`).
+
 ## 0.2.87
 
 - R3, the outbound tunnel (protocol.md 6.22), the device's side:

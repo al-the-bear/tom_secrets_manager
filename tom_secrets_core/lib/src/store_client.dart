@@ -4,8 +4,9 @@
 /// **[D]** A device's client of a tsm server's store (protocol.md 6.17):
 /// the signed single-use challenge (its signature checked against the
 /// server's pinned identity key), the session from a signed `store.auth`,
-/// blob uploads, signed writes and, as a client admin, device lists. The
-/// opener of `tsm:` vaults builds on it (tsm_next3).
+/// the heads, blob uploads and fetches, signed writes and removals, the
+/// history and, as a client admin, realms and device lists. The service's
+/// opener of `tsm:` vaults builds on it.
 library;
 
 import 'dart:async';
@@ -17,6 +18,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityWords;
 
 /// A refused store request: the server's `error` (`kind`, `reason`), or a
 /// server that did not prove its identity key (`service_impostor`).
@@ -207,6 +209,29 @@ final class TomSecretsStoreClient {
     final nonce = challenge['nonce'];
     final time = challenge['time'];
     final signature = challenge['signature'];
+    // The key the server presents is compared with the pinned one first: a
+    // server whose key changed is stopped with that name (protocol.md 6.1,
+    // 6.17), not taken for an impostor that merely failed to sign.
+    final presented = challenge['identity'];
+    if (presented is String && presented.isNotEmpty) {
+      final Uint8List key;
+      try {
+        key = base64.decode(presented);
+      } on FormatException {
+        throw const TomSecretsStoreClientException(
+          'malformed',
+          'the challenge names no identity key',
+        );
+      }
+      if (!_same(key, identity)) {
+        throw TomSecretsStoreClientException(
+          'service_key_changed',
+          'the server at $_origin presents another identity key than the one '
+              'pinned for it (${tomSecretsIdentityWords(key)}); nothing was sent',
+          reason: 'service_key_changed',
+        );
+      }
+    }
     if (nonce is! String || time is! String || signature is! String) {
       throw const TomSecretsStoreClientException(
         'malformed',
@@ -311,6 +336,219 @@ final class TomSecretsStoreClient {
     return blob;
   }
 
+  /// The heads of [vaults] (every vault the session reads when null):
+  /// vault path to its write record (`version`, `blob`, `size`, `written`,
+  /// `writer`, `outside`). A vault that does not exist has no entry.
+  Future<Map<String, Map<String, Object?>>> heads(
+    TomSecretsStoreClientSession session, {
+    List<String>? vaults,
+  }) async {
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {
+        'op': 'store.head',
+        'client': session.client,
+        'realm': session.realm,
+        'vaults': ?vaults,
+      },
+      token: session.token,
+      http: _http,
+    );
+    return {
+      for (final h in (answer['heads'] as List? ?? const []))
+        if (h is Map && h['vault'] is String)
+          h['vault'] as String: h.cast<String, Object?>(),
+    };
+  }
+
+  /// The blob [blob] of the session's realm, checked against its name (a
+  /// device never trusts a blob's name, protocol.md 6.17). With [held] (the
+  /// blob's bytes this device holds) the fetch asks `If-None-Match` and
+  /// answers [held] on 304. Throws [TomSecretsStoreClientException].
+  Future<Uint8List> fetch(
+    TomSecretsStoreClientSession session,
+    String blob, {
+    Uint8List? held,
+  }) async {
+    final client = _http ?? HttpClient();
+    try {
+      final request = await client.getUrl(
+        address.replace(
+          path: '/v1/store/blobs/${session.client}/${session.realm}/$blob',
+        ),
+      );
+      request.headers.set('authorization', 'Tsm ${session.token}');
+      if (held != null) request.headers.set('if-none-match', '"$blob"');
+      final response = await request.close();
+      if (response.statusCode == 304 && held != null) {
+        await response.drain<void>();
+        return held;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response) {
+        bytes.add(chunk);
+      }
+      final body = bytes.takeBytes();
+      if (response.statusCode != 200) {
+        Object? json;
+        try {
+          json = jsonDecode(utf8.decode(body));
+        } on Object {
+          json = null;
+        }
+        final details = json is Map ? json['details'] : null;
+        throw TomSecretsStoreClientException(
+          json is Map ? '${json['kind'] ?? 'unavailable'}' : 'unavailable',
+          json is Map
+              ? '${json['message'] ?? 'HTTP ${response.statusCode}'}'
+              : 'HTTP ${response.statusCode}',
+          reason: details is Map ? details['reason'] as String? : null,
+          status: response.statusCode,
+        );
+      }
+      if (crypto.sha256.convert(body).toString() != blob) {
+        throw TomSecretsStoreClientException(
+          'denied',
+          'the server answered other bytes than the blob $blob',
+          reason: 'split_view',
+        );
+      }
+      return body;
+    } on SocketException catch (e) {
+      throw TomSecretsStoreClientException(
+        'unavailable',
+        'the server cannot be reached: ${e.message}',
+      );
+    } finally {
+      if (_http == null) client.close(force: true);
+    }
+  }
+
+  /// The kept versions of [vault], newest first.
+  Future<List<Map<String, Object?>>> history(
+    TomSecretsStoreClientSession session,
+    String vault,
+  ) async {
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {
+        'op': 'store.history',
+        'client': session.client,
+        'realm': session.realm,
+        'vault': vault,
+      },
+      token: session.token,
+      http: _http,
+    );
+    return [
+      for (final v in (answer['versions'] as List? ?? const []))
+        if (v is Map) v.cast<String, Object?>(),
+    ];
+  }
+
+  /// Removes [vault] whose head is [previousBlob] at [headVersion], signed
+  /// by the session's device (an approver of the vault, or a client admin
+  /// for a vault without a device list).
+  Future<void> delete(
+    TomSecretsStoreClientSession session, {
+    required String vault,
+    required String previousBlob,
+    required int headVersion,
+  }) async {
+    final record = await tomSecretsSignStoreObject(
+      session.key,
+      TomSecretsStoreLabels.delete,
+      {
+        'server': server,
+        'client': session.client,
+        'realm': session.realm,
+        'vault': vault,
+        'version': '${headVersion + 1}',
+        'previousBlob': previousBlob,
+        'deleter': session.device,
+        'deleted': _time(DateTime.now()),
+      },
+    );
+    await _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {'op': 'store.delete', ...record}..remove('server'),
+      token: session.token,
+      http: _http,
+    );
+  }
+
+  /// A client-admin request (`store.signed`, protocol.md 6.18) of [device]
+  /// in [client], signed with [key]: `store.realms`, `store.realm.create`,
+  /// `store.realm.remove`. Answers the server's answer.
+  Future<Map<String, Object?>> adminRequest({
+    required String client,
+    required String device,
+    required TomSecretsApproverKey key,
+    required Map<String, Object?> body,
+  }) async {
+    final r = Random.secure();
+    final signed = await tomSecretsSignStoreObject(
+      key,
+      TomSecretsStoreLabels.request,
+      {
+        'server': server,
+        'client': client,
+        'device': device,
+        'keyId': key.keyId,
+        'body': jsonEncode(body),
+        'nonce': base64.encode([for (var i = 0; i < 16; i++) r.nextInt(256)]),
+        'time': _time(DateTime.now()),
+      },
+    );
+    return _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {'op': 'store.signed', ...signed}..remove('server'),
+      http: _http,
+    );
+  }
+
+  /// The realms of [client] as its admin [device] sees them.
+  Future<List<String>> realms({
+    required String client,
+    required String device,
+    required TomSecretsApproverKey key,
+  }) async {
+    final answer = await adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {'op': 'store.realms', 'client': client},
+    );
+    return [
+      for (final r in (answer['realms'] as List? ?? const []))
+        if (r is Map && r['realm'] is String) r['realm'] as String,
+    ];
+  }
+
+  /// Creates [client]'s realm [realm] in `local` storage (or [storage]), as
+  /// its admin [device].
+  Future<void> createRealm({
+    required String client,
+    required String realm,
+    required String device,
+    required TomSecretsApproverKey key,
+    String storage = 'local',
+  }) => adminRequest(
+    client: client,
+    device: device,
+    key: key,
+    body: {
+      'op': 'store.realm.create',
+      'client': client,
+      'realm': realm,
+      'storage': storage,
+    },
+  );
+
   /// Sets [vault]'s device list to [devices] at [version], signed by the
   /// session's device as a client admin.
   Future<void> setDevices(
@@ -346,4 +584,13 @@ final class TomSecretsStoreClient {
       http: _http,
     );
   }
+}
+
+bool _same(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  var diff = 0;
+  for (var i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff == 0;
 }

@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /// Vault locators (part-stores): `file:<absolute path>`,
-/// `github:<owner>/<repo>[@<branch>]/<path>`, and
-/// `git:<https url>[@<branch>]/<path>` (recognised, not advertised in
+/// `github:<owner>/<repo>[@<branch>]/<path>`, **[D]**
+/// `tsm:https://<host>[:<port>]/<client>/<realm>/<vault-path>` (a vault on
+/// a tsm server, protocol.md 6.16; through a server's tunnel
+/// `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<vault-path>`),
+/// and `git:<https url>[@<branch>]/<path>` (recognised, not advertised in
 /// phase A).
 library;
 
@@ -62,6 +65,7 @@ sealed class TomSecretsVaultLocator {
         path: path,
       );
     }
+    if (text.startsWith('tsm:')) return TomSecretsTsmLocator.parse(text);
     if (text.startsWith('git:https://')) return TomSecretsGitLocator(text);
     throw TomSecretsLocatorException('not a vault locator: $text');
   }
@@ -160,6 +164,160 @@ final class TomSecretsGitHubLocator extends TomSecretsVaultLocator {
   String get tokenExpiryHandle =>
       tomSecretsGitHubTokenExpiryHandle(owner, repository);
 }
+
+/// **[D]** A vault on a tsm server (protocol.md 6.16, 6.17): its blobs and
+/// write records kept by the server, read and written through the store
+/// API by a device listed for it.
+final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
+  /// The vault [path] of [client]'s realm [realm] on the server at
+  /// [address] (its origin); through a tunnel ([tunnel]) [address] is the
+  /// relay and [server] the server's id.
+  const TomSecretsTsmLocator({
+    required this.address,
+    required this.client,
+    required this.realm,
+    required this.path,
+    this.tunnel = false,
+    this.server,
+  });
+
+  /// Reads `tsm:https://<host>[:<port>]/<client>/<realm>/<vault-path>` or
+  /// `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<vault-path>`.
+  /// A `tsm:` id without a path names a relay server (9.8), not a vault;
+  /// any other path is refused.
+  factory TomSecretsTsmLocator.parse(String text) {
+    final tunnel = text.startsWith('tsm:tunnel+https://');
+    if (!text.startsWith('tsm:https://') &&
+        !text.startsWith('tsm:http://') &&
+        !tunnel) {
+      throw TomSecretsLocatorException(
+        'a tsm: locator is tsm:https://<host>[:<port>]/<client>/<realm>/'
+        '<vault-path>, not $text',
+      );
+    }
+    final rest = text.substring(tunnel ? 'tsm:tunnel+'.length : 4);
+    final uri = Uri.tryParse(rest);
+    if (uri == null || uri.host.isEmpty || uri.hasQuery || uri.hasFragment) {
+      throw TomSecretsLocatorException('$text names no server address');
+    }
+    if (uri.scheme == 'http' &&
+        !const {'127.0.0.1', 'localhost', '::1', '[::1]'}.contains(uri.host)) {
+      throw TomSecretsLocatorException(
+        '$text: a tsm server is reached over https (http only on the '
+        'loopback address)',
+      );
+    }
+    final segments = uri.path.split('/').where((s) => s.isNotEmpty).toList();
+    final prefix = tunnel ? 1 : 0;
+    if (segments.length <= prefix) {
+      throw TomSecretsLocatorException(
+        '$text names a relay server, not a vault: a vault is '
+        'tsm:https://<host>/<client>/<realm>/<vault-path>',
+      );
+    }
+    if (segments.length < prefix + 3) {
+      throw TomSecretsLocatorException(
+        '$text: a tsm: vault is <server>/<client>/<realm>/<vault-path>',
+      );
+    }
+    final id = RegExp(r'^[a-z0-9][a-z0-9-]{2,31}$');
+    final client = segments[prefix];
+    final realm = segments[prefix + 1];
+    if (!id.hasMatch(client) || !id.hasMatch(realm)) {
+      throw TomSecretsLocatorException(
+        '$text: the client and realm are ids of 3 to 32 lower-case letters, '
+        'digits and hyphens',
+      );
+    }
+    final path = segments.sublist(prefix + 2).join('/');
+    if (!tomSecretsIsTsmVaultPath(path)) {
+      throw TomSecretsLocatorException('$text: $path is no vault path');
+    }
+    if (tunnel && !RegExp(r'^[0-9a-f]{64}$').hasMatch(segments[0])) {
+      throw TomSecretsLocatorException(
+        '$text: through a tunnel the first segment is the server\'s id',
+      );
+    }
+    return TomSecretsTsmLocator(
+      address: Uri(
+        scheme: uri.scheme,
+        host: uri.host.toLowerCase(),
+        port:
+            uri.hasPort &&
+                !(uri.scheme == 'https' && uri.port == 443) &&
+                !(uri.scheme == 'http' && uri.port == 80)
+            ? uri.port
+            : null,
+      ),
+      client: client,
+      realm: realm,
+      path: path,
+      tunnel: tunnel,
+      server: tunnel ? segments[0] : null,
+    );
+  }
+
+  /// The server's origin (`https://<host>[:<port>]`), or through a tunnel
+  /// the relay's.
+  final Uri address;
+
+  /// Whether the server is reached through its tunnel at [address].
+  final bool tunnel;
+
+  /// Through a tunnel, the server's id (its identity key's fingerprint).
+  final String? server;
+
+  /// The client's id.
+  final String client;
+
+  /// The realm's id.
+  final String realm;
+
+  /// The vault's path in the realm (`primary.kdbx`, `team/web.kdbx.tsmx`).
+  final String path;
+
+  /// The server's address as the store and the pins name it: the origin,
+  /// or `tunnel+https://<relay>/<server>`.
+  String get serverAddress {
+    final origin = address.toString().replaceFirst(RegExp(r'/$'), '');
+    return tunnel ? 'tunnel+$origin/$server' : origin;
+  }
+
+  @override
+  String get text => 'tsm:$serverAddress/$client/$realm/$path';
+
+  @override
+  String get fileName => path.split('/').last;
+
+  @override
+  String get repositoryIdentity => 'tsm:$serverAddress/$client/$realm';
+
+  /// The same vault at another [path] of the realm.
+  TomSecretsTsmLocator withPath(String path) => TomSecretsTsmLocator(
+    address: address,
+    client: client,
+    realm: realm,
+    path: path,
+    tunnel: tunnel,
+    server: server,
+  );
+}
+
+/// **[D]** Whether [path] is a vault path of a tsm server's realm
+/// (protocol.md 6.16): segments of `[A-Za-z0-9._-]`, none `.` or `..`, at
+/// most 255 bytes in all.
+bool tomSecretsIsTsmVaultPath(String path) =>
+    path.isNotEmpty &&
+    utf8.encode(path).length <= 255 &&
+    path
+        .split('/')
+        .every(
+          (s) =>
+              s.isNotEmpty &&
+              s != '.' &&
+              s != '..' &&
+              RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(s),
+        );
 
 /// The device keychain's handle of the GitHub token for [owner]/[repository].
 String tomSecretsGitHubTokenHandle(String owner, String repository) =>

@@ -18,7 +18,10 @@ core says what a vault is and what each operation does to it.
   (`tomSecretsNewVault`; for a new vault 64 MiB, 4 iterations and 1 lane, the
   same on every device; a vault keeps the parameters it was made with). A
   locator names where it lives: `file:<absolute path>`,
-  `github:<owner>/<repo>[@<branch>]/<path>`, or `git:` (recognised). The primary
+  `github:<owner>/<repo>[@<branch>]/<path>`,
+  `tsm:https://<server>/<client>/<realm>/<path>` (a vault on a tsm server,
+  `tsm:tunnel+https://<relay>/<server>/…` through its tunnel;
+  `TomSecretsTsmLocator`), or `git:` (recognised). The primary
   vault lists every further vault with its keys, so unlocking the primary opens
   everything.
 - **The KDBX mapping.** The core reads and writes KDBX only through
@@ -115,7 +118,7 @@ library re-exports the KDBX types a caller handles
 | Feature | API |
 | --- | --- |
 | New vault, KDBX 4.1 with Argon2id | `tomSecretsNewVault`, `tomSecretsDefaultArgon2` |
-| Vault locators (`file:`, `github:`, `git:`) | `TomSecretsVaultLocator.parse` |
+| Vault locators (`file:`, `github:`, `tsm:`, `git:`) | `TomSecretsVaultLocator.parse`, `TomSecretsTsmLocator` |
 | Metadata entry and shared configuration; the vault kinds, among them `development` with the checks it relaxes | `TomSecretsMetadata`, `TomSecretsVaultKind`, `TomSecretsDevelopmentRelaxation`, `TomSecretsConfig` |
 | Stores indexed with overlays and flat keys | `TomSecretsStore`, `TomSecretsIndexedEntry` |
 | Resolution with rank vectors, ambiguity and explanation | `TomSecretsResolver.resolve`, `TomSecretsResolver.explain` |

@@ -43,6 +43,7 @@ export 'src/logged_keychain.dart';
 export 'src/service_keychain.dart';
 export 'src/system_mode.dart';
 export 'src/token_check.dart';
+export 'src/tsm_opener.dart';
 export 'src/tpm_store.dart';
 export 'src/vault_set.dart';
 

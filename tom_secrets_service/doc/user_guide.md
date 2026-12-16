@@ -679,6 +679,7 @@ $ tsm status --json
       "name": "primary",
       "state": "current",
       "source": "file",
+      "backend": "file",
       "fetchedAt": "2026-11-24T09:00:00.000Z",
       "notPushed": 0
     },
@@ -686,6 +687,7 @@ $ tsm status --json
       "name": "team",
       "state": "current",
       "source": "file",
+      "backend": "file",
       "fetchedAt": "2026-11-24T09:00:00.000Z",
       "notPushed": 0
     }

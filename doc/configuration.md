@@ -265,6 +265,36 @@ host: server1
 `primary` with `host_keys` and removes `device_key`, keeping the other
 lines and the comments.
 
+## Vault locators
+
+A locator names where a vault lives (`TomSecretsVaultLocator.parse` in
+`tom_secrets_core`). The primary's `.tom-secrets/vaults` entries name every
+further vault by one; `bootstrap.yaml` names the primary by one.
+
+| Locator | Where | Notes |
+| --- | --- | --- |
+| `file:<absolute path>` | the local disk | |
+| `github:<owner>/<repository>[@<branch>]/<path>` | a file in a GitHub repository, through the REST API | the repository's token from the keychain, the entry or the GitHub App sign-in |
+| `tsm:https://<server>[:<port>]/<client>/<realm>/<path>` | **[D]** a vault in a realm of a tsm server (protocol.md 6.16) | `<client>` and `<realm>` 3 to 32 characters of `a-z`, `0-9` and `-`; `<path>` a relative path of `A-Za-z0-9._-` segments; `tsm:http://` only on loopback (tests) |
+| `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<path>` | **[D]** the same, reached through the server's outbound tunnel (protocol.md 6.22) | `<server>` the server's identity fingerprint (64 hex digits) |
+| `git:` | recognised, not opened | |
+
+A `tsm:` vault's entry in the primary also keeps the server's identity
+key, pinned when the vault was created or moved there after the user
+compared its words (`tsm.server-identity`), and the realm key every
+device of the user opens the realm with (`tsm.realm-device`, the name the
+server lists it under, and `tsm.realm-key`, its approver key's seeds):
+the device that created the vault on the server, as the realm's client
+admin, listed the realm key in the vault's device list. A server key that
+no longer matches the pin stops every request with `service_key_changed`
+before anything is sent.
+
+```yaml
+primary: github:example-org/vaults/primary.kdbx.tsmx
+# a further vault, as the primary lists it:
+#   tsm:https://tsm.example.org/acme/main/team.kdbx.tsmx
+```
+
 ## The device settings
 
 Kept per machine, never synced, in the device settings container. They are
@@ -468,7 +498,7 @@ never.
 | The file's custom data | `tsm.version` | the vault's version, raised by every write; a device takes no file below the highest it has seen (protocol.md 6.8) |
 | An entry's custom data | `tsm.conflict` | an unsettled merge conflict |
 | An imported entry | `tsm.import.<source>.id` (also `.updated`, `.imported`, `.category`) | matching on a later import |
-| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
+| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.server-identity`, `tsm.realm-device`, `tsm.realm-key` (a `tsm:` vault, above), `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
 | `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
 | `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.compromised` (when it was declared compromised, protocol.md 6.13), `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON), `tsm.addresses` (its network addresses, JSON, written by the device itself) and `tsm.addresses-seen`, `tsm.labels` (the user's labels, JSON), `tsm.server-mode`, `tsm.held-primary`, `tsm.served-vaults` (a server's served vault identities, JSON), `tsm.security-profile` (the device's security profile statement `tsm-profile-v1`, signed by the approver that set it, JSON; absent: `production`, protocol.md 6.12), `tsm.control` and `tsm.layout` (a server's control location and its layout, protocol.md 6.14; absent: beside the primary, L0), `tsm.control-moved-from` (the old key file of a move not finished) | the device records |
@@ -675,6 +705,7 @@ those.
 | `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`ci.sh :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
 | `TSM_MANAGER_REPO`, `TSM_CLIENTS_REPO`, `TSM_TPM2_KEEP` | `tom_secrets_build/tool/sealed_credential_tpm2_check.sh`, `tom_secrets_build/tool/deb_in_container.sh` (the first two) | the `tom_secrets_manager` and `tom_secrets_clients` clones it builds from (else the ones the CI's default layout puts beside `tom_secrets_build`'s repository), and, set to anything, the check's virtual machines left running after a failed run |
 | `TSM_SELENIUM`, `TSM_FIREFOX`, `TSM_GECKODRIVER` | the browser extension's clickjacking check in Firefox (`npm run clickjack -- --firefox`) | the `selenium-webdriver` package folder, the Firefox binary (128 or later) and the geckodriver binary; none of them is a dependency of the extension |
+| `TSM_RELAY_DIR` | the service's `tsm:` vault tests (`ci.sh :test` sets it) | the `tom_secrets_relay` package folder the tests start a tsm server from, on loopback; unset: those tests are skipped |
 | `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST`, `TSM_LIVE_DEMO_VAULT`, `TSM_STORE_SCREENSHOTS` | tests | writing transcripts and vectors, the live checks against GitHub, a wormhole server and the demo vault, and the folder the store screenshots are written into |
 | `TSM_BASELINE_DIR`, `TSM_BASELINE_OUT` | the golden baseline (`tom_secrets_build/tool/compare_baseline.dart`, the `baseline` groups of the desktop and phone screenshot tests; `tom_secrets_mobile/test_driver/integration_test.dart`) | the folder the widget tests' baseline images are written into (default `tom_secrets_build/golden_baseline`, set by the compare tool to a folder under `ztmp/`), and the folder the simulator run's driver writes its screenshots into (set by `tool/simulator_baseline.sh`) |

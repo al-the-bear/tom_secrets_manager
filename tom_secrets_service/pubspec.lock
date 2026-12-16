@@ -525,10 +525,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_crypto
-      sha256: "8a49fb0b6d3dd94c79aba043c9a186ae2bacbc9c9d4d51bcdc57fda509b40461"
+      sha256: d4ff82bc6e8ae24992b5554f3818d3b5138a4314bfb982185a3fbcfec42e24b2
       url: "https://pub.dev"
     source: hosted
-    version: "1.7.0"
+    version: "1.8.1"
   tom_file_system:
     dependency: transitive
     description:

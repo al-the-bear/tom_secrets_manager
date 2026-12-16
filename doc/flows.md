@@ -938,6 +938,49 @@ sequenceDiagram
 ```
 -->
 
+### Opening a server vault
+
+A further vault can live on a tsm server (protocol.md 6.4, 6.16): the
+primary lists it as `tsm:https://<server>/<client>/<realm>/<path>` with the
+server's identity key and the realm key. The device that created it there
+was the realm's client admin and listed the realm key in the vault's
+device list, so every device of the user opens it with that key. The
+service fetches it at the unlock and refreshes it like a `github:` vault:
+in memory only unless the offline cache is on, the version checked, a save
+merged when another device wrote meanwhile.
+
+![Opening a server vault](images/diagrams/flows/66-tsm-vault.svg)
+
+<!-- diagram 66-tsm-vault
+```mermaid
+sequenceDiagram
+  participant S as Service
+  participant V as tsm server
+  Note over S: the primary's entry: the locator, the pinned server key, the realm key
+  S-&gt;&gt;V: POST /v1/store/challenge (client nonce)
+  V-&gt;&gt;S: identity key, nonce, signature
+  Note over S: the identity key against the pin first (else service_key_changed, nothing sent), then the signature
+  S-&gt;&gt;V: store.auth (signed by the realm key)
+  V-&gt;&gt;S: session
+  S-&gt;&gt;V: store.head (the vault)
+  V-&gt;&gt;S: blob and version
+  S-&gt;&gt;V: GET the blob (If-None-Match: the blob held)
+  V-&gt;&gt;S: the file, or 304 when unchanged
+  Note over S: the hash checked, the file's version against the head's and the highest seen, then served
+  S-&gt;&gt;V: a save: PUT the new blob, store.write (signed, previous blob, version + 1)
+  V-&gt;&gt;S: written, or stale_base
+  Note over S: stale_base: fetched, merged three-way, written again
+```
+-->
+
+The app's New vault dialog creates one ("On a tsm server": the address,
+the server's words compared, the client and realm); the realm is created
+when the client has none of that name. "Move to another backend…" (or
+`tsm vaults move`) moves a further vault between `file:`, `github:` and
+`tsm:`: the file as held is written at the new place first, then the
+primary's entry names it, and the old copy is removed only once the user
+confirmed (`vault.dropCopy`).
+
 ## The approval link
 
 ### Opened directly

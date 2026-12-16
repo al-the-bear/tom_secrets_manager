@@ -125,6 +125,9 @@ final class TomSecretsHostVault {
         'nextKeyFile': ?bytes(k.nextKeyFile),
         'nextOuterKey': ?k.nextOuterKey,
         'previousOuterKey': ?k.previousOuterKey,
+        'serverIdentity': ?k.serverIdentity,
+        'realmDevice': ?k.realmDevice,
+        'realmKey': ?k.realmKey,
       },
     };
   }
@@ -168,6 +171,9 @@ final class TomSecretsHostVault {
         nextKeyFile: bytes('nextKeyFile'),
         nextOuterKey: text('nextOuterKey'),
         previousOuterKey: text('previousOuterKey'),
+        serverIdentity: text('serverIdentity'),
+        realmDevice: text('realmDevice'),
+        realmKey: text('realmKey'),
       ),
       version: version,
     );

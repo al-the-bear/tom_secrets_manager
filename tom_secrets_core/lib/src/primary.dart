@@ -53,6 +53,18 @@ abstract final class TomSecretsVaultFields {
   /// **[C]** The repository key (base64) the vault's file keeps a second slot
   /// for after a guided rotation's switch, until its finish.
   static const previousOuterKey = KdbxKey('tsm.previous-outer-key');
+
+  /// **[D]** A `tsm:` vault's server identity key (base64): the key the
+  /// devices of the user pin for its server (protocol.md 6.1, 6.17).
+  static const serverIdentity = KdbxKey('tsm.server-identity');
+
+  /// **[D]** The device name a `tsm:` vault's realm key is listed under.
+  static const realmDevice = KdbxKey('tsm.realm-device');
+
+  /// **[D]** The realm key of a `tsm:` vault (base64 of its two 32-byte
+  /// seeds, Ed25519 then ML-DSA-65): the approver key the user's devices
+  /// authenticate to the realm with, listed in the vault's device list.
+  static const realmKey = KdbxKey('tsm.realm-key');
 }
 
 /// What the primary keeps about one further vault.
@@ -71,6 +83,9 @@ final class TomSecretsVaultKeys {
     this.nextKeyFile,
     this.nextOuterKey,
     this.previousOuterKey,
+    this.serverIdentity,
+    this.realmDevice,
+    this.realmKey,
   });
 
   /// The entry's title: the vault's name.
@@ -114,6 +129,15 @@ final class TomSecretsVaultKeys {
   /// the finish), or null.
   final String? previousOuterKey;
 
+  /// **[D]** A `tsm:` vault's server identity key (base64), or null.
+  final String? serverIdentity;
+
+  /// **[D]** The device name its realm key is listed under, or null.
+  final String? realmDevice;
+
+  /// **[D]** Its realm key's seeds (base64, 64 bytes), or null.
+  final String? realmKey;
+
   /// **[C]** Whether a guided rotation prepared next keys for it.
   bool get hasNext =>
       nextPassword != null || nextKeyFile != null || nextOuterKey != null;
@@ -142,9 +166,13 @@ final class TomSecretsVaultKeys {
     String? previousOuterKey,
     bool clearPrevious = false,
     DateTime? expires,
+    String? locator,
+    String? serverIdentity,
+    String? realmDevice,
+    String? realmKey,
   }) => TomSecretsVaultKeys(
     name: name,
-    locator: locator,
+    locator: locator ?? this.locator,
     password: password ?? this.password,
     keyFile: removeKeyFile ? null : (keyFile ?? this.keyFile),
     outerKey: outerKey ?? this.outerKey,
@@ -157,6 +185,9 @@ final class TomSecretsVaultKeys {
     previousOuterKey: clearPrevious
         ? null
         : (previousOuterKey ?? this.previousOuterKey),
+    serverIdentity: serverIdentity ?? this.serverIdentity,
+    realmDevice: realmDevice ?? this.realmDevice,
+    realmKey: realmKey ?? this.realmKey,
   );
 
   /// The credentials that open the vault (`Credentials.composite` takes the
@@ -241,6 +272,9 @@ final class TomSecretsPrimaryVaults {
       nextKeyFile: e.getBinary(TomSecretsVaultFields.nextKeyFile)?.value,
       nextOuterKey: text(TomSecretsVaultFields.nextOuterKey),
       previousOuterKey: text(TomSecretsVaultFields.previousOuterKey),
+      serverIdentity: text(TomSecretsVaultFields.serverIdentity),
+      realmDevice: text(TomSecretsVaultFields.realmDevice),
+      realmKey: text(TomSecretsVaultFields.realmKey),
     );
   }
 
@@ -291,6 +325,13 @@ final class TomSecretsPrimaryVaults {
       set(TomSecretsVaultFields.nextPassword, keys.nextPassword);
       set(TomSecretsVaultFields.nextOuterKey, keys.nextOuterKey);
       set(TomSecretsVaultFields.previousOuterKey, keys.previousOuterKey);
+      set(
+        TomSecretsVaultFields.serverIdentity,
+        keys.serverIdentity,
+        secret: false,
+      );
+      set(TomSecretsVaultFields.realmDevice, keys.realmDevice, secret: false);
+      set(TomSecretsVaultFields.realmKey, keys.realmKey);
       target.removeBinary(TomSecretsVaultFields.nextKeyFile);
       if (keys.nextKeyFile != null) {
         target.createBinary(

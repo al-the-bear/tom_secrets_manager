@@ -24,6 +24,7 @@ import 'package:tom_secrets_client/admin.dart' show TomSecretsUnlockBundle;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 import 'secret_frame.dart';
+import 'tsm_opener.dart';
 
 /// A store's state (protocol.md 6.3).
 enum TomSecretsStoreState {
@@ -98,6 +99,13 @@ Object? tomSecretsFetchFailureOf(Object error) {
   final cause = error is TomStorageException ? error.cause : null;
   return cause != null && tomSecretsIsFetchFailure(cause) ? cause : null;
 }
+
+/// **[D]** The backend of a vault [locator]: `file`, `github` or `tsm`.
+String tomSecretsBackendOf(String locator) => locator.startsWith('file:')
+    ? 'file'
+    : locator.startsWith('tsm:')
+    ? 'tsm'
+    : 'github';
 
 /// A vault file as opened.
 final class TomSecretsOpenedVault {
@@ -371,7 +379,7 @@ abstract interface class TomSecretsRelayFolders {
 }
 
 /// Each locator to the opener of its kind: `file:` vaults to [file],
-/// `github:` vaults to [github].
+/// `github:` vaults to [github], **[D]** `tsm:` vaults to [tsm].
 final class TomSecretsLocatorOpener
     implements
         TomSecretsVaultOpener,
@@ -382,7 +390,11 @@ final class TomSecretsLocatorOpener
   const TomSecretsLocatorOpener({
     this.file = const TomSecretsFileOpener(),
     this.github,
+    this.tsm,
   });
+
+  /// **[D]** The `tsm:` opener, or null: `tsm:` vaults are not opened.
+  final TomSecretsVaultOpener? tsm;
 
   /// The `file:` opener.
   final TomSecretsVaultOpener file;
@@ -394,8 +406,13 @@ final class TomSecretsLocatorOpener
       switch (TomSecretsVaultLocator.parse(locator)) {
         TomSecretsFileLocator() => file,
         TomSecretsGitHubLocator() when github != null => github!,
+        TomSecretsTsmLocator() when tsm != null => tsm!,
         _ => throw UnsupportedError('no opener for $locator'),
       };
+
+  /// **[D]** The opener of [locator]'s kind (a move between backends
+  /// writes with one and removes with another).
+  TomSecretsVaultOpener openerFor(String locator) => _for(locator);
 
   @override
   Future<TomSecretsOpenedVault> open(
@@ -552,6 +569,7 @@ final class TomSecretsLocatorOpener
   void drop() {
     file.drop();
     github?.drop();
+    tsm?.drop();
   }
 }
 
@@ -1161,18 +1179,23 @@ final class TomSecretsStoreStatus {
   /// Its changes not yet pushed.
   final int notPushed;
 
-  /// The protocol's `source` (5.2): `file`, `github` or `cache` as read; a
-  /// store not read yet answers by its locator's kind (`file:` or GitHub).
+  /// The protocol's `source` (5.2): `file`, `github`, **[D]** `tsm` or
+  /// `cache` as read; a store not read yet answers by its locator's kind.
   String get wireSource => switch (source) {
-    'file' || 'github' || 'cache' => source!,
-    _ => (locator ?? '').startsWith('file:') ? 'file' : 'github',
+    'file' || 'github' || 'tsm' || 'cache' => source!,
+    _ => backend,
   };
+
+  /// **[D]** Where the store is kept, by its locator's kind: `file`,
+  /// `github` or `tsm` (protocol.md 6.3, `statusReport.stores[].backend`).
+  String get backend => tomSecretsBackendOf(locator ?? '');
 
   /// As `statusReport.stores[]` writes it.
   Map<String, Object?> toJson() => {
     'name': name,
     'state': state.wireName,
     'source': wireSource,
+    'backend': backend,
     'fetchedAt': ?fetchedAt?.toUtc().toIso8601String(),
     'notPushed': notPushed,
     if (rewrittenHead != null) 'rewritten': {'head': rewrittenHead},
@@ -3205,6 +3228,9 @@ final class TomSecretsVaultSet {
           githubToken: old?.githubToken,
           githubTokenExpires: old?.githubTokenExpires,
           expires: old?.expires,
+          serverIdentity: old?.serverIdentity,
+          realmDevice: old?.realmDevice,
+          realmKey: old?.realmKey,
         ),
       );
       _held.remove(name)?.dispose();
@@ -3247,6 +3273,7 @@ final class TomSecretsVaultSet {
     String? githubToken,
     DateTime? keysDue,
     Uint8List? recipients,
+    String? serverIdentity,
   }) async {
     _refuseIfReadOnly();
     final primary = _primary;
@@ -3273,11 +3300,20 @@ final class TomSecretsVaultSet {
       refuse('malformed', '$location is not a vault locator', 'location');
     }
     if (parsed is! TomSecretsFileLocator &&
-        parsed is! TomSecretsGitHubLocator) {
+        parsed is! TomSecretsGitHubLocator &&
+        parsed is! TomSecretsTsmLocator) {
       refuse(
         'malformed',
-        'a new vault is a file: or a github: vault',
+        'a new vault is a file:, github: or tsm: vault',
         'location',
+      );
+    }
+    final tsm = _tsmFieldsFor(parsed, serverIdentity, refuse);
+    if (recipients != null && parsed is TomSecretsTsmLocator) {
+      refuse(
+        'unsupported',
+        'a shared vault is not kept on a tsm server yet',
+        'tsm',
       );
     }
     if (location == primary.locator ||
@@ -3329,6 +3365,9 @@ final class TomSecretsVaultSet {
       outerKey: keys.outerKeyText,
       githubToken: githubToken,
       expires: keysDue?.toUtc(),
+      serverIdentity: tsm?.identity,
+      realmDevice: tsm?.device,
+      realmKey: tsm?.seeds,
     );
     // Listed before the file is written, so the token source finds a token
     // the request brings for another repository; taken out again when the
@@ -3392,6 +3431,247 @@ final class TomSecretsVaultSet {
     }
     _serveCreated(name, location, created, keys, machine);
     return _revisionOf(created);
+  }
+
+  /// **[D]** The server key and a new realm key a `tsm:` vault's entry
+  /// keeps ([serverIdentity] the server's identity key the user compared,
+  /// base64), or null for another kind of vault; refused (`malformed`,
+  /// `serverIdentity`) when a `tsm:` vault comes without one, or another
+  /// vault with one.
+  ({String identity, String device, String seeds})? _tsmFieldsFor(
+    TomSecretsVaultLocator at,
+    String? serverIdentity,
+    Never Function(String kind, String message, [String? reason]) refuse,
+  ) {
+    if (at is! TomSecretsTsmLocator) {
+      if (serverIdentity != null) {
+        refuse(
+          'malformed',
+          'a server identity key is kept only for a tsm: vault',
+          'serverIdentity',
+        );
+      }
+      return null;
+    }
+    final Uint8List key;
+    try {
+      key = base64.decode(serverIdentity ?? '');
+    } on FormatException {
+      refuse(
+        'malformed',
+        'the server identity key is no base64',
+        'serverIdentity',
+      );
+    }
+    if (key.isEmpty) {
+      refuse(
+        'malformed',
+        'a tsm: vault needs the server\'s identity key the user compared',
+        'serverIdentity',
+      );
+    }
+    // The same realm key for every vault of one realm the primary lists:
+    // a second vault there is listed for the key the first one uses.
+    for (final k in TomSecretsPrimaryVaults(_primary!.file).list()) {
+      final other = TomSecretsVaultLocator.parse(k.locator);
+      if (other is TomSecretsTsmLocator &&
+          other.repositoryIdentity == at.repositoryIdentity &&
+          k.realmDevice != null &&
+          k.realmKey != null) {
+        if (k.serverIdentity != serverIdentity) {
+          refuse(
+            'denied',
+            'the server at ${at.serverAddress} presents another identity key '
+                'than the one pinned for it',
+            'service_key_changed',
+          );
+        }
+        return (
+          identity: serverIdentity!,
+          device: k.realmDevice!,
+          seeds: k.realmKey!,
+        );
+      }
+    }
+    final fresh = tomSecretsNewRealmKey();
+    return (
+      identity: serverIdentity!,
+      device: fresh.device,
+      seeds: fresh.seeds,
+    );
+  }
+
+  /// **[D]** The keys of the copies a [relocate] left in place, by their
+  /// locator, until [dropCopy] removes them: their access (a token, a realm
+  /// key) is found here once the primary lists the new place.
+  final Map<String, TomSecretsVaultKeys> _movedCopies = {};
+
+  /// **[D]** The keys of a copy a move left at [locator], or null.
+  TomSecretsVaultKeys? movedCopyAt(String locator) => _movedCopies[locator];
+
+  /// **[D]** Moves the further vault [name] to another backend
+  /// (`vault.relocate`, protocol.md 6.4): from `file:`, `github:` or `tsm:`
+  /// to another place of any of them, as the outer-encryption move does.
+  /// The file as held is written at [location] first (`denied`,
+  /// `target_exists` when one is there; the same file, so its keys and its
+  /// outer encryption stay: [location] ends in `.tsmx` exactly when the
+  /// store's locator does), then the primary's entry names the new place
+  /// ([githubToken] kept for a `github:` vault outside the primary's
+  /// repository, a new realm key and [serverIdentity] for a `tsm:` vault),
+  /// then, unless [keepSource], the old copy is removed. A kept copy is
+  /// removed by [dropCopy] once the user confirmed. Answers the new
+  /// revision.
+  Future<String> relocate(
+    String name,
+    String location, {
+    bool keepSource = true,
+    String? githubToken,
+    String? serverIdentity,
+  }) async {
+    _refuseIfReadOnly();
+    final opened = _opened[name];
+    final machine = _machine;
+    final held = _held[name];
+    Never refuse(String kind, String message, [String? reason]) =>
+        throw TomSecretsSaveException(kind, message, reason: reason);
+    if (name == _primaryName) {
+      refuse(
+        'malformed',
+        'the primary is not moved to another backend here',
+        'store',
+      );
+    }
+    if (opened == null || machine == null || held == null) {
+      refuse('not_found', 'no open store $name');
+    }
+    final state = _status[name]?.state;
+    if (state != TomSecretsStoreState.current) {
+      refuse(
+        state == TomSecretsStoreState.tokenExpired
+            ? 'token_expired'
+            : 'offline',
+        'the store must be current to be moved',
+      );
+    }
+    final from = opened.locator;
+    final TomSecretsVaultLocator to;
+    try {
+      to = TomSecretsVaultLocator.parse(location);
+    } on Object {
+      refuse('malformed', '$location is not a vault locator', 'location');
+    }
+    if (to is TomSecretsGitLocator) {
+      refuse('malformed', 'a git: vault is not offered', 'location');
+    }
+    final list = TomSecretsPrimaryVaults(_primary!.file);
+    if (location == from ||
+        location == _primary!.locator ||
+        list.list().any((k) => k.locator == location)) {
+      refuse('malformed', 'another vault is at $location already', 'location');
+    }
+    if (location.endsWith(tomSecretsOuterSuffix) !=
+        from.endsWith(tomSecretsOuterSuffix)) {
+      refuse(
+        'malformed',
+        'a move to another backend keeps the file as it is: add or remove '
+            'the outer encryption with vault.move',
+        'location',
+      );
+    }
+    if (githubToken != null && to is! TomSecretsGitHubLocator) {
+      refuse(
+        'malformed',
+        'a GitHub token is kept only for a github: vault',
+        'githubToken',
+      );
+    }
+    final old = list.byName(name)!;
+    final tsm = _tsmFieldsFor(to, serverIdentity, refuse);
+    final moved = TomSecretsVaultKeys(
+      name: name,
+      locator: location,
+      password: old.password,
+      keyFile: old.keyFile,
+      outerKey: old.outerKey,
+      githubToken: to is TomSecretsGitHubLocator
+          ? (githubToken ??
+                (from.startsWith('github:') ? old.githubToken : null))
+          : null,
+      githubTokenExpires: to is TomSecretsGitHubLocator && githubToken == null
+          ? old.githubTokenExpires
+          : null,
+      expires: old.expires,
+      serverIdentity: tsm?.identity,
+      realmDevice: tsm?.device,
+      realmKey: tsm?.seeds,
+    );
+    // The copy left behind keeps its access while it is there.
+    _movedCopies[from] = old;
+    list.put(moved);
+    final TomSecretsOpenedVault created;
+    try {
+      created = await opener.create(
+        location,
+        opened.file,
+        stored: opened.stored,
+        credentials: held.credentials,
+        outerKey: held.outerKeyText,
+      );
+    } on Object catch (e) {
+      list.put(old);
+      _movedCopies.remove(from);
+      if (e is TomSecretsSaveException) rethrow;
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure == null) rethrow;
+      final now = TomSecretsStoreState.offlineFor(failure);
+      throw TomSecretsSaveException(
+        now.wireName,
+        now == TomSecretsStoreState.offline
+            ? 'the new place cannot be reached'
+            : 'the new place refused the token',
+      );
+    }
+    _opened[name] = created;
+    _keys[name] = list.byName(name)!;
+    try {
+      await writePrimary();
+    } on Object catch (e) {
+      // Not delivered: the entry waits in the held copy and the next
+      // refresh writes it (primaryWritePending).
+      if (tomSecretsFetchFailureOf(e) == null) rethrow;
+    }
+    _fetched(name, null);
+    _setStatus(name, location, TomSecretsStoreState.current, from: created);
+    _rebuildOpened(machine);
+    if (!keepSource) await dropCopy(from);
+    return _revisionOf(created);
+  }
+
+  /// **[D]** Removes the copy a [relocate] left at [location]
+  /// (`vault.dropCopy`, protocol.md 6.4): refused (`denied`, `not_moved`)
+  /// for any other place, so nothing but a moved store's old copy is
+  /// deleted this way.
+  Future<void> dropCopy(String location) async {
+    if (!_movedCopies.containsKey(location)) {
+      throw TomSecretsSaveException(
+        'denied',
+        '$location is no copy a move left behind',
+        reason: 'not_moved',
+      );
+    }
+    final at = TomSecretsVaultLocator.parse(location);
+    try {
+      await opener.deleteBeside(location, [at.fileName]);
+    } on Object catch (e) {
+      if (e is TomSecretsSaveException) rethrow;
+      final failure = tomSecretsFetchFailureOf(e);
+      if (failure == null) rethrow;
+      throw TomSecretsSaveException(
+        TomSecretsStoreState.offlineFor(failure).wireName,
+        'the old copy cannot be reached: it stays until it is dropped again',
+      );
+    }
+    _movedCopies.remove(location);
   }
 
   /// The locator of the further vault [name] the primary lists. Throws
@@ -3603,6 +3883,9 @@ final class TomSecretsVaultSet {
             ? kept?.githubTokenExpires
             : null,
         expires: kept?.expires,
+        serverIdentity: kept?.serverIdentity,
+        realmDevice: kept?.realmDevice,
+        realmKey: kept?.realmKey,
       ),
     );
     final TomSecretsOpenedVault opened;

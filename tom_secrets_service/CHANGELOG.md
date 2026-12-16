@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.71.0
+
+- `tsm:` vaults (protocol.md 6.4, 6.16): `TomSecretsTsmOpener` opens,
+  refreshes (conditional head and blob requests) and saves a vault on a tsm
+  server with the realm key the primary keeps, under the same rules as a
+  `github:` vault (the version check, a merge on a moved head, memory only
+  unless the offline cache is on); a changed server key stops with
+  `service_key_changed`. `vault.create` creates one (its realm too, with
+  this device's approver key as the client admin) with the server key the
+  user compared (`serverIdentity`).
+- `vault.relocate` moves a further vault between `file:`, `github:` and
+  `tsm:` in either direction: written at the new place first, the
+  primary's entry updated, the old copy kept until `vault.dropCopy`; from
+  the manager app, or `tsm` with the master password. The answer names
+  the old place (`previous`).
+- A store's status and its `store_state` event name its `backend`.
+
 ## 0.70.0
 
 - The process hardening moved to `tom_secrets_client` 0.2.62

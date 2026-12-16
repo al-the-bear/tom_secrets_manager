@@ -530,6 +530,7 @@ a claim in the clear is refused (`malformed`, reason `unsealed`).
 | `token.set` | a vault repository's GitHub token renewed (manager app only): checked first (it sees the repository, a short-lived `tsm-token-check-…` branch is created and deleted to prove it may write, the expiry GitHub reports), then kept where the old one was, and every store fetched again |
 | `keys.rotate` | this device's approver and link key pairs rotated (manager app only): what the old approver key signed is signed again, the key-change statement written into the vault for every host it approves for, both sent over the approval link at once; the previous link key is kept for 14 days for the peers not reached |
 | `vault.create` | a further vault created (manager app only): the app's new file written where it lives (a `file:` vault at its path, a `github:` vault in one commit), then listed in the primary with its keys, its repository's token when it brings one and its due date, and served |
+| `vault.relocate`, `vault.dropCopy` | a further vault moved to another backend, `file:`, `github:` or `tsm:` in either direction (the manager app, or `tsm vaults move` with the master password): the file as held written at the new place, then the primary's entry naming it, the old copy kept until `vault.dropCopy` removes it (only a copy a move left) |
 | `vault.move` | a store's outer encryption added or removed: the vault moved to its locator with `.kdbx.tsmx` or `.kdbx`, the new file written before the old one is removed, a `github:` vault in one commit |
 | `vault.recipients`, `vault.recipients.set` | a shared vault's recipients file `<vault>.keys.age` beside it (manager app only, part-sharing): read by store, or by location with the token the request brings (joining a vault not listed yet); written alone over the revision read (a member added). `vault.create` takes it for a new shared vault opened by a key file alone, and a re-keyed `save` writes it with the vault in one commit (a member removed). The service never opens the file: only a member's app holds the member key. A vault whose current file no longer opens with the keys held (another device re-keyed it) is served read-only from the copy under its old key (`needs_unlock`, `source` `cache`, `keyChanged`), saves refused (`key_changed`), until the primary lists the new keys |
 | `inbox.list`, `inbox.read`, `inbox.put`, `inbox.delete` | the inbox folders `inbox/<member>/` beside a shared vault (manager app only, part-sharing): single-entry exports as opaque `age` packages named `<date>-<random>.age`, listed by member id and name, read, put into each recipient's folder under one new name (a `github:` vault one commit per member), and deleted (imported, declined, or past their 30 days; a `github:` vault in one commit). The service never opens a package |
@@ -549,7 +550,11 @@ open with the store's keys.
 - A file still at `baseRevision` is written as it is. A file that moved
   meanwhile is merged three-way when the app edited the service's copy, and
   refused (`stale_base`) otherwise.
-- `file:` vaults are written on the local disk; `github:` vaults as one
+- `file:` vaults are written on the local disk; `tsm:` vaults (a tsm
+  server's store API, `TomSecretsTsmOpener`, with the realm key the
+  primary's entry keeps and the server's identity key pinned there) as a
+  signed fast-forward write of the new blob, merged three-way when another
+  device wrote meanwhile; `github:` vaults as one
   commit on the branch, merged three-way when another device pushed
   meanwhile, then kept in the offline cache when the device keeps one. A
   branch rewritten without a
