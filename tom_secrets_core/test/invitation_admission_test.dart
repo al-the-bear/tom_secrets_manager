@@ -48,11 +48,11 @@ void main() {
       () => tomSecretsInvitationAddress(l, 'http://tsm.example.org'),
       throwsA(isA<TomSecretsInvitationException>()),
     );
-    final tunnel = TomSecretsInvitationLink.parse(
-      l.text.replaceFirst('tsm-invite:', 'tsm-invite:tunnel+'),
+    final e2e = TomSecretsInvitationLink.parse(
+      l.text.replaceFirst('tsm-invite:', 'tsm-invite:e2e+'),
     );
     expect(
-      () => tomSecretsInvitationAddress(tunnel),
+      () => tomSecretsInvitationAddress(e2e),
       throwsA(isA<TomSecretsInvitationException>()),
     );
   });

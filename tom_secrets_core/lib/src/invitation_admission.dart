@@ -27,6 +27,7 @@ import 'new_vault.dart';
 import 'outer.dart' show TomSecretsSlotKeyPair;
 import 'primary.dart' show tomSecretsProductGroup;
 import 'store_client.dart';
+import 'tunnel_proxy.dart';
 import 'vault_version.dart';
 
 /// The title of the entry in the realm's primary (under `.tom-secrets`)
@@ -52,16 +53,17 @@ bool _loopback(Uri address) {
 
 /// The address a device reaches the server of [link] at: [address] when
 /// given (another address of the same server, e.g. on a VPN; `http` only on
-/// a loopback address), else the link's.
+/// a loopback address), else the link's. For a link through a tunnel, the
+/// relay's address. A third-party tunnel (`e2e`) is not served yet.
 Uri tomSecretsInvitationAddress(
   TomSecretsInvitationLink link, [
   String? address,
 ]) {
-  if (link.via != TomSecretsInvitationVia.direct) {
-    throw TomSecretsInvitationException(
+  if (link.via == TomSecretsInvitationVia.e2e) {
+    throw const TomSecretsInvitationException(
       TomSecretsInvitationFailure.protocol,
-      'invitations through a tunnel (${link.via.wireName}) are not redeemed '
-      'by this version',
+      'invitations through a third-party tunnel (e2e) are not redeemed by '
+      'this version',
     );
   }
   final uri = Uri.parse(address ?? link.address);
@@ -77,13 +79,33 @@ Uri tomSecretsInvitationAddress(
 /// The server an invitation names, its identity key proven to have the
 /// link's fingerprint.
 final class TomSecretsInvitationServer {
-  TomSecretsInvitationServer._(this.address, this.publicAddress, this.identity);
+  TomSecretsInvitationServer._(
+    this.address,
+    this.publicAddress,
+    this.identity, [
+    this._proxy,
+  ]);
+
+  /// The server of an admission file (protocol.md 6.23): reached at
+  /// [address], known by [publicAddress], its [identity] pinned.
+  TomSecretsInvitationServer.reached(
+    this.address,
+    this.publicAddress,
+    this.identity, [
+    this._proxy,
+  ]);
+
+  final TomSecretsTunnelProxy? _proxy;
+
+  /// Ends the way to the server (a tunnel's proxy).
+  Future<void> close() async => _proxy?.close();
 
   /// Where it is reached.
   final Uri address;
 
   /// The address the link names: the one the server signs its challenges
-  /// for and a `tsm:` locator of it names, whichever address reaches it.
+  /// for and a `tsm:` locator of it names, whichever address reaches it
+  /// (through a tunnel `tunnel+https://<relay>/<server>`).
   final Uri publicAddress;
 
   /// Its public identity key.
@@ -102,6 +124,32 @@ Future<TomSecretsInvitationServer> tomSecretsInvitationServer(
   String? address,
 }) async {
   final base = tomSecretsInvitationAddress(link, address);
+  if (link.via == TomSecretsInvitationVia.tunnel) {
+    // R3 (protocol.md 6.22): the relay names the server and its keys; the
+    // proxy checks them against the link's fingerprint before anything is
+    // sent, and every request runs end to end to the server link key.
+    final TomSecretsTunnelProxy proxy;
+    try {
+      proxy = await TomSecretsTunnelProxy.open(
+        relay: base.toString(),
+        server: link.fingerprint,
+      );
+    } on TomSecretsTunnelUnavailable catch (e) {
+      throw TomSecretsInvitationException(
+        e.impostor
+            ? TomSecretsInvitationFailure.impostor
+            : TomSecretsInvitationFailure.protocol,
+        e.message,
+        reason: e.impostor ? 'service_impostor' : 'tunnel',
+      );
+    }
+    return TomSecretsInvitationServer._(
+      proxy.address,
+      proxy.publicAddress,
+      proxy.identity,
+      proxy,
+    );
+  }
   final json = await TomSecretsStoreClient.getJson(
     base.replace(path: '/v1/identity'),
   );
@@ -230,6 +278,16 @@ final class TomSecretsInvitationAdmission {
     required this.enrolled,
   });
 
+  /// An admission by files (protocol.md 6.23): the answer's [enrolled]
+  /// members, the device's [keys], the [server] reached by the answer's
+  /// reach.
+  TomSecretsInvitationAdmission.byFile({
+    required this.server,
+    required this.device,
+    required this.keys,
+    required this.enrolled,
+  });
+
   /// The server, its identity key proven twice (fetched under the link's
   /// fingerprint, then by its signature in the handshake).
   final TomSecretsInvitationServer server;
@@ -349,6 +407,7 @@ Future<TomSecretsInvitationAdmission> tomSecretsAdmitByInvitation({
       link.socketUri(checked.address.toString()).toString(),
     ).timeout(timeout);
   } on Object catch (e) {
+    if (server == null) await checked.close();
     throw TomSecretsInvitationException(
       TomSecretsInvitationFailure.protocol,
       'the server cannot be reached: $e',
@@ -374,6 +433,11 @@ Future<TomSecretsInvitationAdmission> tomSecretsAdmitByInvitation({
       keys: keys,
       enrolled: redeemed.enrolled,
     );
+  } on Object {
+    // The admission keeps the way to the server open for the realm's first
+    // write (the caller closes it); a failure closes it here.
+    if (server == null) await checked.close();
+    rethrow;
   } finally {
     await channel.close();
   }
@@ -442,10 +506,10 @@ Future<TomSecretsInvitedRealm> tomSecretsWriteInvitedPrimary(
       },
     ],
   );
-  final host = admission.server.publicAddress;
-  final origin = host.hasPort && host.port != 443
-      ? '${host.scheme}://${host.host}:${host.port}'
-      : '${host.scheme}://${host.host}';
+  final origin = admission.server.publicAddress.toString().replaceFirst(
+    RegExp(r'/$'),
+    '',
+  );
   return TomSecretsInvitedRealm._(
     'tsm:$origin/${admission.client}/${admission.realm}/'
     '$tomSecretsRealmPrimaryVault',

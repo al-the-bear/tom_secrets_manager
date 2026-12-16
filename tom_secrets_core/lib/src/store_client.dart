@@ -168,6 +168,11 @@ final class TomSecretsStoreClient {
   /// The origin the server signs its challenge for.
   String get _origin {
     final o = origin;
+    // Through a tunnel the server is known by its tunnel address
+    // (`tunnel+https://<relay>/<server>`, protocol.md 6.22), path included.
+    if (o.scheme.startsWith('tunnel+')) {
+      return o.toString().replaceFirst(RegExp(r'/$'), '');
+    }
     final port =
         o.hasPort &&
             !(o.scheme == 'https' && o.port == 443) &&
@@ -206,6 +211,16 @@ final class TomSecretsStoreClient {
       throw const TomSecretsStoreClientException(
         'malformed',
         'the challenge is incomplete',
+      );
+    }
+    // A server names the address it signed for (tom_secrets_relay 0.7.0);
+    // it must be the one this client knows it by.
+    final named = challenge['address'];
+    if (named != null && named != _origin) {
+      throw TomSecretsStoreClientException(
+        'denied',
+        'the server signed its challenge for $named, not $_origin',
+        reason: 'service_impostor',
       );
     }
     final message = BytesBuilder()

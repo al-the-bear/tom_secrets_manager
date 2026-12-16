@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.87
+
+- R3, the outbound tunnel (protocol.md 6.22), the device's side:
+  `TomSecretsTunnelProxy` (a loopback proxy whose connections run through
+  the relay end to end to the server link key, the relay's announcement
+  checked against the server first); an invitation link through a tunnel
+  is redeemed through it, and its realm's locator names the tunnel.
+- R5, offline admission (6.23): `TomSecretsInvitationFile`,
+  `tomSecretsWriteAdmissionRequest`, `tomSecretsImportAdmissionAnswer`,
+  the pending admissions kept under a key from the proof key.
+- The store client checks the address a server names in its challenge.
+
 ## 0.2.86
 
 - `TomSecretsStoreClient` takes the address the server signs its
