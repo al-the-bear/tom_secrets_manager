@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.72.0
+
+- Adopted repositories (protocol.md 6.20): `serverRealm.adopt` registers a
+  repository the primary knows vaults in (default the primary's) as a
+  `github` realm of a tsm server, nothing copied, the device lists naming
+  a new realm key kept in the primary; `serverRealm.useServer` reaches it
+  through the server on this device (the record in the keychain, read
+  before the primary is opened, which may itself be fetched through the
+  server: `TomSecretsLocatorOpener.route`); `serverRealm.serverOnly` ends
+  parallel access (every device routed, the repository's tokens dropped,
+  the devices to revoke named); `serverRealm.list`, `serverRealm.create`
+  (a `github` realm with a checked token) and `serverRealm.migrate`.
+- A store reached through the server says `via: server` in `status`, and
+  `parallelAccess` while devices may still write its repository directly.
+
 ## 0.71.0
 
 - `tsm:` vaults (protocol.md 6.4, 6.16): `TomSecretsTsmOpener` opens,

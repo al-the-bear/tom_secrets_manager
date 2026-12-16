@@ -151,10 +151,13 @@ final class TomSecretsVaultKeys {
   }
 
   /// **[C]** The same keys with the changes given; `clearNext` drops the next
-  /// keys, `clearPrevious` the previous repository key.
+  /// keys, `clearPrevious` the previous repository key, `removeGitHubToken`
+  /// the repository's token and its expiry (a repository only a tsm server
+  /// reaches now, protocol.md 6.20).
   TomSecretsVaultKeys copyWith({
     String? githubToken,
     DateTime? githubTokenExpires,
+    bool removeGitHubToken = false,
     String? password,
     Uint8List? keyFile,
     bool removeKeyFile = false,
@@ -176,8 +179,10 @@ final class TomSecretsVaultKeys {
     password: password ?? this.password,
     keyFile: removeKeyFile ? null : (keyFile ?? this.keyFile),
     outerKey: outerKey ?? this.outerKey,
-    githubToken: githubToken ?? this.githubToken,
-    githubTokenExpires: githubTokenExpires ?? this.githubTokenExpires,
+    githubToken: removeGitHubToken ? null : (githubToken ?? this.githubToken),
+    githubTokenExpires: removeGitHubToken
+        ? null
+        : (githubTokenExpires ?? this.githubTokenExpires),
     expires: expires ?? this.expires,
     nextPassword: clearNext ? null : (nextPassword ?? this.nextPassword),
     nextKeyFile: clearNext ? null : (nextKeyFile ?? this.nextKeyFile),

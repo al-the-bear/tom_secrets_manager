@@ -981,6 +981,48 @@ when the client has none of that name. "Move to another backend…" (or
 primary's entry names it, and the old copy is removed only once the user
 confirmed (`vault.dropCopy`).
 
+### Adopting a direct-access realm
+
+A realm whose vaults are in a GitHub repository today is served by a tsm
+server without copying anything (protocol.md 6.20). A client admin's
+device registers the repository; each device switches when it is ready;
+until the realm is server-only, a device that has not switched still
+writes the repository directly, and both paths keep to the version counter
+and the non-fast-forward rule.
+
+![Adopting a direct-access realm](images/diagrams/flows/67-adoption.svg)
+
+<!-- diagram 67-adoption
+```mermaid
+sequenceDiagram
+  participant A as Service (client admin)
+  participant V as tsm server
+  participant G as GitHub
+  participant D as Another device (direct)
+  A-&gt;&gt;V: store.realm.adopt (repository, token, signed device lists)
+  V-&gt;&gt;G: token checked by a short-lived branch, heads read
+  V-&gt;&gt;A: realms, heads (nothing copied)
+  Note over A: the realm's record and realm key into the primary
+  A-&gt;&gt;A: serverRealm.useServer: the record into the keychain
+  A-&gt;&gt;V: fetch through the server (github: served as tsm:)
+  D-&gt;&gt;G: a direct save (parallel access)
+  A-&gt;&gt;V: store.write on the old head
+  V-&gt;&gt;G: the file moved: refused
+  V-&gt;&gt;A: stale_base
+  Note over A: the outside head fetched, merged three-way
+  A-&gt;&gt;V: store.write on the outside head
+  V-&gt;&gt;G: the vault file, then its write records
+  A-&gt;&gt;V: store.realm.serverOnly (on)
+  Note over A: tokens removed from the primary, the devices to revoke named
+```
+-->
+
+`tsm realms adopt`, `tsm realms use-server`, `tsm realms server-only` and
+`tsm realms migrate` drive it from the command line. A migration between
+`github` and `local` first states what is left behind (the repository's
+history, or the older versions kept on the server) and copies only each
+vault's newest version.
+
 ## The approval link
 
 ### Opened directly

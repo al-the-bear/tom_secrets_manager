@@ -52,10 +52,19 @@ final class TomSecretsTsmAccess {
   });
 
   /// The access an entry of the primary keeps, or null when it keeps none.
-  static TomSecretsTsmAccess? of(TomSecretsVaultKeys keys) {
-    final identity = keys.serverIdentity;
-    final device = keys.realmDevice;
-    final seeds = keys.realmKey;
+  static TomSecretsTsmAccess? of(TomSecretsVaultKeys keys) =>
+      _from(keys.serverIdentity, keys.realmDevice, keys.realmKey);
+
+  /// **[D]** The access an adopted realm's record keeps (protocol.md 6.20),
+  /// or null when it does not read.
+  static TomSecretsTsmAccess? ofServerRealm(TomSecretsServerRealm realm) =>
+      _from(realm.serverIdentity, realm.realmDevice, realm.realmKey);
+
+  static TomSecretsTsmAccess? _from(
+    String? identity,
+    String? device,
+    String? seeds,
+  ) {
     if (identity == null || device == null || seeds == null) return null;
     try {
       final key = base64.decode(seeds);
@@ -274,6 +283,30 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     }
   }
 
+  /// **[D]** Runs [body] as this device, a client admin of the server
+  /// [base] names (`tsm:<server>/<client>/<realm>`), on a store client that
+  /// first proves the pinned [identity] (protocol.md 6.18, 6.20); store
+  /// refusals are translated as for a vault.
+  Future<T> asClientAdmin<T>(
+    String base,
+    Uint8List identity,
+    Future<T> Function(
+      TomSecretsStoreClient client,
+      String device,
+      TomSecretsApproverKey key,
+    )
+    body,
+  ) async {
+    final vault = _parse('$base/realm');
+    final me = await admin();
+    final client = await _client(vault, identity);
+    try {
+      return await body(client, me.device, me.key);
+    } on TomSecretsStoreClientException catch (e) {
+      throw _translate(vault, e);
+    }
+  }
+
   Object _translate(
     TomSecretsTsmLocator vault,
     TomSecretsStoreClientException e,
@@ -322,10 +355,29 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }
 
   /// The head of [vault], or null when there is no such vault.
-  Future<Map<String, Object?>?> _head(TomSecretsTsmLocator vault) => _realm(
-    vault,
-    (c, s) async => (await c.heads(s, vaults: [vault.path]))[vault.path],
-  );
+  Future<Map<String, Object?>?> _head(TomSecretsTsmLocator vault) =>
+      _realm(vault, (c, s) async {
+        final head = (await c.heads(s, vaults: [vault.path]))[vault.path];
+        _parallel[vault.repositoryIdentity] = c.lastParallel;
+        return head;
+      });
+
+  final Map<String, bool> _parallel = {};
+
+  /// **[D]** Whether the realm of the `tsm:` vault [locator] was last seen
+  /// under parallel access (protocol.md 6.20): devices may still write its
+  /// repository directly, which the server's access control, fetch audit
+  /// and push do not cover. False when it is not known.
+  bool parallelAccessAt(String locator) {
+    try {
+      return _parallel[TomSecretsTsmLocator.parse(
+            locator,
+          ).repositoryIdentity] ??
+          false;
+    } on TomSecretsLocatorException {
+      return false;
+    }
+  }
 
   @override
   Future<TomSecretsOpenedVault> open(

@@ -32,140 +32,12 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
+import 'support/tsm_relay.dart';
 
-final String? _relayDir = Platform.environment['TSM_RELAY_DIR'];
 const _vaultPassword = 'tsm-demo-vault-pw';
 const _otherPassword = 'tsm-demo-other-pw';
 const _repo = 'al-the-bear/demo-tsm-vaults';
 const _other = 'github:$_repo/other.kdbx';
-
-/// The relay started for this file.
-final class _Relay {
-  _Relay(this.process, this.port, this.storage);
-  final Process process;
-  final int port;
-  final Directory storage;
-
-  String get address => 'http://127.0.0.1:$port';
-
-  static Future<_Relay> start() async {
-    final storage = await Directory.systemTemp.createTemp('tsm_relay_e2e');
-    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = probe.port;
-    await probe.close();
-    final config = File('${storage.path}/relay.yaml')
-      ..writeAsStringSync('''
-port: $port
-host: 127.0.0.1
-logLevel: warn
-relay:
-  mode: open
-  storage: ${storage.path}/data
-  dos:
-    perSecond: 1000
-    perMinute: 100000
-    perDay: 1000000
-''');
-    final process = await Process.start(Platform.resolvedExecutable, [
-      'run',
-      'bin/tom_secrets_relay.dart',
-      'config=${config.path}',
-    ], workingDirectory: _relayDir);
-    unawaited(process.stdout.drain<void>());
-    final errors = StringBuffer();
-    process.stderr.transform(utf8.decoder).listen(errors.write);
-    final client = HttpClient();
-    try {
-      for (var i = 0; i < 240; i++) {
-        try {
-          final r = await (await client.getUrl(
-            Uri.parse('http://127.0.0.1:$port/health'),
-          )).close();
-          await r.drain<void>();
-          if (r.statusCode == 200) return _Relay(process, port, storage);
-        } on SocketException {
-          // Not listening yet.
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      }
-    } finally {
-      client.close(force: true);
-    }
-    process.kill();
-    throw StateError('the relay did not start: $errors');
-  }
-
-  Future<Map<String, Object?>> json(
-    String method,
-    String path, [
-    Object? body,
-  ]) async {
-    final client = HttpClient();
-    try {
-      final request = await client.openUrl(method, Uri.parse('$address$path'));
-      if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
-      }
-      final response = await request.close();
-      return (jsonDecode(await utf8.decodeStream(response)) as Map)
-          .cast<String, Object?>();
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  /// The server's identity key.
-  Future<Uint8List> identity() async =>
-      base64.decode((await json('GET', '/v1/identity'))['identity']! as String);
-
-  /// An owner request signed with the owner key the server made.
-  Future<Map<String, Object?>> owner(Map<String, Object?> request) async {
-    final keyFile =
-        jsonDecode(
-              File(
-                '${storage.path}/data/store/keys/owner-key.json',
-              ).readAsStringSync(),
-            )
-            as Map;
-    final pair = await MlDsa65Ed25519.keyPairFromSecretKey(
-      SecretBytes.fromBytes(base64.decode(keyFile['secretKey'] as String)),
-    );
-    final server =
-        (await json('GET', '/v1/identity'))['fingerprint']! as String;
-    final body = jsonEncode(request);
-    final r = Random.secure();
-    final nonce = base64.encode([for (var i = 0; i < 16; i++) r.nextInt(256)]);
-    final time = DateTime.now().toUtc().toIso8601String().replaceFirst(
-      RegExp(r'\.\d+'),
-      '',
-    );
-    final message = BytesBuilder()
-      ..add(tomSecretsLps(server))
-      ..add(tomSecretsLps(body))
-      ..add(tomSecretsLps(nonce))
-      ..add(tomSecretsLps(time));
-    final signature = await MlDsa65Ed25519.sign(
-      message.toBytes(),
-      pair.secretKey,
-      context: Uint8List.fromList(utf8.encode('tsm-owner-request-v1')),
-    );
-    pair.dispose();
-    return json('POST', '/v1/owner', {
-      'op': 'owner.request',
-      'body': body,
-      'nonce': nonce,
-      'time': time,
-      'signature': base64.encode(signature),
-    });
-  }
-
-  Future<void> stop() async {
-    process.kill();
-    await process.exitCode;
-    await storage.delete(recursive: true);
-  }
-}
 
 /// A vault file [name] holding the entry [title] with [value].
 KdbxFile _vault(String name, String password, String title, String value) {
@@ -195,7 +67,7 @@ String? _value(KdbxFile file, String title) => file.body.rootGroup
     ?.getText();
 
 void main() {
-  late _Relay relay;
+  late TsmRelay relay;
   late Demo demo;
   late FakeGitHubServer github;
   late TomSecretsAdminClient admin;
@@ -207,12 +79,12 @@ void main() {
       : TomSecretsTransport.unix;
 
   setUpAll(() async {
-    if (_relayDir == null) return;
-    relay = await _Relay.start();
+    if (tsmRelayDir == null) return;
+    relay = await TsmRelay.start();
     identity = await relay.identity();
   });
   tearDownAll(() async {
-    if (_relayDir != null) await relay.stop();
+    if (tsmRelayDir != null) await relay.stop();
   });
 
   String locator(String path) => 'tsm:${relay.address}/$client/main/$path';
@@ -246,7 +118,7 @@ void main() {
   }
 
   setUp(() async {
-    if (_relayDir == null) return;
+    if (tsmRelayDir == null) return;
     github = FakeGitHubServer()..repo(_repo);
     demo = await Demo.create();
     // The primary lists a github: vault with its own token.
@@ -355,8 +227,8 @@ void main() {
   }
 
   test('a vault is created on the server, opened, served and saved', () async {
-    if (_relayDir == null) markTestSkipped('TSM_RELAY_DIR is not set');
-    if (_relayDir == null) return;
+    if (tsmRelayDir == null) markTestSkipped('TSM_RELAY_DIR is not set');
+    if (tsmRelayDir == null) return;
     expect((await create('team.kdbx', 'tsm-value-1'))['op'], 'ok');
     expect(await get('tsmteam/Svc/Token'), 'tsm-value-1');
     final status = await admin.request('status');
@@ -395,7 +267,7 @@ void main() {
   });
 
   test('a head another device moved is merged before the save', () async {
-    if (_relayDir == null) return;
+    if (tsmRelayDir == null) return;
     expect((await create('team.kdbx', 'tsm-value-1'))['op'], 'ok');
     final held = await admin.request('vaultFile', {'store': 'tsmteam'});
     // Another device of the user adds an entry and writes it.
@@ -455,7 +327,7 @@ void main() {
 
   test('an older head is refused as a rollback; the server refuses an older '
       'write', () async {
-    if (_relayDir == null) return;
+    if (tsmRelayDir == null) return;
     expect((await create('team.kdbx', 'tsm-value-1'))['op'], 'ok');
     final store = TomSecretsStoreClient(Uri.parse(relay.address), identity);
     final session = await realmSession(store);
@@ -528,7 +400,7 @@ void main() {
   });
 
   test('a server whose key is not the one pinned is refused', () async {
-    if (_relayDir == null) return;
+    if (tsmRelayDir == null) return;
     final other = await MlDsa65Ed25519.generateKeyPair();
     Future<Map<String, Object?>> createPinned(Uint8List key) async =>
         admin.request('vault.create', {
@@ -580,7 +452,7 @@ void main() {
   test(
     'a vault moves from github: to tsm: and back with its content kept',
     () async {
-      if (_relayDir == null) return;
+      if (tsmRelayDir == null) return;
       expect(await get('other/Svc/Key'), 'github-value-1');
       // github: -> tsm:, the old copy kept until it is dropped.
       final to = locator('other.kdbx');

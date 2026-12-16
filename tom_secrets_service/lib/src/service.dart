@@ -18,7 +18,11 @@ import 'package:http/http.dart' as http;
 import 'package:tom_core_storage/io.dart' show TomDesktopSecretStore;
 import 'package:tom_core_storage/settings.dart';
 import 'package:tom_core_storage/tom_core_storage.dart'
-    show TomKeyRequiredException;
+    show
+        TomContainerNotFoundException,
+        TomKeyRequiredException,
+        TomTokenRejectedException,
+        TomUnreachableException;
 import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_crypto/protected_value.dart';
@@ -57,7 +61,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.71.0';
+const String tomSecretsServiceVersion = '0.72.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -909,6 +913,17 @@ final class TomSecretsService
   /// `tsm:` vault [vault]: its own entry, else one of its realm, else the
   /// copy a move left there.
   Future<TomSecretsTsmAccess?> _tsmAccess(TomSecretsTsmLocator vault) async {
+    // An adopted repository reached through the server (protocol.md 6.20).
+    for (final r in [
+      ..._serverRealms.values,
+      if (_vaults.primary case final primary?)
+        ...TomSecretsServerRealms(primary.file).list(),
+    ]) {
+      if (r.realmLocator == vault.repositoryIdentity) {
+        final access = TomSecretsTsmAccess.ofServerRealm(r);
+        if (access != null) return access;
+      }
+    }
     final entries = <TomSecretsVaultKeys>[
       if (serverMode) ...?_hostKeys?.served,
       if (_vaults.primary case final primary?)
@@ -949,6 +964,7 @@ final class TomSecretsService
           file: TomSecretsFileOpener(slots: _slots),
           github: _github,
           tsm: _tsm,
+          route: _routeLocator,
         ),
     clock: config.clock,
     slots: _slots,
@@ -1528,6 +1544,9 @@ final class TomSecretsService
     final primaryLocator = _primaryLocator;
     final TomSecretsOpenedVault primary;
     var keys = await _withKeychainKeys(primaryLocator, given);
+    // The adopted repositories this device reaches through a tsm server:
+    // the primary may be one of their vaults (protocol.md 6.20).
+    await _loadServerRealms();
     // This device's slot secret from the keychain: it opens a format-2
     // primary before the device settings container is read.
     _slots.selfSecret = await _keychainSlotSecret();
@@ -3706,7 +3725,7 @@ final class TomSecretsService
       'words': tomSecretsIdentityWords(identityKey),
       'since': _identityKey.created.toIso8601String(),
     },
-    'stores': [for (final s in _vaults.status) s.toJson()],
+    'stores': [for (final s in _vaults.status) _storeJson(s)],
     // [C] This device's slot public key (protocol.md 6.6).
     if (_slotPublicKey case final key?) ...{
       'slotKey': key.toBase64(),
@@ -5421,6 +5440,27 @@ final class TomSecretsService
     'stores': [for (final s in _vaults.status) s.toJson()],
   };
 
+  /// A store's status as `status` answers it: for a `github:` store this
+  /// device reaches through a tsm server (an adopted repository, protocol.md
+  /// 6.20), `via: "server"`, and `parallelAccess` while the realm still
+  /// lets devices write its repository directly.
+  Map<String, Object?> _storeJson(TomSecretsStoreStatus status) {
+    final json = status.toJson();
+    final locator = status.locator;
+    if (locator == null) return json;
+    final routed = _routeLocator(locator);
+    final tsmLocator =
+        routed ??
+        (TomSecretsVaultLocator.parse(locator) is TomSecretsTsmLocator
+            ? locator
+            : null);
+    if (routed != null) json['via'] = 'server';
+    if (tsmLocator != null && (_tsm?.parallelAccessAt(tsmLocator) ?? false)) {
+      json['parallelAccess'] = true;
+    }
+    return json;
+  }
+
   void _emitState(TomSecretsStoreStatus status) {
     _emitStateEvent(status);
     _hostStateChanged();
@@ -6049,6 +6089,450 @@ final class TomSecretsService
   Future<void> dropVaultCopy(String location) async {
     await _serial(() => _vaults.dropCopy(location));
     log.info('vault_copy_dropped', {'backend': tomSecretsBackendOf(location)});
+  }
+
+  // --- realms on a tsm server, adopted repositories (protocol.md 6.20) -----
+
+  /// The keychain item listing the repositories this device reaches
+  /// through a tsm server.
+  static const String serverRealmsIndexHandle = 'tsm.server-realms';
+
+  /// The adopted repositories this device uses the server for, by
+  /// `owner/name`: their records as the keychain keeps them, read before
+  /// the primary is opened (it may be one of their vaults).
+  final Map<String, TomSecretsServerRealm> _serverRealms = {};
+
+  KdbxFile? _forcedFor;
+  List<TomSecretsServerRealm> _forced = const [];
+
+  /// The server-only realms the primary records: every device reaches
+  /// their vaults through the server, used or not.
+  List<TomSecretsServerRealm> get _serverOnlyRealms {
+    final file = _vaults.primary?.file;
+    if (file == null) return const [];
+    if (!identical(file, _forcedFor)) {
+      _forcedFor = file;
+      _forced = [
+        for (final r in TomSecretsServerRealms(file).list())
+          if (r.serverOnly) r,
+      ];
+    }
+    return _forced;
+  }
+
+  /// The adopted realm whose repository holds [locator], when this device
+  /// reaches it through the server.
+  TomSecretsServerRealm? _serverRealmOf(String locator) {
+    for (final r in [..._serverRealms.values, ..._serverOnlyRealms]) {
+      if (r.tsmLocatorFor(locator) != null) return r;
+    }
+    return null;
+  }
+
+  /// The `tsm:` locator a `github:` vault is served under on this device,
+  /// or null when it is reached directly.
+  String? _routeLocator(String locator) =>
+      _serverRealmOf(locator)?.tsmLocatorFor(locator);
+
+  /// **[D]** Whether [locator] is reached through a tsm server on this
+  /// device although it names a GitHub repository.
+  bool servedThroughServer(String locator) => _routeLocator(locator) != null;
+
+  /// Reads the records of the repositories this device uses the server
+  /// for from the keychain.
+  Future<void> _loadServerRealms() async {
+    final keychain = config.keychain;
+    if (keychain == null) return;
+    try {
+      if (keychain is TomSecretStoreAvailability &&
+          !await (keychain as TomSecretStoreAvailability).isAvailable()) {
+        return;
+      }
+      final index = await keychain.read(serverRealmsIndexHandle);
+      _serverRealms.clear();
+      if (index == null || index.isEmpty) return;
+      for (final repository in (jsonDecode(index) as List).cast<String>()) {
+        final text = await keychain.read(
+          tomSecretsServerRealmHandle(repository),
+        );
+        if (text == null || text.isEmpty) continue;
+        _serverRealms[repository] = TomSecretsServerRealm.fromJson(
+          (jsonDecode(text) as Map).cast<String, Object?>(),
+        );
+      }
+    } on Object catch (e) {
+      log.error('server_realms_unreadable', e);
+    }
+  }
+
+  Future<void> _writeServerRealmsIndex(TomSecretStore keychain) =>
+      keychain.write(
+        serverRealmsIndexHandle,
+        jsonEncode(_serverRealms.keys.toList()..sort()),
+      );
+
+  TomSecretsTsmOpener get _tsmOpener =>
+      _tsm ??
+      (throw TomSecretsSaveException(
+        'unsupported',
+        'this service opens no tsm: vaults',
+      ));
+
+  /// `tsm:<server>/<client>/<realm>` from what a request names, checked as
+  /// a locator is; refused `malformed`, reason `server`.
+  static String _realmBase(String address, String client, String realm) {
+    try {
+      return TomSecretsTsmLocator.parse(
+        'tsm:$address/$client/$realm/realm',
+      ).repositoryIdentity;
+    } on TomSecretsLocatorException catch (e) {
+      throw TomSecretsSaveException('malformed', e.message, reason: 'server');
+    }
+  }
+
+  static Uint8List _serverKeyOf(String serverIdentity) {
+    try {
+      return base64.decode(serverIdentity);
+    } on FormatException {
+      throw TomSecretsSaveException(
+        'malformed',
+        'serverIdentity is the server key in base64',
+        reason: 'serverIdentity',
+      );
+    }
+  }
+
+  /// **[D]** The realms of [client] on the server at [address] whose key
+  /// [serverIdentity] the user compared (`serverRealm.list`).
+  Future<List<Map<String, Object?>>> serverRealmList({
+    required String address,
+    required String client,
+    required String serverIdentity,
+  }) => _tsmOpener.asClientAdmin(
+    _realmBase(address, client, 'realms'),
+    _serverKeyOf(serverIdentity),
+    (c, device, key) => c.realmList(client: client, device: device, key: key),
+  );
+
+  /// **[D]** Creates [client]'s realm [realm] on the server at [address]
+  /// (`serverRealm.create`): in `local` storage, or `github` in [repository]
+  /// with [token], which the server checks with a short-lived branch and
+  /// keeps sealed. Further vaults are then created in it or moved there
+  /// (`vault.create`, `vault.relocate`).
+  Future<List<Map<String, Object?>>> createServerRealm({
+    required String address,
+    required String client,
+    required String realm,
+    required String serverIdentity,
+    String storage = 'local',
+    String? repository,
+    String? token,
+  }) async {
+    final realms = await _tsmOpener.asClientAdmin(
+      _realmBase(address, client, realm),
+      _serverKeyOf(serverIdentity),
+      (c, device, key) => c.createRealm(
+        client: client,
+        realm: realm,
+        device: device,
+        key: key,
+        storage: storage,
+        repository: repository,
+        token: token,
+      ),
+    );
+    log.info('server_realm_created', {'realm': realm, 'storage': storage});
+    return realms;
+  }
+
+  /// **[D]** Adopts [repository] (`owner/name`; null: the repository of
+  /// this device's `github:` primary) as
+  /// [client]'s realm [realm] on the server at [address] (`serverRealm.adopt`,
+  /// protocol.md 6.20): the server checks [token] and reads the current
+  /// heads, nothing is copied. Every vault of the repository the primary
+  /// knows (the primary and the further vaults there) gets a device list
+  /// naming a new realm key and this device, both approvers; the realm key
+  /// goes into the primary's record of the adopted realm, from which every
+  /// device of the user reaches the server. Answers the realms and heads.
+  Future<Map<String, Object?>> adoptServerRealm({
+    required String address,
+    required String client,
+    required String realm,
+    required String serverIdentity,
+    required String token,
+    String? repository,
+  }) async {
+    final primary = _vaults.primary;
+    final at = TomSecretsVaultLocator.parse(_primaryLocator);
+    final slug =
+        repository ??
+        (at is TomSecretsGitHubLocator ? at.repositorySlug : null);
+    if (primary == null || slug == null) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'name the repository: the primary is not on GitHub',
+        reason: 'primary',
+      );
+    }
+    if (TomSecretsServerRealms(primary.file).of(slug) != null) {
+      throw TomSecretsSaveException(
+        'denied',
+        '$slug is adopted already',
+        reason: 'exists',
+      );
+    }
+    final base = _realmBase(address, client, realm);
+    final record0 = TomSecretsServerRealm(
+      repository: slug,
+      address: TomSecretsTsmLocator.parse('$base/realm').serverAddress,
+      client: client,
+      realm: realm,
+      serverIdentity: serverIdentity,
+      realmDevice: 'pending',
+      realmKey: 'pending',
+    );
+    final paths = <String>{
+      for (final locator in [
+        _primaryLocator,
+        for (final v in TomSecretsPrimaryVaults(primary.file).list()) v.locator,
+      ])
+        if (record0.tsmLocatorFor(locator) case final tsm?)
+          TomSecretsTsmLocator.parse(tsm).path,
+    };
+    if (paths.isEmpty) {
+      throw TomSecretsSaveException(
+        'denied',
+        'the primary knows no vault in $slug',
+        reason: 'empty',
+      );
+    }
+    final realmKey = tomSecretsNewRealmKey();
+    final seeds = base64.decode(realmKey.seeds);
+    final realmApprover = await TomSecretsApproverKey.fromSeeds(
+      seeds.sublist(0, 32),
+      seeds.sublist(32),
+    );
+    final adopted = await _tsmOpener.asClientAdmin(
+      base,
+      _serverKeyOf(serverIdentity),
+      (c, device, key) async {
+        Map<String, Object?> entry(String name, TomSecretsApproverKey k) => {
+          'device': name,
+          'role': 'approver',
+          'access': 'write',
+          'approverKey': k.publicKey.toJson(),
+          'approverKeyId': k.keyId,
+        };
+        final lists = [
+          for (final path in paths)
+            await c.signDeviceList(
+              client: client,
+              realm: realm,
+              vault: path,
+              device: device,
+              key: key,
+              devices: [
+                entry(realmKey.device, realmApprover),
+                entry(device, key),
+              ],
+            ),
+        ];
+        return c.adoptRealm(
+          client: client,
+          realm: realm,
+          device: device,
+          key: key,
+          repository: slug,
+          token: token,
+          devices: lists,
+        );
+      },
+    );
+    final record = TomSecretsServerRealm(
+      repository: record0.repository,
+      address: record0.address,
+      client: client,
+      realm: realm,
+      serverIdentity: serverIdentity,
+      realmDevice: realmKey.device,
+      realmKey: realmKey.seeds,
+      adopted: config.clock().toUtc(),
+    );
+    TomSecretsServerRealms(primary.file).put(record);
+    await savePrimary();
+    log.info('server_realm_adopted', {'realm': realm, 'vaults': paths.length});
+    return {
+      'repository': record.repository,
+      'realms': adopted.realms,
+      'heads': adopted.heads,
+    };
+  }
+
+  /// The record of the adopted realm of [repository] (`owner/name`; null:
+  /// the primary's repository) the primary keeps; refused `not_found`
+  /// when it keeps none.
+  TomSecretsServerRealm _adoptedRealm(String? repository) {
+    final primary = _vaults.primary;
+    final at = TomSecretsVaultLocator.parse(_primaryLocator);
+    final repo =
+        repository ??
+        (at is TomSecretsGitHubLocator ? at.repositorySlug : null);
+    final record = primary == null || repo == null
+        ? null
+        : TomSecretsServerRealms(primary.file).of(repo);
+    if (record == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'no adopted realm of ${repo ?? 'the primary'}: adopt it first',
+        reason: 'realm',
+      );
+    }
+    return record;
+  }
+
+  /// **[D]** Uses the server for the adopted realm of [repository] (null:
+  /// the primary's) on this device, or reaches it directly again ([on]
+  /// false; refused while the realm is server-only) (`serverRealm.useServer`):
+  /// the record is kept in this device's keychain, and the stores are
+  /// fetched again, through the server from then on. Answers the record.
+  Future<TomSecretsServerRealm> useServerRealm({
+    String? repository,
+    required bool on,
+  }) async {
+    final record = _adoptedRealm(repository);
+    final keychain = config.keychain;
+    if (keychain == null) {
+      throw TomSecretsSaveException(
+        'unavailable',
+        'no keychain to keep the realm key in',
+        reason: 'keychain',
+      );
+    }
+    if (on) {
+      _serverRealms[record.repository] = record;
+      await keychain.write(
+        tomSecretsServerRealmHandle(record.repository),
+        jsonEncode(record.toJson()),
+      );
+    } else {
+      if (record.serverOnly) {
+        throw TomSecretsSaveException(
+          'denied',
+          '${record.repository} is server-only: its vaults are reached '
+              'through the server alone',
+          reason: 'server_only',
+        );
+      }
+      _serverRealms.remove(record.repository);
+      await keychain.delete(tomSecretsServerRealmHandle(record.repository));
+    }
+    await _writeServerRealmsIndex(keychain);
+    log.info('server_realm_used', {'on': on, 'realm': record.realm});
+    await refresh(force: true);
+    return record;
+  }
+
+  /// **[D]** Ends parallel access to the adopted realm of [repository]
+  /// (null: the primary's), or allows it again ([on] false)
+  /// (`serverRealm.serverOnly`, protocol.md 6.20). Refused until this device
+  /// uses the server for it. The server records `serverOnly`; the primary's
+  /// record says so, so every device reaches the realm's vaults through the
+  /// server; the repository's GitHub tokens are removed from the primary's
+  /// list and this device's keychain. Answers the record and the devices
+  /// whose own GitHub access the user revokes on GitHub (the server cannot
+  /// revoke another's fine-grained token).
+  Future<({TomSecretsServerRealm record, List<Map<String, Object?>> revoke})>
+  setServerOnlyRealm({String? repository, required bool on}) async {
+    final record = _adoptedRealm(repository);
+    if (on && !_serverRealms.containsKey(record.repository)) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device reaches ${record.repository} directly: use the server '
+            'for it first (serverRealm.useServer)',
+        reason: 'use_server_first',
+      );
+    }
+    await _tsmOpener.asClientAdmin(
+      record.realmLocator,
+      _serverKeyOf(record.serverIdentity),
+      (c, device, key) => c.setServerOnly(
+        client: record.client,
+        realm: record.realm,
+        device: device,
+        key: key,
+        on: on,
+      ),
+    );
+    final primary = _vaults.primary!;
+    final updated = record.withServerOnly(on);
+    TomSecretsServerRealms(primary.file).put(updated);
+    final revoke = <Map<String, Object?>>[];
+    if (on) {
+      final list = TomSecretsPrimaryVaults(primary.file);
+      for (final v in list.list()) {
+        if (v.githubToken != null && record.tsmLocatorFor(v.locator) != null) {
+          list.put(v.copyWith(removeGitHubToken: true));
+        }
+      }
+      final parts = record.repository.split('/');
+      await config.keychain?.delete(
+        tomSecretsGitHubTokenHandle(parts[0], parts[1]),
+      );
+      for (final d in TomSecretsDeviceRecords(primary.file).list()) {
+        if (d.revoked != null) continue;
+        revoke.add({
+          'device': d.device,
+          'githubAuth': ?d.githubAuth?.name,
+          'githubTokenExpires': ?d.githubTokenExpires?.toIso8601String(),
+        });
+      }
+    }
+    await savePrimary();
+    if (_serverRealms.containsKey(record.repository)) {
+      _serverRealms[record.repository] = updated;
+      await config.keychain?.write(
+        tomSecretsServerRealmHandle(record.repository),
+        jsonEncode(updated.toJson()),
+      );
+    }
+    _forcedFor = null;
+    log.info('server_realm_server_only', {'on': on, 'realm': record.realm});
+    return (record: updated, revoke: revoke);
+  }
+
+  /// **[D]** Moves the realm [realm] of [client] on the server at
+  /// [address] to [storage] (`serverRealm.migrate`, protocol.md 6.20); with
+  /// [dryRun] only what would be left behind is answered. Answers the
+  /// server's `store.migration`.
+  Future<Map<String, Object?>> migrateServerRealm({
+    required String address,
+    required String client,
+    required String realm,
+    required String serverIdentity,
+    required String storage,
+    String? repository,
+    String? token,
+    bool dryRun = false,
+  }) async {
+    final answer = await _tsmOpener.asClientAdmin(
+      _realmBase(address, client, realm),
+      _serverKeyOf(serverIdentity),
+      (c, device, key) => c.migrateRealm(
+        client: client,
+        realm: realm,
+        device: device,
+        key: key,
+        storage: storage,
+        repository: repository,
+        token: token,
+        dryRun: dryRun,
+      ),
+    );
+    if (!dryRun) {
+      log.info('server_realm_migrated', {'realm': realm, 'to': storage});
+      await refresh(force: true);
+    }
+    return answer;
   }
 
   /// Creates the further vault [store] at [location] (`vault.create`,
@@ -12077,6 +12561,103 @@ final class _AdminSession {
   /// made, or by `password` sealed under the bundle key and compared with
   /// the primary's held keys. Answers the refusal itself (a wrong password
   /// counts as an authentication failure and waits as `auth` does).
+  /// **[D]** The realm requests on a tsm server (protocol.md 6.18, 6.20):
+  /// from the manager app, or another admin (`tsm realms`) with the master
+  /// password. A refusal of the server is answered with its kind and
+  /// reason; an unreachable server `unavailable`, reason `server`.
+  Future<void> _realmRequest(int id, String op, Map<String, Object?> m) async {
+    if (service.isLocked) {
+      connection.sendError(id, 'locked', 'unlock the service first');
+      return;
+    }
+    String? text(String k) =>
+        m[k] is String && (m[k]! as String).isNotEmpty ? m[k]! as String : null;
+    String need(String k) =>
+        text(k) ??
+        (throw TomSecretsSaveException('malformed', '$op names $k', reason: k));
+    if (!isApp && !await _passwordProven(id, op, m)) return;
+    try {
+      final Map<String, Object?> answer = switch (op) {
+        'serverRealm.list' => {
+          'realms': await service.serverRealmList(
+            address: need('server'),
+            client: need('client'),
+            serverIdentity: need('serverIdentity'),
+          ),
+        },
+        'serverRealm.create' => {
+          'realms': await service.createServerRealm(
+            address: need('server'),
+            client: need('client'),
+            realm: need('realm'),
+            serverIdentity: need('serverIdentity'),
+            storage: text('storage') ?? 'local',
+            repository: text('repository'),
+            token: text('token'),
+          ),
+        },
+        'serverRealm.adopt' => await service.adoptServerRealm(
+          address: need('server'),
+          client: need('client'),
+          realm: need('realm'),
+          serverIdentity: need('serverIdentity'),
+          token: need('token'),
+          repository: text('repository'),
+        ),
+        'serverRealm.useServer' => await () async {
+          final record = await service.useServerRealm(
+            repository: text('repository'),
+            on: m['on'] != false,
+          );
+          return <String, Object?>{
+            'repository': record.repository,
+            'realm': record.realmLocator,
+            'on': m['on'] != false,
+          };
+        }(),
+        'serverRealm.serverOnly' => await () async {
+          final done = await service.setServerOnlyRealm(
+            repository: text('repository'),
+            on: m['on'] != false,
+          );
+          return <String, Object?>{
+            'repository': done.record.repository,
+            'serverOnly': done.record.serverOnly,
+            'revoke': done.revoke,
+          };
+        }(),
+        _ => {
+          'migration': await service.migrateServerRealm(
+            address: need('server'),
+            client: need('client'),
+            realm: need('realm'),
+            serverIdentity: need('serverIdentity'),
+            storage: need('storage'),
+            repository: text('repository'),
+            token: text('token'),
+            dryRun: m['dryRun'] == true,
+          ),
+        },
+      };
+      connection.send({'op': 'ok', 'id': id, ...answer});
+    } on TomSecretsSaveException catch (e) {
+      service.log.info('realm_refused', {
+        'op': op,
+        'kind': e.kind,
+        'reason': e.reason,
+      });
+      connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+    } on TomUnreachableException catch (e) {
+      connection.sendError(id, 'unavailable', e.message, {'reason': 'server'});
+    } on TomTokenRejectedException catch (e) {
+      connection.sendError(id, 'denied', e.message, {'reason': 'not_listed'});
+    } on TomContainerNotFoundException {
+      connection.sendError(id, 'not_found', 'no such realm on the server', {
+        'reason': 'realm',
+      });
+    }
+  }
+
   Future<bool> _passwordProven(
     int id,
     String op,
@@ -13025,6 +13606,13 @@ final class _AdminSession {
             'reason': ?e.reason,
           });
         }
+      case 'serverRealm.list' ||
+          'serverRealm.create' ||
+          'serverRealm.adopt' ||
+          'serverRealm.useServer' ||
+          'serverRealm.serverOnly' ||
+          'serverRealm.migrate':
+        await _realmRequest(id, op, m);
       case 'vault.dropCopy':
         final location = m['location'];
         if (location is! String) {

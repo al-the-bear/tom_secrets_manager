@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.89
+
+- `TomSecretsServerRealm`, `TomSecretsServerRealms` (protocol.md 6.20): a
+  repository adopted by a tsm server, kept in the primary's
+  `.tom-secrets/server-realms` (the server, client, realm, its identity key
+  and the realm key, server-only), its `github:` locators mapped to the
+  server's `tsm:` ones (`tsmLocatorFor`).
+- `TomSecretsStoreClient`: the server proves its identity key before any
+  client-admin request; `realmList`, `createRealm` (with a `github`
+  repository and token), `adoptRealm`, `setServerOnly`, `migrateRealm`
+  (`dryRun`), `signDeviceList`; `heads` keeps the realm's `lastMode` and
+  `lastParallel`.
+- `TomSecretsVaultKeys.copyWith(removeGitHubToken:)`.
+
 ## 0.2.88
 
 - The `tsm:` locator (protocol.md 6.16): `TomSecretsTsmLocator`, a vault on

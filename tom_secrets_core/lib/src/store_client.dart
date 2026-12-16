@@ -192,6 +192,40 @@ final class TomSecretsStoreClient {
     required String device,
     required TomSecretsApproverKey key,
   }) async {
+    final (:nonce, :clientNonce) = await _proveIdentity();
+    final auth =
+        await tomSecretsSignStoreObject(key, TomSecretsStoreLabels.auth, {
+          'server': server,
+          'client': client,
+          'realm': realm,
+          'device': device,
+          'keyId': key.keyId,
+          'nonce': nonce,
+          'clientNonce': base64.encode(clientNonce),
+          'time': _time(DateTime.now()),
+        });
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/store/session'),
+      body: {'op': 'store.auth', ...auth}..remove('server'),
+      http: _http,
+    );
+    return TomSecretsStoreClientSession._(
+      answer['token']! as String,
+      client,
+      realm,
+      device,
+      key,
+    );
+  }
+
+  bool _proven = false;
+
+  /// A fresh challenge the server signed with its identity key, checked
+  /// against the pinned key (`service_key_changed` before anything is
+  /// sent), the address it signed for and the signature. Answers the
+  /// server's nonce and this client's.
+  Future<({String nonce, Uint8List clientNonce})> _proveIdentity() async {
     final r = Random.secure();
     final clientNonce = Uint8List.fromList([
       for (var i = 0; i < 32; i++) r.nextInt(256),
@@ -265,30 +299,8 @@ final class TomSecretsStoreClient {
         reason: 'service_impostor',
       );
     }
-    final auth =
-        await tomSecretsSignStoreObject(key, TomSecretsStoreLabels.auth, {
-          'server': server,
-          'client': client,
-          'realm': realm,
-          'device': device,
-          'keyId': key.keyId,
-          'nonce': nonce,
-          'clientNonce': base64.encode(clientNonce),
-          'time': _time(DateTime.now()),
-        });
-    final answer = await _request(
-      'POST',
-      address.replace(path: '/v1/store/session'),
-      body: {'op': 'store.auth', ...auth}..remove('server'),
-      http: _http,
-    );
-    return TomSecretsStoreClientSession._(
-      answer['token']! as String,
-      client,
-      realm,
-      device,
-      key,
-    );
+    _proven = true;
+    return (nonce: nonce, clientNonce: clientNonce);
   }
 
   /// Uploads [bytes] and writes them as [vault] at [version] over
@@ -355,12 +367,22 @@ final class TomSecretsStoreClient {
       token: session.token,
       http: _http,
     );
+    lastMode = answer['mode'] as String?;
+    lastParallel = answer['parallel'] == true;
     return {
       for (final h in (answer['heads'] as List? ?? const []))
         if (h is Map && h['vault'] is String)
           h['vault'] as String: h.cast<String, Object?>(),
     };
   }
+
+  /// **[D]** The realm's mode the last [heads] answered (`direct`,
+  /// `serverOnly`, `migrating`), or null before any.
+  String? lastMode;
+
+  /// **[D]** Whether the last [heads] said devices may still reach the
+  /// realm's repository directly (parallel access, protocol.md 6.20).
+  bool lastParallel = false;
 
   /// The blob [blob] of the session's realm, checked against its name (a
   /// device never trusts a blob's name, protocol.md 6.17). With [held] (the
@@ -482,13 +504,17 @@ final class TomSecretsStoreClient {
 
   /// A client-admin request (`store.signed`, protocol.md 6.18) of [device]
   /// in [client], signed with [key]: `store.realms`, `store.realm.create`,
-  /// `store.realm.remove`. Answers the server's answer.
+  /// `store.realm.remove`, `store.realm.adopt`, `store.realm.serverOnly`,
+  /// `store.realm.migrate`. The server proves its identity key first (once
+  /// per client: a token or the realm's repository is never sent to a
+  /// server that is not the pinned one). Answers the server's answer.
   Future<Map<String, Object?>> adminRequest({
     required String client,
     required String device,
     required TomSecretsApproverKey key,
     required Map<String, Object?> body,
   }) async {
+    if (!_proven) await _proveIdentity();
     final r = Random.secure();
     final signed = await tomSecretsSignStoreObject(
       key,
@@ -516,6 +542,19 @@ final class TomSecretsStoreClient {
     required String client,
     required String device,
     required TomSecretsApproverKey key,
+  }) async => [
+    for (final r in await realmList(client: client, device: device, key: key))
+      if (r['realm'] is String) r['realm']! as String,
+  ];
+
+  /// **[D]** The realms of [client] with their storage, mode (`direct`,
+  /// `serverOnly`, `migrating`), vault count, bytes, repository, and
+  /// `parallel`, `adopted`, `outsideWrites` where they apply (protocol.md
+  /// 6.18).
+  Future<List<Map<String, Object?>>> realmList({
+    required String client,
+    required String device,
+    required TomSecretsApproverKey key,
   }) async {
     final answer = await adminRequest(
       client: client,
@@ -523,31 +562,155 @@ final class TomSecretsStoreClient {
       key: key,
       body: {'op': 'store.realms', 'client': client},
     );
-    return [
-      for (final r in (answer['realms'] as List? ?? const []))
-        if (r is Map && r['realm'] is String) r['realm'] as String,
-    ];
+    return _realmsOf(answer);
   }
 
-  /// Creates [client]'s realm [realm] in `local` storage (or [storage]), as
-  /// its admin [device].
-  Future<void> createRealm({
+  static List<Map<String, Object?>> _realmsOf(Map<String, Object?> answer) => [
+    for (final r in (answer['realms'] as List? ?? const []))
+      if (r is Map) r.cast<String, Object?>(),
+  ];
+
+  /// Creates [client]'s realm [realm] in `local` storage (or [storage]; a
+  /// `github` realm in [repository] with [token], checked by the server),
+  /// as its admin [device]; [devices] the first device list. Answers the
+  /// client's realms.
+  Future<List<Map<String, Object?>>> createRealm({
     required String client,
     required String realm,
     required String device,
     required TomSecretsApproverKey key,
     String storage = 'local',
+    String? repository,
+    String? token,
+    Map<String, Object?>? devices,
+  }) async => _realmsOf(
+    await adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {
+        'op': 'store.realm.create',
+        'client': client,
+        'realm': realm,
+        'storage': storage,
+        'repository': ?repository,
+        'token': ?token,
+        'devices': ?devices,
+      },
+    ),
+  );
+
+  /// **[D]** Adopts the direct-access realm in [repository] as [client]'s
+  /// `github` realm [realm] (protocol.md 6.20): the server checks [token],
+  /// reads the current heads and takes [devices] (the device lists of its
+  /// vaults, each signed by a client admin, [signDeviceList]);
+  /// nothing is copied. Answers the realms and the heads found.
+  Future<
+    ({List<Map<String, Object?>> realms, List<Map<String, Object?>> heads})
+  >
+  adoptRealm({
+    required String client,
+    required String realm,
+    required String device,
+    required TomSecretsApproverKey key,
+    required String repository,
+    required String token,
+    required List<Map<String, Object?>> devices,
+  }) async {
+    final answer = await adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {
+        'op': 'store.realm.adopt',
+        'client': client,
+        'realm': realm,
+        'repository': repository,
+        'token': token,
+        'devices': devices,
+      },
+    );
+    return (
+      realms: _realmsOf(answer),
+      heads: [
+        for (final h in (answer['heads'] as List? ?? const []))
+          if (h is Map) h.cast<String, Object?>(),
+      ],
+    );
+  }
+
+  /// **[D]** Ends parallel access to [client]'s `github` realm [realm]
+  /// ([on]), or allows it again (protocol.md 6.20). Answers the realms.
+  Future<List<Map<String, Object?>>> setServerOnly({
+    required String client,
+    required String realm,
+    required String device,
+    required TomSecretsApproverKey key,
+    required bool on,
+  }) async => _realmsOf(
+    await adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {
+        'op': 'store.realm.serverOnly',
+        'client': client,
+        'realm': realm,
+        'on': on,
+      },
+    ),
+  );
+
+  /// **[D]** Moves [client]'s realm [realm] to [storage] (`local`, or
+  /// `github` in [repository] with [token]); with [dryRun] it only answers
+  /// what is left behind (protocol.md 6.20). Answers the server's
+  /// `store.migration` (`from`, `to`, `vaults`, `loss` and, after a move,
+  /// `realms`).
+  Future<Map<String, Object?>> migrateRealm({
+    required String client,
+    required String realm,
+    required String device,
+    required TomSecretsApproverKey key,
+    required String storage,
+    String? repository,
+    String? token,
+    bool dryRun = false,
   }) => adminRequest(
     client: client,
     device: device,
     key: key,
     body: {
-      'op': 'store.realm.create',
+      'op': 'store.realm.migrate',
       'client': client,
       'realm': realm,
       'storage': storage,
+      'repository': ?repository,
+      'token': ?token,
+      if (dryRun) 'dryRun': true,
     },
   );
+
+  /// **[D]** [vault]'s device list in [client]/[realm] at [version],
+  /// signed by the client admin [device] with [key] (protocol.md 6.17), for
+  /// a realm created or adopted with it.
+  Future<Map<String, Object?>> signDeviceList({
+    required String client,
+    required String realm,
+    required String vault,
+    required String device,
+    required TomSecretsApproverKey key,
+    required List<Map<String, Object?>> devices,
+    int version = 1,
+  }) => tomSecretsSignStoreObject(key, TomSecretsStoreLabels.devices, {
+    'server': server,
+    'client': client,
+    'realm': realm,
+    'vault': vault,
+    'version': '$version',
+    'devices': devices,
+    'admin': device,
+    'issued': _time(DateTime.now()),
+  });
 
   /// Sets [vault]'s device list to [devices] at [version], signed by the
   /// session's device as a client admin.
@@ -557,19 +720,14 @@ final class TomSecretsStoreClient {
     required List<Map<String, Object?>> devices,
     int version = 1,
   }) async {
-    final list = await tomSecretsSignStoreObject(
-      session.key,
-      TomSecretsStoreLabels.devices,
-      {
-        'server': server,
-        'client': session.client,
-        'realm': session.realm,
-        'vault': vault,
-        'version': '$version',
-        'devices': devices,
-        'admin': session.device,
-        'issued': _time(DateTime.now()),
-      },
+    final list = await signDeviceList(
+      client: session.client,
+      realm: session.realm,
+      vault: vault,
+      device: session.device,
+      key: session.key,
+      devices: devices,
+      version: version,
     );
     await _request(
       'POST',

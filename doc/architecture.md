@@ -571,7 +571,11 @@ flowchart LR
   the primary keeps for the vault and the server's identity key pinned
   there, merged three-way when another device wrote meanwhile; the vault
   set's `relocate` and `dropCopy` move a further vault between `file:`,
-  `github:` and `tsm:`. `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
+  `github:` and `tsm:`. `TomSecretsLocatorOpener.route` serves a
+  repository adopted by a tsm server through it: the service keeps the
+  adopted realms this device uses (`TomSecretsServerRealm`, from its
+  keychain) and the server-only ones the primary records, and a `github:`
+  locator of theirs is opened, refreshed and saved as its `tsm:` one. `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
   GitHub App sign-in; `tomSecretsCheckGitHubToken`
   (`lib/src/token_check.dart`) checks a new token before it replaces the
   old one. `TomSecretsExpiringKey` (`lib/src/key_expiry.dart`) computes the key

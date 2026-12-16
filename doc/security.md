@@ -2190,7 +2190,10 @@ a tsm server and moved between backends (`tom_secrets_core` 0.2.88,
 pinned in the primary's vault entry once the user compared its words, a
 changed key stops every request before anything is sent, and the realm key
 the primary keeps is listed in the vault's device list by the creating
-device as the client's admin); realms on devices, the head log,
+device as the client's admin), and so are GitHub realms on a server with
+adoption, parallel access, server-only mode and migration between storage
+kinds (`tom_secrets_relay` 0.10.0, `tom_secrets_core` 0.2.89,
+`tom_secrets_service` 0.72.0, `tsm` 0.2.67); realms on devices, the head log,
 R4 and the rest of the deployment and workload parts are specified and
 not built yet. It says what the design protects against, so the code is held
 to it.
@@ -2314,9 +2317,21 @@ repository with their own tokens, the server cannot enforce its device
 lists, audit their fetches, sign or log their writes or keep their
 tokens out of a stolen device: on that path the protection is the
 GitHub one described above. Both paths keep the version and fast-forward
-rules, so neither rolls the other back. Server-only mode removes the
-devices' tokens (the user revokes them on GitHub) and alerts the client's
-admins on any write the server did not make.
+rules, so neither rolls the other back: a write through the server goes
+only on the file that is its previous blob (GitHub refuses the commit
+otherwise), and a device's own write is checked by the version it finds.
+The service marks a store served through such a realm `parallelAccess`
+and `tsm status` says "parallel access", so the user knows the server's
+guarantees cover only its own path. Server-only mode removes the
+repository's tokens from the primary and the client admin's keychain,
+names the devices whose own GitHub access the user revokes on GitHub (the
+server cannot revoke another's fine-grained token), routes every device
+through the server, and marks any commit the server did not make after
+it was switched on (`outside_write`), keeping the outside writes it saw
+for the client's admins; the push of that alert to their devices comes
+with the subscription (protocol.md 6.17). An adopted realm's record in the
+primary holds its realm key: whoever opens the primary opens the realm on
+the server, as whoever opens it opens the vaults it lists.
 
 **What remains:**
 

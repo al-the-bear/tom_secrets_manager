@@ -391,7 +391,24 @@ final class TomSecretsLocatorOpener
     this.file = const TomSecretsFileOpener(),
     this.github,
     this.tsm,
+    this.route,
   });
+
+  /// **[D]** The `tsm:` locator a `github:` vault is served under on this
+  /// device (a repository adopted by a tsm server and used through it,
+  /// protocol.md 6.20), or null when it is reached directly.
+  final String? Function(String locator)? route;
+
+  /// The opener and the locator it is reached under: a routed `github:`
+  /// vault through the `tsm:` opener under its `tsm:` locator.
+  (TomSecretsVaultOpener, String) _target(String locator) {
+    final routed = tsm == null ? null : route?.call(locator);
+    return routed == null ? (_for(locator), locator) : (tsm!, routed);
+  }
+
+  /// **[D]** Whether [locator] is served through a tsm server on this
+  /// device although it names a GitHub repository.
+  bool isRouted(String locator) => tsm != null && route?.call(locator) != null;
 
   /// **[D]** The `tsm:` opener, or null: `tsm:` vaults are not opened.
   final TomSecretsVaultOpener? tsm;
@@ -414,18 +431,26 @@ final class TomSecretsLocatorOpener
   /// writes with one and removes with another).
   TomSecretsVaultOpener openerFor(String locator) => _for(locator);
 
+  /// Calls [body] with the opener and locator [locator] is reached by.
+  T _routed<T>(String locator, T Function(TomSecretsVaultOpener, String) body) {
+    final (opener, target) = _target(locator);
+    return body(opener, target);
+  }
+
   @override
   Future<TomSecretsOpenedVault> open(
     String locator,
     Credentials credentials, {
     String? outerKey,
-  }) => _for(locator).open(locator, credentials, outerKey: outerKey);
+  }) => _routed(locator, (o, l) => o.open(l, credentials, outerKey: outerKey));
 
   @override
-  Future<Uint8List> read(String locator) => _for(locator).read(locator);
+  Future<Uint8List> read(String locator) =>
+      _routed(locator, (o, l) => o.read(l));
 
   @override
   TomSecretsRelayFolder? relayFolder(String locator) {
+    if (isRouted(locator)) return null;
     final opener = switch (TomSecretsVaultLocator.parse(locator)) {
       TomSecretsGitHubLocator() => github,
       _ => null,
@@ -436,15 +461,17 @@ final class TomSecretsLocatorOpener
   }
 
   @override
-  Future<String> revision(String locator) => _for(locator).revision(locator);
+  Future<String> revision(String locator) =>
+      _routed(locator, (o, l) => o.revision(l));
 
   @override
-  String? batchKey(String locator) =>
-      switch ((TomSecretsVaultLocator.parse(locator), github)) {
-        (TomSecretsGitHubLocator(), final TomSecretsBatchCommitter g) =>
-          g.batchKey(locator),
-        _ => null,
-      };
+  String? batchKey(String locator) => isRouted(locator)
+      ? null
+      : switch ((TomSecretsVaultLocator.parse(locator), github)) {
+          (TomSecretsGitHubLocator(), final TomSecretsBatchCommitter g) =>
+            g.batchKey(locator),
+          _ => null,
+        };
 
   @override
   Future<Map<String, TomSecretsCommitted>> commitBatch(
@@ -457,11 +484,14 @@ final class TomSecretsLocatorOpener
     Uint8List stored,
     Credentials credentials, {
     String? outerKey,
-  }) => _for(locator).decode(locator, stored, credentials, outerKey: outerKey);
+  }) => _routed(
+    locator,
+    (o, l) => o.decode(l, stored, credentials, outerKey: outerKey),
+  );
 
   @override
   Future<Uint8List> encode(String locator, KdbxFile file, {String? outerKey}) =>
-      _for(locator).encode(locator, file, outerKey: outerKey);
+      _routed(locator, (o, l) => o.encode(l, file, outerKey: outerKey));
 
   @override
   Future<TomSecretsCommitted> commit(
@@ -471,13 +501,16 @@ final class TomSecretsLocatorOpener
     required Credentials credentials,
     String? outerKey,
     Uint8List? stored,
-  }) => _for(locator).commit(
+  }) => _routed(
     locator,
-    file,
-    base: base,
-    credentials: credentials,
-    outerKey: outerKey,
-    stored: stored,
+    (o, l) => o.commit(
+      l,
+      file,
+      base: base,
+      credentials: credentials,
+      outerKey: outerKey,
+      stored: stored,
+    ),
   );
 
   @override
@@ -488,20 +521,23 @@ final class TomSecretsLocatorOpener
     required Uint8List stored,
     String? outerKey,
     Map<String, Uint8List> beside = const {},
-  }) => _for(locator).rekey(
+  }) => _routed(
     locator,
-    file,
-    base: base,
-    stored: stored,
-    outerKey: outerKey,
-    beside: beside,
+    (o, l) => o.rekey(
+      l,
+      file,
+      base: base,
+      stored: stored,
+      outerKey: outerKey,
+      beside: beside,
+    ),
   );
 
   @override
   Future<({Uint8List bytes, String revision})?> readBeside(
     String locator,
     String name,
-  ) => _for(locator).readBeside(locator, name);
+  ) => _routed(locator, (o, l) => o.readBeside(l, name));
 
   @override
   Future<String> writeBeside(
@@ -509,17 +545,18 @@ final class TomSecretsLocatorOpener
     String name,
     Uint8List bytes, {
     required String? baseRevision,
-  }) => _for(
+  }) => _routed(
     locator,
-  ).writeBeside(locator, name, bytes, baseRevision: baseRevision);
+    (o, l) => o.writeBeside(l, name, bytes, baseRevision: baseRevision),
+  );
 
   @override
   Future<Map<String, String>> listBeside(String locator, String folder) =>
-      _for(locator).listBeside(locator, folder);
+      _routed(locator, (o, l) => o.listBeside(l, folder));
 
   @override
   Future<void> deleteBeside(String locator, List<String> paths) =>
-      _for(locator).deleteBeside(locator, paths);
+      _routed(locator, (o, l) => o.deleteBeside(l, paths));
 
   @override
   Future<TomSecretsOpenedVault> move(
@@ -530,15 +567,19 @@ final class TomSecretsLocatorOpener
     required Uint8List stored,
     required Credentials credentials,
     String? outerKey,
-  }) => _for(from).move(
-    from,
-    to,
-    file,
-    base: base,
-    stored: stored,
-    credentials: credentials,
-    outerKey: outerKey,
-  );
+  }) {
+    final (opener, source) = _target(from);
+    final target = identical(opener, tsm) ? (route?.call(to) ?? to) : to;
+    return opener.move(
+      source,
+      target,
+      file,
+      base: base,
+      stored: stored,
+      credentials: credentials,
+      outerKey: outerKey,
+    );
+  }
 
   @override
   Future<TomSecretsOpenedVault> create(
@@ -547,23 +588,27 @@ final class TomSecretsLocatorOpener
     required Uint8List stored,
     required Credentials credentials,
     String? outerKey,
-  }) => _for(locator).create(
+  }) => _routed(
     locator,
-    file,
-    stored: stored,
-    credentials: credentials,
-    outerKey: outerKey,
+    (o, l) => o.create(
+      l,
+      file,
+      stored: stored,
+      credentials: credentials,
+      outerKey: outerKey,
+    ),
   );
 
   @override
   String? rewrittenHeadOf(String locator) =>
-      _for(locator).rewrittenHeadOf(locator);
+      _routed(locator, (o, l) => o.rewrittenHeadOf(l));
 
   @override
   Future<TomSecretsCommitted> resolveRewritten(
     String locator, {
     required bool takeRemote,
-  }) => _for(locator).resolveRewritten(locator, takeRemote: takeRemote);
+  }) =>
+      _routed(locator, (o, l) => o.resolveRewritten(l, takeRemote: takeRemote));
 
   @override
   void drop() {
