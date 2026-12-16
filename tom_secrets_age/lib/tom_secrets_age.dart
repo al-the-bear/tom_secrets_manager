@@ -10,6 +10,7 @@
 /// relay server, which must not reach the vault format.
 library;
 
+export 'src/admission.dart';
 export 'src/age.dart';
 export 'src/handshake.dart';
 export 'src/hkdf.dart';
@@ -17,3 +18,4 @@ export 'src/invitation.dart';
 export 'src/recipient.dart';
 export 'src/signed_objects.dart';
 export 'src/spake2.dart';
+export 'src/tunnel.dart';

@@ -22,6 +22,7 @@ The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 f
 - [Functions](#functions)
 - [Signed objects](#signed-objects)
 - [Handshakes and invitations](#handshakes-and-invitations)
+- [Tunnels and offline admission](#tunnels-and-offline-admission)
 
 ---
 
@@ -584,3 +585,65 @@ What the server side needs from the invitation's holder: `closedReason()` (null 
 | `tomSecretsInvitationChannelKey` | `Uint8List tomSecretsInvitationChannelKey(List<int> ke)` | The channel key under Ke (`tsm-invite-channel-v1`). |
 | `tomSecretsInvitationRedeem` | `Future<TomSecretsInvitationRedeemed> tomSecretsInvitationRedeem(TomSecretsHandshakeChannel channel, {required TomSecretsInvitationLink link, required String normalCode, required Map<String, Object?> enrol, Duration timeout, BigInt? x, Uint8List? kemSeed})` | The device's side: SPAKE2, the KEM, the server's proof under the link's fingerprint, then the enrolment. Throws `TomSecretsInvitationException`. |
 | `tomSecretsInvitationServe` | `Future<TomSecretsInvitationDecision> tomSecretsInvitationServe(TomSecretsHandshakeChannel channel, {required String invitation, required TomSecretsInvitationHolder holder, Duration timeout, BigInt? y})` | The server's side; counts wrong codes through the holder. Throws `TomSecretsInvitationException` when the device did not reach the enrolment. |
+
+---
+
+## Tunnels and offline admission
+
+**[D]** Reaching a server through something that terminates the connection (protocol.md 6.22) and admitting a device by files (6.23).
+
+### TomSecretsServerLinkKey
+
+A server link key: an X-Wing key pair whose X25519 and ML-KEM-768 halves are the static keys of the end-to-end stream and whose whole public key is the `age` recipient admission requests are sealed to.
+
+**Kind:** `final class`
+
+| Member | Description |
+| --- | --- |
+| `fromSeed(seed)` | static: the key of a 32-byte X-Wing seed (expanded as X-Wing does). |
+| `generate()` | static: a new key. |
+| `publicKey` | The 1,216-byte X-Wing public key. |
+| `seed` | The seed, to keep the key. |
+| `dispose()` | Forgets the secret. |
+
+### TomSecretsTunnelInitiator / TomSecretsTunnelResponder
+
+The two sides of the Noise NK hybrid handshake (`tsm-tunnel-v1_NK-hybrid_25519+MLKEM768_ChaChaPoly_SHA256`): the device's `TomSecretsTunnelInitiator(serverKey)` with `writeMessage1(payload)` and `readMessage2(message)`, the server's `TomSecretsTunnelResponder(key)` with `readMessage1(message)` and `writeMessage2(payload)`; each finishes with the two transport keys (device to server, server to device).
+
+### TomSecretsTunnelSession
+
+An end-to-end stream over a byte duplex: `connect({incoming, send, close, serverKey, server, timeout})` (the device; message 2 must name `server`) or `accept({incoming, send, close, key, server, timeout})` (the server), then `plaintext` (a stream), `write(bytes)` (cut into messages of at most 64 KiB) and `close()`; `server` the fingerprint the handshake named. Failures are `TomSecretsTunnelException(message)`.
+
+### Tunnel and admission constants
+
+| Constant | Type | Description |
+| --- | --- | --- |
+| `tomSecretsTunnelProtocolName` | `String` | The Noise protocol name of the end-to-end stream. |
+| `tomSecretsServerKeyContext` | `String` | `tsm-server-key-v1`. |
+| `tomSecretsTunnelRegisterContext` | `String` | `tsm-tunnel-register-v1`. |
+| `tomSecretsTunnelMaxFrame` | `int` | The largest frame (1 MiB). |
+| `tomSecretsTunnelMaxPlaintext` | `int` | The largest plaintext of one transport message (64 KiB). |
+| `tomSecretsTunnelOpen`, `tomSecretsTunnelData`, `tomSecretsTunnelClose` | `int` | The multiplexed message types 1, 2, 3. |
+| `tomSecretsAdmissionRequestLabel` | `String` | `tsm-admission-request-v1`. |
+| `tomSecretsAdmissionAnswerLabel` | `String` | `tsm-admission-answer-v1`. |
+| `tomSecretsAdmissionFields` | `Map<String, List<String>>` | The members each admission object is signed over, in order. |
+
+### Tunnel and admission functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `tomSecretsServerKeyX25519` | `Uint8List tomSecretsServerKeyX25519(List<int> key)` | The X25519 half of an X-Wing public key. |
+| `tomSecretsServerKeyMlKem` | `Uint8List tomSecretsServerKeyMlKem(List<int> key)` | The ML-KEM-768 half. |
+| `tomSecretsServerKeySignedBytes` | `Uint8List tomSecretsServerKeySignedBytes(String server, List<int> key, String created)` | `lps(server) \|\| lp(key) \|\| lps(created)`. |
+| `tomSecretsServerKeyStatement` | `Future<Map<String, Object?>> tomSecretsServerKeyStatement({required String server, required List<int> key, required String created, required Future<Uint8List> Function(Uint8List) sign})` | The statement `{server, key, created, signature}` signed by the identity key. |
+| `tomSecretsVerifyServerKey` | `Future<Uint8List?> tomSecretsVerifyServerKey(Object? statement, List<int> identity)` | The link key of a statement that verifies under the pinned identity key, else null. |
+| `tomSecretsTunnelRegisterBytes` | `Uint8List tomSecretsTunnelRegisterBytes(String server, String relayAddress, String time)` | What a tunnel registration's signature covers. |
+| `tomSecretsTunnelRegistrationValid` | `Future<String?> tomSecretsTunnelRegistrationValid(Map<String, Object?> register, String relayAddress, DateTime now)` | The server id of a registration that is the server's own for this relay, within 5 minutes; else null. |
+| `tomSecretsTunnelMux` | `Uint8List tomSecretsTunnelMux(int type, int stream, [List<int>? bytes])` | A multiplexed message of the server's tunnel. |
+| `tomSecretsTunnelDemux` | `({int type, int stream, Uint8List bytes})? tomSecretsTunnelDemux(List<int> message)` | Its parts. |
+| `tomSecretsAdmissionKey` | `Uint8List tomSecretsAdmissionKey(List<int> linkSecret, String normalCode)` | The proof key K. |
+| `tomSecretsAdmissionSignedBytes` | `Uint8List tomSecretsAdmissionSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of an admission request or answer. |
+| `tomSecretsAdmissionMac` | `Uint8List tomSecretsAdmissionMac(List<int> key, String label, Map<String, Object?> object)` | Its proof under K. |
+| `tomSecretsAdmissionMacValid` | `bool tomSecretsAdmissionMacValid(List<int> key, String label, Map<String, Object?> object)` | Whether its `mac` is the proof. |
+| `tomSecretsAdmissionRequest` | `Future<Map<String, Object?>> tomSecretsAdmissionRequest({...})` | A request signed by the device's new approver key, with its proof. |
+| `tomSecretsAdmissionRequestSigned` | `Future<bool> tomSecretsAdmissionRequestSigned(Map<String, Object?> request)` | Whether its approver key signed it. |

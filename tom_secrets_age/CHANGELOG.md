@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+
+- Tunnels (protocol.md 6.22): the server link key
+  (`TomSecretsServerLinkKey`, its statement signed by the identity key),
+  the end-to-end stream (Noise NK with ML-KEM-768,
+  `TomSecretsTunnelSession`), the tunnel's registration and its
+  multiplexed messages.
+- Offline admission (6.23): the proof key, the signed bytes and proofs of
+  the request and the answer, a request signed by the device's new
+  approver key.
+
 ## 0.3.0
 
 - A new minor version for 0.x: `tom_secrets_core` 0.2.84 and earlier

@@ -143,7 +143,11 @@ void main() {
       markTestSkipped('the protocol repository is not beside this one');
       return;
     }
-    for (final f in const ['invitations.json', 'identity_words.json']) {
+    for (final f in const [
+      'invitations.json',
+      'identity_words.json',
+      'admission.json',
+    ]) {
       expect(
         File('test/fixtures/$f').readAsStringSync(),
         File('${protocol.path}/$f').readAsStringSync(),

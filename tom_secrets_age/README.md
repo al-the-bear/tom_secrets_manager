@@ -14,6 +14,7 @@ answer a mailbox's recipient proof.
 | HKDF-SHA-256 (RFC 5869) | `tomSecretsHkdf` |
 | The signed objects of protocol.md section 9 and the tsm server's store objects | `TomSecretsApproverKey`, `tomSecretsSignStoreObject`, `tomSecretsStoreSignedBy` |
 | SPAKE2 (RFC 9382, P-256), checked with the RFC's vectors, and the sealed frames of a handshake | `TomSecretsSpake2`, `TomSecretsHandshakeBox` |
+| Tunnels (protocol.md 6.22): the server link key and its statement, the end-to-end stream (Noise NK with ML-KEM-768) over any byte stream, the tunnel's registration; offline admission's proofs (6.23) | `TomSecretsServerLinkKey`, `TomSecretsTunnelSession`, `tomSecretsTunnelRegistrationValid`, `tomSecretsAdmissionRequest` |
 | Invitations (protocol.md 6.19): the link, the code, and the redemption on the device's and the server's side over any transport, checked with the protocol's vectors | `TomSecretsInvitationLink`, `tomSecretsInvitationCode`, `tomSecretsInvitationRedeem`, `tomSecretsInvitationServe` |
 
 The reader passes the age testkit's hybrid and scrypt vectors
