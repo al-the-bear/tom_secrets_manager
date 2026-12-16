@@ -819,6 +819,61 @@ sequenceDiagram
 
 A revocation ends a pairing (see [Device changes](#device-changes)).
 
+## A tsm server
+
+### An invitation redeemed
+
+The server's owner invites a client; the client's first device redeems
+the link with the code the owner sent by another channel (protocol.md
+6.19). `tsm invite` runs the device's side in the service executable's
+invitation mode, which links the post-quantum code tsm does not.
+
+![An invitation redeemed](images/diagrams/flows/63-invite.svg)
+
+<!-- diagram 63-invite
+```mermaid
+sequenceDiagram
+  participant O as Owner (tom_secrets_relay invitations)
+  participant V as tsm server
+  participant U as User
+  participant T as tsm invite
+  participant S as Service executable (invitation mode)
+  O-&gt;&gt;V: owner.invite.create (signed with the owner key)
+  V-&gt;&gt;O: link, code (shown once), the server's words
+  Note over V: keeps w sealed, never the link secret or the code
+  O-&gt;&gt;U: the link (e-mail) and the code and words (another channel)
+  U-&gt;&gt;T: tsm invite link
+  T-&gt;&gt;S: handover on stdin (mode invite, link, device, create)
+  S-&gt;&gt;V: GET /v1/identity
+  Note over S: the key's fingerprint must be the link's
+  S-&gt;&gt;T: status server (words)
+  U-&gt;&gt;T: the words are the same, then the code
+  T-&gt;&gt;S: code
+  S-&gt;&gt;V: WebSocket /v1/invite: hello, SPAKE2 over link secret and code
+  V-&gt;&gt;S: confirm, or error wrong_code (the fifth burns it)
+  S-&gt;&gt;V: ML-KEM-768 inside, session key confirmed
+  V-&gt;&gt;S: server (identity key and its signature over the transcript)
+  S-&gt;&gt;V: enrol (approver key, slot key, create)
+  Note over V: first admin recorded, realm created, invitation used, audited
+  V-&gt;&gt;S: enrolled (client, realm, admin list)
+  S-&gt;&gt;T: status enrolled
+  U-&gt;&gt;T: the realm's new master password
+  T-&gt;&gt;S: password
+  S-&gt;&gt;V: challenge, session, signed write of the empty primary, device list
+  S-&gt;&gt;T: status created (the tsm: locator), exit 0
+  Note over T: pin the server's key (source invitation)
+```
+-->
+
+The device stops before anything is sent when the server's key is not the
+link's (`service_impostor`). A wrong code fails both sides alike, without
+saying whether the link or the code was wrong, and counts one of five
+tries; the fifth burns the invitation. A burnt, used, revoked or expired
+invitation is answered with its reason after the device's `hello`. A
+refused enrolment (`policy`, `storage`, `token`, `exists`) keeps the
+invitation open. A device that has a primary already is refused by `tsm
+invite` (exit 5): the app adds an invited realm beside it.
+
 ## The approval link
 
 ### Opened directly

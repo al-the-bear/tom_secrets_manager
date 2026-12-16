@@ -2181,9 +2181,11 @@ are held in memory.
 protocol.md 4.8 and 6.15 to 6.32 describe it. The tsm server's store and
 administration are built (`tom_secrets_relay` 0.5.0: clients, realms,
 the signed challenge and sessions, the device lists, signed writes, owner
-requests); realms on devices, invitations, the head log and the
-deployment and workload parts are specified and not built yet. It says
-what the design protects against, so the code is held to it.
+requests), and so are invitations (`tom_secrets_relay` 0.6.0, the device's
+side in `tom_secrets_core` 0.2.86 and `tsm invite`); realms on devices,
+the head log and the deployment and workload parts are specified and not
+built yet. It says what the design protects against, so the code is held
+to it.
 
 ### Realms on a device
 
@@ -2280,6 +2282,23 @@ inside the channel:
   time and address) and the client's admins see it in their admin list,
   so it is revoked; the thief holds an empty client, and no secret the
   client's own devices did not put there.
+
+What each part protects, and what the server keeps:
+
+| Part | Travels | Protects against | Kept by the server |
+| --- | --- | --- | --- |
+| The link secret (128 bits) | in the link, e.g. by e-mail | someone who learns the code (overheard, guessed): without the secret the code opens nothing | nothing |
+| The verification code (26 bits, 8 digits or 4 words) | by another channel: a call, a text message, in person | someone who reads the e-mail or the link: five wrong codes burn the invitation, and nothing on the wire lets a guess be checked offline | nothing |
+| The fingerprint in the link | in the link | a server that is not the owner's (a DNS or TLS failure, an impostor): the device stops before it sends anything, and again if the server cannot sign the handshake under that key | its identity key, as always |
+| SPAKE2's `w` (from secret and code) | never | lets the server check a code without holding it | sealed under a key derived from its identity key until the invitation ends, then deleted |
+
+The server never learns anything that lets it act as the device: the
+device's approver and slot keys are made on the device after the
+handshake and only their public halves are sent; their secret halves stay
+inside the realm's primary, under the master password chosen on the
+device. Every invitation made, used, burnt, revoked or expired, and every
+wrong code with the address it came from, is written to the server's
+audit log, and an address may open at most ten redemptions an hour.
 
 **Parallel access.** A realm adopted from GitHub stays reachable directly
 until it is made **server-only**. While devices still write the
