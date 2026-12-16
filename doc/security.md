@@ -2178,9 +2178,12 @@ are held in memory.
 
 ## A tsm server and realms
 
-This section is specified and not built yet: protocol.md 4.8 and 6.15 to
-6.32 describe it, and the todos that build it follow. It says what the
-design protects against, so the code is held to it.
+protocol.md 4.8 and 6.15 to 6.32 describe it. The tsm server's store and
+administration are built (`tom_secrets_relay` 0.5.0: clients, realms,
+the signed challenge and sessions, the device lists, signed writes, owner
+requests); realms on devices, invitations, the head log and the
+deployment and workload parts are specified and not built yet. It says
+what the design protects against, so the code is held to it.
 
 ### Realms on a device
 

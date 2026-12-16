@@ -774,6 +774,23 @@ relay's own keys are under `relay:`.
 | `proof.minutes` | int | 5 | a proof's lifetime; it is good for one request |
 | `expiryMinutes` | int | 10 | how often expired items are removed |
 
+**The store** (`TomSecretsStoreConfig`): the relay grown into a tsm server
+keeps vaults for clients (protocol.md 6.16 to 6.18) under three more
+top-level sections.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `store.enabled` | bool | `true` | whether the server keeps vaults at all |
+| `store.keepVersions` | int | 20 | versions kept per vault in `local` and `path` realms (a client's policy may say fewer) |
+| `store.maxBlobBytes` | int | 67108864 | the largest vault file (64 MiB; a policy may say less) |
+| `store.challengeSeconds` | int | 60 | a store challenge's lifetime; it is single use |
+| `store.sessionMinutes` | int | 15 | a store session's lifetime |
+| `store.challengesPerMinute` | int | 60 | store challenges per address |
+| `store.requestsPerMinute` | int | 1200 | store requests per session |
+| `owner.publicKey` | base64 | none | the owner's composite public key when the owner key is kept elsewhere; unset: the server makes it in `keys/owner-key.json` |
+| `owner.loopbackOnly` | bool | `false` | owner requests only from the loopback address |
+| `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), tenancy (`tenancy.json`), secret store (`secrets.json`), realms (`clients/<client>/realms/<realm>/`) and uploads |
+
 ```yaml
 port: 47910
 relay:
