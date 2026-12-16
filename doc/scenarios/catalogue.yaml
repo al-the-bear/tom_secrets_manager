@@ -1,0 +1,782 @@
+# yaml-language-server: $schema=catalogue.schema.json
+#
+# The scenario catalogue of Tom Secrets Manager: every way to deploy it,
+# as data. The scenario documents and the app's setup assistant read this
+# file, so they never drift from each other. README.md beside it says how
+# it is read and checked; protocol.md 6.15 to 6.32 and security.md specify
+# and compare what it names.
+version: 1
+
+options:
+  setups:
+    - id: none
+      name: No tsm server
+      summary: >-
+        Vaults in a GitHub repository or a folder, reached directly by
+        every device; no server of your own.
+    - id: S1
+      name: Operator-run, internet-facing
+      summary: A host you run that the internet reaches (a VM, a machine of yours).
+    - id: S2
+      name: Operator-run in a public cloud
+      summary: Your server in your own cloud account.
+    - id: S3
+      name: Client-run in the client's cloud
+      summary: The client runs the server in its own cloud account.
+    - id: S4
+      name: Client-run on premises
+      summary: The client's own machine, not reachable from outside.
+    - id: S5
+      name: The operator's server at the client
+      summary: Your server in the client's network, managed remotely.
+  reach:
+    - id: direct
+      name: The vault store directly
+      summary: Devices read and write the GitHub repository or folder themselves.
+    - id: R1
+      name: Direct HTTPS
+      summary: Devices reach the server's address.
+    - id: R2
+      name: VPN or LAN only
+      summary: The server answers on a private address; invitations are redeemed there.
+    - id: R3
+      name: Outbound tunnel through a relay
+      summary: >-
+        The server keeps a connection to a relay; devices connect through
+        it, end to end encrypted to the server.
+    - id: R4
+      name: Third-party tunnel
+      summary: Cloudflare Tunnel or Tailscale Funnel in front, end to end encrypted.
+    - id: R5
+      name: Offline admission by files
+      summary: A person carries the admission files; later requests use another mode.
+  storage:
+    - id: github
+      name: A GitHub repository
+      summary: Encrypted vault files in a private repository.
+    - id: file
+      name: A folder
+      summary: Encrypted vault files in a folder (a synced or network folder).
+    - id: local
+      name: The server's disk
+      summary: A directory the server makes per realm.
+    - id: object
+      name: S3-compatible object storage
+      summary: A bucket per server, a prefix per client and realm.
+    - id: path
+      name: A directory or NAS share
+      summary: A directory the owner maps to a realm.
+  backups:
+    - id: B0
+      name: Copies and history
+      summary: >-
+        Every device's copy and the repository's history; for vaults
+        without a server.
+    - id: B1
+      name: Pull into a private repository
+      summary: A trusted machine pulls the export over the VPN and commits it.
+    - id: B2
+      name: Snapshots and versioning
+      summary: Cloud snapshots or bucket versioning, with a copy in another account.
+    - id: B3
+      name: Sealed backup
+      summary: The export sealed to your backup keys, kept anywhere.
+    - id: B4
+      name: GitHub mirror
+      summary: Each realm mirrored to a GitHub repository.
+    - id: B5
+      name: The client's storage only
+      summary: Backups stay in the client's storage; a sealed copy for you optional.
+  ownerKeys:
+    - id: none
+      name: No owner
+      summary: Without a server there is no owner key; the vaults' keys are yours.
+    - id: K1
+      name: The operator
+      summary: You hold the owner key.
+    - id: K2
+      name: The client
+      summary: The client holds the owner key.
+    - id: K3
+      name: Both, M of N
+      summary: Every change needs the operator's and the client's signature.
+    - id: K4
+      name: Wrapped by a cloud KMS
+      summary: The keys are unwrapped only by the server's cloud identity.
+  enrollment:
+    - id: pairing
+      name: Pairing devices
+      summary: People's desktops and phones pair with a device that has the vaults.
+    - id: E1
+      name: Pairing over SSH
+      summary: tsm pair --server on the machine.
+    - id: E2
+      name: Files over SSH
+      summary: An enrollment request file out, the sealed key file back.
+    - id: E3
+      name: Enrollment token
+      summary: A single-use token for one hour, for a machine that keeps its state.
+    - id: E4
+      name: Platform identity
+      summary: The cloud or cluster identity, matched against a signed policy.
+  delivery:
+    - id: apps
+      name: The apps
+      summary: The desktop and phone apps, browser extension and autofill.
+    - id: host
+      name: The service on the machine
+      summary: Programs ask the local service; tsm run and the client libraries.
+    - id: K-A
+      name: Node service
+      summary: A DaemonSet identifying pods through the kubelet.
+    - id: K-B
+      name: CSI provider
+      summary: Values mounted as tmpfs files by the Secrets Store CSI driver.
+    - id: K-C
+      name: Sidecar per pod
+      summary: A service beside each pod's application.
+    - id: K-D
+      name: Kubernetes Secrets
+      summary: Values synced into Secret objects; their readers read them.
+    - id: L-A
+      name: Derived credentials only
+      summary: Only short-lived credentials reach the function.
+    - id: L-B
+      name: Network gateway
+      summary: Functions ask a gateway that checks their platform identity.
+    - id: L-C
+      name: Sealed bundle
+      summary: Values sealed at deploy to a KMS key only the function's role opens.
+    - id: L-D
+      name: Cloud secret store
+      summary: Values synced into the cloud's secret store.
+  updates:
+    - id: state-volume
+      kind: state
+      name: State volume
+      summary: The data directory on a volume the new image mounts.
+    - id: state-sealed
+      kind: state
+      name: Sealed state
+      summary: The state sealed to a KMS key the next instance's role opens.
+    - id: state-cattle
+      kind: state
+      name: Re-enroll by policy
+      summary: Members keep no state and enroll again at every start.
+    - id: state-device
+      kind: state
+      name: The device keeps it
+      summary: A desktop or phone keeps its own state across app updates.
+    - id: programs-release
+      kind: programs
+      name: Release statements
+      summary: A scoped release key carries the grant to the new hash.
+    - id: programs-signer
+      kind: programs
+      name: Signer grants
+      summary: Grants by the program's signature, not its hash.
+    - id: programs-manual
+      kind: programs
+      name: Approve by hand
+      summary: The next version is approved at its first request.
+    - id: service-signed
+      kind: service
+      name: Signed service
+      summary: OS trust bound to the team signature, TPM seals to a signed policy.
+    - id: service-rolling
+      kind: service
+      name: Rolling update
+      summary: Versions n and n-1 side by side in a group; state migrated forward.
+    - id: restart-retry
+      kind: restart
+      name: Retry, ready, drain
+      summary: Clients retry briefly, /ready after the unlock, a drain on stop.
+
+questions:
+  - id: purpose
+    text: What do you want to keep secrets for?
+    help: >-
+      People's passwords and logins, the keys and tokens programs use, or
+      both.
+    answers:
+      - id: people
+        text: People, as a password manager
+      - id: machines
+        text: Programs and servers
+  - id: server
+    text: Where should the vaults live?
+    help: >-
+      Without a server every device reaches the vaults in GitHub or a
+      folder. A tsm server keeps them for you and your clients.
+    answers:
+      - id: none
+        text: In GitHub or a folder, no server
+      - id: operator
+        text: On a server I run for others
+      - id: client-cloud
+        text: On a server in the client's cloud
+      - id: client-premises
+        text: On a server at the client, not reachable from outside
+      - id: operator-at-client
+        text: On my server placed in the client's network
+  - id: workload
+    text: Where do the programs run?
+    help: How the machines that use secrets are deployed.
+    answers:
+      - id: server
+        text: On a server someone logs into
+      - id: group
+        text: On a group of servers deployed from images
+      - id: kubernetes
+        text: In Kubernetes
+      - id: serverless
+        text: In serverless functions
+  - id: kubernetes
+    text: How should pods get their secrets?
+    help: The strongest first; the last gives up tsm's audit after the sync.
+    answers:
+      - id: socket
+        text: Ask a service on the node
+      - id: files
+        text: As files mounted into the pod
+      - id: sidecar
+        text: From a service beside each pod
+      - id: secrets
+        text: As Kubernetes Secrets
+  - id: serverless
+    text: How should functions get their secrets?
+    help: The strongest first; the last gives up tsm's audit after the sync.
+    answers:
+      - id: derived
+        text: Only short-lived credentials
+      - id: gateway
+        text: Ask a gateway in the network at each start
+      - id: bundle
+        text: Sealed into the deployment
+      - id: cloud-store
+        text: From the cloud's secret store
+
+scenarios:
+  - id: personal-fleet
+    name: Your own devices on GitHub
+    status: built
+    summary: >-
+      Your desktops, phones and servers share one primary vault in a
+      private GitHub repository; no server of your own.
+    answers: {purpose: people, server: none}
+    setup: none
+    reach: [direct]
+    storage: [github, file]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [pairing]
+    delivery: [apps, host]
+    updates:
+      state: [state-device]
+      programs: [programs-manual, programs-signer]
+      service: [service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Keep the emergency sheet printed; it is the only recovery.
+      - Make every further device by pairing, never by copying keys.
+    steps:
+      - title: Create the primary
+        text: Run the First run on your first desktop and choose GitHub.
+      - title: Pair the other devices
+        text: Open Pairing on the first desktop and pair each device by its code.
+    templates:
+      - file: bootstrap.yaml
+        text: |
+          primary: github:<owner>/<repository>/primary.kdbx
+    specification: ['6.4', '9.8']
+
+  - id: family-server
+    name: A server for families and small teams
+    status: specified
+    summary: >-
+      You run one tsm server for several households or a small team, each
+      a client with its own realms.
+    answers: {purpose: people, server: operator}
+    setup: S1
+    reach: [R1]
+    storage: [local, object]
+    backups: [B3, B4]
+    ownerKey: K1
+    alternatives: {setup: [S2], reach: [R4]}
+    enrollment: [pairing]
+    delivery: [apps]
+    updates:
+      state: [state-volume]
+      programs: [programs-manual]
+      service: [service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Seal the backups to your backup keys so their place learns nothing.
+      - Mirror each realm to GitHub so a family keeps reading if the server is gone.
+      - Hold the owner key yourself; you admit clients, never read them.
+    steps:
+      - title: Deploy the server
+        text: Run the server image with a volume and a TLS name (S1) or in your cloud (S2).
+      - title: Admit each household
+        text: Create a client and an invitation; send the code by another channel.
+      - title: Plan the backups
+        text: Configure the backup recipients and the GitHub mirror.
+    templates:
+      - file: relay.yaml
+        text: |
+          relay:
+            publicUrl: https://tsm.example.org
+          storage:
+            local: /srv/tsm/storage
+          backup:
+            recipients: /srv/tsm/backup-recipients.txt
+    specification: ['6.16', '6.19', '6.22', '6.25']
+
+  - id: company-cloud
+    name: A company that wants control
+    status: specified
+    summary: >-
+      The company runs the server in its own cloud account; nothing leaves
+      it.
+    answers: {purpose: people, server: client-cloud}
+    setup: S3
+    reach: [R1, R2]
+    storage: [object]
+    backups: [B2, B3]
+    ownerKey: K2
+    alternatives: {ownerKey: [K4]}
+    enrollment: [pairing]
+    delivery: [apps]
+    updates:
+      state: [state-volume]
+      programs: [programs-manual]
+      service: [service-rolling, service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Keep the server on the VPN (R2) where every device has it.
+      - Restrict the bucket policy to the server's cloud identity.
+      - Keep a sealed backup outside the account.
+    steps:
+      - title: Create the bucket and the identity
+        text: One bucket with versioning, a role the server runs as, the policy naming it alone.
+      - title: Deploy the server
+        text: Run the image in the account with the object storage configured.
+      - title: Hold the owner key
+        text: Make the owner key on an administrator's machine, or wrap it with the KMS.
+    templates:
+      - file: relay.yaml
+        text: |
+          storage:
+            object:
+              endpoint: https://s3.eu-central-1.amazonaws.com
+              bucket: tsm-company
+              region: eu-central-1
+              credentials: instance
+          keys:
+            kms: aws:arn:aws:kms:eu-central-1:<account>:key/<id>
+    specification: ['6.24', '6.25', '6.26']
+
+  - id: closed-network
+    name: A closed network
+    status: specified
+    summary: >-
+      The server runs on the client's premises and is not reachable from
+      outside; phones reach it through a relay the client also runs.
+    answers: {purpose: people, server: client-premises}
+    setup: S4
+    reach: [R2, R3, R5]
+    storage: [path]
+    backups: [B1, B3]
+    ownerKey: K2
+    enrollment: [pairing]
+    delivery: [apps]
+    updates:
+      state: [state-volume]
+      programs: [programs-manual]
+      service: [service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Run the relay yourself so no outside operator sees even metadata.
+      - Admit devices that cannot reach the server with the admission files.
+    steps:
+      - title: Deploy the server and the relay
+        text: The server on the LAN with a NAS share; the relay where phones reach it.
+      - title: Admit the first device
+        text: Redeem the invitation on the LAN, or with the admission files.
+    templates:
+      - file: relay.yaml
+        text: |
+          storage:
+            path: /mnt/nas/tsm
+          tunnel:
+            relay: tsm:https://relay.client.example
+    specification: ['6.22', '6.23']
+
+  - id: managed-at-client
+    name: A managed service at a client
+    status: specified
+    summary: >-
+      Your server runs in the client's network and keeps an outbound tunnel
+      to your relay; you and the client share the owner key.
+    answers: {purpose: people, server: operator-at-client}
+    setup: S5
+    reach: [R3]
+    storage: [path, object]
+    backups: [B5, B3]
+    ownerKey: K3
+    enrollment: [pairing]
+    delivery: [apps]
+    updates:
+      state: [state-volume]
+      programs: [programs-manual]
+      service: [service-rolling, service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Two owner keys, threshold two, so neither of you acts alone.
+      - Keep backups in the client's storage; a sealed copy for you shows you nothing.
+    steps:
+      - title: Place the server
+        text: Deploy it in the client's network with an outbound tunnel to your relay.
+      - title: Share the owner key
+        text: Register both owner keys with threshold 2.
+    templates:
+      - file: relay.yaml
+        text: |
+          tunnel:
+            relay: tsm:https://relay.operator.example
+          owner:
+            threshold: 2
+    specification: ['6.22', '6.26']
+
+  - id: isolated-server
+    name: An almost isolated server
+    status: built
+    summary: >-
+      One server reached only by SSH; it serves its programs from a key
+      file of its own and holds nothing else.
+    answers: {purpose: machines, workload: server}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E1, E2]
+    delivery: [host]
+    updates:
+      state: [state-volume]
+      programs: [programs-manual, programs-release]
+      service: [service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Pair it as a read-only server with its own fine-grained token.
+      - Pin its grants to the systemd unit its program runs in.
+    steps:
+      - title: Install the service
+        text: sudo tsm install --system on the server.
+      - title: Pair it
+        text: tsm pair --server over SSH; choose the vaults it serves on your desktop.
+    templates:
+      - file: tsm-app.service
+        text: |
+          [Service]
+          ExecStart=/usr/local/bin/tsm run --map DB_PASSWORD=web/db -- /srv/app/run
+    specification: ['6.10', '6.11', '6.14']
+
+  - id: server-group
+    name: A group of servers from images
+    status: specified
+    summary: >-
+      Every instance of one application server joins a group by its cloud
+      identity and shares the group's key file.
+    answers: {purpose: machines, workload: group}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4, E3]
+    delivery: [host]
+    updates:
+      state: [state-cattle, state-sealed]
+      programs: [programs-release, programs-signer]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Use E4 with a policy naming the instance role; E3 only for machines that keep state.
+      - Run an enrollment agent so the group grows while no person is there.
+      - Bring new program versions with release statements from the pipeline.
+    steps:
+      - title: Create the group
+        text: group.create on an approver with the vaults the group serves.
+      - title: Set the policy
+        text: The account and role that may join, and the agent that adds them.
+      - title: Bake the image
+        text: The service and a bootstrap naming the group, never a key or token.
+    templates:
+      - file: enrollment-policy.json
+        text: |
+          {"rules": [{"platform": "aws", "match": {"account": "<account>",
+            "role": "arn:aws:iam::<account>:role/<role>"}}],
+           "tokens": "approve", "maxMembers": 32}
+    specification: ['6.27', '6.28', '6.31']
+
+  - id: kubernetes-node-service
+    name: Kubernetes with a node service
+    status: specified
+    summary: >-
+      A DaemonSet runs the service on each node; pods ask it through a
+      socket and are identified by namespace, service account and image.
+    answers: {purpose: machines, workload: kubernetes, kubernetes: socket}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [K-A]
+    updates:
+      state: [state-cattle]
+      programs: [programs-signer, programs-release]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Pin images by digest or Sigstore signer in the grants.
+      - Mount the socket only into the namespaces that may use it.
+    steps:
+      - title: Create the group and its policy
+        text: A Kubernetes rule naming the cluster's issuer and the DaemonSet's service account.
+      - title: Deploy the DaemonSet
+        text: The service in server mode with the hostPath socket.
+    templates:
+      - file: daemonset.yaml
+        text: |
+          apiVersion: apps/v1
+          kind: DaemonSet
+          metadata: {name: tsm-node, namespace: tsm}
+          spec:
+            template:
+              spec:
+                serviceAccountName: tsm-node
+                containers:
+                  - name: tsm
+                    image: ghcr.io/al-the-bear/tom-secrets-server:<version>
+    specification: ['6.29']
+
+  - id: kubernetes-csi
+    name: Kubernetes with mounted files
+    status: specified
+    summary: The node service also serves the Secrets Store CSI driver; values become files.
+    answers: {purpose: machines, workload: kubernetes, kubernetes: files}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [K-B]
+    updates:
+      state: [state-cattle]
+      programs: [programs-signer]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Prefer the socket (K-A) where the program can ask; files stay in the pod.
+    steps:
+      - title: Install the CSI driver
+        text: The Secrets Store CSI driver, then the node service as its provider.
+      - title: Name the references
+        text: A SecretProviderClass per workload.
+    templates:
+      - file: secretproviderclass.yaml
+        text: |
+          apiVersion: secrets-store.csi.x-k8s.io/v1
+          kind: SecretProviderClass
+          metadata: {name: web-api}
+          spec:
+            provider: tsm
+            parameters:
+              references: "web/db#Password"
+    specification: ['6.29']
+
+  - id: kubernetes-sidecar
+    name: Kubernetes with a sidecar per pod
+    status: specified
+    summary: Each pod runs its own service beside the application.
+    answers: {purpose: machines, workload: kubernetes, kubernetes: sidecar}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [K-C]
+    updates:
+      state: [state-cattle]
+      programs: [programs-signer]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Use it where pods of different trust share nodes.
+    steps:
+      - title: Add the sidecar
+        text: The service container and an emptyDir socket in the pod template.
+    templates:
+      - file: sidecar.yaml
+        text: |
+          containers:
+            - name: tsm
+              image: ghcr.io/al-the-bear/tom-secrets-server:<version>
+              volumeMounts: [{name: tsm, mountPath: /run/tsm}]
+    specification: ['6.29']
+
+  - id: kubernetes-secrets
+    name: Kubernetes Secrets
+    status: specified
+    summary: A controller syncs chosen values into Kubernetes Secrets.
+    answers: {purpose: machines, workload: kubernetes, kubernetes: secrets}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [K-D]
+    updates:
+      state: [state-cattle]
+      programs: [programs-manual]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Only for programs that cannot read anything else; every reader of the Secrets reads them.
+      - Turn on etcd encryption at rest.
+    steps:
+      - title: Deploy the controller
+        text: A group member with the references and the Secrets to write.
+    templates:
+      - file: sync.yaml
+        text: |
+          sync:
+            - ref: web/db#Password
+              secret: web/db-password
+    specification: ['6.29']
+
+  - id: serverless-gateway
+    name: Serverless through a gateway
+    status: specified
+    summary: >-
+      Functions ask a gateway in the VPC that checks their platform
+      identity at each session.
+    answers: {purpose: machines, workload: serverless, serverless: gateway}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [L-B]
+    updates:
+      state: [state-sealed, state-volume]
+      programs: [programs-manual]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - Configure the functions with the group's approver keys, which are public.
+      - Grant by role, one role per function.
+    steps:
+      - title: Run the gateway
+        text: Group members behind a load balancer inside the VPC.
+      - title: Grant the functions
+        text: A grant per function role.
+    templates:
+      - file: function.env
+        text: |
+          TSM_GATEWAY=https://gateway.internal
+          TSM_GROUP_APPROVERS=<approver public keys>
+    specification: ['6.30']
+
+  - id: serverless-bundle
+    name: Serverless with a sealed bundle
+    status: specified
+    summary: Values sealed at deploy to a KMS key only the function's role may use.
+    answers: {purpose: machines, workload: serverless, serverless: bundle}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [L-C]
+    updates:
+      state: [state-sealed]
+      programs: [programs-manual]
+      service: [service-signed]
+      restart: [restart-retry]
+    recommendations:
+      - Give the bundle a short expiry and redeploy at each rotation.
+    steps:
+      - title: Seal at deploy
+        text: tsm bundle seal in the pipeline, with a grant for the pipeline.
+    templates:
+      - file: deploy.sh
+        text: |
+          tsm bundle seal --kms aws:<key-arn> --ref web/db --out bundle.tsmb
+    specification: ['6.30']
+
+  - id: serverless-derived
+    name: Serverless with derived credentials only
+    status: specified
+    summary: Functions use their role and short-lived credentials; no stored secret reaches them.
+    answers: {purpose: machines, workload: serverless, serverless: derived}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [L-A]
+    updates:
+      state: [state-cattle]
+      programs: [programs-manual]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - The safest choice where the function needs only cloud or GitHub access.
+    steps:
+      - title: Mark the sources
+        text: Keep the long-lived keys as derivation sources (tsm.derive).
+    templates:
+      - file: source.txt
+        text: |
+          tsm.derive: aws
+          roleArn: arn:aws:iam::<account>:role/<role>
+    specification: ['5.2', '6.30']
+
+  - id: serverless-cloud-store
+    name: Serverless with the cloud's secret store
+    status: specified
+    summary: A group member syncs values into the cloud's secret store.
+    answers: {purpose: machines, workload: serverless, serverless: cloud-store}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4]
+    delivery: [L-D]
+    updates:
+      state: [state-cattle]
+      programs: [programs-manual]
+      service: [service-rolling]
+      restart: [restart-retry]
+    recommendations:
+      - The cloud account's administrators read the synced values.
+    steps:
+      - title: Deploy the sync
+        text: A group member with the references and the secret names.
+    templates:
+      - file: sync.yaml
+        text: |
+          sync:
+            - ref: web/db#Password
+              awsSecret: prod/web/db-password
+    specification: ['6.30']

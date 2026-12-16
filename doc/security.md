@@ -2179,7 +2179,7 @@ are held in memory.
 ## A tsm server and realms
 
 This section is specified and not built yet: protocol.md 4.8 and 6.15 to
-6.26 describe it, and the todos that build it follow. It says what the
+6.32 describe it, and the todos that build it follow. It says what the
 design protects against, so the code is held to it.
 
 ### Realms on a device
@@ -2359,6 +2359,57 @@ the server's or owner's secret key, so a stolen backup is ciphertext with
 (except B3) its metadata. The owner key, whoever holds it, admits and
 removes clients and sees metadata; it never reads a vault, signs a device
 list or writes into a realm.
+
+### Workload machines compared
+
+The machines that use secrets (protocol.md 6.27 to 6.32) are enrolled,
+grouped, fed and updated in several ways. Each row says what an attacker
+in one of five positions gets: **root** on a node or machine of the
+workload, the **cloud admin** of the account it runs in, a **reader of
+the deploy configuration** (the CI variables, the manifests, the
+template), a **compromised gateway** (a gateway member taken over) and a
+**stolen release key**. "Its secrets" means the secrets the grants give
+that machine or workload; no row gives a vault key or another group's
+secrets.
+
+**Enrollment:**
+
+| Mode | Root on the machine | Cloud admin | Reader of the deploy configuration | Notes |
+| --- | --- | --- | --- | --- |
+| E1 pairing over SSH | its secrets, from then on | nothing by enrollment | nothing: no secret in it | a person is there each time |
+| E2 files over SSH | its secrets, from then on | nothing by enrollment | nothing | the files are sealed; carrying them admits nobody |
+| E3 enrollment token | its secrets | nothing by enrollment | one enrollment within the token's hour, if used first; the approver sees the second request and the token is spent | never for replaced images |
+| E4 platform identity | its secrets | can start a machine with a matching identity and enroll it into the group (the policy trusts the account) | nothing: identity is not configuration | narrow the policy to roles, namespaces and clusters; members stay visible to the approvers |
+
+**Kubernetes:**
+
+| Delivery | Root on a node | Cluster or cloud admin | Reader of the manifests | Notes |
+| --- | --- | --- | --- | --- |
+| K-A node service | the secrets of every pod scheduled on that node, as they are asked for | can schedule a pod with an allowed service account and image, so pin images by digest or signer | nothing | the kubelet is trusted for pod identity |
+| K-B CSI provider | the files mounted into the node's pods | as K-A | nothing | values sit as files in the pod |
+| K-C sidecar per pod | that node's pods' secrets | as K-A | nothing | separation per pod, one member per pod |
+| K-D Kubernetes Secrets | every synced Secret on the node's pods, and etcd's copy | every synced Secret, cluster-wide, and its backups | nothing directly; anyone with `get secrets` reads them | tsm's audit ends at the sync |
+
+**Serverless:**
+
+| Delivery | Root on the gateway host | Cloud admin | Reader of the deploy configuration | Compromised gateway | Notes |
+| --- | --- | --- | --- | --- | --- |
+| L-A derived credentials | — | can assume the function's role | nothing | — | short-lived credentials only |
+| L-B network gateway | the gateway's secrets (the union of its functions') | can run code under an allowed function role and call the gateway | nothing: the approver keys it pins are public | every secret its grants give any function, from then on; it cannot forge another group's member statement | per-call audit; revoke the member |
+| L-C sealed bundle | — | can decrypt with the KMS key (or grant itself) and read the bundle | the bundle, which only the role's KMS use opens | — | values fixed until the next deploy |
+| L-D cloud secret store | — | every synced value | depends on the store's IAM | — | tsm's audit ends at the sync |
+
+**Updates:**
+
+| Option | Root on a member | Cloud admin | Stolen release key | Notes |
+| --- | --- | --- | --- | --- |
+| state volume | the state, as before | can read the volume (the state is sealed to the device key where the platform offers one) | — | the default |
+| sealed state (KMS) | the state | can unwrap it with the instance role | — | only with an E4 policy |
+| cattle re-enrolled by policy | its secrets | as E4 | — | old records removed on join |
+| release statements | — | — | can bring a program of its scope onto the group's grants, until the key is removed or expires | scope narrowly; every statement taken is audited |
+| signer grants | — | — | the signer's key works as a release key for everything it signs | Sigstore entries are public and checked |
+| approving by hand | — | — | — | a person per new version |
+| TPM seal to a signed PCR policy | — | — | the PCR policy's signing key lets a changed boot chain unseal | the TPM alone protects only against copying the disk |
 
 ## The threat model
 

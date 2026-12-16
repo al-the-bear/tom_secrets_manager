@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/scenarios/catalogue.schema.json",
+  "title": "Tom Secrets Manager scenario catalogue",
+  "description": "Every way to deploy Tom Secrets Manager, as data: the options, the setup assistant's questions and the scenarios. The scenario documents and the app's setup assistant read it. Checked by tom_secrets_build's scenario catalogue test, which also checks what a schema cannot: every id a scenario names is an option, every answer a question offers, every option used, and no two scenarios reached by the same answers.",
+  "type": "object",
+  "required": ["version", "options", "questions", "scenarios"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "options": {
+      "type": "object",
+      "required": ["setups", "reach", "storage", "backups", "ownerKeys", "enrollment", "delivery", "updates"],
+      "additionalProperties": false,
+      "properties": {
+        "setups": {"$ref": "#/$defs/optionList"},
+        "reach": {"$ref": "#/$defs/optionList"},
+        "storage": {"$ref": "#/$defs/optionList"},
+        "backups": {"$ref": "#/$defs/optionList"},
+        "ownerKeys": {"$ref": "#/$defs/optionList"},
+        "enrollment": {"$ref": "#/$defs/optionList"},
+        "delivery": {"$ref": "#/$defs/optionList"},
+        "updates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "name", "summary"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/$defs/id"},
+              "kind": {"enum": ["state", "programs", "service", "restart"]},
+              "name": {"$ref": "#/$defs/text"},
+              "summary": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+    "questions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "text", "help", "answers"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "text": {"$ref": "#/$defs/text"},
+          "help": {"$ref": "#/$defs/text"},
+          "answers": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "required": ["id", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "id": {"$ref": "#/$defs/id"},
+                "text": {"$ref": "#/$defs/text"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/scenario"}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"},
+    "text": {"type": "string", "minLength": 1},
+    "ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "optionList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "summary"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "#/$defs/id"},
+          "name": {"$ref": "#/$defs/text"},
+          "summary": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "recommendations", "steps", "templates", "specification"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["built", "specified"]},
+        "summary": {"$ref": "#/$defs/text"},
+        "answers": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/id"}
+        },
+        "setup": {"$ref": "#/$defs/id"},
+        "reach": {"$ref": "#/$defs/ids"},
+        "storage": {"$ref": "#/$defs/ids"},
+        "backups": {"$ref": "#/$defs/ids"},
+        "ownerKey": {"$ref": "#/$defs/id"},
+        "alternatives": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "setup": {"$ref": "#/$defs/ids"},
+            "reach": {"$ref": "#/$defs/ids"},
+            "storage": {"$ref": "#/$defs/ids"},
+            "backups": {"$ref": "#/$defs/ids"},
+            "ownerKey": {"$ref": "#/$defs/ids"}
+          }
+        },
+        "enrollment": {"$ref": "#/$defs/ids"},
+        "delivery": {"$ref": "#/$defs/ids"},
+        "updates": {
+          "type": "object",
+          "required": ["state", "programs", "service", "restart"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"$ref": "#/$defs/ids"},
+            "programs": {"$ref": "#/$defs/ids"},
+            "service": {"$ref": "#/$defs/ids"},
+            "restart": {"$ref": "#/$defs/ids"}
+          }
+        },
+        "recommendations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["title", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "title": {"$ref": "#/$defs/text"},
+              "text": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "templates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["file", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "file": {"$ref": "#/$defs/text"},
+              "text": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "specification": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"}
+        }
+      }
+    }
+  }
+}
