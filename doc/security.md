@@ -2359,6 +2359,25 @@ service. No option below gives anyone a vault's content.
 | `github` | GitHub and the repository's collaborators: ciphertext, commits with times and sizes; while parallel access is on, also the devices' own tokens | GitHub, the repository's administrators, the server's token expiring |
 | `path` (a NAS) | the NAS's administrators and anyone with the share: ciphertext and records | the NAS's administrators |
 
+**What the cloud provider sees in `object` storage.** The bucket holds, per
+realm under `clients/<client>/realms/<realm>/`, the vault files as the
+devices encrypted them (`blobs/<sha256>`) and each vault's index
+(`index/<vault>.json`): its kept versions' write records, which name the
+blob hashes, sizes, version numbers, the writing device's id, the times
+and the devices' signatures. So the provider, and anyone the bucket policy
+or the account lets in, sees the client and realm ids and vault paths (in
+the keys), how many vaults there are, how large they are, when and by
+which device each was written, and the request log (the server's address,
+times, volumes). It sees no secret, no key and no entry name: nothing in
+the bucket opens a vault. It can deny service (delete or withhold
+objects) and roll a vault back to a version it kept; the devices notice a
+rollback by the version they last saw (rollback protection) and the
+server's own write records, and versioning lets the owner bring an
+overwritten object back. The server's own state (its keys, realm table,
+device lists and secret store with the bucket's access keys) never goes
+into the bucket. With `credentials: role` no access key is kept at all;
+the bucket policy should name the server's identity alone.
+
 **Backups:**
 
 | Backup | Exposes what, to whom | Who can deny a restore |

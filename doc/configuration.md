@@ -797,6 +797,11 @@ top-level sections.
 | `owner.publicKey` | base64 | none | the owner's composite public key when the owner key is kept elsewhere; unset: the server makes it in `keys/owner-key.json` |
 | `owner.loopbackOnly` | bool | `false` | owner requests only from the loopback address |
 | `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), tenancy (`tenancy.json`), secret store (`secrets.json`), realms (`clients/<client>/realms/<realm>/`) and uploads |
+| `storage.object.endpoint` | URL | none | **[D]** the S3-compatible service of the server's bucket for `object` realms (protocol.md 6.24): Amazon S3, Google Cloud Storage (`https://storage.googleapis.com`, HMAC keys), MinIO; unset (no `storage.object`): no `object` realm |
+| `storage.object.bucket` | text | none | **[D]** the server's own bucket; each realm under `clients/<client>/realms/<realm>/` |
+| `storage.object.region` | text | `us-east-1` | **[D]** the region the signatures name (`auto` for Google Cloud Storage) |
+| `storage.object.pathStyle` | bool | `true` | **[D]** `<endpoint>/<bucket>/<key>` (MinIO); `false`: `<bucket>.<host>/<key>` |
+| `storage.object.credentials` | `keys` or `role` | `keys` | **[D]** `keys`: the access keys kept in the secret store (`tom_secrets_relay storage object-keys`, from `TSM_OBJECT_ACCESS_KEY_ID` and `TSM_OBJECT_SECRET_ACCESS_KEY`); `role`: the AWS role the server runs under (ECS task or EC2 instance) |
 
 ```yaml
 port: 47910
