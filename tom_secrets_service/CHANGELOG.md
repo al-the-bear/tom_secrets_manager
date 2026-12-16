@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.70.0
+
+- The process hardening moved to `tom_secrets_client` 0.2.62
+  (`package:tom_secrets_client/hardening.dart`), which the tsm server shares;
+  this package re-exports it unchanged, and its tests moved with it.
+
 ## 0.69.0
 
 - The invitation mode reaches a server through its tunnel (protocol.md

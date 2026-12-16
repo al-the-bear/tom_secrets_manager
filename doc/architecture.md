@@ -454,7 +454,9 @@ All files are in `lib/src/`, all tests in `test/`.
 ### `tom_secrets_service`
 
 The executable is `bin/tom_secrets_service.dart`. It hardens the process
-(`tomSecretsHardenProcess`, `lib/src/hardening.dart`). Installed for the
+(`tomSecretsHardenProcess`, `tom_secrets_client`'s
+`package:tom_secrets_client/hardening.dart`, which the tsm server shares).
+Installed for the
 system on Linux (`TomSecretsSystemMode`, `lib/src/system_mode.dart`), it
 takes the user's identity key with the group `tsm-identity`'s rights and
 drops the group for good. It then reads one line from its standard input:
@@ -603,7 +605,8 @@ flowchart LR
   no core. Tests: `pairing_mode_test.dart`, `pairing_service_test.dart`.
 - **Logs.** `TomSecretsLog` (`lib/src/log.dart`) is the operational log;
   `TomSecretsAuditLog` (`lib/src/audit.dart`) the encrypted audit log.
-- **Hardening.** `tomSecretsHardenProcess`. Test: `hardening_test.dart`.
+- **Hardening.** `tomSecretsHardenProcess`, from `tom_secrets_client`'s
+  `hardening.dart` (re-exported). Test: the client's `hardening_test.dart`.
 
 Tests live in `test/`, with a running service built by
 `test/support/setup.dart` and raw frames by `test/support/raw_client.dart`.

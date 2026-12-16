@@ -753,7 +753,7 @@ Only the device settings' switch `quickUnlockPin` is written.
 | `TomSecretsLockTimer`, `TomSecretsIdleSource` | the lock policy's timer and the input idle time |
 | `TomSecretsConnection` | one framed connection; secret answers through `tomSecretsSecretFrame` |
 | `TomSecretsLog` | the operational log |
-| `tomSecretsHardenProcess` | the process hardening |
+| `tomSecretsHardenProcess` | the process hardening (re-exported from `package:tom_secrets_client/hardening.dart`) |
 | `tomSecretsRunPairingMode` | the pairing mode |
 | `tomSecretsCheckGitHubToken` | the check of a renewed GitHub token |
 | `tomSecretsStartService`, `TomSecretsHandover`, `TomSecretsAdminClient`, `TomSecretsRuntime` | starting and administering the service (re-exported from `tom_secrets_client`) |
