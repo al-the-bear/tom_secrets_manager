@@ -28,6 +28,12 @@
 /// pairing mode (`tomSecretsRunPairingMode`): it receives a pairing, sets
 /// the machine up with the master password tsm sends, and ends (0 set up,
 /// 2 the handover cannot be used, 6 the pairing failed, 7 the setup failed).
+/// Started by `tsm invite` with an invitation handover, it runs the
+/// invitation mode (`tomSecretsRunInvitationMode`): it redeems the
+/// invitation with the code tsm sends and writes the realm's primary with
+/// the master password, and ends (0 admitted, 2 the handover cannot be
+/// used, 3 tsm stopped, 6 the redemption failed, 7 a primary is there or
+/// the write failed).
 library;
 
 import 'dart:async';
@@ -162,6 +168,25 @@ Future<void> main() async {
         answer: (m) => stdout.writeln(jsonEncode(m)),
         keychain: keychain,
         systemIdentityKey: systemKey,
+      );
+      await stdout.flush();
+      exit(code);
+    }
+    // `tsm invite` (protocol.md 6.19): the invitation mode admits this
+    // device to a tsm server and writes the realm's primary, then ends.
+    final invitation = TomSecretsInvitationHandover.fromJson(first);
+    if (invitation != null) {
+      if (system != null &&
+          !_samePath(invitation.dataDirectory, system.dataDirectory)) {
+        throw FormatException(
+          'a system-installed service takes invitations only for the user\'s '
+          'own data directory (${system.dataDirectory})',
+        );
+      }
+      final code = await tomSecretsRunInvitationMode(
+        invitation,
+        lines: lines,
+        answer: (m) => stdout.writeln(jsonEncode(m)),
       );
       await stdout.flush();
       exit(code);

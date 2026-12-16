@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.68.0
+
+- The invitation mode (protocol.md 6.19), `tsm invite`'s side in the
+  service executable (`tomSecretsRunInvitationMode`): the server's
+  identity key checked against the link before anything is sent, the
+  redemption with the code tsm sends (another after a wrong one while
+  tries are left), the realm's primary written with the new master
+  password, and the realm recorded in `invited-realms.json` (no secret).
+  A device that has a primary already is refused.
+- Builds on `tom_secrets_core` 0.2.86 (SPAKE2 from `tom_secrets_age`
+  0.3.0) and `tom_secrets_client` 0.2.60.
+
 ## 0.67.1
 
 - `host.keys.get` names a server's own token's reach (`server.token`,
