@@ -2179,7 +2179,7 @@ are held in memory.
 ## A tsm server and realms
 
 This section is specified and not built yet: protocol.md 4.8 and 6.15 to
-6.21 describe it, and the todos that build it follow. It says what the
+6.26 describe it, and the todos that build it follow. It says what the
 design protects against, so the code is held to it.
 
 ### Realms on a device
@@ -2296,6 +2296,69 @@ admins on any write the server did not make.
   copies, but writes do not reach the others until the realm moves;
 - a device of the realm that is compromised while unlocked: it signs
   writes and heads as that device until its admins revoke it.
+
+### Deployment setups compared
+
+A tsm server runs where its owner chooses (protocol.md 6.22 to 6.26),
+and every choice keeps the same trust: devices pin the server's identity
+key and are admitted by an invitation's link and code, vaults stay
+encrypted with keys only the client's devices hold. What the choice
+changes is who sees metadata, who holds ciphertext, and who can stop the
+service. No option below gives anyone a vault's content.
+
+**Where the server runs:**
+
+| Setup | Exposes what, to whom | Who can deny service |
+| --- | --- | --- |
+| S1 operator-run, internet-facing | the operator: every client's metadata (ids, names, sizes, times, which device wrote) and ciphertext; the hosting provider: the machine's disk and traffic volumes; anyone on the internet: that the server exists | the operator, the hosting provider, the network (and a denial-of-service attack the relay's blocks limit) |
+| S2 operator-run in a public cloud | as S1, and the cloud provider: the disks, buckets and logs of the account | the operator, the cloud provider, the network |
+| S3 client-run in the client's cloud | the client's own administrators and its cloud provider; no operator | the client's administrators, the cloud provider |
+| S4 client-run on premises, not reachable | the client's administrators only | the client's administrators and network |
+| S5 operator's server at the client | the operator (remote management: metadata, what the server logs) and the client's administrators (the machine, its disks and network) | the operator, the client's administrators |
+
+**How devices reach it:**
+
+| Reach | Exposes what, to whom | Who can deny service |
+| --- | --- | --- |
+| R1 direct HTTPS | the network path: the server's address, connection times and volumes (TLS hides the rest); the CA system issues the certificate, but a forged certificate fails at the identity key | the network path, the server's host |
+| R2 VPN or LAN | the VPN or LAN operator: addresses, times, volumes | the VPN's or LAN's operator |
+| R3 tunnel through a relay | the relay operator: which server id, when, how much, the devices' addresses; never a client, a realm or content (end to end to the server link key); run the relay yourself to keep an operator out | the relay operator, the server's outbound access |
+| R4 third-party tunnel | the tunnel provider (Cloudflare, Tailscale): the server's address, the devices' addresses, times, volumes; content is end to end encrypted to the server link key, though the provider terminates TLS | the tunnel provider |
+| R5 offline admission by files | whoever carries the files: that a device was admitted to a server; the files are sealed and the proof needs the code, so they admit nothing | whoever carries (or loses) the files; the device reaches the server later by R1 to R4 |
+
+**Where the vaults are stored:**
+
+| Storage | Exposes what, to whom | Who can deny service |
+| --- | --- | --- |
+| `local` | the server's administrators and its disk's provider: ciphertext, records, sizes, times | the server's administrators |
+| `object` | the cloud provider and anyone the bucket policy lets in (it should name the server's identity alone): ciphertext and records | the cloud provider, the account's administrators |
+| `github` | GitHub and the repository's collaborators: ciphertext, commits with times and sizes; while parallel access is on, also the devices' own tokens | GitHub, the repository's administrators, the server's token expiring |
+| `path` (a NAS) | the NAS's administrators and anyone with the share: ciphertext and records | the NAS's administrators |
+
+**Backups:**
+
+| Backup | Exposes what, to whom | Who can deny a restore |
+| --- | --- | --- |
+| B1 pull over the VPN into a private repository | the pulling machine, the repository's host (GitHub) and collaborators: the export, client names included | the repository's host, whoever can delete it |
+| B2 snapshots and bucket versioning, a copy elsewhere | the cloud provider (both accounts or regions): the export, client names included | the cloud provider; a copy in another account survives the first account's loss |
+| B3 sealed to the owner's backup keys | nothing but a size and a time, wherever it lies; the backup key on the owner's emergency sheet opens it | the place it lies (keep two), and losing the emergency sheet |
+| B4 the per-realm GitHub mirror | GitHub: one realm's ciphertext and commits | GitHub |
+| B5 into the client's storage only (S5) | the client's administrators; with an optional B3 copy the operator holds only a sealed file | the client's administrators |
+
+**Who holds the owner key:**
+
+| Owner key | Exposes what, to whom | Who can deny service |
+| --- | --- | --- |
+| K1 the operator | the operator administers clients and sees metadata; never content | the operator (suspends or removes clients) |
+| K2 the client | the client administers its own server | the client |
+| K3 both, M of N | no single holder can admit or remove a client or change the policies; each sees the proposals | any group of holders reaching the threshold; a holder refusing to sign blocks changes, not service |
+| K4 wrapped by a cloud KMS | the cloud provider and whoever administers the KMS key or the server's cloud identity can use the keys; a copied server cannot start elsewhere | the cloud provider, the KMS key's administrators |
+
+No backup holds a vault key, a master password, a GitHub realm's token or
+the server's or owner's secret key, so a stolen backup is ciphertext with
+(except B3) its metadata. The owner key, whoever holds it, admits and
+removes clients and sees metadata; it never reads a vault, signs a device
+list or writes into a realm.
 
 ## The threat model
 
