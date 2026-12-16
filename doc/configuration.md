@@ -72,6 +72,7 @@ way.
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
 | `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
+| `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 | `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
@@ -925,6 +926,7 @@ Kept by the mobile app in its preferences.
 | `mobile.device` | set at setup | — | this device's name |
 | `mobile.tokenExpires` | — | JSON of `owner/repo` to date | the GitHub tokens' expiry, for the reminder two weeks ahead |
 | `mobile.vaultVersions` | — | JSON of locator to version | the highest version seen of each vault (protocol.md 6.8): no older file is taken as current |
+| `mobile.headBook` | — | JSON | **[D]** what the phone knows of the tsm server realms' head logs (protocol.md 6.21): the tree heads verified, the heads seen, the split views found; no secret |
 
 A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
 when the device's limit is not known) is refused at the unlock, not opened.
