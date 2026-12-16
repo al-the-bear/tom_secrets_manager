@@ -2431,8 +2431,17 @@ rollback by the version they last saw (rollback protection) and the
 server's own write records, and versioning lets the owner bring an
 overwritten object back. The server's own state (its keys, realm table,
 device lists and secret store with the bucket's access keys) never goes
-into the bucket. With `credentials: role` no access key is kept at all;
-the bucket policy should name the server's identity alone.
+into the bucket: its keys stay in its storage directory, the rest in its
+database. Whoever runs a database several instances share (MariaDB or
+PostgreSQL, protocol.md 6.24) sees the client ids, names, policies and
+admin lists, the realm records, device lists and invitations (ids, keys'
+public halves, times), never a secret: the secret store's entries are
+sealed under a key derived from the identity key. A writer to that
+database can deny service or change the tenancy (a client's policy, its
+admin list, a vault's device list) as the server itself could: give the
+server's instances alone access to it, as to its storage directory.
+With `credentials: role` no access key is kept at all; the bucket policy
+should name the server's identity alone.
 
 **Backups:**
 
