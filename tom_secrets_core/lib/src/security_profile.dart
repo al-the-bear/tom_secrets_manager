@@ -16,9 +16,9 @@
 /// relaxation off ([tomSecretsEffectiveRelaxations]).
 library;
 
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'device_records.dart';
 import 'metadata.dart';
-import 'signed_objects.dart';
 
 /// A device's security profile.
 enum TomSecretsSecurityProfile {

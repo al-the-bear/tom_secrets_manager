@@ -9,9 +9,6 @@
   - [TomSecretsRecordedHost](#tomsecretsrecordedhost)
   - [TomSecretsTrust](#tomsecretstrust)
   - [TomSecretsClientTokenRecord](#tomsecretsclienttokenrecord)
-  - [TomSecretsSignedLabels](#tomsecretssignedlabels)
-  - [TomSecretsApproverPublicKey](#tomsecretsapproverpublickey)
-  - [TomSecretsApproverKey](#tomsecretsapproverkey)
   - [TomSecretsSignedKind](#tomsecretssignedkind)
   - [TomSecretsGrantStore](#tomsecretsgrantstore)
   - [TomSecretsGrantsGroup](#tomsecretsgrantsgroup)
@@ -117,9 +114,6 @@ Object
 ├── TomSecretsRecordedHost
 ├── TomSecretsTrust
 ├── TomSecretsClientTokenRecord
-├── TomSecretsSignedLabels
-├── TomSecretsApproverPublicKey
-├── TomSecretsApproverKey
 ├── TomSecretsSignedKind (enum)
 ├── TomSecretsGrantStore
 ├── TomSecretsGrantsGroup
@@ -345,89 +339,6 @@ What a host keeps of a client token: its `hash`, when it was `created`, and the 
 | Method | Return Type | Description |
 | --- | --- | --- |
 | `toJson()` | `Map<String, Object?>` | The stored JSON. |
-
----
-
-### TomSecretsSignedLabels
-
-The domain labels of the signed objects.
-
-**Kind:** `abstract final class`
-
-#### Static Properties
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `grant` | `String` | A grant. |
-| `grantExpiring` | `String` | A grant with an expiry (`expires`), `tsm-grant-v2`: a grant naming one is signed and checked under it (`tomSecretsSignedLabelOf`). |
-| `grantUnit` | `String` | A grant pinned to the systemd unit its program runs in (`unit`, protocol.md 7.3), `tsm-grant-v3`: a grant naming one is signed under it, so no version that does not check the unit takes it. |
-| `revoke` | `String` | A revocation. |
-| `approval` | `String` | An approval record. |
-| `keyChange` | `String` | A key-change statement. |
-| `approverKey` | `String` | An approver key's id. |
-| `deviceChange` | `String` | **[C]** An approved device change: a revocation, a slot key set by hand, a pairing forgotten (`tsm-devicechange-v1`). |
-| `waiting` | `String` | The waiting requests a host publishes for its approvers, signed by its own approver key (`tsm-waiting-v1`). |
-| `hostKeys` | `String` | A server's key file, signed by the approver that wrote it (`tsm-hostkeys-v1`). |
-| `share` | `String` | **[C]** A share's body, signed by its sender's member signing key (`tsm-share-v2`). |
-| `securityProfile` | `String` | A device's security profile, signed by the approver device that set it (`tsm-profile-v1`). |
-| `auditHead` | `String` | The head of a device's audit chain, signed by its own approver key (`tsm-audithead-v1`, protocol.md 7.7). |
-
----
-
-### TomSecretsApproverPublicKey
-
-The public half of an approver key, as a host records it at pairing.
-
-**Kind:** `final class`
-
-#### Constructors
-
-| Constructor | Kind | Description |
-| --- | --- | --- |
-| `TomSecretsApproverPublicKey(ed25519, mlDsa65)` | — | The key of `ed25519` (32 bytes) and `mlDsa65` (1,952 bytes). |
-| `TomSecretsApproverPublicKey.fromJson(json)` | factory | From `toJson`. |
-
-#### Properties
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `ed25519` | `Uint8List` | The Ed25519 public key. |
-| `mlDsa65` | `Uint8List` | The ML-DSA-65 public key. |
-| `keyId` | `String` | Its key id. |
-
-#### Methods
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `toJson()` | `Map<String, Object?>` | `{ed25519, mlDsa65}` in base64. |
-
----
-
-### TomSecretsApproverKey
-
-An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from two 32-byte seeds (which the device settings keep).
-
-**Kind:** `final class`
-
-#### Static Methods
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `fromSeeds(ed25519Seed, mlDsaSeed)` | `Future<TomSecretsApproverKey>` | The pair from its seeds. |
-
-#### Properties
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `publicKey` | `TomSecretsApproverPublicKey` | The public half. |
-| `keyId` | `String` | Its key id. |
-
-#### Methods
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `sign(label, bytes)` | `Future<List<Map<String, Object?>>>` | The two signature items of `bytes` under `label` (9.3): Ed25519, and ML-DSA-65 hedged with `label` as its context. |
-| `signObject(label, object)` | `Future<Map<String, Object?>>` | `object` (of `label`) with its `signatures` made by this key. |
 
 ---
 
@@ -2324,7 +2235,6 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsRelayStaleAfter` | `Duration` | **[C]** How old a pairing folder may get before the next host deletes it: one hour. |
 | `tomSecretsLinkIdPattern` | `RegExp` | **[C]** What a link id (and a channel id) is: 8–128 of `A-Z a-z 0-9 _ -`. |
 | `tomSecretsLinkKeyMigration` | `Duration` | How long a device's previous approval-link key stays in use for the hosts its new key has not reached yet. |
-| `tomSecretsSignedFields` | `Map<String, List<String>>` | The members of each signed object, in the order they are signed (9.4). |
 | `tomSecretsDecisions` | `List<String>` | The decisions a prompt or a token carries. |
 | `tomSecretsPromptDecisions` | `List<String>` | The decisions a prompt is answered with: `tomSecretsDecisions` and `confirm` (a grant that confirms each use). |
 | `tomSecretsLinkProtocolName` | `String` | The protocol name hashed into the handshake. |
@@ -2376,19 +2286,6 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | --- | --- | --- |
 | `tomSecretsClientTokenId` | `String tomSecretsClientTokenId(String hash)` | A client token's id: the first 16 bytes, in lower-case hex, of its `hash`; the approving device derives it from the token, and the host checks the grant's `exe-token <path> <tokenId>` against the token it is sent. |
 | `tomSecretsClientTokenHash` | `String tomSecretsClientTokenHash(List<int> token)` | A client token's hash: SHA-256(lps("tsm-client-token-v1") \|\| token), hex. |
-| `tomSecretsLp` | `Uint8List tomSecretsLp(List<int> bytes)` | `lp(x)`: the length of `bytes` as 4 bytes big-endian, then the bytes. |
-| `tomSecretsLps` | `Uint8List tomSecretsLps(String text)` | `lp` of a text's UTF-8. |
-| `tomSecretsLpList` | `Uint8List tomSecretsLpList(List<String> items)` | A list: its item count as 4 bytes big-endian, then `lps` of each item. |
-| `tomSecretsPinText` | `String tomSecretsPinText(Object? pin)` | The text a `pin` member is signed as: `hash`, `off`, `relaxed:<relaxedUntil>`, or empty when absent. |
-| `tomSecretsSignedBytes` | `Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). |
-| `tomSecretsApproverKeyId` | `String tomSecretsApproverKeyId(List<int> ed25519, List<int> mlDsa65)` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). |
-| `tomSecretsVerifiedBy` | `Future<bool> tomSecretsVerifiedBy(TomSecretsApproverPublicKey key, String label, Uint8List bytes, List<Map<String, Object?>> signatures)` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). |
-| `tomSecretsSignedLabelOf` | `String tomSecretsSignedLabelOf(String label, Map<String, Object?> object)` | The label `object` is signed under as an object of `label`: a grant naming `unit` is a `grantUnit`, one naming `expires` a `grantExpiring`, every other object its `label`. `signObject` and `tomSecretsAcceptedBy` use it. |
-| `tomSecretsGrantUnit` | `String? tomSecretsGrantUnit(Map<String, Object?> object)` | The systemd unit the grant `object` is pinned to (`unit`, protocol.md 7.3), or null for a grant without one. |
-| `tomSecretsGrantExpiry` | `DateTime? tomSecretsGrantExpiry(Map<String, Object?> object)` | When the grant `object` expires, or null for one without an expiry. |
-| `tomSecretsGrantExpired` | `bool tomSecretsGrantExpired(Map<String, Object?> object, DateTime now)` | Whether the grant has expired at `now`. |
-| `tomSecretsAcceptedBy` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(String label, Map<String, Object?> object, Iterable<TomSecretsApproverPublicKey> recorded)` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. |
-| `tomSecretsAcceptKeyChange` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(Map<String, Object?> statement, TomSecretsApproverPublicKey oldKey)` | The new key of a key-change `statement` when it is accepted (9.4): its old key is `oldKey`, `newKeyId` is the id of the keys it carries, and the old and the new key both signed it with both algorithms. Null otherwise. |
 | `tomSecretsBase32` | `String tomSecretsBase32(List<int> bytes)` | RFC 4648 base32 of `bytes`, upper case, without padding. |
 | `tomSecretsRequestDigest` | `Uint8List tomSecretsRequestDigest(Map<String, Object?> identity, List<String> refs)` | The request digest (9.5): what the waiting request is, from the identity's `kind`, `exe`, `interpreter`, `script`, `cwd`, `uid` and `args` and the references in canonical form. |
 | `tomSecretsApprovalCode` | `String tomSecretsApprovalCode(String host, String approvalId, Map<String, Object?> identity, List<String> refs)` | The approval code (9.5): the first ten base32 characters of SHA-256(lps("tsm-approval-code-v1") \|\| lps(host) \|\| lps(approvalId) \|\| requestDigest). |

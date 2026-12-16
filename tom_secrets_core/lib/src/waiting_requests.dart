@@ -19,8 +19,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'outer.dart';
-import 'signed_objects.dart';
 
 /// The folder beside the primary vault the waiting requests go to.
 const String tomSecretsWaitingFolder = 'waiting';

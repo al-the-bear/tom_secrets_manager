@@ -340,9 +340,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsRecordedHost` | final class | A host this device approves for (recorded at pairing on the approver). | [→](api_summary_sharing.md#tomsecretsrecordedhost) |
 | `TomSecretsTrust` | final class | A device's trust material. | [→](api_summary_sharing.md#tomsecretstrust) |
 | `TomSecretsClientTokenRecord` | final class | What a host keeps of a client token: its `hash`, when it was `created`, and the identity of the client that first and last brought it in `hello.clientToken` (so access can later be narrowed to it). | [→](api_summary_sharing.md#tomsecretsclienttokenrecord) |
-| `TomSecretsSignedLabels` | abstract final class | The domain labels of the signed objects. | [→](api_summary_sharing.md#tomsecretssignedlabels) |
-| `TomSecretsApproverPublicKey` | final class | The public half of an approver key, as a host records it at pairing. | [→](api_summary_sharing.md#tomsecretsapproverpublickey) |
-| `TomSecretsApproverKey` | final class | An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from two 32-byte seeds (which the device settings keep). | [→](api_summary_sharing.md#tomsecretsapproverkey) |
+| `TomSecretsSignedLabels` | abstract final class | The domain labels of the signed objects. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretssignedlabels) |
+| `TomSecretsApproverPublicKey` | final class | The public half of an approver key, as a host records it at pairing. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverpublickey) |
+| `TomSecretsApproverKey` | final class | An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from two 32-byte seeds (which the device settings keep). | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverkey) |
 | `TomSecretsSignedKind` | enum | The kind of a signed object in the grants group. | [→](api_summary_sharing.md#tomsecretssignedkind) |
 | `TomSecretsGrantStore` | abstract interface class | Where the signed objects of a host's allow list are kept. | [→](api_summary_sharing.md#tomsecretsgrantstore) |
 | `TomSecretsGrantsGroup` | final class | The grants group of a primary vault `file`. | [→](api_summary_sharing.md#tomsecretsgrantsgroup) |
@@ -441,15 +441,15 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | --- | --- | --- |
 | `tomSecretsClientTokenId` | A client token's id: the first 16 bytes, in lower-case hex, of its `hash`; the approving device derives it from the token, and the host checks the grant's `exe-token <path> <tokenId>` against the token it is sent. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsClientTokenHash` | A client token's hash: SHA-256(lps("tsm-client-token-v1") \|\| token), hex. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLp` | `lp(x)`: the length of `bytes` as 4 bytes big-endian, then the bytes. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLps` | `lp` of a text's UTF-8. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLpList` | A list: its item count as 4 bytes big-endian, then `lps` of each item. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsPinText` | The text a `pin` member is signed as: `hash`, `off`, `relaxed:<relaxedUntil>`, or empty when absent. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsSignedBytes` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). | [→](api_summary_sharing.md#functions) |
-| `tomSecretsApproverKeyId` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). | [→](api_summary_sharing.md#functions) |
-| `tomSecretsVerifiedBy` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). | [→](api_summary_sharing.md#functions) |
-| `tomSecretsAcceptedBy` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. | [→](api_summary_sharing.md#functions) |
-| `tomSecretsAcceptKeyChange` | The new key of a key-change `statement` when it is accepted (9.4): its old key is `oldKey`, `newKeyId` is the id of the keys it carries, and the old and the new key both signed it with both algorithms. | [→](api_summary_sharing.md#functions) |
+| `tomSecretsLp` | `lp(x)`: the length of `bytes` as 4 bytes big-endian, then the bytes. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsLps` | `lp` of a text's UTF-8. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsLpList` | A list: its item count as 4 bytes big-endian, then `lps` of each item. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsPinText` | The text a `pin` member is signed as: `hash`, `off`, `relaxed:<relaxedUntil>`, or empty when absent. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsSignedBytes` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsApproverKeyId` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsVerifiedBy` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsAcceptedBy` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsAcceptKeyChange` | The new key of a key-change `statement` when it is accepted (9.4): its old key is `oldKey`, `newKeyId` is the id of the keys it carries, and the old and the new key both signed it with both algorithms. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsBase32` | RFC 4648 base32 of `bytes`, upper case, without padding. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRequestDigest` | The request digest (9.5): what the waiting request is, from the identity's `kind`, `exe`, `interpreter`, `script`, `cwd`, `uid` and `args` and the references in canonical form. | [→](api_summary_sharing.md#functions) |
 | `tomSecretsWaitingPath` | A host's waiting-requests file, `waiting/<host>.tsmx`. | [→](api_summary_sharing.md#functions) |
@@ -547,7 +547,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | Variable | Type | Description | Link |
 | --- | --- | --- | --- |
 | `tomSecretsLinkKeyMigration` | `Duration` | How long a device's previous approval-link key stays in use for the hosts its new key has not reached yet. | [→](api_summary_sharing.md#constants) |
-| `tomSecretsSignedFields` | `Map<String, List<String>>` | The members of each signed object, in the order they are signed (9.4). | [→](api_summary_sharing.md#constants) |
+| `tomSecretsSignedFields` | `Map<String, List<String>>` | The members of each signed object, in the order they are signed (9.4). | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-constants) |
 | `tomSecretsDecisions` | `List<String>` | The decisions a prompt or a token carries. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsPromptDecisions` | `List<String>` | The decisions a prompt is answered with. | [→](api_summary_sharing.md#constants) |
 | `tomSecretsLinkProtocolName` | `String` | The protocol name hashed into the handshake. | [→](api_summary_sharing.md#constants) |
@@ -749,8 +749,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | --- | --- | --- |
 | `TomSecretsAdminLink` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsadminlink) |
 | `TomSecretsApprovalChannel` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsapprovalchannel) |
-| `TomSecretsApproverKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsapproverkey) |
-| `TomSecretsApproverPublicKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsapproverpublickey) |
+| `TomSecretsApproverKey` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverkey) |
+| `TomSecretsApproverPublicKey` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverpublickey) |
 | `TomSecretsAutoTypeAction` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsautotypeaction) |
 | `TomSecretsAutoTypeCandidate` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsautotypecandidate) |
 | `TomSecretsAutoTypeDelay` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsautotypedelay) |
@@ -952,7 +952,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsShareSignature` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharesignature) |
 | `TomSecretsShareTrust` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssharetrust) |
 | `TomSecretsSignedKind` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssignedkind) |
-| `TomSecretsSignedLabels` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssignedlabels) |
+| `TomSecretsSignedLabels` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretssignedlabels) |
 | `TomSecretsSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssiteurl) |
 | `TomSecretsSocketChannel` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssocketchannel) |
 | `TomSecretsSpake2` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsspake2) |
@@ -1001,13 +1001,13 @@ The library also re-exports the KDBX types the service and the apps handle from 
 
 | Name | Module | Link |
 | --- | --- | --- |
-| `tomSecretsAcceptedBy` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsAcceptKeyChange` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsAcceptedBy` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsAcceptKeyChange` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsAddMember` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsAddMemberKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsAdminLinkKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsApprovalCode` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsApproverKeyId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsApproverKeyId` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsAsciiHost` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsAutoTypeCandidates` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsAutoTypeEnabled` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
@@ -1094,9 +1094,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsLinkFrame` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsLinkRekey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsLooksLikeShare` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLp` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLpList` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsLps` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsLp` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsLpList` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
+| `tomSecretsLps` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsMarkMemberChecked` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsMatchLogins` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMatchSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
@@ -1149,7 +1149,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPasswordStrength` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpKeyOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpPublicOf` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
-| `tomSecretsPinText` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsPinText` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsRead1PasswordCsv` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsRead1Pux` | Import and Export | [→](api_summary_import_export.md#functions) |
 | `tomSecretsReadBitwardenJson` | Import and Export | [→](api_summary_import_export.md#functions) |
@@ -1193,7 +1193,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsShareTrust` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSharingGroupOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsShortFingerprint` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
-| `tomSecretsSignedBytes` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsSignedBytes` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsSignedKindOf` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSignedObjectKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsSigningKeyId` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1211,7 +1211,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsUuidHex` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsVaultCredentials` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
 | `tomSecretsVaultKeyIds` | Key Files and Outer Encryption | [→](api_summary_protection.md#functions) |
-| `tomSecretsVerifiedBy` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsVerifiedBy` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsWaitingPath` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsWriteCertificate` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsWritePgpKey` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
@@ -1316,7 +1316,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsShareFormat` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsShareVersion` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsSharingGroup` | Vaults and Resolution | [→](api_summary_vaults.md#constants) |
-| `tomSecretsSignedFields` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
+| `tomSecretsSignedFields` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-constants) |
 | `tomSecretsWaitingFolder` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsWaitingMaxBytes` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |
 | `tomSecretsWaitingMaxRequests` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#constants) |

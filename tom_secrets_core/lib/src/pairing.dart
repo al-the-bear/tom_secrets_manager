@@ -27,14 +27,13 @@ import 'package:pointycastle/ecc/api.dart';
 import 'package:pointycastle/ecc/curves/secp256r1.dart';
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityKeyLength;
-import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'admin_link.dart' show tomSecretsRemotePairFrame, tomSecretsRemoteSocket;
 import 'approval_link.dart';
 import 'outer.dart' show TomSecretsSlotPublicKey;
 import 'pairing_words.dart';
 import 'relay.dart';
-import 'signed_objects.dart';
 import 'vault_version.dart';
 
 /// The pairing protocol's version (each side's first message carries it).

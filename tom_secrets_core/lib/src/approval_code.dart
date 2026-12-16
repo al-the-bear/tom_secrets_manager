@@ -13,7 +13,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_secrets_client/tom_secrets_client.dart'
     show TomSecretReference;
 
-import 'signed_objects.dart';
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 /// The decisions a prompt or a token carries.
 const List<String> tomSecretsDecisions = ['once', 'always', 'folder', 'never'];

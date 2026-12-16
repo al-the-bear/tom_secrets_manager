@@ -11,9 +11,9 @@ library;
 import 'dart:convert';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'mapping.dart';
-import 'signed_objects.dart';
 
 /// The kind of a signed object in the grants group.
 enum TomSecretsSignedKind {

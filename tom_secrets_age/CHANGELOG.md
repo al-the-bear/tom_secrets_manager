@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.3
+
+- The signed objects of protocol.md section 9 move here from
+  `tom_secrets_core` (which re-exports this package, so its users see the
+  same names): the length-prefixed encoding, approver keys and their ids,
+  signature lists, grants, revocations and key changes. The relay server
+  verifies device signatures with them without linking the vault format.
+- The tsm server's store objects (protocol.md 6.17, 9.4):
+  `TomSecretsStoreLabels`, `tomSecretsStoreFields`,
+  `tomSecretsStoreSignedBytes`, `tomSecretsSignStoreObject`,
+  `tomSecretsStoreSignedBy`; documents with object members signed as
+  canonical JSON (`tomSecretsCanonicalJson`,
+  `tomSecretsDocumentSignedBytes`).
+
 ## 0.1.2
 
 - `TomSecretsMemberKey.fromSeed`: the key of a 32-byte X-Wing seed, so a

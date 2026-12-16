@@ -28,12 +28,12 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'control_location.dart' show TomSecretsServerLayout;
 import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
 import 'security_profile.dart';
-import 'signed_objects.dart';
 import 'waiting_requests.dart' show tomSecretsWaitingPath;
 
 /// What [TomSecretsHostKeys._copy] leaves as it is.

@@ -26,9 +26,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'outer.dart';
-import 'signed_objects.dart';
 
 /// The `prev` of the first entry: 64 zeros.
 final String tomSecretsAuditGenesis = '0' * 64;
@@ -84,20 +84,6 @@ String tomSecretsAuditBatchPath(String host, int from, int to) {
   final to = int.parse(m[2]!);
   return from <= to ? (from: from, to: to) : null;
 }
-
-/// [value] as canonical JSON: object members sorted by name at every
-/// depth, no white space. Strings, numbers, booleans, null, lists and
-/// string-keyed maps only.
-String tomSecretsCanonicalJson(Object? value) => jsonEncode(_sorted(value));
-
-Object? _sorted(Object? v) => switch (v) {
-  final Map<dynamic, dynamic> m => {
-    for (final k in (m.keys.map((k) => '$k').toList()..sort()))
-      k: _sorted(m[k]),
-  },
-  final List<dynamic> l => [for (final e in l) _sorted(e)],
-  _ => v,
-};
 
 /// One shipped audit record: its [seq], the hash of the entry before it
 /// ([prev]) and the [record] (`TomSecretsAuditRecord.toJson`, never a

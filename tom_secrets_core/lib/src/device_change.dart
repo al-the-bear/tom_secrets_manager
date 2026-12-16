@@ -18,9 +18,9 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'device_records.dart';
 import 'outer.dart';
-import 'signed_objects.dart';
 
 /// **[C]** What a device change does.
 enum TomSecretsDeviceChangeAction {

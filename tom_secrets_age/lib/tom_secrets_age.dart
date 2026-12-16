@@ -13,3 +13,4 @@ library;
 export 'src/age.dart';
 export 'src/hkdf.dart';
 export 'src/recipient.dart';
+export 'src/signed_objects.dart';

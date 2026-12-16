@@ -438,3 +438,180 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(
       );
   return ok ? newKey : null;
 }
+
+/// **[D]** The labels of a tsm server's store objects (protocol.md 6.17,
+/// 6.18, 6.21, 9.4).
+abstract final class TomSecretsStoreLabels {
+  /// A device opening a store session.
+  static const auth = 'tsm-store-auth-v1';
+
+  /// A write record.
+  static const write = 'tsm-store-write-v1';
+
+  /// A vault's removal.
+  static const delete = 'tsm-store-delete-v1';
+
+  /// A device's signed head.
+  static const head = 'tsm-store-head-v1';
+
+  /// A vault's device list.
+  static const devices = 'tsm-store-devices-v1';
+
+  /// A client's admin list.
+  static const admins = 'tsm-store-admins-v1';
+
+  /// A client-admin request.
+  static const request = 'tsm-store-request-v1';
+}
+
+/// **[D]** The members of each store object, in the order they are signed
+/// (protocol.md 9.4).
+const Map<String, List<String>> tomSecretsStoreFields = {
+  TomSecretsStoreLabels.auth: [
+    'server',
+    'client',
+    'realm',
+    'device',
+    'keyId',
+    'nonce',
+    'clientNonce',
+    'time',
+  ],
+  TomSecretsStoreLabels.write: [
+    'server',
+    'client',
+    'realm',
+    'vault',
+    'version',
+    'previousBlob',
+    'blob',
+    'size',
+    'writer',
+    'written',
+  ],
+  TomSecretsStoreLabels.delete: [
+    'server',
+    'client',
+    'realm',
+    'vault',
+    'version',
+    'previousBlob',
+    'deleter',
+    'deleted',
+  ],
+  TomSecretsStoreLabels.head: [
+    'server',
+    'client',
+    'realm',
+    'vault',
+    'version',
+    'blob',
+    'device',
+    'time',
+  ],
+  TomSecretsStoreLabels.devices: [
+    'server',
+    'client',
+    'realm',
+    'vault',
+    'version',
+    'devices',
+    'admin',
+    'issued',
+  ],
+  TomSecretsStoreLabels.admins: [
+    'server',
+    'client',
+    'version',
+    'admins',
+    'writer',
+    'issued',
+  ],
+  TomSecretsStoreLabels.request: [
+    'server',
+    'client',
+    'device',
+    'body',
+    'nonce',
+    'time',
+  ],
+};
+
+/// [value] as canonical JSON: object members sorted by name at every
+/// depth, no whitespace (protocol.md 6.23).
+String tomSecretsCanonicalJson(Object? value) => jsonEncode(_canonical(value));
+
+Object? _canonical(Object? value) => switch (value) {
+  final Map m => {
+    for (final k in (m.keys.map((k) => '$k').toList()..sort()))
+      k: _canonical(m[k]),
+  },
+  final List l => [for (final e in l) _canonical(e)],
+  _ => value,
+};
+
+/// The text a member of a document is signed as: a string itself, a number
+/// or boolean its decimal text, an object or array its canonical JSON, an
+/// absent member empty.
+String tomSecretsMemberText(Object? value) => switch (value) {
+  null => '',
+  final String s => s,
+  final num n => '$n',
+  final bool b => '$b',
+  _ => tomSecretsCanonicalJson(value),
+};
+
+/// The signed bytes of the document [object] under [label]: `lps(label)`,
+/// then `lps` of each of [fields] as [tomSecretsMemberText] writes it.
+Uint8List tomSecretsDocumentSignedBytes(
+  String label,
+  Map<String, Object?> object,
+  List<String> fields,
+) {
+  final out = BytesBuilder()..add(tomSecretsLps(label));
+  for (final name in fields) {
+    out.add(tomSecretsLps(tomSecretsMemberText(object[name])));
+  }
+  return out.toBytes();
+}
+
+/// The signed bytes of the store object [object] of [label]
+/// ([TomSecretsStoreLabels]).
+Uint8List tomSecretsStoreSignedBytes(
+  String label,
+  Map<String, Object?> object,
+) => tomSecretsDocumentSignedBytes(
+  label,
+  object,
+  tomSecretsStoreFields[label] ?? (throw ArgumentError.value(label, 'label')),
+);
+
+/// Whether [object] (a store object of [label]) carries the signatures of
+/// [key] with both algorithms (9.3).
+Future<bool> tomSecretsStoreSignedBy(
+  String label,
+  Map<String, Object?> object,
+  TomSecretsApproverPublicKey key,
+) async {
+  final Uint8List bytes;
+  try {
+    bytes = tomSecretsStoreSignedBytes(label, object);
+  } on Object {
+    return false;
+  }
+  return tomSecretsVerifiedBy(key, label, bytes, _signaturesOf(object));
+}
+
+/// [object] (a store object of [label]) with its `signatures` made by
+/// [key].
+Future<Map<String, Object?>> tomSecretsSignStoreObject(
+  TomSecretsApproverKey key,
+  String label,
+  Map<String, Object?> object,
+) async => {
+  ...object,
+  'signatures': await key.sign(
+    label,
+    tomSecretsStoreSignedBytes(label, object),
+  ),
+};

@@ -71,7 +71,6 @@ export 'src/security_profile.dart';
 export 'src/share.dart';
 export 'src/shared_vault.dart';
 export 'src/service_identity.dart';
-export 'src/signed_objects.dart';
 export 'src/ssh_agent.dart';
 export 'src/ssh_key.dart';
 export 'src/ssh_private_key.dart';

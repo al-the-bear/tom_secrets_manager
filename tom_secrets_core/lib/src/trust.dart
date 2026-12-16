@@ -14,11 +14,11 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'approval_link.dart';
 import 'outer.dart';
 import 'relay_link.dart';
-import 'signed_objects.dart';
 
 Uint8List _random(int n) {
   final r = Random.secure();

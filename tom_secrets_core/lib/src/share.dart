@@ -42,7 +42,6 @@ import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'mapping.dart';
 import 'member_keys.dart';
-import 'signed_objects.dart';
 
 /// The `format` of a share's JSON document.
 const tomSecretsShareFormat = 'tsm.share';
