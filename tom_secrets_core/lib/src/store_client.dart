@@ -369,6 +369,7 @@ final class TomSecretsStoreClient {
     );
     lastMode = answer['mode'] as String?;
     lastParallel = answer['parallel'] == true;
+    lastTreeHead = (answer['sth'] as Map?)?.cast<String, Object?>();
     return {
       for (final h in (answer['heads'] as List? ?? const []))
         if (h is Map && h['vault'] is String)
@@ -383,6 +384,72 @@ final class TomSecretsStoreClient {
   /// **[D]** Whether the last [heads] said devices may still reach the
   /// realm's repository directly (parallel access, protocol.md 6.20).
   bool lastParallel = false;
+
+  /// **[D]** The tree head of the realm's head log the last [heads]
+  /// answered, or null when the server keeps no head log (protocol.md
+  /// 6.21).
+  Map<String, Object?>? lastTreeHead;
+
+  /// **[D]** The head log's proofs (`store.log.proof`, protocol.md 6.21):
+  /// the consistency proof from [from] leaves to [to] and the audit path of
+  /// each of [leaves] (hex leaf hashes) in the tree of [to] leaves. Answers
+  /// `{sth, consistency[], inclusion[{leaf, index, path[]}]}`.
+  Future<Map<String, Object?>> logProof(
+    TomSecretsStoreClientSession session, {
+    required int from,
+    required int to,
+    List<String> leaves = const [],
+  }) => _request(
+    'POST',
+    address.replace(path: '/v1/store/ops'),
+    body: {
+      'op': 'store.log.proof',
+      'client': session.client,
+      'realm': session.realm,
+      'from': from,
+      'to': to,
+      'leaves': leaves,
+    },
+    token: session.token,
+    http: _http,
+  );
+
+  /// **[D]** Hands the server signed heads (this device's, or gossiped to
+  /// it, protocol.md 6.21) for its head log; answers the log's tree head
+  /// and their audit paths.
+  Future<Map<String, Object?>> putHeads(
+    TomSecretsStoreClientSession session,
+    List<Map<String, Object?>> heads,
+  ) => _request(
+    'POST',
+    address.replace(path: '/v1/store/ops'),
+    body: {
+      'op': 'store.heads.put',
+      'client': session.client,
+      'realm': session.realm,
+      'heads': heads,
+    },
+    token: session.token,
+    http: _http,
+  );
+
+  /// **[D]** The session device's signed head of [vault] at [version] with
+  /// [blob] (`tsm-store-head-v1`, protocol.md 6.21).
+  Future<Map<String, Object?>> signHead(
+    TomSecretsStoreClientSession session, {
+    required String vault,
+    required String version,
+    required String blob,
+  }) => tomSecretsSignStoreObject(session.key, TomSecretsStoreLabels.head, {
+    'server': server,
+    'client': session.client,
+    'realm': session.realm,
+    'vault': vault,
+    'version': version,
+    'blob': blob,
+    'device': session.device,
+    'time': _time(DateTime.now()),
+  });
 
   /// The blob [blob] of the session's realm, checked against its name (a
   /// device never trusts a blob's name, protocol.md 6.17). With [held] (the

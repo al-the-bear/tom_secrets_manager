@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.73.0
+
+- Split-view protection for `tsm:` vaults (protocol.md 6.21): every head
+  taken or written is signed by the device and handed to the server's head
+  log; at every head the tree head is checked against the pinned key and
+  the one verified before, and the consistency and inclusion proofs
+  (`store.log.proof`) are verified. Devices gossip their tree heads and
+  heads over the approval link (`storeHeads`, both ways, at each session's
+  start and when a head changes). A fork, an inconsistent or rewritten log
+  or a missing head raises `split_view` (event, `status.splitViews`, the
+  audit, the linked devices through the gossip): writes to the vault (the
+  realm for `*`) are refused `denied` `split_view`, reads go on from the
+  copy verified last. `splitView.resolve {store, keep?}` keeps one head (or
+  this device's copy) and writes it over every other as a new version. The
+  book is `store-heads.json` in the data directory.
+
 ## 0.72.0
 
 - Adopted repositories (protocol.md 6.20): `serverRealm.adopt` registers a

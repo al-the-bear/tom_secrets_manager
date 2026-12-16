@@ -138,9 +138,33 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     this.slots,
     DateTime Function()? clock,
     HttpClient? http,
+    TomSecretsHeadBook? book,
+    this.saveBook,
+    this.onSplitView,
+    this.onHeadsChanged,
   }) : _useCache = useCache ?? _never,
        _clock = clock ?? DateTime.now,
-       _http = http;
+       _http = http,
+       book = book ?? TomSecretsHeadBook();
+
+  /// **[D]** What this device knows of the realms' head logs (protocol.md
+  /// 6.21): the tree heads it verified, the heads it saw and handed over,
+  /// the split views found.
+  final TomSecretsHeadBook book;
+
+  /// Keeps [book] (after every change).
+  final Future<void> Function(TomSecretsHeadBook book)? saveBook;
+
+  /// Told of a split view the first time it is found.
+  final void Function(TomSecretsSplitView split)? onSplitView;
+
+  /// Told when this device took a new head of a realm (its key
+  /// `server/client/realm`): its gossip goes out.
+  final void Function(String realmKey)? onHeadsChanged;
+
+  /// A vault of each realm this device reached, to reach the realm again
+  /// for gossip.
+  final Map<String, TomSecretsTsmLocator> _realmVaults = {};
 
   static bool _never() => false;
 
@@ -354,13 +378,350 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     return _with(vault, a.identity, a.device, a.key, body);
   }
 
-  /// The head of [vault], or null when there is no such vault.
-  Future<Map<String, Object?>?> _head(TomSecretsTsmLocator vault) =>
-      _realm(vault, (c, s) async {
-        final head = (await c.heads(s, vaults: [vault.path]))[vault.path];
-        _parallel[vault.repositoryIdentity] = c.lastParallel;
-        return head;
+  /// The head of [vault], or null when there is no such vault; the realm's
+  /// head log checked against what this device verified before (protocol.md
+  /// 6.21).
+  Future<Map<String, Object?>?> _head(TomSecretsTsmLocator vault) async {
+    final a = await _access(vault);
+    return _realm(vault, (c, s) async {
+      final head = (await c.heads(s, vaults: [vault.path]))[vault.path];
+      _parallel[vault.repositoryIdentity] = c.lastParallel;
+      await _checkLog(vault, a.identity, c, s, head);
+      return head;
+    });
+  }
+
+  /// The realm key of [vault]: `<server fingerprint>/<client>/<realm>`.
+  static String _realmKeyOf(TomSecretsTsmLocator vault, Uint8List identity) =>
+      '${_sha(identity)}/${vault.client}/${vault.realm}';
+
+  /// **[D]** The open split view of the vault at [locator], or null.
+  TomSecretsSplitView? splitViewAt(String locator) {
+    final TomSecretsTsmLocator vault;
+    try {
+      vault = TomSecretsTsmLocator.parse(locator);
+    } on TomSecretsLocatorException {
+      return null;
+    }
+    for (final key in book.realmKeys.toList()) {
+      if (key.endsWith('/${vault.client}/${vault.realm}')) {
+        final open = book.openSplitView(key, vault.path);
+        if (open != null) return open;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _saveBook() async => saveBook?.call(book);
+
+  /// Raises a split view of [vault] (`*`: the realm) once.
+  Future<TomSecretsSplitView> _raise(
+    String realmKey,
+    String vault,
+    String reason,
+    List<Map<String, Object?>> heads,
+  ) async {
+    final before = book.openSplitViewOf(realmKey, vault);
+    final split = book.raise(realmKey, vault, reason, heads, now: _clock());
+    if (before == null) {
+      await _saveBook();
+      onSplitView?.call(split);
+    }
+    return split;
+  }
+
+  /// Takes [head] of [vault] into the book; a fork it opens is raised
+  /// (saved and told the first time) and answered.
+  Future<TomSecretsSplitView?> _take(
+    String realmKey,
+    String vault,
+    Map<String, Object?> head,
+  ) async {
+    final before = book.openSplitViewOf(realmKey, vault);
+    final fork = book.takeHead(realmKey, vault, head, now: _clock());
+    if (fork != null && before == null) {
+      await _saveBook();
+      onSplitView?.call(fork);
+    }
+    return fork;
+  }
+
+  /// A head-log object of [head] (a write record the server answered) as
+  /// it was signed, or null for a head without a write record.
+  static Map<String, Object?>? _recordOf(
+    TomSecretsStoreClient c,
+    TomSecretsTsmLocator vault,
+    Map<String, Object?>? head,
+  ) => head == null || head['outside'] == true || head['writer'] == null
+      ? null
+      : {
+          ...head,
+          'server': c.server,
+          'client': vault.client,
+          'realm': vault.realm,
+          'vault': vault.path,
+        };
+
+  /// The checks of protocol.md 6.21 at every head: the tree head signed by
+  /// the pinned key; never smaller than, or at the same size different
+  /// from, the one verified before; the consistency proof from it; the
+  /// served write record and this device's handed-over heads included; the
+  /// served record against every head seen of its vault and version. A
+  /// failure raises `split_view`; a tree head that passes is kept.
+  Future<void> _checkLog(
+    TomSecretsTsmLocator vault,
+    Uint8List identity,
+    TomSecretsStoreClient c,
+    TomSecretsStoreClientSession s,
+    Map<String, Object?>? head,
+  ) async {
+    final key = _realmKeyOf(vault, identity);
+    _realmVaults[key] = vault;
+    final record = _recordOf(c, vault, head);
+    if (record != null) {
+      if (await _take(key, vault.path, record) != null) return;
+    }
+    final sth = c.lastTreeHead;
+    final old = book.treeHeadOf(key);
+    if (sth == null) {
+      // A server that kept a log and keeps none now hides it.
+      if (old != null) await _raise(key, '*', 'missing', [old]);
+      return;
+    }
+    if (!await tomSecretsTreeHeadSignedBy(
+      sth,
+      identity,
+      client: vault.client,
+      realm: vault.realm,
+    )) {
+      await _raise(key, '*', 'missing', [sth]);
+      return;
+    }
+    final size = sth['size']! as int;
+    final root = '${sth['root']}';
+    // A leaf proven included in a tree this device verified stays included
+    // in every tree consistent with it: only the others are asked for.
+    final leaves = <String>{
+      if (record != null) tomSecretsHeadLeaf(record),
+      ...book.mineOf(key),
+    }.where((l) => !_verified.contains(l)).toList();
+    if (old != null) {
+      final oldSize = old['size']! as int;
+      if (size < oldSize) {
+        await _raise(key, '*', 'rolled_back', [old, sth]);
+        return;
+      }
+      if (size == oldSize && old['root'] != root) {
+        await _raise(key, '*', 'inconsistent', [old, sth]);
+        return;
+      }
+      if (size == oldSize && leaves.isEmpty) return;
+    }
+    final proof = await c.logProof(
+      s,
+      from: old == null ? 0 : old['size']! as int,
+      to: size,
+      leaves: leaves,
+    );
+    if (old != null &&
+        !tomSecretsVerifyConsistency(
+          old['size']! as int,
+          size,
+          tomSecretsHexBytes('${old['root']}'),
+          tomSecretsHexBytes(root),
+          _hexes(proof['consistency']),
+        )) {
+      await _raise(key, '*', 'inconsistent', [old, sth]);
+      return;
+    }
+    final paths = {
+      for (final i in (proof['inclusion'] as List? ?? const []))
+        if (i is Map) '${i['leaf']}': i,
+    };
+    for (final leaf in leaves) {
+      final i = paths[leaf];
+      if (i == null ||
+          i['index'] is! int ||
+          !tomSecretsVerifyInclusion(
+            tomSecretsHexBytes(leaf),
+            i['index']! as int,
+            size,
+            _hexes(i['path']),
+            tomSecretsHexBytes(root),
+          )) {
+        await _raise(
+          key,
+          leaf == (record == null ? null : tomSecretsHeadLeaf(record))
+              ? vault.path
+              : '*',
+          'missing',
+          [?record, sth],
+        );
+        return;
+      }
+      _verified.add(leaf);
+    }
+    book.takeTreeHead(sth);
+    await _saveBook();
+  }
+
+  /// The leaves already proven included in a verified tree.
+  final Set<String> _verified = {};
+
+  static List<Uint8List> _hexes(Object? list) => [
+    for (final h in (list as List? ?? const [])) tomSecretsHexBytes('$h'),
+  ];
+
+  /// This device signs the head it took of [vault] ([version], [blob]) and
+  /// hands it to the server for the head log (protocol.md 6.21); a head of
+  /// that vault and version with another blob seen before is a split view.
+  Future<void> _takeHead(
+    TomSecretsTsmLocator vault,
+    String version,
+    String blob,
+  ) async {
+    final a = await _access(vault);
+    final key = _realmKeyOf(vault, a.identity);
+    await _realm(vault, (c, s) async {
+      final signed = await c.signHead(
+        s,
+        vault: vault.path,
+        version: version,
+        blob: blob,
+      );
+      if (await _take(key, vault.path, signed) != null) return;
+      if (c.lastTreeHead != null) {
+        await c.putHeads(s, [signed]);
+        book.takeMine(key, tomSecretsHeadLeaf(signed));
+      }
+      await _saveBook();
+    });
+    onHeadsChanged?.call(key);
+  }
+
+  /// Refuses a write to [vault] while its split view is open.
+  void _refuseSplit(TomSecretsTsmLocator vault) {
+    final split = splitViewAt(vault.text);
+    if (split != null) {
+      throw TomSecretsSaveException(
+        'denied',
+        'the server showed devices different heads of ${vault.path} '
+            '(${split.reason}): nothing is written until you resolve it',
+        reason: 'split_view',
+      );
+    }
+  }
+
+  /// **[D]** The gossip of every realm this device knows (protocol.md
+  /// 6.21): its latest verified tree head and the heads it saw.
+  List<
+    ({
+      String realmKey,
+      Map<String, Object?>? sth,
+      List<Map<String, Object?>> heads,
+    })
+  >
+  gossip() => [
+    for (final key in book.realmKeys)
+      (realmKey: key, sth: book.treeHeadOf(key), heads: book.latestHeads(key)),
+  ];
+
+  /// **[D]** Takes a peer's gossip of a realm (`storeHeads`, protocol.md
+  /// 6.21): each head against the heads seen (another blob of one version
+  /// is a split view), the heads handed to the server for its log, and the
+  /// peer's tree head against this device's: one of the same size with
+  /// another root, or one the server proves no consistency with, is a split
+  /// view of the realm. A realm this device does not reach only has its
+  /// heads compared.
+  Future<void> takeGossip(
+    Map<String, Object?>? sth,
+    List<Map<String, Object?>> heads,
+  ) async {
+    final byRealm = <String, List<Map<String, Object?>>>{};
+    for (final h in heads) {
+      byRealm.putIfAbsent(TomSecretsHeadBook.realmKeyOf(h), () => []).add(h);
+    }
+    if (sth != null) {
+      byRealm.putIfAbsent(TomSecretsHeadBook.realmKeyOf(sth), () => []);
+    }
+    for (final MapEntry(:key, value: hs) in byRealm.entries) {
+      for (final h in hs) {
+        await _take(key, '${h['vault']}', h);
+      }
+      final vault = _realmVaults[key];
+      if (vault == null) continue;
+      final a = await _access(vault);
+      await _realm(vault, (c, s) async {
+        if (hs.isNotEmpty) {
+          try {
+            await c.putHeads(s, hs);
+          } on TomSecretsStoreClientException {
+            // A head the server does not take (another realm's, a signer
+            // it does not list): compared above, not logged.
+          }
+        }
+        final theirs = sth != null && TomSecretsHeadBook.realmKeyOf(sth) == key
+            ? sth
+            : null;
+        final mine = book.treeHeadOf(key);
+        if (theirs == null || mine == null) return;
+        if (!await tomSecretsTreeHeadSignedBy(
+          theirs,
+          a.identity,
+          client: vault.client,
+          realm: vault.realm,
+        )) {
+          return;
+        }
+        final ts = theirs['size']! as int;
+        final ms = mine['size']! as int;
+        if (ts == ms) {
+          if (theirs['root'] != mine['root']) {
+            await _raise(key, '*', 'inconsistent', [mine, theirs]);
+          }
+          return;
+        }
+        final (small, large) = ts < ms ? (theirs, mine) : (mine, theirs);
+        final from = small['size']! as int;
+        final to = large['size']! as int;
+        final Map<String, Object?> proof;
+        try {
+          proof = await c.logProof(s, from: from, to: to);
+        } on TomSecretsStoreClientException {
+          await _raise(key, '*', 'inconsistent', [mine, theirs]);
+          return;
+        }
+        if (!tomSecretsVerifyConsistency(
+          from,
+          to,
+          tomSecretsHexBytes('${small['root']}'),
+          tomSecretsHexBytes('${large['root']}'),
+          _hexes(proof['consistency']),
+        )) {
+          await _raise(key, '*', 'inconsistent', [mine, theirs]);
+        }
       });
+    }
+    await _saveBook();
+  }
+
+  /// **[D]** Resolves the split view of the vault at [locator]
+  /// (`splitView.resolve`): this device's book forgets the conflicting
+  /// heads and writes again; the caller writes the kept head as a new
+  /// version over every other.
+  Future<bool> resolveSplitView(String locator) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    final resolved = book.resolve(_realmKeyOf(vault, a.identity), vault.path);
+    _verified.clear();
+    await _saveBook();
+    return resolved;
+  }
+
+  /// **[D]** The blob [blob] of the vault at [locator] from its server
+  /// (the head the user keeps when resolving a split view).
+  Future<Uint8List> fetchBlob(String locator, String blob) =>
+      _realm(_parse(locator), (c, s) => c.fetch(s, blob));
 
   final Map<String, bool> _parallel = {};
 
@@ -392,6 +753,25 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     try {
       head =
           await _head(vault) ?? (throw TomContainerNotFoundException(locator));
+      // A split view: reads go on from the last version verified.
+      final split = splitViewAt(locator);
+      final kept = _held[locator];
+      if (split != null) {
+        if (kept == null) _refuseSplit(vault);
+        return TomSecretsOpenedVault(
+          locator: locator,
+          file: await decode(
+            locator,
+            kept!.stored,
+            credentials,
+            outerKey: outerKey,
+          ),
+          stored: kept.stored,
+          revision: kept.blob,
+          source: 'tsm',
+          fetchedAt: _clock().toUtc(),
+        );
+      }
       final held = _held[locator];
       final blob = '${head['blob']}';
       stored = await _realm(
@@ -431,7 +811,9 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       );
     }
     final blob = '${head['blob']}';
+    final newHead = _held[locator]?.blob != blob;
     _held[locator] = _Held(blob, version, stored);
+    if (newHead) await _takeHead(vault, '$version', blob);
     final now = _clock().toUtc();
     await cache?.put(
       TomSecretsCachedVault(
@@ -516,6 +898,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     Uint8List? stored,
   }) async {
     final vault = _parse(locator);
+    _refuseSplit(vault);
     var previous = _held[locator]?.blob ?? _sha(base);
     var bytes = stored ?? await encode(locator, file, outerKey: outerKey);
     var merged = false;
@@ -535,6 +918,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
           ),
         );
         _held[locator] = _Held(blob, version, bytes);
+        await _takeHead(vault, '$version', blob);
         await _cache?.put(
           TomSecretsCachedVault(
             locator: locator,
@@ -637,6 +1021,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       );
     }
     final vault = _parse(locator);
+    _refuseSplit(vault);
     final previous = _held[locator]?.blob ?? _sha(base);
     final version = tomSecretsVaultVersionOf(file);
     final blob = await _realm(
@@ -693,6 +1078,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       }
     }
     if (paths.isEmpty) return;
+    _refuseSplit(vault);
     final head = await _head(vault);
     if (head == null) return;
     await _realm(

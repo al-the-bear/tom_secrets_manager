@@ -2193,10 +2193,45 @@ the primary keeps is listed in the vault's device list by the creating
 device as the client's admin), and so are GitHub realms on a server with
 adoption, parallel access, server-only mode and migration between storage
 kinds (`tom_secrets_relay` 0.10.0, `tom_secrets_core` 0.2.89,
-`tom_secrets_service` 0.72.0, `tsm` 0.2.67); realms on devices, the head log,
-R4 and the rest of the deployment and workload parts are specified and
-not built yet. It says what the design protects against, so the code is held
-to it.
+`tom_secrets_service` 0.72.0, `tsm` 0.2.67), and so is split-view
+protection with signed heads, the head log with its proofs and the gossip
+between devices (`tom_secrets_relay` 0.11.0, `tom_secrets_core` 0.2.90,
+`tom_secrets_service` 0.73.0); realms on devices, R4 and the rest of the
+deployment and workload parts are specified and not built yet. It says
+what the design protects against, so the code is held to it.
+
+### What the head log proves
+
+The head log turns a fork into evidence. What it proves and what it does
+not:
+
+- **It proves** that every head a device verified is in one append-only
+  log the server signed: a tree head is signed by the server's pinned
+  identity key, and its consistency proof shows that the tree a device
+  verified before is a prefix of the new one. A server that showed two
+  devices different heads must either keep two logs, whose tree heads
+  disagree once the devices compare them (same size and another root, or
+  no consistency proof between them), or put both heads into one log,
+  where two signed heads of one version with different blobs meet. A
+  server that rewrote its log cannot prove consistency with a tree head a
+  device verified before; one that shrank it shows a smaller tree.
+- **The signatures make it evidence**: the tree heads are signed by the
+  server, the heads by the devices' realm keys, so the conflicting pair
+  shows that the server, not a device, told two stories.
+- **It does not prove** that a device saw every write: a server can still
+  withhold a write from everyone, or stop answering. A fork is found only
+  when the devices meet: over the approval link, or when one device hands
+  its heads to the server and another fetches the log. Devices that never
+  link and never share the server's log cannot find it; the window is as
+  long as they stay apart.
+- **What a device does then:** it stops writing the vault (every vault of
+  the realm when the tree heads disagree), keeps serving the copy it
+  verified last, tells its app and its linked devices, and records it in
+  its audit. Only its user ends it, by keeping one head, which is written
+  over every other as a new version.
+- **What it keeps:** the last tree head verified, the heads seen and the
+  split views, per realm, in `store-heads.json` in its data directory. It
+  holds no secret (vault paths, versions, blobs and signatures).
 
 ### Realms on a device
 

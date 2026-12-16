@@ -138,6 +138,15 @@ abstract interface class TomSecretsApprovalHost {
   /// The approver [device] holds this device's audit chain up to [seq].
   Future<void> auditAcknowledged(String device, int seq);
 
+  /// The `storeHeads` messages of every tsm server realm this device
+  /// reaches (protocol.md 6.21): its latest verified tree head and the
+  /// latest signed heads it saw, gossiped to every linked device.
+  List<Map<String, Object?>> storeHeadsMessages();
+
+  /// Takes the `storeHeads` [message] the linked [device] sent: its heads
+  /// and tree head compared with this device's (a split view raised).
+  Future<void> storeHeadsTake(String device, Map<String, Object?> message);
+
   /// The operational log.
   TomSecretsLog get log;
 
@@ -2743,11 +2752,23 @@ final class TomSecretsApprovals
     for (final grant in _held.values) {
       unawaited(session.send({'op': 'held', 'grant': grant}));
     }
+    // The heads of the tsm server realms it reaches (protocol.md 6.21).
+    for (final heads in service.storeHeadsMessages()) {
+      unawaited(session.send(heads));
+    }
     session.messages.listen(
       (m) => unawaited(_onLinkMessage(peer, m)),
       onDone: () => _links.remove(peer),
     );
     service.log.info('link_connected', {'device': session.peerDevice});
+  }
+
+  /// Sends [message] to every approver connected over the approval link
+  /// (a session that fails is left to end by itself).
+  void sendToLinks(Map<String, Object?> message) {
+    for (final peer in _links) {
+      unawaited(peer.session.send(message).catchError((Object _) {}));
+    }
   }
 
   // ── Device changes (protocol.md 9.4, 9.7) ──────────────────────
@@ -2891,6 +2912,10 @@ final class TomSecretsApprovals
         });
     try {
       switch (m['op']) {
+        // A linked device's heads of the tsm server realms (protocol.md
+        // 6.21): compared with this device's.
+        case 'storeHeads':
+          await service.storeHeadsTake(session.peerDevice, m);
         // How far the approver holds this device's audit chain (protocol.md
         // 7.7): an acknowledgement, and the start of what it is sent next.
         case 'auditHave' when m['seq'] is int:

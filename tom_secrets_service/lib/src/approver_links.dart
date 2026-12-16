@@ -104,6 +104,14 @@ final class TomSecretsApproverLinks {
       if (l.session != null) l.host,
   ];
 
+  /// Sends [message] to every host a session is open to.
+  void sendAll(Map<String, Object?> message) {
+    for (final l in _links.values) {
+      final s = l.session;
+      if (s != null) unawaited(s.send(message).catchError((Object _) {}));
+    }
+  }
+
   /// Opens a session to every recorded host with a link address, and to
   /// those recorded later ([refresh]).
   void start() {
@@ -529,6 +537,10 @@ final class _HostLink {
             .then((seq) => s.send({'op': 'auditHave', 'seq': seq}))
             .catchError((Object _) {}),
       );
+      // The heads of the tsm server realms it reaches (protocol.md 6.21).
+      for (final heads in _service.storeHeadsMessages()) {
+        unawaited(s.send(heads).catchError((Object _) {}));
+      }
     } on Object catch (e) {
       await channel?.close();
       links.states.set(
@@ -551,6 +563,8 @@ final class _HostLink {
     Map<String, Object?> m,
   ) async {
     switch (m['op']) {
+      case 'storeHeads':
+        await _service.storeHeadsTake(host, m);
       case 'approval_needed':
         final id = m['approvalId'];
         if (id is! String || m['host'] != host) return;

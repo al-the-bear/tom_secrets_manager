@@ -38,6 +38,7 @@ export 'src/relay_links.dart';
 export 'src/remote_admin.dart';
 export 'src/secret_frame.dart';
 export 'src/settings_change.dart';
+export 'src/split_views.dart';
 export 'src/service.dart';
 export 'src/logged_keychain.dart';
 export 'src/service_keychain.dart';

@@ -32,12 +32,19 @@ final class TsmRelay {
 
   String get address => 'http://127.0.0.1:$port';
 
-  /// Starts it; [githubApi] the GitHub API its `github` realms reach.
-  static Future<TsmRelay> start({String? githubApi}) async {
-    final storage = await Directory.systemTemp.createTemp('tsm_relay_e2e');
-    final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final port = probe.port;
-    await probe.close();
+  /// Starts it; [githubApi] the GitHub API its `github` realms reach;
+  /// [port] and [storage] those of a server started again.
+  static Future<TsmRelay> start({
+    String? githubApi,
+    int? port,
+    Directory? storage,
+  }) async {
+    storage ??= await Directory.systemTemp.createTemp('tsm_relay_e2e');
+    if (port == null) {
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      port = probe.port;
+      await probe.close();
+    }
     final config = File('${storage.path}/relay.yaml')
       ..writeAsStringSync('''
 port: $port
@@ -145,10 +152,34 @@ ${githubApi == null ? '' : 'store:\n  githubApi: $githubApi\n'}relay:
     });
   }
 
-  Future<void> stop() async {
+  Future<void> stop({bool keepStorage = false}) async {
     process.kill();
     await process.exitCode;
-    await storage.delete(recursive: true);
+    if (!keepStorage) await storage.delete(recursive: true);
+  }
+
+  /// The server stopped and started again on its port with its storage
+  /// (what a test changed in it meanwhile taken).
+  Future<TsmRelay> restart({
+    FutureOr<void> Function(Directory data)? whileStopped,
+  }) async {
+    await stop(keepStorage: true);
+    await whileStopped?.call(Directory('${storage.path}/data'));
+    return start(port: port, storage: storage);
+  }
+
+  /// A second server with this one's identity, owner key, clients and
+  /// realms as they are now, on a port of its own: a server that forks
+  /// what devices see.
+  Future<TsmRelay> fork() async {
+    final copy = await Directory.systemTemp.createTemp('tsm_relay_fork');
+    final result = await Process.run('cp', [
+      '-R',
+      '${storage.path}/data',
+      '${copy.path}/data',
+    ]);
+    if (result.exitCode != 0) throw StateError('${result.stderr}');
+    return start(storage: copy);
   }
 }
 

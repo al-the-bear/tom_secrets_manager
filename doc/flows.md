@@ -1023,6 +1023,43 @@ sequenceDiagram
 history, or the older versions kept on the server) and copies only each
 vault's newest version.
 
+### A fetch with proofs
+
+Every head a device takes of a server vault is checked against the realm's
+head log (protocol.md 6.21): the server logs every write record and every
+head a device signed, and signs the log's tree head. The device checks
+that the log only grew since the tree head it verified, that its heads are
+in it, and tells its other devices over the approval link what it saw. A
+server that showed two devices different heads cannot keep both stories
+in one log, and the devices' gossip brings the two together.
+
+![A fetch with proofs](images/diagrams/flows/68-head-log.svg)
+
+<!-- diagram 68-head-log
+```mermaid
+sequenceDiagram
+  participant S as Service
+  participant V as tsm server
+  participant P as Another device
+  S-&gt;&gt;V: store.head (the vault)
+  V-&gt;&gt;S: the head with its write record, the signed tree head
+  Note over S: the tree head signed by the pinned key, not smaller than the one verified
+  S-&gt;&gt;V: store.log.proof (from the size verified, the leaves not proven yet)
+  V-&gt;&gt;S: the consistency path, the audit paths
+  Note over S: the log only grew, the head is in it: the tree head kept
+  S-&gt;&gt;V: store.heads.put (the head signed by this device)
+  V-&gt;&gt;S: logged, the new tree head
+  S-&gt;&gt;P: storeHeads over the approval link (tree head, heads)
+  P-&gt;&gt;S: storeHeads (its tree head, its heads)
+  Note over S: two heads of one version with different blobs, or tree heads without consistency: split_view
+  Note over S: writes to the vault stop, reads go on from the copy held, the apps told, audited
+```
+-->
+
+A split view shows in the app with the conflicting heads: which device saw
+which version and blob. The user keeps one (`splitView.resolve`): it is
+fetched and written over every other as a new version, and writes go on.
+
 ## The approval link
 
 ### Opened directly

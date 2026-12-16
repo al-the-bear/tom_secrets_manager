@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.90
+
+- `TomSecretsHeadBook`, `TomSecretsSplitView` (protocol.md 6.21): what a
+  device knows of the tsm server realms' head logs, per realm: the tree
+  head it verified, the heads it saw and handed over, the split views
+  found (`fork`, `inconsistent`, `missing`, `rolled_back`; a vault's or the
+  whole realm's), kept as JSON; `takeHead` finds two heads of one version
+  with different blobs, `latestHeads` is what a device gossips, `resolve`
+  ends a split view.
+- `TomSecretsStoreClient`: `lastTreeHead` (the tree head the last
+  `store.head` answered), `logProof` (`store.log.proof`), `putHeads`
+  (`store.heads.put`), `signHead` (a `tsm-store-head-v1` signed with the
+  session's key).
+
 ## 0.2.89
 
 - `TomSecretsServerRealm`, `TomSecretsServerRealms` (protocol.md 6.20): a

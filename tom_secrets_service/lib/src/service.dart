@@ -57,11 +57,12 @@ import 'service_keychain.dart' show tomSecretsFirstRunKeychainHandle;
 import 'settings_change.dart';
 import 'system_mode.dart' show TomSecretsWindowsSystemMode;
 import 'token_check.dart';
+import 'split_views.dart';
 import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.72.0';
+const String tomSecretsServiceVersion = '0.73.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -906,8 +907,212 @@ final class TomSecretsService
           useCache: _useOfflineCache,
           slots: _slots,
           clock: config.clock,
+          book: _loadHeadBook(),
+          saveBook: _saveHeadBook,
+          onSplitView: _splitViewFound,
+          onHeadsChanged: _headsChanged,
         )
       : null;
+
+  // --- split-view protection (protocol.md 6.21) ----------------------------
+
+  /// **[D]** Where the device keeps what it knows of the tsm server realms'
+  /// head logs: `store-heads.json` in the data directory (0600; no secret,
+  /// it names vaults, versions and blobs).
+  String get _headBookPath =>
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+      'store-heads.json';
+
+  TomSecretsHeadBook _loadHeadBook() {
+    try {
+      final file = File(_headBookPath);
+      if (!file.existsSync()) return TomSecretsHeadBook();
+      return TomSecretsHeadBook.fromJson(jsonDecode(file.readAsStringSync()));
+    } on Object catch (e) {
+      log.info('store_heads_unreadable', {'error': e.runtimeType.toString()});
+      return TomSecretsHeadBook();
+    }
+  }
+
+  Future<void> _saveHeadBook(TomSecretsHeadBook book) async {
+    final temp = File('$_headBookPath.tmp');
+    await temp.writeAsString(jsonEncode(book.toJson()), flush: true);
+    if (!Platform.isWindows) await Process.run('chmod', ['600', temp.path]);
+    await temp.rename(_headBookPath);
+  }
+
+  /// The split view [split] as the `split_view` event and `status` name it.
+  Map<String, Object?> _splitViewJson(TomSecretsSplitView split) =>
+      split.toWire(
+        stores: _storesOfServerRealm(split.client, split.serverRealm),
+        held: _heldRevision,
+      );
+
+  /// The stores whose vaults are in [client]'s [serverRealm], by vault path.
+  Map<String, String> _storesOfServerRealm(String client, String serverRealm) {
+    final stores = <String, String>{};
+    for (final s in _vaults.status) {
+      final locator = s.locator;
+      if (locator == null) continue;
+      final tsm = _tsmLocatorOf(locator);
+      if (tsm == null) continue;
+      final parsed = TomSecretsTsmLocator.parse(tsm);
+      if (parsed.client == client && parsed.realm == serverRealm) {
+        stores[parsed.path] = s.name;
+      }
+    }
+    return stores;
+  }
+
+  /// The revision of the copy of [store] this device holds, or null.
+  String? _heldRevision(String store) =>
+      _vaults.status.where((s) => s.name == store).firstOrNull?.revision;
+
+  /// The `tsm:` locator a store's [locator] is read through (its own, or
+  /// the server's for an adopted repository), or null.
+  String? _tsmLocatorOf(String locator) {
+    final routed = _routeLocator(locator);
+    if (routed != null) return routed;
+    try {
+      return TomSecretsVaultLocator.parse(locator) is TomSecretsTsmLocator
+          ? locator
+          : null;
+    } on TomSecretsLocatorException {
+      return null;
+    }
+  }
+
+  /// A split view found: writes to the vault stop (the opener refuses
+  /// them), the apps are told, the audit records it, and this device's
+  /// heads go to every linked device, whose services find it too and tell
+  /// their apps.
+  void _splitViewFound(TomSecretsSplitView split) {
+    final json = _splitViewJson(split);
+    log.info('split_view', {
+      'vault': split.vault,
+      'reason': split.reason,
+      'heads': split.heads.length,
+    });
+    _emit({'op': 'split_view', ...json});
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'split-view'},
+        refs: [
+          'vault: ${split.realmKey}/${split.vault}',
+          'reason: ${split.reason}',
+          for (final h in split.heads)
+            '${h['device'] ?? h['writer'] ?? 'tree head'}: '
+                '${h['version'] ?? h['size']} ${h['blob'] ?? h['root']}',
+        ],
+        outcome: 'split_view',
+      ),
+    );
+    _headsChanged(split.realmKey);
+  }
+
+  /// This device took a new head of the realm [realmKey]: its gossip goes
+  /// to every device linked to it, either way round.
+  void _headsChanged(String realmKey) {
+    for (final m in _storeHeadsMessages(only: realmKey)) {
+      _approvals?.sendToLinks(m);
+      _approverLinks?.sendAll(m);
+    }
+  }
+
+  List<Map<String, Object?>> _storeHeadsMessages({String? only}) => [
+    for (final g in _tsm?.gossip() ?? const [])
+      if ((only == null || g.realmKey == only) && g.sth != null)
+        {
+          'op': 'storeHeads',
+          'realm': 'default',
+          'sth': g.sth,
+          'heads': g.heads.take(256).toList(),
+        },
+  ];
+
+  @override
+  List<Map<String, Object?>> storeHeadsMessages() =>
+      isLocked ? const [] : _storeHeadsMessages();
+
+  @override
+  Future<void> storeHeadsTake(
+    String device,
+    Map<String, Object?> message,
+  ) async {
+    final tsm = _tsm;
+    if (tsm == null || isLocked) return;
+    final sth = message['sth'];
+    final heads = message['heads'];
+    try {
+      await tsm.takeGossip(sth is Map ? sth.cast<String, Object?>() : null, [
+        if (heads is List)
+          for (final h in heads.take(256))
+            if (h is Map) h.cast<String, Object?>(),
+      ]);
+    } on Object catch (e) {
+      log.info('store_heads_failed', {
+        'device': device,
+        'error': e.runtimeType.toString(),
+      });
+    }
+  }
+
+  /// **[D]** The split views this device holds open (`status.splitViews`).
+  List<Map<String, Object?>> get splitViews => [
+    for (final s in _tsm?.book.splitViews ?? const <TomSecretsSplitView>[])
+      if (!s.resolved) _splitViewJson(s),
+  ];
+
+  /// **[D]** Ends the split view of [store] (`splitView.resolve`): the head
+  /// with the blob [keep] (one of the split view's, or this device's copy:
+  /// absent, or the copy's revision) is fetched, the split view resolved in
+  /// this device's book, the store read again from its current head, and
+  /// the kept file written over it as a new version above every version
+  /// seen. A split view of the whole realm ends with any of its stores.
+  Future<TomSecretsSaveResult> resolveSplitView(
+    String store,
+    String? keep,
+  ) async {
+    final tsm = _tsm;
+    if (tsm == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'no vault on a tsm server named $store',
+        reason: 'store',
+      );
+    }
+    final locator = _vaults.status
+        .where((s) => s.name == store)
+        .firstOrNull
+        ?.locator;
+    final done = await tomSecretsResolveSplitView(
+      tsm: tsm,
+      vaults: _vaults,
+      store: store,
+      tsmLocator: locator == null ? null : _tsmLocatorOf(locator),
+      keep: keep,
+      refresh: () => refresh(force: true),
+      save: (kept, base) => save(store, kept, baseRevision: base),
+    );
+    final split = done.split;
+    log.info('split_view_resolved', {
+      'vault': split.vault,
+      'keep': done.ownCopy ? 'held' : done.kept,
+    });
+    _emit({'op': 'split_view', ..._splitViewJson(split), 'resolved': true});
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'split-view'},
+        refs: ['vault: ${split.realmKey}/${split.vault}', 'kept: ${done.kept}'],
+        outcome: 'split_view_resolved',
+      ),
+    );
+    return done.result;
+  }
 
   /// **[D]** The access the primary (or a server's key file) keeps for the
   /// `tsm:` vault [vault]: its own entry, else one of its realm, else the
@@ -3734,6 +3939,8 @@ final class TomSecretsService
     'expiring': [for (final k in expiring) k.toJson()],
     // [C] The approval links and their state (part-relay).
     if (!isLocked) 'links': _linkStates.report,
+    // [D] The split views of tsm server vaults (protocol.md 6.21).
+    if (!isLocked && splitViews.isNotEmpty) 'splitViews': splitViews,
     // Remote admin (protocol.md 6.9): where it listens, how many devices.
     if (!config.inApp) 'remoteAdmin': remoteAdminReport(),
     // The browser extensions admitted (protocol.md 5.5): a development
@@ -13613,6 +13820,36 @@ final class _AdminSession {
           'serverRealm.serverOnly' ||
           'serverRealm.migrate':
         await _realmRequest(id, op, m);
+      case 'splitView.resolve':
+        final store = m['store'];
+        final keep = m['keep'];
+        if (store is! String || (keep != null && keep is! String)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'splitView.resolve names a store and the blob it keeps',
+            {'reason': store is! String ? 'store' : 'keep'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'splitView.resolve', m)) {
+          return;
+        }
+        try {
+          final result = await service.resolveSplitView(store, keep as String?);
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'store': store,
+            'revision': result.revision,
+          });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        }
       case 'vault.dropCopy':
         final location = m['location'];
         if (location is! String) {
