@@ -575,7 +575,8 @@ flowchart LR
   repository adopted by a tsm server through it: the service keeps the
   adopted realms this device uses (`TomSecretsServerRealm`, from its
   keychain) and the server-only ones the primary records, and a `github:`
-  locator of theirs is opened, refreshed and saved as its `tsm:` one. `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
+  locator of theirs is opened, refreshed and saved as its `tsm:` one.
+  `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
   GitHub App sign-in; `tomSecretsCheckGitHubToken`
   (`lib/src/token_check.dart`) checks a new token before it replaces the
   old one. `TomSecretsExpiringKey` (`lib/src/key_expiry.dart`) computes the key
