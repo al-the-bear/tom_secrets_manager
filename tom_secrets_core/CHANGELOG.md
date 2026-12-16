@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.85
+
+- SPAKE2 (`TomSecretsSpake2`, `TomSecretsSpake2Keys`) lives in
+  `tom_secrets_age` 0.3.0, which this package re-exports; its associated
+  data is a parameter (`aad`), the pairing's `tsm-pair-v1`. The pairing's
+  sealed frames and session keys use the handshake pieces it shares with
+  invitations.
+- Invitations (protocol.md 6.19), the device's side:
+  `tomSecretsAdmitByInvitation` (the server's identity key checked against
+  the link before anything is sent, then the redemption with new realm
+  keys), `tomSecretsWriteInvitedPrimary` (the realm's empty primary under
+  the master password chosen on the device, keeping the device's realm
+  keys, with a signed write and the first device list),
+  `TomSecretsRealmDeviceKeys`, `TomSecretsInvitationCreate`.
+- A client of a tsm server's store (6.17): `TomSecretsStoreClient` (the
+  challenge checked under the pinned identity key, the session, uploads,
+  signed writes, device lists).
+
 ## 0.2.84
 
 - The signed objects of protocol.md section 9 (`signed_objects.dart`) live

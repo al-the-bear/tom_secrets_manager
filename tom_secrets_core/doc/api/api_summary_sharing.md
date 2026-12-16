@@ -2171,6 +2171,24 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 - `TomSecretsAuditHostState(host, {since})`: `baseSeq`, `seq`, `hash`, `signedSeq`, `signedTime`, `received`, `unsignedSince`, `broken`; `take(verification, now, {base})`; `alert(now, {lagAfter})` → `TomSecretsAuditAlert?`; `toJson()`, `fromJson(json)`.
 - `TomSecretsSignedLabels.auditHead` (`tsm-audithead-v1`).
 
+### Invitations and the store client
+
+**[D]** A device admitted to a tsm server by an invitation (protocol.md 6.19), and its client of the server's store (6.17). The handshake itself is `tom_secrets_age`'s (`tomSecretsInvitationRedeem`).
+
+- `tomSecretsRealmDeviceTitle` (`realm-device`): the entry under `.tom-secrets` of a realm's primary that keeps the device's realm keys; `tomSecretsRealmPrimaryVault` (`primary.kdbx`): the primary's vault path on the server.
+- `tomSecretsInvitationNormalCode(typed)` → `String?`: the code's normal form (8 digits, or 4 identity words), null when it is no code.
+- `tomSecretsInvitationAddress(link, [address])` → `Uri`: where the server is reached (`address` another address of it; `http` only on a loopback address); throws `TomSecretsInvitationException` for a tunnel link.
+- `TomSecretsInvitationServer`: `address`, `identity`, `fingerprint`; `tomSecretsInvitationServer(link, {address})` → `Future<TomSecretsInvitationServer>`: `GET /v1/identity`, its fingerprint checked against the link's before anything else is sent (`service_impostor`).
+- `TomSecretsRealmDeviceKeys`: `approver` (`TomSecretsApproverKey`), `slot` (`TomSecretsSlotKeyPair`); `generate()`, `fromSecretJson(json)`, `toSecretJson()` (the seeds and slot secret, kept only in the realm's primary), `enrolKeys()` (the public halves an enrolment sends).
+- `TomSecretsInvitationCreate({realm, storage, repository, token})`: the first realm to create (`local`, or `github` with its repository and token); `toJson()`.
+- `TomSecretsInvitationAdmission`: `server`, `device`, `keys`, `enrolled` (the server's answer), `client`, `realm`.
+- `tomSecretsAdmitByInvitation({link, code, device, platform, create, address, server, timeout})` → `Future<TomSecretsInvitationAdmission>`: the server's key checked against the link, then the redemption over `wss://…/v1/invite/<invitation>` with new realm keys; throws `TomSecretsInvitationException`.
+- `TomSecretsInvitedRealm`: `locator` (`tsm:<address>/<client>/<realm>/primary.kdbx`), `version`, `blob`; `tomSecretsWriteInvitedPrimary(admission, {password, argon2})` → `Future<TomSecretsInvitedRealm>`: the realm's empty primary under `password`, keeping the device's realm keys, written with a signed write, then its first device list signed by the device as a client admin.
+- `tomSecretsRealmDeviceKeysOf(file)` → `Future<TomSecretsRealmDeviceKeys?>`: the device keys kept in a realm's primary.
+- `TomSecretsStoreClientException(kind, message, {reason, status})`: a refused store request (`service_impostor` when the server did not prove its key).
+- `TomSecretsStoreClientSession`: `token`, `client`, `realm`, `device`, `key`.
+- `TomSecretsStoreClient(address, identity, {http})`: `server` (the fingerprint); `getJson(url, {http})` (static); `open({client, realm, device, key})` → a session after the server signed a fresh challenge under its pinned key; `write(session, {vault, bytes, version, previousBlob})` → the blob's SHA-256 (uploaded, then the signed write); `setDevices(session, {vault, devices, version})` (a device list signed by the session's device as a client admin).
+
 ## Global Functions and Constants
 
 ### Constants
