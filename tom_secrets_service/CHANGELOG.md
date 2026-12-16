@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.69.0
+
+- The invitation mode reaches a server through its tunnel (protocol.md
+  6.22, R3) and admits by files (6.23, R5): with an invitation file it
+  writes the admission request; with the answer file it imports it, the
+  code typed again, and writes the realm's primary by the answer's reach.
+- Builds on `tom_secrets_core` 0.2.87 and `tom_secrets_client` 0.2.61.
+
 ## 0.68.0
 
 - The invitation mode (protocol.md 6.19), `tsm invite`'s side in the

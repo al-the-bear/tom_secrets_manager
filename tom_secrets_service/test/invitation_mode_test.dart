@@ -12,9 +12,11 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_pqc/tom_pqc.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 const _fingerprint =
@@ -106,5 +108,66 @@ void main() {
       await server.close(force: true);
       other.dispose();
     }
+  });
+
+  test('offline admission: the invitation file checked, the request written '
+      'with the code', () async {
+    final identity = await MlDsa65Ed25519.generateKeyPair();
+    final link = await TomSecretsServerLinkKey.generate();
+    final server = tomSecretsInvitationFingerprint(identity.publicKey);
+    final invite = TomSecretsInvitationLink(
+      via: TomSecretsInvitationVia.direct,
+      address: 'https://tsm.example.org',
+      invitation: tomSecretsInvitationNewId(),
+      fingerprint: server,
+      secret: tomSecretsInvitationNewSecret(),
+    );
+    final file = File('${data.path}/${invite.invitation}.tsm-invite')
+      ..writeAsStringSync(
+        jsonEncode({
+          'format': 'tsm-invite',
+          'version': 1,
+          'link': invite.text,
+          'serverKey': await tomSecretsServerKeyStatement(
+            server: server,
+            key: link.publicKey,
+            created: '2026-12-16T07:00:00Z',
+            sign: (b) => MlDsa65Ed25519.sign(
+              b,
+              identity.secretKey,
+              context: Uint8List.fromList(
+                utf8.encode(tomSecretsServerKeyContext),
+              ),
+            ),
+          ),
+          'identity': base64.encode(identity.publicKey),
+        }),
+      );
+    final (code, answers) = await _run(
+      TomSecretsInvitationHandover(
+        dataDirectory: data.path,
+        link: '',
+        device: 'office-pc',
+        platform: 'windows',
+        offline: file.path,
+        outDirectory: data.path,
+      ),
+      input: [
+        jsonEncode({'code': '4711-081'}),
+        jsonEncode({'code': '4711-0815'}),
+      ],
+    );
+    expect(code, 0, reason: '$answers');
+    expect(answers.map((a) => a['status']), ['server', 'error', 'requested']);
+    expect(answers.first['fingerprint'], server);
+    final request = File(answers.last['file']! as String);
+    expect(request.path, endsWith('${invite.invitation}.tsm-admission'));
+    expect(request.readAsStringSync(), startsWith('-----BEGIN AGE'));
+    expect(
+      Directory('${data.path}/invitations').listSync().single.path,
+      endsWith('${invite.invitation}.tsm-pending'),
+    );
+    identity.dispose();
+    link.dispose();
   });
 }

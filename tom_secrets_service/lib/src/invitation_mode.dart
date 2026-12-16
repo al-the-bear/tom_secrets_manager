@@ -13,6 +13,12 @@
 /// the client, the realm and its locator, the device and its key id; no
 /// secret: the device's realm keys are inside the realm's primary).
 ///
+/// An invitation through a tunnel (protocol.md 6.22, R3) is redeemed through
+/// the relay, end to end to the server link key. Offline admission (6.23,
+/// R5): with an invitation file the mode writes the admission request; with
+/// an answer file it imports the answer (the code typed again) and writes
+/// the realm's primary by the answer's reach.
+///
 /// A device that has a primary already is refused before anything is
 /// sent: realms beside the primary come with realms on devices
 /// (tsm_next9), and the app's "Add a realm" then adds it.
@@ -65,18 +71,158 @@ Future<int> tomSecretsRunInvitationMode(
     );
     return 7;
   }
-  final TomSecretsInvitationLink link;
   TomSecretsInvitationCreate? create;
+  if (handover.create case final c?) {
+    create = TomSecretsInvitationCreate(
+      realm: c['realm'] as String?,
+      storage: c['storage'] as String? ?? 'local',
+      repository: c['repository'] as String?,
+      token: c['token'] as String?,
+    );
+  }
+
+  // [D] Offline admission (protocol.md 6.23): the request.
+  if (handover.offline case final path?) {
+    final TomSecretsInvitationFile file;
+    try {
+      file = await TomSecretsInvitationFile.parse(
+        File(path).readAsStringSync(),
+      );
+    } on FileSystemException catch (e) {
+      error('handover', 'the invitation file cannot be read: ${e.message}');
+      return 2;
+    } on TomSecretsInvitationException catch (e) {
+      error(
+        e.failure == TomSecretsInvitationFailure.impostor
+            ? 'service_impostor'
+            : 'handover',
+        e.message,
+        reason: e.reason,
+      );
+      return e.failure == TomSecretsInvitationFailure.impostor ? 6 : 2;
+    }
+    answer({
+      'status': 'server',
+      'fingerprint': file.link.fingerprint,
+      'words': tomSecretsIdentityWords(file.identity),
+      'identity': base64.encode(file.identity),
+    });
+    while (true) {
+      final code = await next('code');
+      if (code == null) return 3;
+      try {
+        final written = await tomSecretsWriteAdmissionRequest(
+          invitation: file,
+          code: code,
+          device: handover.device,
+          platform: handover.platform,
+          create: create,
+          dataDirectory: handover.dataDirectory,
+        );
+        final out = File(
+          '${handover.outDirectory ?? Directory.current.path}'
+          '${Platform.pathSeparator}${written.name}',
+        )..writeAsStringSync(written.text);
+        answer({'status': 'requested', 'file': out.path});
+        return 0;
+      } on TomSecretsInvitationException catch (e) {
+        // Not a code at all: nothing was written, another may be typed.
+        error(tomSecretsInvitationWrongCode, e.message, reason: e.reason);
+      }
+    }
+  }
+
+  // [D] Offline admission: the answer imported, the realm written.
+  if (handover.answer case final path?) {
+    final name = File(path).uri.pathSegments.last;
+    final pending = tomSecretsPendingInvitations(handover.dataDirectory);
+    final invitation = name.endsWith('.tsm-admitted')
+        ? name.substring(0, name.length - '.tsm-admitted'.length)
+        : (pending.length == 1 ? pending.single : null);
+    final info = invitation == null
+        ? null
+        : tomSecretsPendingAdmission(handover.dataDirectory, invitation);
+    if (info == null) {
+      error(
+        'handover',
+        'no admission request of this answer was written on this device',
+      );
+      return 2;
+    }
+    answer({
+      'status': 'server',
+      'fingerprint': info.link.fingerprint,
+      'words': tomSecretsIdentityWords(info.identity),
+      'identity': base64.encode(info.identity),
+    });
+    final String text;
+    try {
+      text = File(path).readAsStringSync();
+    } on FileSystemException catch (e) {
+      error('handover', 'the answer file cannot be read: ${e.message}');
+      return 2;
+    }
+    TomSecretsAdmissionImported? imported;
+    while (imported == null) {
+      final code = await next('code');
+      if (code == null) return 3;
+      try {
+        imported = await tomSecretsImportAdmissionAnswer(
+          text: text,
+          invitation: invitation!,
+          code: code,
+          dataDirectory: handover.dataDirectory,
+          address: handover.address,
+        );
+      } on TomSecretsInvitationException catch (e) {
+        if (e.failure == TomSecretsInvitationFailure.wrongCode ||
+            e.reason == 'code') {
+          error(tomSecretsInvitationWrongCode, e.message, reason: e.reason);
+          continue;
+        }
+        error(
+          e.failure == TomSecretsInvitationFailure.impostor
+              ? 'service_impostor'
+              : 'unreachable',
+          e.message,
+          reason: e.reason,
+        );
+        return 6;
+      }
+    }
+    final admission = imported.admission;
+    try {
+      answer({
+        'status': 'enrolled',
+        'client': admission.client,
+        'clientName': admission.enrolled['clientName'],
+        'realm': admission.realm,
+        'storage': '',
+      });
+      final password = await next('password');
+      if (password == null || password.isEmpty) return 3;
+      final TomSecretsInvitedRealm realm;
+      try {
+        realm = await tomSecretsWriteInvitedPrimary(
+          admission,
+          password: password,
+        );
+      } on TomSecretsStoreClientException catch (e) {
+        error('write', e.message, reason: e.reason);
+        return 7;
+      }
+      final record = _record(handover.dataDirectory, admission, realm, clock);
+      tomSecretsForgetPendingAdmission(handover.dataDirectory, invitation!);
+      answer({'status': 'created', 'locator': realm.locator, 'record': record});
+      return 0;
+    } finally {
+      await admission.server.close();
+    }
+  }
+
+  final TomSecretsInvitationLink link;
   try {
     link = TomSecretsInvitationLink.parse(handover.link);
-    if (handover.create case final c?) {
-      create = TomSecretsInvitationCreate(
-        realm: c['realm'] as String?,
-        storage: c['storage'] as String? ?? 'local',
-        repository: c['repository'] as String?,
-        token: c['token'] as String?,
-      );
-    }
   } on TomSecretsInvitationFormatException catch (e) {
     error('handover', 'not an invitation link (${e.part})');
     return 2;
@@ -98,6 +244,38 @@ Future<int> tomSecretsRunInvitationMode(
     error('unreachable', e.message);
     return 6;
   }
+  try {
+    return await _redeem(
+      handover,
+      link,
+      create,
+      server,
+      next: next,
+      error: error,
+      answer: answer,
+      clock: clock,
+    );
+  } finally {
+    await server.close();
+  }
+}
+
+Future<int> _redeem(
+  TomSecretsInvitationHandover handover,
+  TomSecretsInvitationLink link,
+  TomSecretsInvitationCreate? create,
+  TomSecretsInvitationServer server, {
+  required Future<String?> Function(String key) next,
+  required void Function(
+    String code,
+    String message, {
+    String? reason,
+    int? left,
+  })
+  error,
+  required void Function(Map<String, Object?> line) answer,
+  DateTime Function()? clock,
+}) async {
   answer({
     'status': 'server',
     'fingerprint': server.fingerprint,
