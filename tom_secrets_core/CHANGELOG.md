@@ -3,7 +3,7 @@
 ## 0.2.84
 
 - The signed objects of protocol.md section 9 (`signed_objects.dart`) live
-  in `tom_secrets_age` 0.1.3, which this package re-exports: the same
+  in `tom_secrets_age` 0.2.0, which this package re-exports: the same
   names, from one place the relay server shares.
 
 ## 0.2.83

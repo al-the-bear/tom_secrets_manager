@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.1.3
+## 0.2.0
 
+- A new minor version for 0.x: the names below were exported by
+  `tom_secrets_core` 0.2.83 and earlier, so those versions cannot take
+  this one (they need `^0.1.0`).
 - The signed objects of protocol.md section 9 move here from
   `tom_secrets_core` (which re-exports this package, so its users see the
   same names): the length-prefixed encoding, approver keys and their ids,
