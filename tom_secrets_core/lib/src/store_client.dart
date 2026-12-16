@@ -78,12 +78,21 @@ String _time(DateTime t) =>
 /// A client of the store at [address] whose identity key is [identity].
 final class TomSecretsStoreClient {
   /// The store at [address] (`https://host[:port]`), its identity key
-  /// [identity] pinned.
-  TomSecretsStoreClient(this.address, this.identity, {HttpClient? http})
-    : _http = http;
+  /// [identity] pinned; [origin] the address the server is known by (its
+  /// public URL, which it signs challenges for) when [address] is another.
+  TomSecretsStoreClient(
+    this.address,
+    this.identity, {
+    Uri? origin,
+    HttpClient? http,
+  }) : origin = origin ?? address,
+       _http = http;
 
   /// Where the server is reached.
   final Uri address;
+
+  /// The address the server signs its challenges for.
+  final Uri origin;
 
   /// Its pinned identity key.
   final Uint8List identity;
@@ -158,13 +167,14 @@ final class TomSecretsStoreClient {
 
   /// The origin the server signs its challenge for.
   String get _origin {
+    final o = origin;
     final port =
-        address.hasPort &&
-            !(address.scheme == 'https' && address.port == 443) &&
-            !(address.scheme == 'http' && address.port == 80)
-        ? ':${address.port}'
+        o.hasPort &&
+            !(o.scheme == 'https' && o.port == 443) &&
+            !(o.scheme == 'http' && o.port == 80)
+        ? ':${o.port}'
         : '';
-    return '${address.scheme}://${address.host.toLowerCase()}$port';
+    return '${o.scheme}://${o.host.toLowerCase()}$port';
   }
 
   /// A session of [device] in [client]/[realm], authenticated with [key]

@@ -77,10 +77,14 @@ Uri tomSecretsInvitationAddress(
 /// The server an invitation names, its identity key proven to have the
 /// link's fingerprint.
 final class TomSecretsInvitationServer {
-  TomSecretsInvitationServer._(this.address, this.identity);
+  TomSecretsInvitationServer._(this.address, this.publicAddress, this.identity);
 
   /// Where it is reached.
   final Uri address;
+
+  /// The address the link names: the one the server signs its challenges
+  /// for and a `tsm:` locator of it names, whichever address reaches it.
+  final Uri publicAddress;
 
   /// Its public identity key.
   final Uint8List identity;
@@ -117,7 +121,7 @@ Future<TomSecretsInvitationServer> tomSecretsInvitationServer(
       reason: 'service_impostor',
     );
   }
-  return TomSecretsInvitationServer._(base, identity);
+  return TomSecretsInvitationServer._(base, Uri.parse(link.address), identity);
 }
 
 /// The keys a device makes for a realm: its approver key (Ed25519 +
@@ -410,6 +414,7 @@ Future<TomSecretsInvitedRealm> tomSecretsWriteInvitedPrimary(
   final store = TomSecretsStoreClient(
     admission.server.address,
     admission.server.identity,
+    origin: admission.server.publicAddress,
   );
   final session = await store.open(
     client: admission.client,
@@ -437,7 +442,7 @@ Future<TomSecretsInvitedRealm> tomSecretsWriteInvitedPrimary(
       },
     ],
   );
-  final host = admission.server.address;
+  final host = admission.server.publicAddress;
   final origin = host.hasPort && host.port != 443
       ? '${host.scheme}://${host.host}:${host.port}'
       : '${host.scheme}://${host.host}';

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.86
+
+- `TomSecretsStoreClient` takes the address the server signs its
+  challenges for (`origin`, its public URL) apart from the address it is
+  reached at; an invited device keeps the link's address
+  (`TomSecretsInvitationServer.publicAddress`) for both and for the
+  realm's `tsm:` locator, whichever address reached the server.
+
 ## 0.2.85
 
 - SPAKE2 (`TomSecretsSpake2`, `TomSecretsSpake2Keys`) lives in
