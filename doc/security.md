@@ -2397,6 +2397,35 @@ the bucket policy should name the server's identity alone.
 | K3 both, M of N | no single holder can admit or remove a client or change the policies; each sees the proposals | any group of holders reaching the threshold; a holder refusing to sign blocks changes, not service |
 | K4 wrapped by a cloud KMS | the cloud provider and whoever administers the KMS key or the server's cloud identity can use the keys; a copied server cannot start elsewhere | the cloud provider, the KMS key's administrators |
 
+**What K3 protects against.** With the owner as several owner keys and a
+threshold (2 of {operator, client} in S5), one stolen owner key, or one
+holder acting alone, can read the owner's views but changes nothing: every
+change (admitting, changing, suspending or removing a client, an
+invitation, a path mapping, the owner set itself) waits as a proposal
+every holder reads (what it does, who proposed it, who signed) until the
+threshold signs it, and is dropped after 7 days. The proposal is kept on
+the server; a signature covers the server's identity, the request and its
+nonce and time, so it cannot be replayed or carried to another server. It
+does not protect against the threshold of holders agreeing, against
+someone who controls the server's host (it holds the tenancy files), or
+against a holder who refuses to sign (changes stop, service goes on).
+Changing the set needs the old threshold, and drops every waiting
+proposal.
+
+**What K4 protects against.** With `keys.kms`, the identity key's, the
+owner key's and the server link key's secrets lie on disk only sealed
+under data keys the cloud's KMS wraps (AWS KMS, Google Cloud KMS, Azure
+Key Vault), bound to each file's purpose. A copy of the server's storage
+(a stolen disk or snapshot, a backup, the volume attached to another
+account) holds no usable key: it cannot start, impersonate the server to
+devices, or sign as the owner, because the KMS refuses any identity but
+the one its key policy names, and the refusal and every unwrap are in the
+cloud's audit log. While it runs the secrets are in the server's memory,
+protected by the service's process hardening (no core dumps, no debugger,
+memory locked where allowed); someone with root on the running host, the
+cloud identity, or the KMS key's administration can still use them, and
+the cloud provider is trusted with the KMS key.
+
 **What the relay of a tunnel sees (R3).** The relay joins devices to
 the server's registered WebSocket and carries bytes. It learns the server
 id (the identity key's fingerprint, public anyway), when each device

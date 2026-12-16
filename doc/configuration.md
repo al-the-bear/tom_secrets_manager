@@ -647,6 +647,9 @@ those.
 | `XDG_SESSION_ID`, `DISPLAY`, `WAYLAND_DISPLAY` | the service | whether a desktop session exists to measure idle time in |
 | `XDG_SESSION_TYPE`, `DISPLAY`, `WAYLAND_DISPLAY` | the desktop app | whether auto-type is possible (X11 only) |
 | `PATH` | `tsm integrations` | finding git for the credential helper |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION` | the relay server (a tsm server with `keys.kms: aws:…`) | static AWS credentials for KMS where set (else the role it runs under: `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` / `AWS_CONTAINER_CREDENTIALS_FULL_URI` / `AWS_CONTAINER_AUTHORIZATION_TOKEN` in a task, else the instance metadata service), and the KMS key's region when its ARN names none |
+| `GCE_METADATA_HOST` | the relay server (`keys.kms: gcp:…`) | another Google metadata server than `metadata.google.internal` (an emulator) |
+| `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | the relay server (`keys.kms: azure:…`) | the App Service / Container Apps managed-identity endpoint; else the instance metadata endpoint of a VM |
 
 ### For the build and the tests only
 
@@ -672,6 +675,7 @@ those.
 | `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`ci.sh :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
 | `TSM_MANAGER_REPO`, `TSM_CLIENTS_REPO`, `TSM_TPM2_KEEP` | `tom_secrets_build/tool/sealed_credential_tpm2_check.sh`, `tom_secrets_build/tool/deb_in_container.sh` (the first two) | the `tom_secrets_manager` and `tom_secrets_clients` clones it builds from (else the ones the CI's default layout puts beside `tom_secrets_build`'s repository), and, set to anything, the check's virtual machines left running after a failed run |
 | `TSM_SELENIUM`, `TSM_FIREFOX`, `TSM_GECKODRIVER` | the browser extension's clickjacking check in Firefox (`npm run clickjack -- --firefox`) | the `selenium-webdriver` package folder, the Firefox binary (128 or later) and the geckodriver binary; none of them is a dependency of the extension |
+| `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST`, `TSM_LIVE_DEMO_VAULT`, `TSM_STORE_SCREENSHOTS` | tests | writing transcripts and vectors, the live checks against GitHub, a wormhole server and the demo vault, and the folder the store screenshots are written into |
 | `TSM_BASELINE_DIR`, `TSM_BASELINE_OUT` | the golden baseline (`tom_secrets_build/tool/compare_baseline.dart`, the `baseline` groups of the desktop and phone screenshot tests; `tom_secrets_mobile/test_driver/integration_test.dart`) | the folder the widget tests' baseline images are written into (default `tom_secrets_build/golden_baseline`, set by the compare tool to a folder under `ztmp/`), and the folder the simulator run's driver writes its screenshots into (set by `tool/simulator_baseline.sh`) |
 
@@ -796,6 +800,12 @@ top-level sections.
 | `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
 | `owner.publicKey` | base64 | none | the owner's composite public key when the owner key is kept elsewhere; unset: the server makes it in `keys/owner-key.json` |
 | `owner.loopbackOnly` | bool | `false` | owner requests only from the loopback address |
+| `owner.keys` | list of `{label, publicKey}` | none | **[D]** several owner keys (K3, protocol.md 6.26), at most 8: taken at the first start into `keys/owner-set.json`, which wins afterwards (changed only by `owner.keys.set`) |
+| `owner.threshold` | int | 1 | **[D]** the signatures of different owner keys a change needs, with `owner.keys` |
+| `keys.kms` | `aws:<key>`, `gcp:<key name>` or `azure:<key URL>` | none | **[D]** the cloud KMS the server's key files are wrapped by (K4): AWS KMS (a key id, ARN or alias), Google Cloud KMS (`projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`), Azure Key Vault (`https://<vault>.vault.azure.net/keys/<name>[/<version>]`); unset: the key files are kept in the clear (`tom_secrets_relay keys wrap` converts them) |
+| `keys.kmsRegion` | text | the ARN's, else `AWS_REGION` | **[D]** AWS: the region of the KMS key |
+| `keys.kmsEndpoint` | URL | the provider's | **[D]** AWS and Google: a private endpoint or an emulator in place of the public one |
+| `keys.kmsAlgorithm` | `RSA-OAEP-256`, `RSA-OAEP`, `A256KW` | `RSA-OAEP-256` | **[D]** Azure: the wrapping algorithm (`A256KW` on a Managed HSM) |
 | `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), tenancy (`tenancy.json`), secret store (`secrets.json`), realms (`clients/<client>/realms/<realm>/`) and uploads |
 | `storage.object.endpoint` | URL | none | **[D]** the S3-compatible service of the server's bucket for `object` realms (protocol.md 6.24): Amazon S3, Google Cloud Storage (`https://storage.googleapis.com`, HMAC keys), MinIO; unset (no `storage.object`): no `object` realm |
 | `storage.object.bucket` | text | none | **[D]** the server's own bucket; each realm under `clients/<client>/realms/<realm>/` |
