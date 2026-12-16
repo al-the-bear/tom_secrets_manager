@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.74.0
+
+- A control repository created through the GitHub App sign-in (protocol.md
+  6.14): `github.repository.targets` lists the accounts the App is
+  installed on for the signed-in user (`canCreate` with Administration:
+  write, `allRepositories`, `settingsUrl`); `github.repository.create
+  {owner?, name}` creates it with the App's user token, private, with a
+  first commit and GitHub Actions off, adds it to an installation of
+  selected repositories, and keeps no token (`denied` `not_installed`,
+  `no_permission` with the settings page, `target_exists`). The manager
+  app only. `TomSecretsGitHubApp.installations`, `createRepository`,
+  `TomSecretsGitHubInstallation`.
+
 ## 0.73.0
 
 - Split-view protection for `tsm:` vaults (protocol.md 6.21): every head

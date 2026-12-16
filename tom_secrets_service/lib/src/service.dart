@@ -62,7 +62,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.73.0';
+const String tomSecretsServiceVersion = '0.74.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -11304,6 +11304,7 @@ final class _AdminSession {
     'relay.token.list',
     'host.keys.get',
     'github.app',
+    'github.repository.targets',
     'remote.list',
     'device.changes',
     'link.settings.get',
@@ -12772,6 +12773,93 @@ final class _AdminSession {
   /// from the manager app, or another admin (`tsm realms`) with the master
   /// password. A refusal of the server is answered with its kind and
   /// reason; an unreachable server `unavailable`, reason `server`.
+  /// `github.repository.targets` and `github.repository.create`
+  /// (protocol.md 6.14): the manager app only, unlocked.
+  Future<void> _githubRepositoryRequest(
+    Object? id,
+    String op,
+    Map<String, Object?> m,
+  ) async {
+    if (!isApp) {
+      connection.sendError(id, 'denied', 'only the manager app', {
+        'reason': 'wrong_executable',
+      });
+      return;
+    }
+    if (service.isLocked) {
+      connection.sendError(id, 'locked', 'unlock the service first');
+      return;
+    }
+    final app = service.githubApp;
+    try {
+      if (op == 'github.repository.targets') {
+        final targets = await app.installations();
+        connection.send({
+          'op': 'githubRepositoryTargets',
+          'id': id,
+          'targets': [for (final t in targets) t.toJson()],
+        });
+        return;
+      }
+      final owner = m['owner'];
+      final name = m['name'];
+      if (name is! String ||
+          !RegExp(r'^[A-Za-z0-9._-]{1,100}$').hasMatch(name) ||
+          name == '.' ||
+          name == '..' ||
+          (owner != null &&
+              (owner is! String ||
+                  !RegExp(r'^[A-Za-z0-9-]{1,39}$').hasMatch(owner)))) {
+        connection.sendError(
+          id,
+          'malformed',
+          'github.repository.create names a repository name and an owner',
+          {'reason': 'name'},
+        );
+        return;
+      }
+      final slug = await app.createRepository(
+        owner: owner as String?,
+        name: name,
+      );
+      service.log.info('github_repository_created', {'repository': slug});
+      connection.send({'op': 'githubRepository', 'id': id, 'repository': slug});
+    } on TomSecretsGitHubAppException catch (e) {
+      switch (e.kind) {
+        case 'not_signed_in':
+          connection.sendError(id, 'not_found', e.message, {
+            'reason': 'not_signed_in',
+          });
+        case 'not_installed':
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'not_installed',
+          });
+        case 'no_permission':
+          connection.sendError(
+            id,
+            'denied',
+            'the App may not create repositories there: give it '
+                'Administration: write',
+            {
+              'reason': 'no_permission',
+              if (e.message.isNotEmpty) 'settingsUrl': e.message,
+            },
+          );
+        case 'exists':
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'target_exists',
+          });
+        default:
+          connection.sendError(id, 'unavailable', e.message, {
+            'reason': 'github',
+          });
+      }
+    } on Object catch (e) {
+      service.log.error('github_repository_failed', e);
+      connection.sendError(id, 'offline', 'GitHub could not be reached');
+    }
+  }
+
   Future<void> _realmRequest(int id, String op, Map<String, Object?> m) async {
     if (service.isLocked) {
       connection.sendError(id, 'locked', 'unlock the service first');
@@ -14621,6 +14709,11 @@ final class _AdminSession {
       case 'github.signOut':
         await service.signOutOfGitHub();
         connection.send({'op': 'ok', 'id': id});
+      // **[D]** Repositories through the App sign-in (protocol.md 6.14): the
+      // accounts the App is installed on, and a control repository created
+      // with the user token, which never leaves the service.
+      case 'github.repository.targets' || 'github.repository.create':
+        await _githubRepositoryRequest(id, op, m);
       // A device paired before server mode moved into it (protocol.md
       // 6.11): made a server by an approver, then switched on the server.
       // A device's security profile (protocol.md 6.12): a development

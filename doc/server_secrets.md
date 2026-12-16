@@ -1252,10 +1252,14 @@ control location and read-only servers"):
 The Pairing screen asks for it when a server pairs ("Choose its control
 location…") and when you make a server ("Make it a server…"); you pick
 one of the vault repositories, type another, or create one on GitHub
-with a pasted token (private, Actions off). The token for a repository
-that holds no vault is kept in the primary vault, so every approver
-writes there. On the command line: `tsm server make <server> --vault
-<name> --control github:<owner>/<repository> --layout per_server`.
+(private, Actions off): through the GitHub App sign-in, where the App is
+installed on the account with Administration: Read and write (no token is
+kept: every device signed in with the App reaches it; the dialog says how
+to give the App that permission where it lacks it), or with a pasted
+token. A pasted token for a repository that holds no vault is kept in the
+primary vault, so every approver writes there. On the command line:
+`tsm server make <server> --vault <name> --control
+github:<owner>/<repository> --layout per_server`.
 
 **Its own token.** Every server machine reads its repositories with a
 fine-grained GitHub token of its own, `tsm-<server>`, which reaches its

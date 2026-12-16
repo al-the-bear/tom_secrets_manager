@@ -77,6 +77,10 @@ final class _Network extends http.BaseClient {
   /// them.
   Future<http.StreamedResponse> Function(http.Request request)? web;
 
+  /// GitHub's API endpoints a test answers itself (null: the fake server
+  /// answers).
+  Future<http.StreamedResponse?> Function(http.Request request)? api;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final webAnswer = web;
@@ -84,6 +88,10 @@ final class _Network extends http.BaseClient {
       return webAnswer(request as http.Request);
     }
     requests.add((request.url.path, request.headers['Authorization']));
+    if (api case final answerApi? when request is http.Request) {
+      final answer = await answerApi(request);
+      if (answer != null) return answer;
+    }
     final auth = request.headers['Authorization'] ?? '';
     bool carries(Set<String> tokens) => tokens.any(auth.endsWith);
     if (downPaths.any(request.url.path.contains)) {
@@ -123,6 +131,68 @@ final class _Network extends http.BaseClient {
           reasonPhrase: answer.reasonPhrase,
         );
     }
+  }
+}
+
+/// GitHub's installations of the App and repository creation for the
+/// signed-in user `demo-user` (protocol.md 6.14): the installations given,
+/// the repositories created, added to an installation and with Actions
+/// switched off.
+final class _AppRepositories {
+  _AppRepositories(this.installations);
+
+  /// GitHub's installation objects.
+  final List<Map<String, Object?>> installations;
+  final List<String> created = [];
+  final List<String> added = [];
+  final List<String> actionsOff = [];
+  final List<String> tokens = [];
+
+  http.StreamedResponse _json(int status, [Object? body]) =>
+      http.StreamedResponse(
+        Stream.value(utf8.encode(body == null ? '' : jsonEncode(body))),
+        status,
+        headers: {'content-type': 'application/json'},
+      );
+
+  Future<http.StreamedResponse?> answer(http.Request request) async {
+    final path = request.url.path;
+    final auth = request.headers['Authorization'] ?? '';
+    if (path == '/user' && request.method == 'GET') {
+      return _json(200, {'login': 'demo-user'});
+    }
+    if (path == '/user/installations') {
+      tokens.add(auth);
+      return _json(200, {
+        'total_count': installations.length,
+        'installations': installations,
+      });
+    }
+    if ((path == '/user/repos' || path.startsWith('/orgs/')) &&
+        request.method == 'POST') {
+      tokens.add(auth);
+      final body = jsonDecode(request.body) as Map;
+      if (body['private'] != true || body['auto_init'] != true) {
+        return _json(422, {'message': 'not private or no first commit'});
+      }
+      if (body['name'] == 'taken') {
+        return _json(422, {'message': 'name already exists on this account'});
+      }
+      final owner = path == '/user/repos' ? 'demo-user' : path.split('/')[2];
+      created.add('$owner/${body['name']}');
+      return _json(201, {'full_name': '$owner/${body['name']}', 'id': 4242});
+    }
+    if (path.startsWith('/user/installations/') && request.method == 'PUT') {
+      added.add(path);
+      return _json(204);
+    }
+    if (path.endsWith('/actions/permissions') && request.method == 'PUT') {
+      if ((jsonDecode(request.body) as Map)['enabled'] == false) {
+        actionsOff.add(path.split('/').sublist(2, 4).join('/'));
+      }
+      return _json(204);
+    }
+    return null;
   }
 }
 
@@ -881,6 +951,136 @@ void main() {
         admin.request('github.app.configure', {'clientId': 'bad id!'}),
         throwsA(isA<TomSecretsAdminException>()),
       );
+    });
+
+    test('a control repository created through the sign-in (protocol.md '
+        '6.14): only where the App is installed with Administration: write; '
+        'private, a first commit, Actions off, added to an installation of '
+        'selected repositories; no token kept for it', () async {
+      final repositories = _AppRepositories([
+        {
+          'id': 11,
+          'account': {'login': 'demo-user', 'type': 'User'},
+          'permissions': {'administration': 'write', 'contents': 'write'},
+          'repository_selection': 'all',
+          'html_url': 'https://github.com/settings/installations/11',
+          'app_slug': 'tom-secrets-demo',
+        },
+        {
+          'id': 22,
+          'account': {'login': 'demo-org', 'type': 'Organization'},
+          'permissions': {'administration': 'write', 'contents': 'write'},
+          'repository_selection': 'selected',
+          'html_url':
+              'https://github.com/organizations/demo-org/settings/installations/22',
+          'app_slug': 'tom-secrets-demo',
+        },
+        {
+          'id': 33,
+          'account': {'login': 'demo-narrow', 'type': 'Organization'},
+          'permissions': {'contents': 'write'},
+          'repository_selection': 'all',
+          'html_url':
+              'https://github.com/organizations/demo-narrow/settings/installations/33',
+          'app_slug': 'tom-secrets-demo',
+        },
+      ]);
+      network.api = repositories.answer;
+      await start();
+      await admin.request('github.app.configure', {'clientId': 'Iv23demo'});
+      Future<String?> reasonOf(Future<Object?> request) async {
+        try {
+          await request;
+          return null;
+        } on TomSecretsAdminException catch (e) {
+          return '${e.kind}/${e.details['reason']}';
+        }
+      }
+
+      // Not signed in: nothing to list or create with.
+      expect(
+        await reasonOf(admin.request('github.repository.targets')),
+        'not_found/not_signed_in',
+      );
+      await signIn();
+
+      final targets =
+          ((await admin.request('github.repository.targets'))['targets']!
+                  as List)
+              .cast<Map>();
+      expect(targets.map((t) => t['owner']), [
+        'demo-user',
+        'demo-org',
+        'demo-narrow',
+      ]);
+      expect(targets.map((t) => t['canCreate']), [true, true, false]);
+      expect(targets[1]['kind'], 'organization');
+      expect(targets[1]['allRepositories'], isFalse);
+
+      // In the user's own account (every repository: nothing to add).
+      final mine = await admin.request('github.repository.create', {
+        'name': 'demo-control',
+      });
+      expect(mine['repository'], 'demo-user/demo-control');
+      // In an organisation of selected repositories: added to it.
+      final org = await admin.request('github.repository.create', {
+        'owner': 'demo-org',
+        'name': 'demo-control',
+      });
+      expect(org['repository'], 'demo-org/demo-control');
+      expect(repositories.created, [
+        'demo-user/demo-control',
+        'demo-org/demo-control',
+      ]);
+      expect(repositories.added, ['/user/installations/22/repositories/4242']);
+      expect(repositories.actionsOff, [
+        'demo-user/demo-control',
+        'demo-org/demo-control',
+      ]);
+      expect(repositories.tokens, everyElement('Bearer ghu_1'));
+
+      // Installed without Administration: write: refused, with where to
+      // accept the permission; not installed; a name taken.
+      try {
+        await admin.request('github.repository.create', {
+          'owner': 'demo-narrow',
+          'name': 'demo-control',
+        });
+        fail('created without the permission');
+      } on TomSecretsAdminException catch (e) {
+        expect(e.details['reason'], 'no_permission');
+        expect(
+          e.details['settingsUrl'],
+          'https://github.com/organizations/demo-narrow/settings/installations/33',
+        );
+      }
+      expect(
+        await reasonOf(
+          admin.request('github.repository.create', {
+            'owner': 'elsewhere',
+            'name': 'demo-control',
+          }),
+        ),
+        'denied/not_installed',
+      );
+      expect(
+        await reasonOf(
+          admin.request('github.repository.create', {'name': 'taken'}),
+        ),
+        'denied/target_exists',
+      );
+      expect(
+        await reasonOf(
+          admin.request('github.repository.create', {'name': 'bad name!'}),
+        ),
+        'malformed/name',
+      );
+      expect(repositories.created, hasLength(2));
+      // No token is kept for the new repositories: the sign-in reaches them.
+      for (final slug in repositories.created) {
+        final [owner, name] = slug.split('/');
+        expect(await keychain.read('tsm.github-token.$owner:$name'), isNull);
+      }
     });
 
     test("the device's record names how it reaches GitHub", () async {

@@ -646,6 +646,15 @@ fails. A refused refresh leaves `sign_in_again`. `github.signOut` uses the
 device's pasted tokens again; a pasted token is the way to cut off one lost
 device (revoking the App's authorization signs out every device).
 
+A signed-in device also creates a server's control repository through the
+App (protocol.md 6.14, the manager app only): `github.repository.targets`
+names the accounts the App is installed on and whether it has
+Administration: write there (`canCreate`); `github.repository.create
+{owner?, name}` creates it with the user token (private, a first commit,
+GitHub Actions off, added to an installation of selected repositories)
+and keeps no token for it. Without the permission it is `denied`
+`no_permission` with the installation's settings page.
+
 ### Key-expiry reminders
 
 `TomSecretsExpiringKey` covers the GitHub tokens (from `keyExpiryWarningDays`

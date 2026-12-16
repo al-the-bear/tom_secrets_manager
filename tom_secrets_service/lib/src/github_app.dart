@@ -96,6 +96,66 @@ final class TomSecretsGitHubAppException implements Exception {
   String toString() => 'TomSecretsGitHubAppException: $kind $message';
 }
 
+/// An installation of the App on an account (`GET /user/installations`).
+final class TomSecretsGitHubInstallation {
+  /// The installation [id] on [owner].
+  const TomSecretsGitHubInstallation({
+    required this.id,
+    required this.owner,
+    required this.organization,
+    required this.canCreate,
+    required this.allRepositories,
+    this.settingsUrl,
+    this.appSlug,
+  });
+
+  /// From GitHub's installation object.
+  factory TomSecretsGitHubInstallation.fromJson(Map<String, Object?> j) {
+    final account = (j['account'] as Map?) ?? const {};
+    final permissions = (j['permissions'] as Map?) ?? const {};
+    return TomSecretsGitHubInstallation(
+      id: j['id'] is int ? j['id']! as int : 0,
+      owner: '${account['login'] ?? ''}',
+      organization: account['type'] == 'Organization',
+      canCreate: permissions['administration'] == 'write',
+      allRepositories: j['repository_selection'] == 'all',
+      settingsUrl: j['html_url'] as String?,
+      appSlug: j['app_slug'] as String?,
+    );
+  }
+
+  /// The installation's id.
+  final int id;
+
+  /// The account it is installed on.
+  final String owner;
+
+  /// Whether that account is an organisation.
+  final bool organization;
+
+  /// Whether it has Administration: write (repositories may be created).
+  final bool canCreate;
+
+  /// Whether it covers every repository of the account (else selected).
+  final bool allRepositories;
+
+  /// Its settings page on GitHub, where its permissions are accepted.
+  final String? settingsUrl;
+
+  /// The App's slug.
+  final String? appSlug;
+
+  /// As `github.repository.targets` names it.
+  Map<String, Object?> toJson() => {
+    'owner': owner,
+    'kind': organization ? 'organization' : 'user',
+    'canCreate': canCreate,
+    'allRepositories': allRepositories,
+    'settingsUrl': ?settingsUrl,
+    'appSlug': ?appSlug,
+  };
+}
+
 /// The device's tokens of the App.
 final class _Session {
   _Session({
@@ -439,6 +499,147 @@ final class TomSecretsGitHubApp {
     _flow++;
     _pending = null;
     onChanged?.call();
+  }
+
+  // ── Repositories through the sign-in (protocol.md 6.14) ────────────────
+
+  /// The installations of the App the signed-in user reaches
+  /// (`GET /user/installations`): where a repository may be created through
+  /// the sign-in (with Administration: write). Throws
+  /// [TomSecretsGitHubAppException] `not_signed_in`, or `failed` with
+  /// GitHub's answer.
+  Future<List<TomSecretsGitHubInstallation>> installations() async {
+    final found = <TomSecretsGitHubInstallation>[];
+    for (var page = 1; page <= 10; page++) {
+      final answer = await _api(
+        'GET',
+        '/user/installations?per_page=100&page=$page',
+        expected: 200,
+      );
+      final list = (answer['installations'] as List?) ?? const [];
+      for (final i in list) {
+        if (i is Map) {
+          found.add(TomSecretsGitHubInstallation.fromJson(i.cast()));
+        }
+      }
+      if (list.length < 100) break;
+    }
+    return found;
+  }
+
+  /// Creates the private repository [name] for [owner] (the signed-in
+  /// user's account when null or the user's own login, else the
+  /// organisation) through the sign-in: with a first commit, GitHub
+  /// Actions switched off, and, where the App is installed on selected
+  /// repositories only, added to its installation, so every device signed
+  /// in with the App reaches it. Answers its `owner/name`. Throws
+  /// [TomSecretsGitHubAppException]: `not_signed_in`, `not_installed` (the
+  /// App is not installed on [owner]), `no_permission` (installed without
+  /// Administration: write; the message is the installation's settings
+  /// page), `exists` (a repository of that name), `failed`.
+  Future<String> createRepository({
+    String? owner,
+    required String name,
+    String description = 'Tom Secrets Manager: control files of servers',
+  }) async {
+    final user = await _api('GET', '/user', expected: 200);
+    final login = '${user['login']}';
+    final account = owner == null || owner.isEmpty ? login : owner;
+    final installation = (await installations())
+        .where((i) => i.owner.toLowerCase() == account.toLowerCase())
+        .firstOrNull;
+    if (installation == null) {
+      throw TomSecretsGitHubAppException(
+        'not_installed',
+        'the App is not installed on $account',
+      );
+    }
+    if (!installation.canCreate) {
+      throw TomSecretsGitHubAppException(
+        'no_permission',
+        installation.settingsUrl ?? '',
+      );
+    }
+    final organisation = account.toLowerCase() != login.toLowerCase();
+    final created = await _api(
+      'POST',
+      organisation ? '/orgs/$account/repos' : '/user/repos',
+      body: {
+        'name': name,
+        'private': true,
+        'auto_init': true,
+        'description': description,
+      },
+      expected: 201,
+    );
+    final slug = '${created['full_name']}';
+    final id = created['id'];
+    if (!installation.allRepositories && id is int) {
+      await _api(
+        'PUT',
+        '/user/installations/${installation.id}/repositories/$id',
+        expected: 204,
+      );
+    }
+    await _api(
+      'PUT',
+      '/repos/$slug/actions/permissions',
+      body: {'enabled': false},
+      expected: 204,
+    );
+    return slug;
+  }
+
+  /// A request to GitHub's API with the user token, renewed once at a 401;
+  /// the JSON answer (empty for none). Throws
+  /// [TomSecretsGitHubAppException] (`not_signed_in`, `exists` for a 422
+  /// naming a name taken, `failed` with GitHub's status and message).
+  Future<Map<String, Object?>> _api(
+    String method,
+    String path, {
+    Map<String, Object?>? body,
+    required int expected,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      final token = await accessToken(force: attempt > 0);
+      if (token == null) {
+        throw const TomSecretsGitHubAppException(
+          'not_signed_in',
+          'the device is not signed in with the GitHub App',
+        );
+      }
+      final request = http.Request(method, Uri.parse('$apiBaseUrl$path'))
+        ..headers.addAll({
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+        });
+      if (body != null) {
+        request
+          ..headers['Content-Type'] = 'application/json'
+          ..body = jsonEncode(body);
+      }
+      final r = await http.Response.fromStream(await _client.send(request));
+      if (r.statusCode == 401 && attempt == 0) continue;
+      Map<String, Object?> answer = const {};
+      if (r.body.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(r.body);
+          if (decoded is Map) answer = decoded.cast();
+        } on FormatException {
+          answer = const {};
+        }
+      }
+      if (r.statusCode == expected) return answer;
+      final message = '${answer['message'] ?? r.reasonPhrase ?? ''}';
+      if (r.statusCode == 422 && r.body.contains('already exists')) {
+        throw TomSecretsGitHubAppException('exists', message);
+      }
+      throw TomSecretsGitHubAppException(
+        'failed',
+        'HTTP ${r.statusCode}: $message',
+      );
+    }
   }
 
   /// Signs the device out: the tokens leave the keychain (GitHub keeps the
