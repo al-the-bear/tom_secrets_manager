@@ -362,8 +362,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsLinkFrameReader` | final class | The frames of a channel read one by one (`next`), for the protocols that share the approval link's framing (pairing): a frame over 1 MiB, or the channel's end, ends it. | [→](api_summary_sharing.md#tomsecretslinkframereader) |
 | `TomSecretsLinkSession` | final class | An established approval link: JSON messages both ways, encrypted per direction, `rekey` handled, closed on any failure. | [→](api_summary_sharing.md#tomsecretslinksession) |
 | `TomSecretsPairingCode` | final class | A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomSecretsPairingWords`. Through a relay three words, and on a relay server the relay's join ticket after the number (`7kqfm-guitar-orbit-maple`). | [→](api_summary_sharing.md#tomsecretspairingcode) |
-| `TomSecretsSpake2Keys` | final class | What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs. | [→](api_summary_sharing.md#tomsecretsspake2keys) |
-| `TomSecretsSpake2` | final class | One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (the receiving side, uses M) or B (the giving side, uses N). | [→](api_summary_sharing.md#tomsecretsspake2) |
+| `TomSecretsSpake2Keys` | final class | What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2keys) |
+| `TomSecretsSpake2` | final class | One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (uses M) or B (uses N), with its associated data. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2) |
 | `TomSecretsPairingVault` | final class | One vault the bundle hands over: its locator and the keys a device needs beyond the master password. | [→](api_summary_sharing.md#tomsecretspairingvault) |
 | `TomSecretsPairingToken` | final class | A GitHub token the user pasted on the giving side for the receiving device: never the giving side's own. | [→](api_summary_sharing.md#tomsecretspairingtoken) |
 | `TomSecretsPairingPeerKeys` | final class | A device's public keys for the approvals: its approver key pair (null when it is no approver) and its approval-link key, with the address its link listens on (null when it does not listen). | [→](api_summary_sharing.md#tomsecretspairingpeerkeys) |
@@ -955,8 +955,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSignedLabels` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretssignedlabels) |
 | `TomSecretsSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssiteurl) |
 | `TomSecretsSocketChannel` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssocketchannel) |
-| `TomSecretsSpake2` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsspake2) |
-| `TomSecretsSpake2Keys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsspake2keys) |
+| `TomSecretsSpake2` | Trust, Approvals and Pairing (in `tom_secrets_age`) | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2) |
+| `TomSecretsSpake2Keys` | Trust, Approvals and Pairing (in `tom_secrets_age`) | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2keys) |
 | `TomSecretsSshAgentConnection` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentconnection) |
 | `TomSecretsSshAgentIdentity` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentconnection) |
 | `TomSecretsSshAgentMessage` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentmessage) |

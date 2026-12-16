@@ -1,6 +1,6 @@
 # Tom Secrets Age API Reference
 
-The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 file format (hybrid `mlkem768x25519`, classical `X25519` and passphrase `scrypt` recipients, the armour), member keys (hybrid `age` identities and their recipients, fingerprints, the published key file) and HKDF-SHA-256. `tom_secrets_core` re-exports it.
+The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 file format (hybrid `mlkem768x25519`, classical `X25519` and passphrase `scrypt` recipients, the armour), member keys (hybrid `age` identities and their recipients, fingerprints, the published key file), HKDF-SHA-256, the signed objects, SPAKE2 and invitations. `tom_secrets_core` re-exports it.
 
 ## Table of Contents
 
@@ -20,6 +20,8 @@ The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 f
   - [TomSecretsAgePassphraseIdentity](#tomsecretsagepassphraseidentity)
 - [Constants](#constants)
 - [Functions](#functions)
+- [Signed objects](#signed-objects)
+- [Handshakes and invitations](#handshakes-and-invitations)
 
 ---
 
@@ -440,3 +442,145 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 | `tomSecretsStoreSignedBytes` | `Uint8List tomSecretsStoreSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of the store object `object` of `label` (`TomSecretsStoreLabels`). |
 | `tomSecretsStoreSignedBy` | `Future<bool> tomSecretsStoreSignedBy(String label, Map<String, Object?> object, TomSecretsApproverPublicKey key)` | Whether `object` (a store object of `label`) carries the signatures of `key` with both algorithms (9.3). |
 | `tomSecretsSignStoreObject` | `Future<Map<String, Object?>> tomSecretsSignStoreObject(TomSecretsApproverKey key, String label, Map<String, Object?> object)` | `object` (a store object of `label`) with its `signatures` made by `key`. |
+
+---
+
+## Handshakes and invitations
+
+SPAKE2 (RFC 9382), the pieces a pairing (protocol.md 9.8) and an invitation (6.19) share once SPAKE2 stands, and the invitation's link, code and redemption on both sides. The relay server serves a redemption with them; `tom_secrets_core` redeems one.
+
+### TomSecretsSpake2Keys
+
+What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs.
+
+**Kind:** `final class`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `ke` | `Uint8List` | Ke, the shared secret (16 bytes). |
+| `tt` | `Uint8List` | TT, the transcript. |
+| `confirmA` | `Uint8List` | cA = MAC(KcA, TT). |
+| `confirmB` | `Uint8List` | cB = MAC(KcB, TT). |
+
+### TomSecretsSpake2
+
+One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (uses M) or B (uses N).
+
+**Kind:** `final class`
+
+| Member | Kind | Description |
+| --- | --- | --- |
+| `TomSecretsSpake2.a(w, {a, b, aad, x})` | factory | Side A with password scalar `w`, identities `a` and `b` and the associated data `aad` (`tsm-pair-v1` for a pairing, `tsm-invite-v1` for an invitation; the RFC's vectors use none); `x` is its secret scalar (random when not given; given only by tests). |
+| `TomSecretsSpake2.b(w, {a, b, aad, y})` | factory | Side B; see `TomSecretsSpake2.a`. |
+| `message` | `Uint8List` | This side's message: pA = w*M + x*P, or pB = w*N + y*P (uncompressed). |
+| `finish(peer)` | `TomSecretsSpake2Keys` | The keys from the peer's message (pB on A, pA on B). Throws `FormatException` for a message that is no point of the curve or is the identity. |
+
+### TomSecretsHandshakeBox
+
+The sealed frames of one handshake: JSON objects in XChaCha20-Poly1305 boxes, each with its sender's role and that role's counter as associated data (`A0`, `B0`, `A1`, ...).
+
+**Kind:** `final class`
+
+| Method | Return Type | Description |
+| --- | --- | --- |
+| `seal(key, role, message)` | `Future<Uint8List>` | `message` sealed under `key` as the next frame of `role`. |
+| `open(key, role, frame)` | `Future<Map<String, Object?>>` | The object in `frame`, the next frame of `role`; throws `FormatException` when it does not open. |
+
+### TomSecretsInvitationVia
+
+How the device reaches the server (protocol.md 6.22): `direct` (`tsm-invite:https://`), `tunnel` (`tunnel+https://`), `e2e` (`e2e+https://`). `prefix` and `wireName`.
+
+**Kind:** `enum`
+
+### TomSecretsInvitationLink
+
+An invitation link, `tsm-invite:[tunnel+|e2e+]https://<host>[:<port>]/<invitation>?k=<fingerprint>#<secret>`.
+
+**Kind:** `final class`
+
+| Member | Kind | Description |
+| --- | --- | --- |
+| `TomSecretsInvitationLink({via, address, invitation, fingerprint, secret})` | constructor | The link's parts. |
+| `TomSecretsInvitationLink.parse(text)` | factory | Parses a link; throws `TomSecretsInvitationFormatException` naming the part. |
+| `via`, `address`, `invitation`, `fingerprint`, `secret` | properties | The parts: the address `https://<host>[:<port>]`, the id (16 characters of base32), the server identity key's fingerprint (64 hex digits), the link secret (base64url). |
+| `secretBytes` | `Uint8List` | The link secret's 16 bytes. |
+| `text` | `String` | The link; `toString()` leaves the secret out. |
+| `socketUri([address])` | `Uri` | The redemption's WebSocket, `wss://<host>[:<port>]/v1/invite/<invitation>`, at `address` when given (`ws:` for an `http:` address). |
+
+### TomSecretsInvitationFormatException
+
+A link or code that is no invitation's; `part` names what is wrong (`scheme`, `parts`, `host`, `port`, `invitation`, `fingerprint`, `secret`, `code`).
+
+**Kind:** `final class implements Exception`
+
+### TomSecretsHandshakeChannel
+
+One side's end of a redemption's channel: whole frames, however the transport carries them.
+
+**Kind:** `abstract interface class`
+
+| Method | Return Type | Description |
+| --- | --- | --- |
+| `send(frame)` | `void` | Sends a frame. |
+| `next(timeout)` | `Future<Uint8List?>` | The next frame, or null when the channel ended or `timeout` passed. |
+
+### TomSecretsInvitationFailure / TomSecretsInvitationException
+
+Why a redemption failed: `wrongCode` (with `left`, the tries left), `closed` (burnt, used, revoked, expired, unknown), `impostor` (`service_impostor`: the server did not prove the invitation or the link's identity key), `refused` (the enrolment, `reason` `policy`, `storage`, `token`, `exists`), `protocol`. The exception carries `failure`, `message`, `reason` and `left`.
+
+### TomSecretsInvitationKeys
+
+The keys of a redemption after SPAKE2 and ML-KEM: `transcriptHash` (SHA-256 of TT, the encapsulation key and the ciphertext), `session` (the session key) and the session confirmations `confirmA` and `confirmB`. Built from the SPAKE2 keys, the encapsulation key, the ciphertext and the ML-KEM secret.
+
+**Kind:** `final class`
+
+### TomSecretsInvitationRedeemed
+
+What the device got: `serverIdentity` (the server's public identity key, proven under the link's fingerprint) and `enrolled` (the server's answer: `client`, `clientName`, `realm`, `storage`, `admins`).
+
+**Kind:** `final class`
+
+### TomSecretsInvitationDecision
+
+The server's decision on an enrolment: `TomSecretsInvitationDecision.enrolled(answer)` or `TomSecretsInvitationDecision.refused(reason, [message])`.
+
+**Kind:** `final class`
+
+### TomSecretsInvitationHolder
+
+What the server side needs from the invitation's holder: `closedReason()` (null while open), `w()`, `wrongCode()` (counts a failure, answers the tries left; 0 burns it), `identity`, `sign(transcriptHash)` and `enrol(enrol)`.
+
+**Kind:** `abstract interface class`
+
+### Handshake and invitation constants
+
+| Constant | Type | Description |
+| --- | --- | --- |
+| `tomSecretsSpake2Order` | `BigInt` | The order of P-256's group. |
+| `tomSecretsInvitationVersion` | `int` | The version of the redemption's `hello` (1). |
+| `tomSecretsInvitationAad` | `String` | `tsm-invite-v1`. |
+| `tomSecretsInvitationDeviceIdentity` | `String` | SPAKE2's identity A, `tsm-invite-device`. |
+| `tomSecretsInvitationServerContext` | `String` | The context of the server's signature, `tsm-invite-server-v1`. |
+| `tomSecretsInvitationTries` | `int` | Wrong codes an invitation takes; the fifth burns it (5). |
+| `tomSecretsInvitationMaxDays` | `int` | The longest validity in days (30). |
+
+### Handshake and invitation functions
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `tomSecretsBigEndian` | `BigInt tomSecretsBigEndian(List<int> bytes)` | Bytes as an unsigned big-endian integer. |
+| `tomSecretsHmacSha256` | `Uint8List tomSecretsHmacSha256(List<int> key, List<int> data)` | HMAC-SHA-256. |
+| `tomSecretsConstantTimeEqual` | `bool tomSecretsConstantTimeEqual(List<int> a, List<int> b)` | Equality in time independent of where they differ. |
+| `tomSecretsHandshakeKey` | `Uint8List tomSecretsHandshakeKey(List<int> key, String label)` | A 32-byte key by HKDF-SHA-256 under the info `label`. |
+| `tomSecretsHandshakeTranscriptHash` | `Uint8List tomSecretsHandshakeTranscriptHash(List<int> tt, List<int> ek, List<int> ciphertext)` | SHA-256 over SPAKE2's transcript, the encapsulation key and the ciphertext. |
+| `tomSecretsHandshakeSessionKey` | `Uint8List tomSecretsHandshakeSessionKey(List<int> ke, Uint8List secret, List<int> th, String label)` | HKDF-SHA-256 over Ke and the ML-KEM secret (overwritten), salted with the transcript hash. |
+| `tomSecretsInvitationServerIdentity` | `List<int> tomSecretsInvitationServerIdentity(String invitation)` | SPAKE2's identity B, `tsm-invite-server\n<invitation>`. |
+| `tomSecretsInvitationCode` | `String? tomSecretsInvitationCode(String input, Set<String> words)` | The code's normal form (8 digits, or 4 words of the list joined by `-`), spaces, hyphens and case ignored; null when it is no code. |
+| `tomSecretsInvitationNewCode` | `String tomSecretsInvitationNewCode({List<String>? words, Random? random})` | A new code: `1234-5678`, or 4 words of `words`. |
+| `tomSecretsInvitationNewId` | `String tomSecretsInvitationNewId({Random? random})` | A new invitation id (10 random bytes in base32). |
+| `tomSecretsInvitationNewSecret` | `String tomSecretsInvitationNewSecret({Random? random})` | A new link secret (16 random bytes, base64url). |
+| `tomSecretsInvitationW` | `BigInt tomSecretsInvitationW(List<int> linkSecret, String normalCode)` | SPAKE2's password scalar: HKDF-SHA-256(link secret \|\| code, salt `tsm-invite-code-v1`, 40 bytes) mod the group order. |
+| `tomSecretsInvitationFingerprint` | `String tomSecretsInvitationFingerprint(List<int> publicKey)` | The SHA-256 fingerprint of a public key in hex. |
+| `tomSecretsInvitationChannelKey` | `Uint8List tomSecretsInvitationChannelKey(List<int> ke)` | The channel key under Ke (`tsm-invite-channel-v1`). |
+| `tomSecretsInvitationRedeem` | `Future<TomSecretsInvitationRedeemed> tomSecretsInvitationRedeem(TomSecretsHandshakeChannel channel, {required TomSecretsInvitationLink link, required String normalCode, required Map<String, Object?> enrol, Duration timeout, BigInt? x, Uint8List? kemSeed})` | The device's side: SPAKE2, the KEM, the server's proof under the link's fingerprint, then the enrolment. Throws `TomSecretsInvitationException`. |
+| `tomSecretsInvitationServe` | `Future<TomSecretsInvitationDecision> tomSecretsInvitationServe(TomSecretsHandshakeChannel channel, {required String invitation, required TomSecretsInvitationHolder holder, Duration timeout, BigInt? y})` | The server's side; counts wrong codes through the holder. Throws `TomSecretsInvitationException` when the device did not reach the enrolment. |

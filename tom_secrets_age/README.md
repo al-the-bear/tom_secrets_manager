@@ -12,6 +12,9 @@ answer a mailbox's recipient proof.
 | `age` v1 files to hybrid recipients (`mlkem768x25519`, HPKE with X-Wing), classical ones (`X25519`) or under a passphrase (`scrypt`), never hybrid and classical in one file; the armour | `tomSecretsAgeEncrypt`, `tomSecretsAgeEncryptPassphrase`, `tomSecretsAgeDecrypt`, `tomSecretsAgeArmor`, `tomSecretsAgeDearmor`, `TomSecretsAgeIdentity` |
 | Member keys: hybrid `age` v1.3 identities (`AGE-SECRET-KEY-PQ-1…`) and their recipients (`age1pq1…`, X25519 + ML-KEM-768), other people's classical `age1…` recipients, the fingerprint (base32 SHA-256 of the recipient), the published key file | `TomSecretsMemberKey`, `TomSecretsAgeRecipient`, `tomSecretsMemberKeyFile`, `tomSecretsReadMemberKeys` |
 | HKDF-SHA-256 (RFC 5869) | `tomSecretsHkdf` |
+| The signed objects of protocol.md section 9 and the tsm server's store objects | `TomSecretsApproverKey`, `tomSecretsSignStoreObject`, `tomSecretsStoreSignedBy` |
+| SPAKE2 (RFC 9382, P-256), checked with the RFC's vectors, and the sealed frames of a handshake | `TomSecretsSpake2`, `TomSecretsHandshakeBox` |
+| Invitations (protocol.md 6.19): the link, the code, and the redemption on the device's and the server's side over any transport, checked with the protocol's vectors | `TomSecretsInvitationLink`, `tomSecretsInvitationCode`, `tomSecretsInvitationRedeem`, `tomSecretsInvitationServe` |
 
 The reader passes the age testkit's hybrid and scrypt vectors
 ([C2SP/CCTV](https://github.com/C2SP/CCTV), in `test/fixtures/`), and files

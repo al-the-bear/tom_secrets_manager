@@ -28,8 +28,6 @@
   - [TomSecretsLinkSession](#tomsecretslinksession)
   - [TomSecretsAdminLink](#tomsecretsadminlink)
   - [TomSecretsPairingCode](#tomsecretspairingcode)
-  - [TomSecretsSpake2Keys](#tomsecretsspake2keys)
-  - [TomSecretsSpake2](#tomsecretsspake2)
   - [TomSecretsPairingVault](#tomsecretspairingvault)
   - [TomSecretsPairingToken](#tomsecretspairingtoken)
   - [TomSecretsPairingPeerKeys](#tomsecretspairingpeerkeys)
@@ -133,8 +131,6 @@ Object
 ├── TomSecretsLinkSession
 ├── TomSecretsAdminLink (implements TomSecretsByteChannel)
 ├── TomSecretsPairingCode
-├── TomSecretsSpake2Keys
-├── TomSecretsSpake2
 ├── TomSecretsPairingVault
 ├── TomSecretsPairingToken
 ├── TomSecretsPairingPeerKeys
@@ -824,56 +820,6 @@ A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..
 | `relayNameplate` | `String` | The nameplate the relay knows the pairing by: the number, and the join ticket after it. |
 | `text` | `String` | `<number>[<ticket>]-<word>-<word>[-<word>]`. |
 | `w` | `BigInt` | SPAKE2's w: HKDF-SHA-256 over `text` (salt `tsm-pair-code-v1`), 40 bytes (64 bits more than the group order's), reduced mod the order (RFC 9382 §3.2). The code is one-time and an attacker gets one guess at it, so no memory-hard function is needed. |
-
----
-
-### TomSecretsSpake2Keys
-
-What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs.
-
-**Kind:** `final class`
-
-#### Properties
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `ke` | `Uint8List` | Ke, the shared secret (16 bytes). |
-| `tt` | `Uint8List` | TT, the transcript. |
-| `confirmA` | `Uint8List` | cA = MAC(KcA, TT). |
-| `confirmB` | `Uint8List` | cB = MAC(KcB, TT). |
-
----
-
-### TomSecretsSpake2
-
-One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (the receiving side, uses M) or B (the giving side, uses N).
-
-**Kind:** `final class`
-
-#### Constructors
-
-| Constructor | Kind | Description |
-| --- | --- | --- |
-| `TomSecretsSpake2.a(w, {a, b, x})` | factory | Side A with password scalar `w`, identities `a` and `b`; `x` is its secret scalar (random when not given; given only by tests). |
-| `TomSecretsSpake2.b(w, {a, b, y})` | factory | Side B; see `TomSecretsSpake2.a`. |
-
-#### Static Methods
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `withAad<T>(aad, body)` | `T` | Runs `body` with SPAKE2's AAD set to `aad` (the RFC's test vectors use none); for tests only. |
-
-#### Properties
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `message` | `Uint8List` | This side's message: pA = w*M + x*P, or pB = w*N + y*P (uncompressed). |
-
-#### Methods
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `finish(peer)` | `TomSecretsSpake2Keys` | The keys from the peer's message `peer` (pB on A, pA on B). Throws `FormatException` for a message that is no point of the curve or is the identity. |
 
 ---
 

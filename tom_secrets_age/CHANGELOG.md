@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+- A new minor version for 0.x: `tom_secrets_core` 0.2.84 and earlier
+  define `TomSecretsSpake2` themselves, so they need `^0.2.0`.
+- SPAKE2 (RFC 9382, P256-SHA256-HKDF-HMAC) moves here from
+  `tom_secrets_core`, its associated data a parameter (`aad`):
+  `TomSecretsSpake2`, `TomSecretsSpake2Keys`, `tomSecretsSpake2Order`,
+  `tomSecretsBigEndian`.
+- The handshake pieces a pairing and an invitation share:
+  `TomSecretsHandshakeBox` (sealed frames with role counters),
+  `tomSecretsHandshakeKey`, `tomSecretsHandshakeTranscriptHash`,
+  `tomSecretsHandshakeSessionKey`, `tomSecretsHmacSha256`,
+  `tomSecretsConstantTimeEqual`.
+- Invitations (protocol.md 6.19): `TomSecretsInvitationLink` (parsed and
+  written), `tomSecretsInvitationCode` (the code's normal form),
+  `tomSecretsInvitationNewCode` / `NewId` / `NewSecret`,
+  `tomSecretsInvitationW`, and the redemption on both sides over any
+  transport: `tomSecretsInvitationRedeem` (the device) and
+  `tomSecretsInvitationServe` with a `TomSecretsInvitationHolder` (the
+  server).
+
 ## 0.2.0
 
 - A new minor version for 0.x: the names below were exported by
