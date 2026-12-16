@@ -2184,7 +2184,13 @@ the signed challenge and sessions, the device lists, signed writes, owner
 requests), and so are invitations (`tom_secrets_relay` 0.6.0, the device's
 side in `tom_secrets_core` 0.2.86 and `tsm invite`) and the reach modes R3
 (the outbound tunnel) and R5 (offline admission; `tom_secrets_relay` 0.7.0,
-`tom_secrets_core` 0.2.87, `tsm` 0.2.64); realms on devices, the head log,
+`tom_secrets_core` 0.2.87, `tsm` 0.2.64), and so are further vaults kept on
+a tsm server and moved between backends (`tom_secrets_core` 0.2.88,
+`tom_secrets_service` 0.71.0, `tsm` 0.2.66: the server's identity key is
+pinned in the primary's vault entry once the user compared its words, a
+changed key stops every request before anything is sent, and the realm key
+the primary keeps is listed in the vault's device list by the creating
+device as the client's admin); realms on devices, the head log,
 R4 and the rest of the deployment and workload parts are specified and
 not built yet. It says what the design protects against, so the code is held
 to it.

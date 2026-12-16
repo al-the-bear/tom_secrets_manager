@@ -540,6 +540,7 @@ flowchart LR
   svc("TomSecretsService"):::program
   vs["TomSecretsVaultSet"]:::library
   gh["TomSecretsGitHubOpener"]:::library
+  tsm["TomSecretsTsmOpener"]:::library
   dev["TomSecretsDeviceContainer<br/&gt;(core)"]:::library
   lock["TomSecretsLockTimer"]:::library
   links["TomSecretsApproverLinks<br/&gt;TomSecretsLinkServer"]:::library
@@ -547,6 +548,7 @@ flowchart LR
   log["TomSecretsLog"]:::library
   svc --&gt; vs
   vs --&gt; gh
+  vs --&gt; tsm
   svc --&gt; dev
   svc --&gt; lock
   svc --&gt; links
@@ -563,12 +565,19 @@ flowchart LR
   vault unit and keeps the offline cache while it is on; without it the
   vault set keeps a save GitHub cannot take in memory, and an unlock whose
   primary cannot be fetched is answered `offline` with the reason
-  `no_copy`. `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
+  `no_copy`. `TomSecretsTsmOpener` (`lib/src/tsm_opener.dart`) opens,
+  refreshes, saves, creates and moves `tsm:` vaults through a tsm server's
+  store API (core's `TomSecretsStoreClient`), signed in with the realm key
+  the primary keeps for the vault and the server's identity key pinned
+  there, merged three-way when another device wrote meanwhile; the vault
+  set's `relocate` and `dropCopy` move a further vault between `file:`,
+  `github:` and `tsm:`. `TomSecretsGitHubApp` (`lib/src/github_app.dart`) is the
   GitHub App sign-in; `tomSecretsCheckGitHubToken`
   (`lib/src/token_check.dart`) checks a new token before it replaces the
   old one. `TomSecretsExpiringKey` (`lib/src/key_expiry.dart`) computes the key
   reminders. Tests: `github_test.dart`, `editing_test.dart`,
-  `vault_create_test.dart`.
+  `vault_create_test.dart`, `tsm_store_test.dart` (against the real tsm
+  server, `TSM_RELAY_DIR`).
 - **The device container and its key modes.** The device settings
   container and its key (`TomSecretsDeviceContainer`,
   `TomSecretsDeviceKeys` with a `TomSecretsDeviceKeyMode`) are the core's;
