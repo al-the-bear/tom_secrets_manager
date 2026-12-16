@@ -874,6 +874,70 @@ refused enrolment (`policy`, `storage`, `token`, `exists`) keeps the
 invitation open. A device that has a primary already is refused by `tsm
 invite` (exit 5): the app adds an invited realm beside it.
 
+### A device through the server's tunnel
+
+A server with no inbound access keeps an outbound tunnel to a relay
+(protocol.md 6.22, R3). The device's every connection is one stream
+through the relay, end to end encrypted to the server link key.
+
+![A device through the server's tunnel](images/diagrams/flows/64-tunnel.svg)
+
+<!-- diagram 64-tunnel
+```mermaid
+sequenceDiagram
+  participant D as Device (tunnel proxy)
+  participant R as Relay
+  participant V as tsm server
+  V-&gt;&gt;R: WebSocket /v1/tunnel/[server]/serve (instance token)
+  V-&gt;&gt;R: tunnel.register (signed by the identity key)
+  Note over R: checks the signature, the link key statement, the time
+  D-&gt;&gt;R: WebSocket /v1/tunnel/[server]
+  R-&gt;&gt;D: tunnel.server (identity key, link key statement)
+  Note over D: fingerprint and statement checked against the link, before anything is sent
+  R-&gt;&gt;V: open stream
+  D-&gt;&gt;V: Noise NK message 1 (e, ek, c0), through the relay
+  V-&gt;&gt;D: message 2 (e, c1), names the server
+  D-&gt;&gt;V: the store API (HTTP), encrypted
+  V-&gt;&gt;D: answers, encrypted
+  Note over R: carries bytes: which server, when, how much
+```
+-->
+
+A relay that changes a byte breaks the stream. A server not registered
+is reported to the device (`unavailable`, reason `tunnel`); the tunnel
+connects again after 1, 2, 4 … at most 60 seconds when the relay restarts.
+
+### An admission by files
+
+A device that cannot reach the server at all is admitted by two files
+carried by a person (protocol.md 6.23, R5).
+
+![An admission by files](images/diagrams/flows/65-offline-admission.svg)
+
+<!-- diagram 65-offline-admission
+```mermaid
+sequenceDiagram
+  participant O as Owner (tom_secrets_relay invitations)
+  participant V as tsm server
+  participant U as User
+  participant T as tsm invite
+  O-&gt;&gt;V: invitations create --file
+  V-&gt;&gt;O: link, code, the invitation file (identity, link key)
+  O-&gt;&gt;U: the invitation file, and the code another way
+  U-&gt;&gt;T: tsm invite --offline file, the code
+  Note over T: keys made, kept pending under a key from link and code
+  T-&gt;&gt;U: the request file (sealed to the link key, proven with the code)
+  U-&gt;&gt;O: the request file
+  O-&gt;&gt;V: invitations import
+  Note over V: proof (a wrong one counts), signature, invitation open, device admitted, realm created, invitation used
+  V-&gt;&gt;O: the answer file (signed by the identity key, sealed to the device)
+  O-&gt;&gt;U: the answer file
+  U-&gt;&gt;T: tsm invite --import file, the code again
+  Note over T: answer checked against the pinned identity key and the proof
+  T-&gt;&gt;V: the realm's primary written once the server is reached
+```
+-->
+
 ## The approval link
 
 ### Opened directly

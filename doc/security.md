@@ -2182,9 +2182,11 @@ protocol.md 4.8 and 6.15 to 6.32 describe it. The tsm server's store and
 administration are built (`tom_secrets_relay` 0.5.0: clients, realms,
 the signed challenge and sessions, the device lists, signed writes, owner
 requests), and so are invitations (`tom_secrets_relay` 0.6.0, the device's
-side in `tom_secrets_core` 0.2.86 and `tsm invite`); realms on devices,
-the head log and the deployment and workload parts are specified and not
-built yet. It says what the design protects against, so the code is held
+side in `tom_secrets_core` 0.2.86 and `tsm invite`) and the reach modes R3
+(the outbound tunnel) and R5 (offline admission; `tom_secrets_relay` 0.7.0,
+`tom_secrets_core` 0.2.87, `tsm` 0.2.64); realms on devices, the head log,
+R4 and the rest of the deployment and workload parts are specified and
+not built yet. It says what the design protects against, so the code is held
 to it.
 
 ### Realms on a device
@@ -2375,6 +2377,39 @@ service. No option below gives anyone a vault's content.
 | K2 the client | the client administers its own server | the client |
 | K3 both, M of N | no single holder can admit or remove a client or change the policies; each sees the proposals | any group of holders reaching the threshold; a holder refusing to sign blocks changes, not service |
 | K4 wrapped by a cloud KMS | the cloud provider and whoever administers the KMS key or the server's cloud identity can use the keys; a copied server cannot start elsewhere | the cloud provider, the KMS key's administrators |
+
+**What the relay of a tunnel sees (R3).** The relay joins devices to
+the server's registered WebSocket and carries bytes. It learns the server
+id (the identity key's fingerprint, public anyway), when each device
+connects and from which address, and how many bytes pass each way. It
+does not learn the client, the realm, the vault or any content: every
+stream is end to end encrypted to the server link key, a key the server's
+identity key signed, which the device checks before it sends anything.
+What the relay could try and what stops it:
+
+- **Read or change the traffic:** the Noise handshake (NK, every
+  Diffie-Hellman paired with ML-KEM-768) gives keys only the device and
+  the server hold; a changed byte fails the stream.
+- **Pose as the server:** it would need a link key statement the server's
+  identity key signed, and the server's answer in the handshake names the
+  server; the device compares both with the fingerprint it pinned from
+  the invitation link.
+- **Register as the server:** a registration is signed by the identity
+  key for this relay's address within 5 minutes, and needs one of the
+  relay's instance tokens.
+- **Stop the service:** it can refuse or drop the tunnel, as any network
+  path can. Running the relay package yourself keeps the operator out.
+
+**Offline admission (R5).** The request file is sealed to the server
+link key, so only the server opens it; its proof is an HMAC under a key
+from the link secret and the code, so a carrier who copies it cannot
+change it, and a request with a wrong code counts toward the five tries.
+The device's new keys wait on the device sealed under a key only the link
+and the code give, until the answer comes back. The answer is sealed to
+the device's slot key and signed by the server's identity key, which the
+device checks against the key the invitation file named under the link's
+fingerprint; a forged or changed answer is refused. Files expire with the
+invitation, and a used invitation refuses a second import.
 
 No backup holds a vault key, a master password, a GitHub realm's token or
 the server's or owner's secret key, so a stolen backup is ciphertext with

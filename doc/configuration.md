@@ -763,6 +763,8 @@ relay's own keys are under `relay:`.
 | `pairing.frameBytes`, `pairing.channelBytes` | int | 65536, 1048576 | frame and channel limits |
 | `link.perToken` | int | 10 | links per instance token |
 | `link.opensPerHour` | int | 120 | link connections per address per hour, refused or not |
+| `tunnels.opensPerHour` | int | 600 | **[D]** tunnel connections (`/v1/tunnel/…`, devices' and servers') per address per hour, refused or not |
+| `tunnels.streamsPerServer` | int | 64 | **[D]** device streams one registered server may have open at once |
 | `link.frameBytes` | int | 65536 | the link's frame limit |
 | `link.aloneHours` | int | 24 | how long one side waits alone |
 | `link.pingSeconds` | int | 30 | how often the relay sends a keepalive frame (the text `ping`, which clients ignore) on every pairing channel and approval link, so a reverse proxy's idle timeout does not close it; 0: never |
@@ -789,6 +791,9 @@ top-level sections.
 | `store.challengesPerMinute` | int | 60 | store challenges per address |
 | `store.requestsPerMinute` | int | 1200 | store requests per session |
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
+| `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
+| `tunnel.token` | text | none | **[D]** an instance token of that relay, which the tunnel registers with |
+| `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
 | `owner.publicKey` | base64 | none | the owner's composite public key when the owner key is kept elsewhere; unset: the server makes it in `keys/owner-key.json` |
 | `owner.loopbackOnly` | bool | `false` | owner requests only from the loopback address |
 | `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), tenancy (`tenancy.json`), secret store (`secrets.json`), realms (`clients/<client>/realms/<realm>/`) and uploads |
