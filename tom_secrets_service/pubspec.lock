@@ -21,10 +21,10 @@ packages:
     dependency: transitive
     description:
       name: archive
-      sha256: "4bb7d60637561012df2a7b04e48bcc2485e849e81048dc075a6d45b95c342910"
+      sha256: "2fda90592c0afd219c5e285618a98da835cd10df38372666093d25dfe457a2d0"
       url: "https://pub.dev"
     source: hosted
-    version: "4.7.0"
+    version: "4.7.1"
   args:
     dependency: transitive
     description:
@@ -509,10 +509,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_core_storage
-      sha256: a2bb45a0507c87fdf8c225852d07ad8ab7cb7a7f704f3b6c90601a09f1188706
+      sha256: "4e111c74aa9b5c58b9a1e1a04d5215cd469f24e09d6a6e664f698cb7ec83d920"
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.5"
+    version: "0.1.6"
   tom_core_sync:
     dependency: "direct main"
     description:
