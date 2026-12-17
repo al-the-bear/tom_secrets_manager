@@ -396,7 +396,12 @@ void main() {
         () => !mbp.approverLinks!.connected.contains('bigbeast'),
         'the link ended with the lock',
       );
-      expect(linkState(mbp, 'bigbeast', 'host')!['state'], 'unreachable');
+      // The approver tries again at once (`connecting`) and finds the
+      // locked host unreachable.
+      await until(
+        () => linkState(mbp, 'bigbeast', 'host')?['state'] == 'unreachable',
+        'the locked host said unreachable',
+      );
       await adminB.unlock(primaryPassword);
       await until(
         () => mbp.approverLinks!.connected.contains('bigbeast'),
