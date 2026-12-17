@@ -34,7 +34,7 @@ dependencies:
   pointycastle: ^4.0.0
   # A resolved value held masked and read as bytes zeroed after use
   # (TomProtectedValue).
-  tom_crypto: ^1.5.0
+  tom_crypto: ^1.12.0
   # TOTP codes (HMAC-SHA-1/256/512).
   crypto: ^3.0.6
   # A compaction's push over the git protocol (no git binary), DP-82, and
@@ -54,6 +54,9 @@ dependencies:
   # with the relay server, which must not reach KDBX).
   tom_secrets_age:
     path: ../tom_secrets_age
+  # The `.tsmx` key-slot envelope, the signed objects, SPAKE2 and the
+  # Noise channels of pairing, the approval link and the admin link.
+  tom_secure_link: ^0.2.0
   # Typed certificates (part-structure, DP-179): X.509 certificates, CSRs
   # and their keys generated (ECDSA P-384, RSA 4096) and read (notAfter,
   # the key's length); MIT.

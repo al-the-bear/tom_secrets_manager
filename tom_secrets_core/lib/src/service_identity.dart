@@ -16,8 +16,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
 import 'package:tom_pqc/tom_pqc.dart';
-import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
 import 'package:tom_secrets_client/admin.dart';
 
 /// The file of the service's identity key in its data directory.
@@ -462,7 +462,7 @@ final class TomSecretsServiceIdentityKey {
   Uint8List deriveKey(String label) {
     final secret = _pair.secretKey.extractBytes();
     try {
-      return tomSecretsHkdf(
+      return TomHkdf.sha256.derive(
         secret,
         salt: utf8.encode('tsm-service-identity-derive-v1'),
         info: utf8.encode(label),

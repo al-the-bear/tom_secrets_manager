@@ -37,9 +37,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:pointycastle/export.dart' as pc;
+import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
 import 'package:tom_pqc/tom_pqc.dart';
 
-import 'hkdf.dart';
 import 'recipient.dart';
 
 /// Why an `age` file could not be written or read.
@@ -262,7 +262,7 @@ Future<Uint8List> _encrypt(
     }
     header.write('---');
     final macInput = ascii.encode(header.toString());
-    final macKey = tomSecretsHkdf(
+    final macKey = TomHkdf.sha256.derive(
       fileKey,
       salt: const [],
       info: ascii.encode('header'),
@@ -273,7 +273,7 @@ Future<Uint8List> _encrypt(
       ..add(macInput)
       ..add(ascii.encode(' ${_base64(mac)}\n'));
     final nonce = _randomBytes(16);
-    final payloadKey = tomSecretsHkdf(
+    final payloadKey = TomHkdf.sha256.derive(
       fileKey,
       salt: nonce,
       info: ascii.encode('payload'),
@@ -331,7 +331,7 @@ Future<Uint8List> tomSecretsAgeDecrypt(
     );
   }
   try {
-    final macKey = tomSecretsHkdf(
+    final macKey = TomHkdf.sha256.derive(
       fileKey,
       salt: const [],
       info: ascii.encode('header'),
@@ -464,7 +464,7 @@ Future<(List<String>, Uint8List)> _wrapX25519(
       'the classical key is a low-order point',
     );
   }
-  final key = tomSecretsHkdf(
+  final key = TomHkdf.sha256.derive(
     shared,
     salt: [...share, ...r.publicKey],
     info: ascii.encode(_x25519Info),
@@ -675,7 +675,7 @@ Future<Uint8List?> _unwrap(
         if (shared.every((b) => b == 0)) {
           throw _headerFailure('an X25519 share of low order');
         }
-        final k = tomSecretsHkdf(
+        final k = TomHkdf.sha256.derive(
           shared,
           salt: [...share, ...own],
           info: ascii.encode(_x25519Info),
@@ -695,7 +695,7 @@ Future<Uint8List> _payload(Uint8List rest, Uint8List fileKey) async {
     'the payload does not authenticate',
   );
   if (rest.length < 16) bad();
-  final key = tomSecretsHkdf(
+  final key = TomHkdf.sha256.derive(
     fileKey,
     salt: Uint8List.sublistView(rest, 0, 16),
     info: ascii.encode('payload'),

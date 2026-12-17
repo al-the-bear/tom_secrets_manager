@@ -50,7 +50,6 @@ export 'src/invitation_admission.dart';
 export 'src/offline_admission.dart';
 export 'src/pairing.dart';
 export 'src/pairing_setup.dart';
-export 'src/pairing_words.dart';
 export 'src/passkey.dart';
 export 'src/webauthn.dart';
 export 'src/password_generator.dart';

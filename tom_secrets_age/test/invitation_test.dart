@@ -18,6 +18,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomHybridSession, TomSpake2, tomHybridDeriveKey;
 
 Uint8List _hex(String text) => Uint8List.fromList([
   for (var i = 0; i < text.length; i += 2)
@@ -232,6 +234,7 @@ void main() {
   });
 
   group('the redemption\'s keys (vectors)', () {
+    final protocol = tomSecretsInvitationProtocol;
     final r = (vectors['redemption']! as Map).cast<String, Object?>();
     final secret = base64.decode(r['linkSecret']! as String);
     BigInt big(Object? hex) => BigInt.parse(hex! as String, radix: 16);
@@ -240,16 +243,16 @@ void main() {
       final normal = tomSecretsInvitationCode(r['code']! as String, words)!;
       final w = tomSecretsInvitationW(secret, normal);
       expect(w, big(r['w']));
-      final a = TomSecretsSpake2.a(
+      final a = TomSpake2.a(
         w,
         a: utf8.encode(r['identityA']! as String),
-        b: tomSecretsInvitationServerIdentity(r['invitation']! as String),
-        aad: tomSecretsInvitationAad,
+        b: protocol.serverIdentity(r['invitation']! as String),
+        aad: protocol.labels.aad,
         x: big(r['x']),
       );
-      final b = TomSecretsSpake2.b(
+      final b = TomSpake2.b(
         w,
-        a: utf8.encode(tomSecretsInvitationDeviceIdentity),
+        a: utf8.encode(protocol.deviceIdentity),
         b: utf8.encode(r['identityB']! as String),
         aad: r['aad']! as String,
         y: big(r['y']),
@@ -263,16 +266,20 @@ void main() {
       expect(_toHex(keysA.ke), r['ke']);
       expect(_toHex(keysA.confirmA), r['confirmA']);
       expect(_toHex(keysB.confirmB), r['confirmB']);
-      expect(_toHex(tomSecretsInvitationChannelKey(keysA.ke)), r['channelKey']);
+      expect(
+        _toHex(tomHybridDeriveKey(keysA.ke, protocol.labels.channel)),
+        r['channelKey'],
+      );
       final kem = (r['mlKem']! as Map).cast<String, Object?>();
-      final keys = TomSecretsInvitationKeys(
+      final keys = TomHybridSession(
+        protocol.labels,
         keysA,
         base64.decode(kem['encapsulationKey']! as String),
         base64.decode(kem['ciphertext']! as String),
         base64.decode(kem['sharedSecret']! as String),
       );
       expect(_toHex(keys.transcriptHash), r['transcriptHash']);
-      expect(_toHex(keys.session), r['sessionKey']);
+      expect(_toHex(keys.key), r['sessionKey']);
       expect(_toHex(keys.confirmA), r['sessionConfirmA']);
       expect(_toHex(keys.confirmB), r['sessionConfirmB']);
       // The plain frames carry exactly these values.
@@ -292,11 +299,11 @@ void main() {
         tomSecretsInvitationCode(wrong['code']! as String, words)!,
       );
       expect(w, big(wrong['w']));
-      final a = TomSecretsSpake2.a(
+      final a = TomSpake2.a(
         w,
-        a: utf8.encode(tomSecretsInvitationDeviceIdentity),
-        b: tomSecretsInvitationServerIdentity(r['invitation']! as String),
-        aad: tomSecretsInvitationAad,
+        a: utf8.encode(protocol.deviceIdentity),
+        b: protocol.serverIdentity(r['invitation']! as String),
+        aad: protocol.labels.aad,
         x: big(r['x']),
       );
       expect(_toHex(a.message), wrong['pA']);

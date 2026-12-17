@@ -44,7 +44,8 @@ import 'package:http/http.dart' as http;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 import 'github_relay.dart';
-import 'pairing.dart' show tomSecretsPairingTicketLetters;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show tomPairingTicketLetters;
 import 'relay.dart';
 import 'relay_pacer.dart';
 import 'share.dart';
@@ -336,7 +337,7 @@ final class TomSecretsServerRelay implements TomSecretsRelay {
 
   /// A relay server's nameplate: the number and the join ticket.
   static final _ticketed = RegExp(
-    '^[1-9][0-9]{0,2}[$tomSecretsPairingTicketLetters]{4}\$',
+    '^[1-9][0-9]{0,2}[$tomPairingTicketLetters]{4}\$',
   );
 
   @override

@@ -1,40 +1,19 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// Signed objects (protocol.md 9.1 to 9.4, DP-160): the length-prefixed
-/// encoding, approver keys and their ids, the signed bytes of grants,
-/// revocations, approval records and key-change statements, and their
-/// signature list. A receiver accepts an object only when one recorded
-/// approver key signed it with Ed25519 and with ML-DSA-65.
+/// Signed objects (protocol.md 9.1 to 9.4, DP-160): tsm's object types
+/// over `tom_secure_link`'s canonical signed objects — the labels and
+/// signed members of grants, revocations, approval records, key-change
+/// statements and the store's objects, and approver keys (a
+/// [TomObjectSigner] whose id is derived under `tsm-approver-key-v1`). A
+/// receiver accepts an object only when one recorded approver key signed it
+/// with Ed25519 and with ML-DSA-65 ([TomSignaturePolicy.bothItems]).
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as crypto;
-import 'package:cryptography/cryptography.dart';
-import 'package:tom_pqc/tom_pqc.dart';
-
-/// `lp(x)`: the length of [bytes] as 4 bytes big-endian, then the bytes.
-Uint8List tomSecretsLp(List<int> bytes) {
-  final out = Uint8List(4 + bytes.length);
-  ByteData.sublistView(out).setUint32(0, bytes.length);
-  out.setRange(4, out.length, bytes);
-  return out;
-}
-
-/// `lp` of a text's UTF-8.
-Uint8List tomSecretsLps(String text) => tomSecretsLp(utf8.encode(text));
-
-/// A list: its item count as 4 bytes big-endian, then `lps` of each item.
-Uint8List tomSecretsLpList(List<String> items) {
-  final out = BytesBuilder()
-    ..add((ByteData(4)..setUint32(0, items.length)).buffer.asUint8List());
-  for (final item in items) {
-    out.add(tomSecretsLps(item));
-  }
-  return out.toBytes();
-}
+import 'package:tom_secure_link/tom_secure_link.dart';
 
 /// The domain labels of the signed objects.
 abstract final class TomSecretsSignedLabels {
@@ -213,72 +192,72 @@ String tomSecretsPinText(Object? pin) => switch (pin) {
   _ => throw ArgumentError.value(pin, 'pin'),
 };
 
+/// The signed member text of tsm's signed objects (9.4): a string itself,
+/// the pin as [tomSecretsPinText] writes it, an absent member empty;
+/// anything else is no signed object.
+String _signedMemberText(String name, Object? value) =>
+    name == 'pin' ? tomSecretsPinText(value) : (value as String?) ?? '';
+
+/// The object type of [label] ([TomSecretsSignedLabels]).
+TomSignedObjectType tomSecretsSignedType(String label) => TomSignedObjectType(
+  label: label,
+  fields:
+      tomSecretsSignedFields[label] ??
+      (throw ArgumentError.value(label, 'label')),
+  memberText: _signedMemberText,
+);
+
 /// The signed bytes of [object] under [label]: `lps(label)`, then `lps` of
 /// each member of [tomSecretsSignedFields] (an absent one as empty).
-Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object) {
-  final out = BytesBuilder()..add(tomSecretsLps(label));
-  for (final name in tomSecretsSignedFields[label]!) {
-    final value = object[name];
-    out.add(
-      tomSecretsLps(
-        name == 'pin' ? tomSecretsPinText(value) : (value as String?) ?? '',
-      ),
-    );
-  }
-  return out.toBytes();
-}
-
-/// An approver key's id (9.2): the first 16 bytes, in lower-case hex, of
-/// SHA-256(lps("tsm-approver-key-v1") || lp(Ed25519 public) || lp(ML-DSA-65
-/// public)).
-String tomSecretsApproverKeyId(List<int> ed25519, List<int> mlDsa65) {
-  final digest = crypto.sha256.convert([
-    ...tomSecretsLps(TomSecretsSignedLabels.approverKey),
-    ...tomSecretsLp(ed25519),
-    ...tomSecretsLp(mlDsa65),
-  ]);
-  return digest.bytes
-      .sublist(0, 16)
-      .map((b) => b.toRadixString(16).padLeft(2, '0'))
-      .join();
-}
+Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object) =>
+    tomSecretsSignedType(label).signedBytes(object);
 
 /// The public half of an approver key, as a host records it at pairing.
 final class TomSecretsApproverPublicKey {
   /// The key of [ed25519] (32 bytes) and [mlDsa65] (1,952 bytes).
-  TomSecretsApproverPublicKey(this.ed25519, this.mlDsa65)
-    : keyId = tomSecretsApproverKeyId(ed25519, mlDsa65);
+  TomSecretsApproverPublicKey(List<int> ed25519, List<int> mlDsa65)
+    : signer = TomObjectSignerPublicKey(
+        ed25519: Uint8List.fromList(ed25519),
+        mlDsa65: Uint8List.fromList(mlDsa65),
+        keyIdLabel: TomSecretsSignedLabels.approverKey,
+      );
+
+  TomSecretsApproverPublicKey._(this.signer);
+
+  /// The key as a signer of `tom_secure_link`'s signed objects.
+  final TomObjectSignerPublicKey signer;
 
   /// The Ed25519 public key.
-  final Uint8List ed25519;
+  Uint8List get ed25519 => signer.ed25519!;
 
   /// The ML-DSA-65 public key.
-  final Uint8List mlDsa65;
+  Uint8List get mlDsa65 => signer.mlDsa65!;
 
-  /// Its key id.
-  final String keyId;
+  /// Its key id (9.2): the first 16 bytes, in lower-case hex, of
+  /// SHA-256(lps("tsm-approver-key-v1") || lp(Ed25519 public) ||
+  /// lp(ML-DSA-65 public)).
+  String get keyId => signer.keyId;
 
   /// `{ed25519, mlDsa65}` in base64.
-  Map<String, Object?> toJson() => {
-    'ed25519': base64.encode(ed25519),
-    'mlDsa65': base64.encode(mlDsa65),
-  };
+  Map<String, Object?> toJson() => signer.toJson();
 
   /// From [toJson].
   factory TomSecretsApproverPublicKey.fromJson(Map<String, Object?> json) =>
-      TomSecretsApproverPublicKey(
-        base64.decode(json['ed25519']! as String),
-        base64.decode(json['mlDsa65']! as String),
+      TomSecretsApproverPublicKey._(
+        TomObjectSignerPublicKey.fromJson({
+          'ed25519': json['ed25519']! as String,
+          'mlDsa65': json['mlDsa65']! as String,
+        }, keyIdLabel: TomSecretsSignedLabels.approverKey),
       );
 }
 
 /// An approver key pair: an Ed25519 and an ML-DSA-65 key used together,
 /// made from two 32-byte seeds (which the device settings keep).
 final class TomSecretsApproverKey {
-  TomSecretsApproverKey._(this._ed25519, this._mlDsa, this.publicKey);
+  TomSecretsApproverKey._(this._signer)
+    : publicKey = TomSecretsApproverPublicKey._(_signer.publicKey);
 
-  final SimpleKeyPair _ed25519;
-  final MlDsa65KeyPair _mlDsa;
+  final TomObjectSigner _signer;
 
   /// The public half.
   final TomSecretsApproverPublicKey publicKey;
@@ -290,54 +269,27 @@ final class TomSecretsApproverKey {
   static Future<TomSecretsApproverKey> fromSeeds(
     List<int> ed25519Seed,
     List<int> mlDsaSeed,
-  ) async {
-    final ed = await Ed25519().newKeyPairFromSeed(ed25519Seed);
-    final edPublic = Uint8List.fromList((await ed.extractPublicKey()).bytes);
-    final ml = MlDsa65.keyPairFromSeed(
-      SecretBytes.fromBytes(Uint8List.fromList(mlDsaSeed)),
-    );
-    return TomSecretsApproverKey._(
-      ed,
-      ml,
-      TomSecretsApproverPublicKey(edPublic, ml.publicKey),
-    );
-  }
+  ) async => TomSecretsApproverKey._(
+    await TomObjectSigner.fromSeeds(
+      ed25519Seed: ed25519Seed,
+      mlDsa65Seed: mlDsaSeed,
+      keyIdLabel: TomSecretsSignedLabels.approverKey,
+    ),
+  );
 
   /// The two signature items of [bytes] under [label] (9.3): Ed25519, and
   /// ML-DSA-65 hedged with [label] as its context.
-  Future<List<Map<String, Object?>>> sign(String label, Uint8List bytes) async {
-    final ed = await Ed25519().sign(bytes, keyPair: _ed25519);
-    final ml = MlDsa65.sign(
-      bytes,
-      _mlDsa.secretKey,
-      context: Uint8List.fromList(utf8.encode(label)),
-    );
-    return [
-      {'alg': 'ed25519', 'keyId': keyId, 'sig': base64.encode(ed.bytes)},
-      {'alg': 'ml-dsa-65', 'keyId': keyId, 'sig': base64.encode(ml)},
-    ];
-  }
+  Future<List<Map<String, Object?>>> sign(String label, Uint8List bytes) =>
+      _signer.sign(label, bytes);
 
   /// [object] (of [label]) with its `signatures` made by this key.
   Future<Map<String, Object?>> signObject(
     String label,
     Map<String, Object?> object,
-  ) async {
-    final signed = tomSecretsSignedLabelOf(label, object);
-    return {
-      ...object,
-      'signatures': await sign(signed, tomSecretsSignedBytes(signed, object)),
-    };
-  }
-}
-
-List<Map<String, Object?>> _signaturesOf(Map<String, Object?> object) {
-  final list = object['signatures'];
-  if (list is! List) return const [];
-  return [
-    for (final item in list)
-      if (item is Map) item.cast<String, Object?>(),
-  ];
+  ) => _signer.signObject(
+    tomSecretsSignedType(tomSecretsSignedLabelOf(label, object)),
+    object,
+  );
 }
 
 /// Whether [signatures] carry, for [key], an Ed25519 item and an ML-DSA-65
@@ -347,36 +299,13 @@ Future<bool> tomSecretsVerifiedBy(
   String label,
   Uint8List bytes,
   List<Map<String, Object?>> signatures,
-) async {
-  var ed = false;
-  var ml = false;
-  for (final item in signatures) {
-    if (item['keyId'] != key.keyId) continue;
-    final Uint8List sig;
-    try {
-      sig = base64.decode(item['sig']! as String);
-    } on Object {
-      continue;
-    }
-    if (item['alg'] == 'ed25519' && !ed) {
-      ed = await Ed25519().verify(
-        bytes,
-        signature: Signature(
-          sig,
-          publicKey: SimplePublicKey(key.ed25519, type: KeyPairType.ed25519),
-        ),
-      );
-    } else if (item['alg'] == 'ml-dsa-65' && !ml) {
-      ml = MlDsa65.verify(
-        bytes,
-        sig,
-        key.mlDsa65,
-        context: Uint8List.fromList(utf8.encode(label)),
-      );
-    }
-  }
-  return ed && ml;
-}
+) => tomSignedBy(
+  key.signer,
+  label,
+  bytes,
+  signatures,
+  policy: TomSignaturePolicy.bothItems,
+);
 
 /// The recorded key that signed [object] (a grant, revocation or approval
 /// record of [label]) with both algorithms, or null: the object is accepted
@@ -393,7 +322,7 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(
   } on Object {
     return null;
   }
-  final signatures = _signaturesOf(object);
+  final signatures = tomSignaturesOf(object);
   for (final key in recorded) {
     if (await tomSecretsVerifiedBy(key, signed, bytes, signatures)) return key;
   }
@@ -422,7 +351,7 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(
       oldKey.keyId != statement['oldKeyId']) {
     return null;
   }
-  final signatures = _signaturesOf(statement);
+  final signatures = tomSignaturesOf(statement);
   final ok =
       await tomSecretsVerifiedBy(
         oldKey,
@@ -537,43 +466,13 @@ const Map<String, List<String>> tomSecretsStoreFields = {
   ],
 };
 
-/// [value] as canonical JSON: object members sorted by name at every
-/// depth, no whitespace (protocol.md 6.23).
-String tomSecretsCanonicalJson(Object? value) => jsonEncode(_canonical(value));
-
-Object? _canonical(Object? value) => switch (value) {
-  final Map m => {
-    for (final k in (m.keys.map((k) => '$k').toList()..sort()))
-      k: _canonical(m[k]),
-  },
-  final List l => [for (final e in l) _canonical(e)],
-  _ => value,
-};
-
-/// The text a member of a document is signed as: a string itself, a number
-/// or boolean its decimal text, an object or array its canonical JSON, an
-/// absent member empty.
-String tomSecretsMemberText(Object? value) => switch (value) {
-  null => '',
-  final String s => s,
-  final num n => '$n',
-  final bool b => '$b',
-  _ => tomSecretsCanonicalJson(value),
-};
-
 /// The signed bytes of the document [object] under [label]: `lps(label)`,
-/// then `lps` of each of [fields] as [tomSecretsMemberText] writes it.
+/// then `lps` of each of [fields] as [tomSignedMemberText] writes it.
 Uint8List tomSecretsDocumentSignedBytes(
   String label,
   Map<String, Object?> object,
   List<String> fields,
-) {
-  final out = BytesBuilder()..add(tomSecretsLps(label));
-  for (final name in fields) {
-    out.add(tomSecretsLps(tomSecretsMemberText(object[name])));
-  }
-  return out.toBytes();
-}
+) => TomSignedObjectType(label: label, fields: fields).signedBytes(object);
 
 /// The signed bytes of the store object [object] of [label]
 /// ([TomSecretsStoreLabels]).
@@ -599,7 +498,7 @@ Future<bool> tomSecretsStoreSignedBy(
   } on Object {
     return false;
   }
-  return tomSecretsVerifiedBy(key, label, bytes, _signaturesOf(object));
+  return tomSecretsVerifiedBy(key, label, bytes, tomSignaturesOf(object));
 }
 
 /// [object] (a store object of [label]) with its `signatures` made by

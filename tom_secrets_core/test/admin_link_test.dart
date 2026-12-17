@@ -17,9 +17,11 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsRandomBytes;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkChannel, TomLinkFrameReader, TomLinkKey, TomLinkPublicKey;
 
 /// Two ends of an in-memory channel.
-final class _Pipe implements TomSecretsApprovalChannel {
+final class _Pipe implements TomLinkChannel {
   _Pipe(this._in, this._out);
 
   final StreamController<List<int>> _in;
@@ -45,14 +47,12 @@ final class _Pipe implements TomSecretsApprovalChannel {
   }
 }
 
-Future<TomSecretsLinkKey> _key() => TomSecretsLinkKey.fromSeeds(
-  tomSecretsRandomBytes(32),
-  tomSecretsRandomBytes(64),
-);
+Future<TomLinkKey> _key() =>
+    TomLinkKey.fromSeeds(tomSecretsRandomBytes(32), tomSecretsRandomBytes(64));
 
 /// The service's side: reads the first frame, as the listener does.
-Future<(TomSecretsLinkFrameReader, String)> _first(_Pipe end) async {
-  final frames = TomSecretsLinkFrameReader(end);
+Future<(TomLinkFrameReader, String)> _first(_Pipe end) async {
+  final frames = TomLinkFrameReader(end);
   final first = await frames.next(const Duration(seconds: 5));
   return (frames, utf8.decode(first!));
 }
@@ -132,7 +132,7 @@ void main() {
       final code = TomSecretsPairingCode.generate();
       final giving = tomSecretsGiveRemoteAdminPairing(
         svc,
-        TomSecretsLinkFrameReader(svc),
+        TomLinkFrameReader(svc),
         code: code,
         service: 'bigbeast',
         identityKey: Uint8List(1984),
@@ -156,8 +156,8 @@ void main() {
   });
 
   group('the admin link', () {
-    late TomSecretsLinkKey appKey;
-    late TomSecretsLinkKey serviceKey;
+    late TomLinkKey appKey;
+    late TomLinkKey serviceKey;
 
     setUp(() async {
       appKey = await _key();
@@ -166,7 +166,7 @@ void main() {
 
     Future<TomSecretsAdminLink> accept(
       _Pipe svc,
-      List<({String device, TomSecretsLinkPublicKey key})> devices,
+      List<({String device, TomLinkPublicKey key})> devices,
     ) async {
       final (frames, first) = await _first(svc);
       expect(first, tomSecretsRemoteAdminFrame);
@@ -304,7 +304,7 @@ void main() {
         'link', () async {
       final (app, svc) = _Pipe.pair();
       final accepting = () async {
-        final frames = TomSecretsLinkFrameReader(svc);
+        final frames = TomLinkFrameReader(svc);
         return TomSecretsAdminLink.accept(
           svc,
           frames,

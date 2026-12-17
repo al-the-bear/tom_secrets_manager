@@ -18,8 +18,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:tom_secrets_age/tom_secrets_age.dart' show tomSecretsHkdf;
+import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
 import 'package:tom_secrets_client/admin.dart' show TomSecretsByteChannel;
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart';
 
 import 'approval_link.dart';
 
@@ -37,37 +39,29 @@ const String tomSecretsRemoteAdminFrame = 'tsm-remote-admin-v1';
 /// The HKDF label of the per-session admin key.
 const String _adminKeyLabel = 'tsm-admin-remote-key-v1';
 
-/// The largest piece of admin bytes in one frame.
-const int _maxPiece = 64 * 1024;
-
-// The first byte of a transport frame's plaintext.
-const int _data = 0;
-const int _rekey = 1;
-const int _ready = 2;
-
 /// The admin key of a session with [handshakeHash]: what the admin
 /// protocol's `auth` proves and its bundle key is derived from.
-Uint8List tomSecretsAdminLinkKey(List<int> handshakeHash) => tomSecretsHkdf(
-  handshakeHash,
-  salt: const [],
-  info: utf8.encode(_adminKeyLabel),
-  length: 32,
-);
+Uint8List tomSecretsAdminLinkKey(List<int> handshakeHash) =>
+    TomHkdf.sha256.derive(
+      handshakeHash,
+      salt: const [],
+      info: utf8.encode(_adminKeyLabel),
+      length: 32,
+    );
 
 /// An established admin link as the byte channel the admin protocol runs
-/// over: each piece of bytes one encrypted frame, `rekey` handled.
+/// over: `tom_secure_link`'s [TomKkLink] (each piece of at most 64 KiB one
+/// encrypted frame with its type byte, `ready` first, `rekey` handled).
 final class TomSecretsAdminLink implements TomSecretsByteChannel {
-  TomSecretsAdminLink._(
-    this._channel,
-    this._send,
-    this._receive,
-    this.peer,
-    this.handshakeHash,
-  ) : adminKey = tomSecretsAdminLinkKey(handshakeHash);
+  TomSecretsAdminLink._(this._link, this.peer)
+    : handshakeHash = _link.keys.handshakeHash,
+      adminKey = tomSecretsAdminLinkKey(_link.keys.handshakeHash) {
+    _link
+      ..rekeyFrames = rekeyFrames
+      ..rekeyAge = rekeyAge;
+  }
 
-  final TomSecretsApprovalChannel _channel;
-  final TomSecretsLinkCipher _send;
-  final TomSecretsLinkCipher _receive;
+  final TomKkLink _link;
 
   /// The other side: the device id (on the service) or the service's name
   /// (on the app).
@@ -79,147 +73,80 @@ final class TomSecretsAdminLink implements TomSecretsByteChannel {
   /// This session's admin key ([tomSecretsAdminLinkKey]).
   final Uint8List adminKey;
 
-  final StreamController<List<int>> _input = StreamController();
-  Future<void> _decrypting = Future<void>.value();
-  Future<void> _sending = Future<void>.value();
-  int _sentFrames = 0;
-  DateTime _rekeyedAt = DateTime.now();
-  bool _closed = false;
-
-  /// After how many frames, or how long, a side rekeys its direction.
+  /// After how many frames, or how long, a side rekeys its direction (the
+  /// links made from now on).
   static int rekeyFrames = 1 << 20;
 
   /// See [rekeyFrames].
   static Duration rekeyAge = const Duration(hours: 1);
 
+  /// The admin bytes that arrive; a frame that does not decrypt ends the
+  /// link and the stream.
   @override
-  Stream<List<int>> get input => _input.stream;
+  late final Stream<List<int>> input = _link.messages.handleError((_) {});
 
   /// Whether the link has ended.
-  bool get isClosed => _closed;
-
-  void _listen(TomSecretsLinkFrameReader frames) => frames.deliver(
-    (frame) => _decrypting = _decrypting.then((_) => _onFrame(frame)),
-    destroy,
-  );
-
-  Future<void> _onFrame(Uint8List frame) async {
-    if (_closed) return;
-    try {
-      final plain = await _receive.decrypt(frame);
-      if (plain.isEmpty) throw TomSecretsLinkException('an empty frame');
-      switch (plain[0]) {
-        case _data:
-          _input.add(Uint8List.sublistView(plain, 1));
-        case _rekey:
-          await _receive.rekey();
-        default:
-          throw TomSecretsLinkException('an unknown frame type');
-      }
-    } on Object {
-      destroy();
-    }
-  }
+  bool get isClosed => _link.isClosed;
 
   @override
   void add(List<int> bytes) {
-    for (var at = 0; at < bytes.length; at += _maxPiece) {
-      final end = at + _maxPiece < bytes.length ? at + _maxPiece : bytes.length;
-      final piece = bytes.sublist(at, end);
-      _sending = _sending.then((_) => _write(_data, piece));
+    for (var at = 0; at < bytes.length; at += tomLinkMaxPlaintext) {
+      final end = at + tomLinkMaxPlaintext < bytes.length
+          ? at + tomLinkMaxPlaintext
+          : bytes.length;
+      unawaited(_link.send(bytes.sublist(at, end)));
     }
   }
 
-  Future<void> _write(int type, List<int> bytes) async {
-    if (_closed) return;
-    if (type == _data &&
-        (_sentFrames >= rekeyFrames ||
-            DateTime.now().difference(_rekeyedAt) >= rekeyAge)) {
-      await _frame(_rekey, const []);
-      await _send.rekey();
-      _sentFrames = 0;
-      _rekeyedAt = DateTime.now();
-    }
-    await _frame(type, bytes);
-  }
-
-  Future<void> _frame(int type, List<int> bytes) async {
-    final c = await _send.encrypt([type, ...bytes]);
-    _sentFrames++;
-    _channel.send(tomSecretsLinkFrame(c));
-  }
+  @override
+  Future<void> flush() => _link.flush();
 
   @override
-  Future<void> flush() => _sending;
-
-  @override
-  void destroy() {
-    if (_closed) return;
-    _closed = true;
-    unawaited(_channel.close());
-    unawaited(_input.close());
-  }
+  void destroy() => unawaited(_link.close());
 
   /// The app's side: on [channel] (the first frame not sent yet) the
   /// handshake with the service recorded as [serviceKey], sending [device]
   /// (this app device's id). Throws [TomSecretsLinkException] when the
   /// service does not hold that key or does not know this device.
   static Future<TomSecretsAdminLink> connect(
-    TomSecretsApprovalChannel channel, {
-    required TomSecretsLinkKey me,
-    required TomSecretsLinkPublicKey serviceKey,
+    TomLinkChannel channel, {
+    required TomLinkKey me,
+    required TomLinkPublicKey serviceKey,
     required String device,
-    TomSecretsLinkRandom random = const TomSecretsSystemLinkRandom(),
+    TomLinkRandom random = const TomSystemLinkRandom(),
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final frames = TomSecretsLinkFrameReader(channel);
+    channel.send(tomLinkFrame(utf8.encode(tomSecretsRemoteAdminFrame)));
+    String? service;
     try {
-      channel.send(
-        tomSecretsLinkFrame(utf8.encode(tomSecretsRemoteAdminFrame)),
-      );
-      final initiator = TomSecretsLinkInitiator(
-        me,
-        serviceKey,
-        random: random,
-        protocolName: tomSecretsAdminLinkProtocolName,
-      );
-      channel.send(
-        tomSecretsLinkFrame(
-          await initiator.writeMessage1(
-            utf8.encode(jsonEncode({'protocol': 1, 'device': device})),
-          ),
-        ),
-      );
-      final message2 = await frames.next(timeout);
-      if (message2 == null) {
-        throw TomSecretsLinkException(
-          'the service closed the link: this device is not paired with it, '
-          'or it holds another key',
-        );
-      }
-      final (payload, keys) = await initiator.readMessage2(message2);
-      final hello = jsonDecode(utf8.decode(payload));
-      if (hello is! Map ||
-          hello['protocol'] != 1 ||
-          hello['service'] is! String) {
-        throw TomSecretsLinkException('message 2 carries no service');
-      }
-      final link = TomSecretsAdminLink._(
+      final link = await TomKkLink.connect(
         channel,
-        TomSecretsLinkCipher(keys.initiatorToResponder),
-        TomSecretsLinkCipher(keys.responderToInitiator),
-        hello['service']! as String,
-        keys.handshakeHash,
+        me: me,
+        peer: serviceKey,
+        protocolName: tomSecretsAdminLinkProtocolName,
+        payload: utf8.encode(jsonEncode({'protocol': 1, 'device': device})),
+        random: random,
+        timeout: timeout,
+        check: (payload) {
+          final hello = jsonDecode(utf8.decode(payload));
+          if (hello is! Map ||
+              hello['protocol'] != 1 ||
+              hello['service'] is! String) {
+            throw TomSecretsLinkException('message 2 carries no service');
+          }
+          service = hello['service']! as String;
+        },
       );
-      // `ready` first: it proves this device holds its static ML-KEM key
-      // before the service sends anything (as the approval link).
-      await link._frame(_ready, const []);
-      link._listen(frames);
-      return link;
-    } on Object {
-      await frames.cancel();
-      await channel.close();
-      rethrow;
+      return TomSecretsAdminLink._(link, service!);
+    } on TomSecureLinkException catch (e) {
+      throw TomSecretsLinkException(
+        e.message.startsWith('the responder closed the link')
+            ? 'the service closed the link: this device is not paired with '
+                  'it, or it holds another key'
+            : e.message,
+      );
+    } on FormatException {
+      throw TomSecretsLinkException('message 2 carries no service');
     }
   }
 
@@ -230,14 +157,14 @@ final class TomSecretsAdminLink implements TomSecretsByteChannel {
   static Future<TomSecretsAdminLink> connectTo(
     String host,
     int port, {
-    required TomSecretsLinkKey me,
-    required TomSecretsLinkPublicKey serviceKey,
+    required TomLinkKey me,
+    required TomLinkPublicKey serviceKey,
     required String device,
     Duration timeout = const Duration(seconds: 15),
   }) async {
     final socket = await tomSecretsRemoteSocket(host, port, timeout);
     return connect(
-      TomSecretsSocketChannel(socket),
+      TomSocketChannel(socket),
       me: me,
       serviceKey: serviceKey,
       device: device,
@@ -252,65 +179,48 @@ final class TomSecretsAdminLink implements TomSecretsByteChannel {
   /// id that is not the one paired with the key, or anything that does not
   /// decrypt.
   static Future<TomSecretsAdminLink> accept(
-    TomSecretsApprovalChannel channel,
-    TomSecretsLinkFrameReader frames, {
-    required TomSecretsLinkKey me,
-    required List<({String device, TomSecretsLinkPublicKey key})> devices,
+    TomLinkChannel channel,
+    TomLinkFrameReader frames, {
+    required TomLinkKey me,
+    required List<({String device, TomLinkPublicKey key})> devices,
     required String service,
-    TomSecretsLinkRandom random = const TomSecretsSystemLinkRandom(),
+    TomLinkRandom random = const TomSystemLinkRandom(),
     Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
-      final message1 = await frames.next(timeout);
-      if (message1 == null) {
-        throw TomSecretsLinkException('the device closed the link');
-      }
-      for (final (:device, :key) in devices) {
-        final responder = TomSecretsLinkResponder(
-          me,
-          key,
-          random: random,
-          protocolName: tomSecretsAdminLinkProtocolName,
-        );
-        final Uint8List payload;
-        try {
-          payload = await responder.readMessage1(message1);
-        } on TomSecretsLinkException {
-          continue;
-        }
-        final hello = jsonDecode(utf8.decode(payload));
-        if (hello is! Map ||
-            hello['protocol'] != 1 ||
-            hello['device'] != device) {
-          throw TomSecretsLinkException(
-            'the device id is not the one paired with the key',
-          );
-        }
-        final (message2, keys) = await responder.writeMessage2(
-          utf8.encode(jsonEncode({'protocol': 1, 'service': service})),
-        );
-        channel.send(tomSecretsLinkFrame(message2));
-        final link = TomSecretsAdminLink._(
-          channel,
-          TomSecretsLinkCipher(keys.responderToInitiator),
-          TomSecretsLinkCipher(keys.initiatorToResponder),
-          device,
-          keys.handshakeHash,
-        );
-        final readyFrame = await frames.next(timeout);
-        if (readyFrame == null) throw TomSecretsLinkException('no ready');
-        final ready = await link._receive.decrypt(readyFrame);
-        if (ready.length != 1 || ready[0] != _ready) {
-          throw TomSecretsLinkException('the first frame is not ready');
-        }
-        link._listen(frames);
-        return link;
-      }
-      throw TomSecretsLinkException('no paired device sent message 1');
-    } on Object {
-      await frames.cancel();
-      await channel.close();
-      rethrow;
+      final link = await TomKkLink.accept(
+        channel,
+        me: me,
+        candidates: [for (final d in devices) d.key],
+        protocolName: tomSecretsAdminLinkProtocolName,
+        reader: frames,
+        random: random,
+        timeout: timeout,
+        answer: (index, payload) {
+          Object? hello;
+          try {
+            hello = jsonDecode(utf8.decode(payload));
+          } on FormatException {
+            hello = null;
+          }
+          if (hello is! Map ||
+              hello['protocol'] != 1 ||
+              hello['device'] != devices[index].device) {
+            throw TomSecretsLinkException(
+              'the device id is not the one paired with the key',
+            );
+          }
+          return utf8.encode(jsonEncode({'protocol': 1, 'service': service}));
+        },
+      );
+      return TomSecretsAdminLink._(link, devices[link.peerIndex].device);
+    } on TomSecureLinkException catch (e) {
+      throw TomSecretsLinkException(switch (e.message) {
+        'the initiator closed the link' => 'the device closed the link',
+        'no accepted initiator sent message 1' =>
+          'no paired device sent message 1',
+        final m => m,
+      });
     }
   }
 }

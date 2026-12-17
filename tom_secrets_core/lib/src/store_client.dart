@@ -19,6 +19,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityWords;
+import 'package:tom_secure_link/tom_secure_link.dart' show tomLps;
 
 /// A refused store request: the server's `error` (`kind`, `reason`), or a
 /// server that did not prove its identity key (`service_impostor`).
@@ -285,8 +286,8 @@ final class TomSecretsStoreClient {
     final message = BytesBuilder()
       ..add(clientNonce)
       ..add(base64.decode(nonce))
-      ..add(tomSecretsLps(time))
-      ..add(tomSecretsLps(_origin));
+      ..add(tomLps(time))
+      ..add(tomLps(_origin));
     if (!await MlDsa65Ed25519.verify(
       message.toBytes(),
       base64.decode(signature),

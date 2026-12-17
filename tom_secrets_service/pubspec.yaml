@@ -38,6 +38,8 @@ dependencies:
   tom_basics: ^3.3.0
   # Secrets held masked and read as bytes zeroed after use (memory hygiene).
   tom_crypto: ^1.5.0
+  # The approval and admin links' Noise KK, link keys and channels.
+  tom_secure_link: ^0.2.0
   # HMAC-SHA256 of the admin challenge.
   crypto: ^3.0.6
   # XChaCha20-Poly1305 of the audit log's records.

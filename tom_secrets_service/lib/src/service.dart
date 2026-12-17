@@ -27,6 +27,7 @@ import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_crypto/protected_value.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 import 'access.dart';
 import 'agent.dart';
@@ -7072,8 +7073,8 @@ final class TomSecretsService
     required String device,
     required Uint8List tokenKey,
     TomSecretsApproverPublicKey? approverKey,
-    TomSecretsLinkPublicKey? approverLinkKey,
-    TomSecretsLinkPublicKey? hostLinkKey,
+    TomLinkPublicKey? approverLinkKey,
+    TomLinkPublicKey? hostLinkKey,
     String? hostAddress,
     ({String relay, String linkId})? link,
     ({
@@ -12461,14 +12462,10 @@ final class _AdminSession {
                   ),
             approverLinkKey: a?['linkKey'] == null
                 ? null
-                : TomSecretsLinkPublicKey.fromJson(
-                    (a!['linkKey']! as Map).cast(),
-                  ),
+                : TomLinkPublicKey.fromJson((a!['linkKey']! as Map).cast()),
             hostLinkKey: h == null
                 ? null
-                : TomSecretsLinkPublicKey.fromJson(
-                    (h['linkKey']! as Map).cast(),
-                  ),
+                : TomLinkPublicKey.fromJson((h['linkKey']! as Map).cast()),
             hostAddress: h?['address'] as String?,
             record: r == null
                 ? null

@@ -24,6 +24,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
+import 'package:tom_crypto/tom_crypto.dart'
+    show TomHkdf, tomConstantTimeBytesEquals;
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
@@ -132,7 +134,7 @@ Future<bool> _signedByIdentity(
 }
 
 SecretKey _pendingKey(List<int> proofKey) => SecretKey(
-  tomSecretsHkdf(
+  TomHkdf.sha256.derive(
     proofKey,
     salt: const [],
     info: utf8.encode('tsm-admission-pending-v1'),
@@ -368,7 +370,7 @@ Future<TomSecretsAdmissionImported> tomSecretsImportAdmissionAnswer({
       answer['device'] != pending['device'] ||
       answer['server'] != link.fingerprint ||
       tomSecretsInvitationFingerprint(answerIdentity) != link.fingerprint ||
-      !tomSecretsConstantTimeEqual(answerIdentity, identity) ||
+      !tomConstantTimeBytesEquals(answerIdentity, identity) ||
       !await _signedByIdentity(bytes, signature, identity)) {
     throw const TomSecretsInvitationException(
       TomSecretsInvitationFailure.impostor,

@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:tom_secrets_client/admin.dart'
     show tomSecretsApprovalLinkProblem;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
 
 import 'approvals.dart';
 import 'log.dart';
@@ -72,7 +73,7 @@ final class TomSecretsLinkServer {
       ];
       try {
         final session = await TomSecretsLinkSession.respond(
-          TomSecretsSocketChannel(socket),
+          TomSocketChannel(socket),
           me: me,
           previousMe: previousMe,
           approvers: approvers,

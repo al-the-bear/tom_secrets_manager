@@ -25,6 +25,9 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkChannel, TomLinkFrameReader, TomLinkKey, TomLinkPublicKey;
 
 import 'log.dart';
 
@@ -48,9 +51,7 @@ final class TomSecretsRemoteAdminDevice {
   factory TomSecretsRemoteAdminDevice.fromJson(Map<String, Object?> json) =>
       TomSecretsRemoteAdminDevice(
         device: json['device']! as String,
-        linkKey: TomSecretsLinkPublicKey.fromJson(
-          (json['linkKey']! as Map).cast(),
-        ),
+        linkKey: TomLinkPublicKey.fromJson((json['linkKey']! as Map).cast()),
         pairedAt: DateTime.parse(json['pairedAt']! as String),
         lastUsed: DateTime.tryParse('${json['lastUsed']}'),
       );
@@ -59,7 +60,7 @@ final class TomSecretsRemoteAdminDevice {
   final String device;
 
   /// Its public admin link key.
-  final TomSecretsLinkPublicKey linkKey;
+  final TomLinkPublicKey linkKey;
 
   /// When it was paired.
   final DateTime pairedAt;
@@ -101,7 +102,7 @@ final class TomSecretsRemoteAdminState {
   final ({Uint8List x25519, Uint8List mlKem}) _seeds;
 
   /// The service's admin link key.
-  final TomSecretsLinkKey linkKey;
+  final TomLinkKey linkKey;
 
   /// The address the service listens on (the `remoteAdmin` setting as last
   /// written), or null.
@@ -132,7 +133,7 @@ final class TomSecretsRemoteAdminState {
         file,
         key,
         seeds,
-        await TomSecretsLinkKey.fromSeeds(seeds.x25519, seeds.mlKem),
+        await TomLinkKey.fromSeeds(seeds.x25519, seeds.mlKem),
         null,
         [],
       );
@@ -166,7 +167,7 @@ final class TomSecretsRemoteAdminState {
       file,
       key,
       seeds,
-      await TomSecretsLinkKey.fromSeeds(seeds.x25519, seeds.mlKem),
+      await TomLinkKey.fromSeeds(seeds.x25519, seeds.mlKem),
       clear['listen'] as String?,
       [
         for (final d in clear['devices'] as List? ?? const [])
@@ -423,8 +424,8 @@ final class TomSecretsRemoteAdminServer {
       socket.destroy();
       return;
     }
-    final channel = TomSecretsSocketChannel(socket);
-    final frames = TomSecretsLinkFrameReader(channel);
+    final channel = TomSocketChannel(socket);
+    final frames = TomLinkFrameReader(channel);
     final first = await frames.next(const Duration(seconds: 10));
     final kind = first == null
         ? null
@@ -452,8 +453,8 @@ final class TomSecretsRemoteAdminServer {
   }
 
   Future<void> _admin(
-    TomSecretsApprovalChannel channel,
-    TomSecretsLinkFrameReader frames,
+    TomLinkChannel channel,
+    TomLinkFrameReader frames,
     String peer,
   ) async {
     try {
@@ -487,8 +488,8 @@ final class TomSecretsRemoteAdminServer {
   }
 
   Future<void> _pair(
-    TomSecretsApprovalChannel channel,
-    TomSecretsLinkFrameReader frames,
+    TomLinkChannel channel,
+    TomLinkFrameReader frames,
     String peer,
   ) async {
     final window = _window;

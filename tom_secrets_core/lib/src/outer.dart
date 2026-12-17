@@ -46,19 +46,21 @@
 /// key id and the path; the content's is the whole header (everything
 /// before the ciphertext) and the path. The path (the file's path in the
 /// repository) is written as its UTF-8 length (4 bytes) and the UTF-8.
+///
+/// The formats are `tom_secure_link`'s key-slot envelope
+/// ([TomKeySlotEnvelope]) under the magic `TSMX`: its versions 1 and 2 are
+/// formats 1 and 2, the path its context. This library keeps the `.tsmx`
+/// names, the repository and slot keys, and the codec.
 library;
 
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as crypto;
-import 'package:cryptography/cryptography.dart';
 import 'package:tom_core_storage/tom_core_storage.dart'
     show TomKeyRequiredException;
-import 'package:tom_pqc/tom_pqc.dart';
+import 'package:tom_secure_link/tom_secure_link.dart';
 
-import 'poly1305.dart';
 import 'vault_sync.dart';
 
 /// The suffix of an outer-encrypted vault file.
@@ -71,31 +73,26 @@ const int tomSecretsOuterVersion = 1;
 /// slot.
 const int tomSecretsOuterVersionDevices = 2;
 
-const List<int> _magic = [0x54, 0x53, 0x4D, 0x58]; // TSMX
-const int _tagLength = 16;
-const int _fileKeyLength = 32;
-const int _keyIdLength = 8;
+/// The envelope of `.tsmx` files.
+final TomKeySlotEnvelope _envelope = TomKeySlotEnvelope(ascii.encode('TSMX'));
 
 /// The content and slot cipher of a repository (DP-8).
 enum TomSecretsOuterCipher {
   /// AES-256-GCM, 96-bit random nonce per write; selectable per repository.
-  aes256Gcm(1, 12),
+  aes256Gcm(TomEnvelopeCipher.aes256Gcm),
 
   /// XChaCha20-Poly1305, 192-bit random nonce; the default (DP-80).
-  xchacha20Poly1305(2, 24);
+  xchacha20Poly1305(TomEnvelopeCipher.xchacha20Poly1305);
 
-  const TomSecretsOuterCipher(this.id, this.nonceLength);
+  const TomSecretsOuterCipher(this._cipher);
+
+  final TomEnvelopeCipher _cipher;
 
   /// The cipher id in the header.
-  final int id;
+  int get id => _cipher.id;
 
   /// The nonce length in bytes.
-  final int nonceLength;
-
-  Cipher get _algorithm => switch (this) {
-    aes256Gcm => AesGcm.with256bits(),
-    xchacha20Poly1305 => Xchacha20.poly1305Aead(),
-  };
+  int get nonceLength => _cipher.nonceLength;
 
   /// The cipher of header id [id], or null.
   static TomSecretsOuterCipher? ofId(int id) =>
@@ -118,18 +115,18 @@ final class TomSecretsOuterException implements Exception {
 
 /// A 256-bit repository key.
 final class TomSecretsRepositoryKey {
-  TomSecretsRepositoryKey._(this.bytes);
+  TomSecretsRepositoryKey._(this._key);
 
   /// A new key from [random] (default: the OS's secure generator).
   factory TomSecretsRepositoryKey.generate({Random? random}) =>
-      TomSecretsRepositoryKey._(_randomBytes(32, random ?? Random.secure()));
+      TomSecretsRepositoryKey._(TomSymmetricSlotKey.generate(random: random));
 
   /// The key of 32 [bytes].
   factory TomSecretsRepositoryKey.fromBytes(List<int> bytes) {
     if (bytes.length != 32) {
       throw ArgumentError.value(bytes.length, 'bytes', 'a key is 32 bytes');
     }
-    return TomSecretsRepositoryKey._(Uint8List.fromList(bytes));
+    return TomSecretsRepositoryKey._(TomSymmetricSlotKey(bytes));
   }
 
   /// The key of its base64 (as the primary vault keeps it,
@@ -137,40 +134,25 @@ final class TomSecretsRepositoryKey {
   factory TomSecretsRepositoryKey.fromBase64(String text) =>
       TomSecretsRepositoryKey.fromBytes(base64.decode(text));
 
+  final TomSymmetricSlotKey _key;
+
   /// The key's bytes.
-  final Uint8List bytes;
+  Uint8List get bytes => _key.bytes;
 
   /// The first 8 bytes of SHA-256 over the key: the slot's key id.
-  Uint8List get keyId => Uint8List.fromList(
-    crypto.sha256.convert(bytes).bytes.sublist(0, _keyIdLength),
-  );
+  Uint8List get keyId => _key.keyId;
 
   /// The key id as hex.
-  String get keyIdHex =>
-      keyId.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  String get keyIdHex => _key.keyIdHex;
 
   /// The key as base64.
   String toBase64() => base64.encode(bytes);
 
   /// Overwrites the key with zeros.
-  void dispose() => bytes.fillRange(0, bytes.length, 0);
+  void dispose() => _key.dispose();
 
   @override
   String toString() => 'TomSecretsRepositoryKey($keyIdHex, ***)';
-}
-
-Uint8List _randomBytes(int n, Random random) =>
-    Uint8List.fromList(List.generate(n, (_) => random.nextInt(256)));
-
-Uint8List _lengthPrefixed(String text) {
-  final bytes = utf8.encode(text);
-  return Uint8List.fromList([
-    (bytes.length >> 24) & 0xff,
-    (bytes.length >> 16) & 0xff,
-    (bytes.length >> 8) & 0xff,
-    bytes.length & 0xff,
-    ...bytes,
-  ]);
 }
 
 /// **[C]** A slot key pair of format 2: a device's own pair (its
@@ -178,50 +160,25 @@ Uint8List _lengthPrefixed(String text) {
 /// or a vault's recovery pair (its secret only on the emergency sheet).
 /// MLKEM768-X25519: a 32-byte secret, a 1,216-byte public key.
 final class TomSecretsSlotKeyPair {
-  TomSecretsSlotKeyPair._(this.secret, this.publicKey);
+  TomSecretsSlotKeyPair._(this._pair)
+    : publicKey = TomSecretsSlotPublicKey._(_pair.publicKey.bytes);
 
   /// A new pair from the OS's secure generator.
-  static Future<TomSecretsSlotKeyPair> generate() async {
-    final pair = await MlKem768X25519.generateKeyPair();
-    try {
-      return TomSecretsSlotKeyPair._(
-        pair.secretKey.extractBytes(),
-        TomSecretsSlotPublicKey.fromBytes(pair.publicKey),
-      );
-    } finally {
-      pair.dispose();
-    }
-  }
+  static Future<TomSecretsSlotKeyPair> generate() async =>
+      TomSecretsSlotKeyPair._(await TomHybridSlotKeyPair.generate());
 
   /// The pair of the 32-byte [secret] (its public key derived).
-  static Future<TomSecretsSlotKeyPair> fromSecret(List<int> secret) async {
-    if (secret.length != MlKem768X25519.secretKeyLength) {
-      throw ArgumentError.value(
-        secret.length,
-        'secret',
-        'a slot secret is ${MlKem768X25519.secretKeyLength} bytes',
-      );
-    }
-    final bytes = Uint8List.fromList(secret);
-    final native = SecretBytes.fromBytes(Uint8List.fromList(bytes));
-    try {
-      return TomSecretsSlotKeyPair._(
-        bytes,
-        TomSecretsSlotPublicKey.fromBytes(
-          await MlKem768X25519.publicKey(native),
-        ),
-      );
-    } finally {
-      native.dispose();
-    }
-  }
+  static Future<TomSecretsSlotKeyPair> fromSecret(List<int> secret) async =>
+      TomSecretsSlotKeyPair._(await TomHybridSlotKeyPair.fromSecret(secret));
 
   /// The pair of its base64 secret.
   static Future<TomSecretsSlotKeyPair> fromBase64(String text) =>
       fromSecret(base64.decode(text));
 
+  final TomHybridSlotKeyPair _pair;
+
   /// The 32-byte secret.
-  final Uint8List secret;
+  Uint8List get secret => _pair.secret;
 
   /// The public key.
   final TomSecretsSlotPublicKey publicKey;
@@ -233,7 +190,7 @@ final class TomSecretsSlotKeyPair {
   String secretBase64() => base64.encode(secret);
 
   /// Overwrites the secret with zeros.
-  void dispose() => secret.fillRange(0, secret.length, 0);
+  void dispose() => _pair.dispose();
 
   @override
   String toString() => 'TomSecretsSlotKeyPair($keyIdHex, ***)';
@@ -242,35 +199,27 @@ final class TomSecretsSlotKeyPair {
 /// **[C]** The public key of a format-2 slot (1,216 bytes): a device's or
 /// a vault's recovery key.
 final class TomSecretsSlotPublicKey {
-  TomSecretsSlotPublicKey._(this.bytes);
+  TomSecretsSlotPublicKey._(List<int> bytes)
+    : _key = TomHybridSlotPublicKey(bytes);
 
   /// The key of [bytes].
-  factory TomSecretsSlotPublicKey.fromBytes(List<int> bytes) {
-    if (bytes.length != MlKem768X25519.publicKeyLength) {
-      throw ArgumentError.value(
-        bytes.length,
-        'bytes',
-        'a slot public key is ${MlKem768X25519.publicKeyLength} bytes',
-      );
-    }
-    return TomSecretsSlotPublicKey._(Uint8List.fromList(bytes));
-  }
+  factory TomSecretsSlotPublicKey.fromBytes(List<int> bytes) =>
+      TomSecretsSlotPublicKey._(bytes);
 
   /// The key of its base64.
   factory TomSecretsSlotPublicKey.fromBase64(String text) =>
       TomSecretsSlotPublicKey.fromBytes(base64.decode(text));
 
+  final TomHybridSlotPublicKey _key;
+
   /// The bytes.
-  final Uint8List bytes;
+  Uint8List get bytes => _key.bytes;
 
   /// The first 8 bytes of SHA-256 over the key: the slot's key id.
-  Uint8List get keyId => Uint8List.fromList(
-    crypto.sha256.convert(bytes).bytes.sublist(0, _keyIdLength),
-  );
+  Uint8List get keyId => _key.keyId;
 
   /// The key id as hex.
-  String get keyIdHex =>
-      keyId.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  String get keyIdHex => _key.keyIdHex;
 
   /// The key as base64.
   String toBase64() => base64.encode(bytes);
@@ -328,6 +277,33 @@ final class TomSecretsSlotDirectory {
   }
 }
 
+/// The envelope's refusal in this library's words.
+TomSecretsOuterException _outerError(TomKeySlotEnvelopeException e) =>
+    TomSecretsOuterException(
+      e.message
+          .replaceAll('not an envelope of this magic', 'not a .tsmx file')
+          .replaceAll('the envelope', 'the .tsmx file')
+          .replaceAll('an envelope', 'a .tsmx file'),
+    );
+
+/// The header of [file]: a format this library reads (1 or 2).
+TomKeySlotEnvelopeInfo _parse(Uint8List file) {
+  if (file.length >= 5 &&
+      file[4] != tomSecretsOuterVersion &&
+      file[4] != tomSecretsOuterVersionDevices &&
+      ascii.decode(file.sublist(0, 4), allowInvalid: true) == 'TSMX') {
+    throw TomSecretsOuterException(
+      '.tsmx format version ${file[4]}; this library reads '
+      '$tomSecretsOuterVersion and $tomSecretsOuterVersionDevices',
+    );
+  }
+  try {
+    return _envelope.inspect(file);
+  } on TomKeySlotEnvelopeException catch (e) {
+    throw _outerError(e);
+  }
+}
+
 /// **[C]** The format version of the `.tsmx` [file] (1 or 2), from its
 /// header.
 int tomSecretsOuterFormatOf(Uint8List file) => _parse(file).version;
@@ -336,19 +312,19 @@ int tomSecretsOuterFormatOf(Uint8List file) => _parse(file).version;
 /// for format 1.
 TomSecretsSlotPublicKey? tomSecretsOuterRecoveryOf(Uint8List file) {
   final recovery = _parse(file).recovery;
-  return recovery == null ? null : TomSecretsSlotPublicKey.fromBytes(recovery);
+  return recovery == null
+      ? null
+      : TomSecretsSlotPublicKey.fromBytes(recovery.bytes);
 }
 
 /// The cipher of the `.tsmx` [file], read from its header without
 /// decrypting anything: a rewrite of the file keeps it (the cipher is the
 /// repository's, DP-8).
 TomSecretsOuterCipher tomSecretsOuterCipherOf(Uint8List file) =>
-    _parse(file).cipher;
+    TomSecretsOuterCipher.ofId(_parse(file).cipher.id)!;
 
 /// The key ids of the slots of a `.tsmx` file, without decrypting anything.
-List<String> tomSecretsOuterKeyIds(Uint8List file) => [
-  for (final s in _parse(file).slots) s.keyIdHex,
-];
+List<String> tomSecretsOuterKeyIds(Uint8List file) => _parse(file).keyIds;
 
 /// Encrypts [content] (the KDBX bytes) as a `.tsmx` file for [path], with a
 /// fresh random file key wrapped under each of [keys] (phase A and B write
@@ -359,54 +335,13 @@ Future<Uint8List> tomSecretsOuterEncrypt(
   required List<TomSecretsRepositoryKey> keys,
   TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305,
   Random? random,
-}) async {
-  if (keys.isEmpty || keys.length > 255) {
-    throw ArgumentError.value(keys.length, 'keys', '1 to 255 keys');
-  }
-  final r = random ?? Random.secure();
-  final algorithm = cipher._algorithm;
-  final pathBytes = _lengthPrefixed(path);
-  final fileKey = _randomBytes(_fileKeyLength, r);
-  final start = Uint8List.fromList([
-    ..._magic,
-    tomSecretsOuterVersion,
-    cipher.id,
-    keys.length,
-  ]);
-  final header = BytesBuilder()..add(start);
-  try {
-    for (final key in keys) {
-      final nonce = _randomBytes(cipher.nonceLength, r);
-      final box = await algorithm.encrypt(
-        fileKey,
-        secretKey: SecretKey(key.bytes),
-        nonce: nonce,
-        aad: [...start, ...key.keyId, ...pathBytes],
-      );
-      header
-        ..add(key.keyId)
-        ..add(nonce)
-        ..add(box.cipherText)
-        ..add(box.mac.bytes);
-    }
-    final contentNonce = _randomBytes(cipher.nonceLength, r);
-    header.add(contentNonce);
-    final head = header.toBytes();
-    final aad = Uint8List.fromList([...head, ...pathBytes]);
-    final sealed = cipher == TomSecretsOuterCipher.xchacha20Poly1305
-        ? await tomSecretsXchachaSeal(content, fileKey, contentNonce, aad)
-        : await _sealWith(algorithm, content, fileKey, contentNonce, aad);
-    // Joined into one typed buffer: spreading a large vault into a list
-    // costs a second per 40 MB.
-    return (BytesBuilder(copy: false)
-          ..add(head)
-          ..add(sealed.cipherText)
-          ..add(sealed.tag))
-        .takeBytes();
-  } finally {
-    fileKey.fillRange(0, fileKey.length, 0);
-  }
-}
+}) => _envelope.sealSymmetric(
+  content,
+  context: path,
+  keys: [for (final k in keys) k._key],
+  cipher: cipher._cipher,
+  random: random,
+);
 
 /// **[C]** Encrypts [content] as a format-2 `.tsmx` file for [path]: a
 /// fresh file key wrapped to [recovery] and to each of [devices] (repeats
@@ -418,64 +353,18 @@ Future<Uint8List> tomSecretsOuterEncryptDevices(
   required List<TomSecretsSlotPublicKey> devices,
   TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305,
   Random? random,
-}) async {
-  final slots = <String, TomSecretsSlotPublicKey>{recovery.keyIdHex: recovery};
-  for (final d in devices) {
-    slots.putIfAbsent(d.keyIdHex, () => d);
+}) {
+  if ({recovery.keyIdHex, for (final d in devices) d.keyIdHex}.length > 255) {
+    throw ArgumentError.value(devices.length, 'devices', 'at most 254 devices');
   }
-  if (slots.length > 255) {
-    throw ArgumentError.value(slots.length, 'devices', 'at most 254 devices');
-  }
-  final r = random ?? Random.secure();
-  final algorithm = cipher._algorithm;
-  final pathBytes = _lengthPrefixed(path);
-  final fileKey = _randomBytes(_fileKeyLength, r);
-  final prefix = Uint8List.fromList([
-    ..._magic,
-    tomSecretsOuterVersionDevices,
-    cipher.id,
-    slots.length,
-    ...recovery.bytes,
-  ]);
-  final header = BytesBuilder()..add(prefix);
-  try {
-    for (final key in slots.values) {
-      final sealed = await MlKem768X25519.encapsulate(key.bytes);
-      final shared = sealed.sharedSecret.extractBytes();
-      sealed.sharedSecret.dispose();
-      try {
-        final nonce = _randomBytes(cipher.nonceLength, r);
-        final box = await algorithm.encrypt(
-          fileKey,
-          secretKey: SecretKey(shared),
-          nonce: nonce,
-          aad: [...prefix, ...key.keyId, ...pathBytes],
-        );
-        header
-          ..add(key.keyId)
-          ..add(sealed.ciphertext)
-          ..add(nonce)
-          ..add(box.cipherText)
-          ..add(box.mac.bytes);
-      } finally {
-        shared.fillRange(0, shared.length, 0);
-      }
-    }
-    final contentNonce = _randomBytes(cipher.nonceLength, r);
-    header.add(contentNonce);
-    final head = header.toBytes();
-    final aad = Uint8List.fromList([...head, ...pathBytes]);
-    final sealed = cipher == TomSecretsOuterCipher.xchacha20Poly1305
-        ? await tomSecretsXchachaSeal(content, fileKey, contentNonce, aad)
-        : await _sealWith(algorithm, content, fileKey, contentNonce, aad);
-    return (BytesBuilder(copy: false)
-          ..add(head)
-          ..add(sealed.cipherText)
-          ..add(sealed.tag))
-        .takeBytes();
-  } finally {
-    fileKey.fillRange(0, fileKey.length, 0);
-  }
+  return _envelope.sealHybrid(
+    content,
+    context: path,
+    recovery: recovery._key,
+    recipients: [for (final d in devices) d._key],
+    cipher: cipher._cipher,
+    random: random,
+  );
 }
 
 /// Decrypts the `.tsmx` [file] for [path] with whichever of [keys] has a
@@ -492,234 +381,38 @@ Future<Uint8List> tomSecretsOuterDecrypt(
   required List<TomSecretsRepositoryKey> keys,
   List<TomSecretsSlotKeyPair> slotSecrets = const [],
 }) async {
-  final parsed = _parse(file);
-  final algorithm = parsed.cipher._algorithm;
-  final pathBytes = _lengthPrefixed(path);
-  final prefix = file.sublist(0, parsed.prefixLength);
-  Future<Uint8List> openContent(List<int> fileKey) async {
-    try {
-      final aad = Uint8List.fromList([
-        ...file.sublist(0, parsed.headerLength),
-        ...pathBytes,
-      ]);
-      if (parsed.cipher == TomSecretsOuterCipher.xchacha20Poly1305) {
-        return await tomSecretsXchachaOpen(
-          parsed.ciphertext,
-          parsed.tag,
-          fileKey,
-          parsed.contentNonce,
-          aad,
-        );
-      }
-      final opened = await algorithm.decrypt(
-        SecretBox(
-          parsed.ciphertext,
-          nonce: parsed.contentNonce,
-          mac: Mac(parsed.tag),
-        ),
-        secretKey: SecretKey(fileKey),
-        aad: aad,
-      );
-      return opened is Uint8List ? opened : Uint8List.fromList(opened);
-    } on SecretBoxAuthenticationError {
-      throw TomSecretsOuterException('the content does not open for $path');
-    } finally {
-      if (fileKey is Uint8List) fileKey.fillRange(0, fileKey.length, 0);
-    }
-  }
-
-  Future<List<int>> unwrap(_Slot slot, List<int> key) async {
-    try {
-      return await algorithm.decrypt(
-        SecretBox(slot.wrapped, nonce: slot.nonce, mac: Mac(slot.tag)),
-        secretKey: SecretKey(key),
-        aad: [...prefix, ...slot.keyId, ...pathBytes],
-      );
-    } on SecretBoxAuthenticationError {
-      throw TomSecretsOuterException(
-        'the key slot ${slot.keyIdHex} does not open for $path',
-      );
-    }
-  }
-
-  if (parsed.version == tomSecretsOuterVersion) {
-    for (final slot in parsed.slots) {
-      final key = keys.where((k) => k.keyIdHex == slot.keyIdHex).firstOrNull;
-      if (key == null) continue;
-      return openContent(await unwrap(slot, key.bytes));
-    }
-  } else {
-    final candidates = [
-      ...slotSecrets,
-      for (final k in keys) await TomSecretsSlotKeyPair.fromSecret(k.bytes),
-    ];
-    try {
-      for (final slot in parsed.slots) {
-        final pair = candidates
-            .where((c) => c.keyIdHex == slot.keyIdHex)
-            .firstOrNull;
-        if (pair == null) continue;
-        final native = SecretBytes.fromBytes(Uint8List.fromList(pair.secret));
-        final SecretBytes shared;
-        try {
-          shared = await MlKem768X25519.decapsulate(slot.kem!, native);
-        } finally {
-          native.dispose();
-        }
-        final sharedBytes = shared.extractBytes();
-        shared.dispose();
-        try {
-          return await openContent(await unwrap(slot, sharedBytes));
-        } finally {
-          sharedBytes.fillRange(0, sharedBytes.length, 0);
-        }
-      }
-    } finally {
-      // The pairs made of [keys] here are this function's own.
-      for (final c in candidates.skip(slotSecrets.length)) {
-        c.dispose();
-      }
-    }
-  }
-  throw TomKeyRequiredException(
-    path,
-    parsed.version == tomSecretsOuterVersion
-        ? 'no repository key held opens it (slots ${parsed.slots.map((s) => s.keyIdHex).join(', ')})'
-        : 'this device has no slot in it, and no recovery key is given '
-              '(slots ${parsed.slots.map((s) => s.keyIdHex).join(', ')})',
-  );
-}
-
-/// [content] sealed by [algorithm] (the general path: AES-256-GCM).
-Future<({Uint8List cipherText, List<int> tag})> _sealWith(
-  Cipher algorithm,
-  Uint8List content,
-  List<int> key,
-  List<int> nonce,
-  Uint8List aad,
-) async {
-  final box = await algorithm.encrypt(
-    content,
-    secretKey: SecretKey(key),
-    nonce: nonce,
-    aad: aad,
-  );
-  final text = box.cipherText;
-  return (
-    cipherText: text is Uint8List ? text : Uint8List.fromList(text),
-    tag: box.mac.bytes,
-  );
-}
-
-final class _Slot {
-  _Slot(this.keyId, this.nonce, this.wrapped, this.tag, [this.kem]);
-  final Uint8List keyId;
-  final Uint8List nonce;
-  final Uint8List wrapped;
-  final Uint8List tag;
-
-  /// The KEM ciphertext (format 2).
-  final Uint8List? kem;
-  String get keyIdHex =>
-      keyId.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-}
-
-final class _Parsed {
-  _Parsed(
-    this.version,
-    this.cipher,
-    this.slots,
-    this.contentNonce,
-    this.prefixLength,
-    this.headerLength,
-    this.ciphertext,
-    this.tag,
-    this.recovery,
-  );
-  final int version;
-  final TomSecretsOuterCipher cipher;
-  final List<_Slot> slots;
-  final Uint8List contentNonce;
-
-  /// The bytes before the first slot (a slot's authenticated data).
-  final int prefixLength;
-  final int headerLength;
-  final Uint8List ciphertext;
-  final Uint8List tag;
-
-  /// The recovery public key (format 2).
-  final Uint8List? recovery;
-}
-
-_Parsed _parse(Uint8List file) {
-  if (file.length < 7 ||
-      file[0] != _magic[0] ||
-      file[1] != _magic[1] ||
-      file[2] != _magic[2] ||
-      file[3] != _magic[3]) {
-    throw TomSecretsOuterException('not a .tsmx file');
-  }
-  final version = file[4];
-  if (version != tomSecretsOuterVersion &&
-      version != tomSecretsOuterVersionDevices) {
-    throw TomSecretsOuterException(
-      '.tsmx format version $version; this library reads '
-      '$tomSecretsOuterVersion and $tomSecretsOuterVersionDevices',
+  final info = _parse(file);
+  final devices = info.version == tomSecretsOuterVersionDevices;
+  // The recovery pairs made of [keys] here are this function's own.
+  final recoveries = devices
+      ? [for (final k in keys) await TomHybridSlotKeyPair.fromSecret(k.bytes)]
+      : const <TomHybridSlotKeyPair>[];
+  try {
+    return await _envelope.open(
+      file,
+      context: path,
+      openers: [
+        if (!devices)
+          for (final k in keys) k._key,
+        for (final s in slotSecrets) s._pair,
+        ...recoveries,
+      ],
     );
-  }
-  final devices = version == tomSecretsOuterVersionDevices;
-  final cipher = TomSecretsOuterCipher.ofId(file[5]);
-  if (cipher == null) {
-    throw TomSecretsOuterException('unknown cipher id ${file[5]}');
-  }
-  final count = file[6];
-  if (count == 0) throw TomSecretsOuterException('a .tsmx file without a slot');
-  final kemLength = devices ? MlKem768X25519.ciphertextLength : 0;
-  final slotLength =
-      _keyIdLength +
-      kemLength +
-      cipher.nonceLength +
-      _fileKeyLength +
-      _tagLength;
-  final prefixLength = 7 + (devices ? MlKem768X25519.publicKeyLength : 0);
-  final headerLength = prefixLength + count * slotLength + cipher.nonceLength;
-  if (file.length < headerLength + _tagLength) {
-    throw TomSecretsOuterException('the .tsmx file is truncated');
-  }
-  final slots = <_Slot>[];
-  var at = 7;
-  Uint8List take(int n) {
-    final out = file.sublist(at, at + n);
-    at += n;
-    return out;
-  }
-
-  final recovery = devices ? take(MlKem768X25519.publicKeyLength) : null;
-  for (var i = 0; i < count; i++) {
-    final keyId = take(_keyIdLength);
-    final kem = devices ? take(kemLength) : null;
-    slots.add(
-      _Slot(
-        keyId,
-        take(cipher.nonceLength),
-        take(_fileKeyLength),
-        take(_tagLength),
-        kem,
-      ),
+  } on TomKeySlotEnvelopeException catch (e) {
+    throw _outerError(e);
+  } on TomKeySlotMissingException {
+    throw TomKeyRequiredException(
+      path,
+      devices
+          ? 'this device has no slot in it, and no recovery key is given '
+                '(slots ${info.keyIds.join(', ')})'
+          : 'no repository key held opens it (slots ${info.keyIds.join(', ')})',
     );
+  } finally {
+    for (final r in recoveries) {
+      r.dispose();
+    }
   }
-  final contentNonce = take(cipher.nonceLength);
-  return _Parsed(
-    version,
-    cipher,
-    slots,
-    contentNonce,
-    prefixLength,
-    headerLength,
-    file.sublist(headerLength, file.length - _tagLength),
-    file.sublist(file.length - _tagLength),
-    recovery,
-  );
 }
 
 /// The outer layer as the GitHub cycle's codec, for the file at [path] in
@@ -805,12 +498,8 @@ final class TomSecretsOuterCodec implements TomSecretsVaultCodec {
   /// kept before) as if it had been decoded: a write that did not decode
   /// first keeps the file's format.
   void like(Uint8List stored) {
-    final parsed = _parse(stored);
-    _decoded = parsed.cipher;
-    final recovery = parsed.recovery;
-    _decodedRecovery = recovery == null
-        ? null
-        : TomSecretsSlotPublicKey.fromBytes(recovery);
+    _decoded = tomSecretsOuterCipherOf(stored);
+    _decodedRecovery = tomSecretsOuterRecoveryOf(stored);
   }
 
   Future<List<TomSecretsSlotKeyPair>> _pairs() async => [

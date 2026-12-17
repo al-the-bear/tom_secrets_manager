@@ -18,6 +18,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkKey;
 
 import 'support/setup.dart';
 import 'support/siblings.dart';
@@ -203,11 +205,11 @@ void main() {
   test('a peer\'s keys are dated when recorded; a key change and a new link '
       'key over the link start their age again', () async {
     final approverKey = await _vectorKey('approver');
-    final approverLink = await TomSecretsLinkKey.fromSeeds(
+    final approverLink = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 5,
       Uint8List(64)..[0] = 5,
     );
-    final hostLink = await TomSecretsLinkKey.fromSeeds(
+    final hostLink = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 7,
       Uint8List(64)..[0] = 7,
     );
@@ -239,7 +241,7 @@ void main() {
     expect(service.trust.host('bigbeast')!.linkKeySince, now);
 
     final session = await TomSecretsLinkSession.initiate(
-      TomSecretsSocketChannel(
+      TomSocketChannel(
         await Socket.connect(
           InternetAddress.loopbackIPv4,
           service.linkServer!.port,
@@ -269,7 +271,7 @@ void main() {
     expect(changed.approverKeySince, now);
     expect(changed.linkKeySince, now0.add(const Duration(days: 1)));
 
-    final newLink = await TomSecretsLinkKey.fromSeeds(
+    final newLink = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 9,
       Uint8List(64)..[0] = 9,
     );

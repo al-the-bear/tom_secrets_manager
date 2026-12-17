@@ -23,16 +23,16 @@ import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart'
     show
         TomSecretsApproverKey,
-        TomSecretsLinkKey,
         TomSecretsLinkSession,
         TomSecretsRecordedApprover,
         TomSecretsRecordedHost,
         TomSecretsSignedLabels,
-        TomSecretsSocketChannel,
         TomSecretsDeviceSettings,
         tomSecretsClientTokenHash,
         tomSecretsClientTokenId;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkKey;
 
 import 'support/setup.dart';
 
@@ -189,7 +189,7 @@ void main() {
   test('a remote approver sends the token with its exe-token grant; a grant '
       'that does not name the token is refused', () async {
     await start();
-    final approverLink = await TomSecretsLinkKey.fromSeeds(
+    final approverLink = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 5,
       Uint8List(64)..[0] = 5,
     );
@@ -218,7 +218,7 @@ void main() {
     final port = service.linkServer!.port;
     await admin.close();
     final session = await TomSecretsLinkSession.initiate(
-      TomSecretsSocketChannel(
+      TomSocketChannel(
         await Socket.connect(InternetAddress.loopbackIPv4, port),
       ),
       me: approverLink,

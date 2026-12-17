@@ -24,17 +24,17 @@ import 'package:tom_secrets_core/tom_secrets_core.dart'
     show
         TomSecretsAdminLink,
         TomSecretsLinkException,
-        TomSecretsLinkKey,
-        TomSecretsLinkPublicKey,
         TomSecretsPairingCode,
         TomSecretsPairingException,
         TomSecretsPqcIdentityCrypto,
         TomSecretsRemoteAdminServicePaired,
-        TomSecretsSocketChannel,
         tomSecretsReceiveRemoteAdminPairingAt;
 import 'package:tom_secrets_client/tom_secrets_client.dart'
     show tomSecretsDecodePayload, TomSecretsFrameReader, tomSecretsJsonFrame;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkKey, TomLinkPublicKey;
 
 import 'support/setup.dart';
 
@@ -84,12 +84,12 @@ final class _App {
   _App(this.device, this.key);
 
   final String device;
-  final TomSecretsLinkKey key;
+  final TomLinkKey key;
   TomSecretsRemoteAdminServicePaired? paired;
 
   static Future<_App> make(String device) async => _App(
     device,
-    await TomSecretsLinkKey.fromSeeds(
+    await TomLinkKey.fromSeeds(
       tomSecretsRandomBytes(32),
       tomSecretsRandomBytes(64),
     ),
@@ -108,7 +108,7 @@ final class _App {
 
   Future<TomSecretsAdminClient> connect(
     String address, {
-    TomSecretsLinkPublicKey? serviceKey,
+    TomLinkPublicKey? serviceKey,
     List<int>? identity,
   }) async {
     final at = tomSecretsSplitAddress(address)!;
@@ -299,7 +299,7 @@ void main() {
     final app = await paired(address);
     final at = tomSecretsSplitAddress(address)!;
     final link = await TomSecretsAdminLink.connect(
-      TomSecretsSocketChannel(await Socket.connect(at.host, at.port)),
+      TomSocketChannel(await Socket.connect(at.host, at.port)),
       me: app.key,
       serviceKey: app.paired!.linkKey,
       device: 'mbp',

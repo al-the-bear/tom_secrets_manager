@@ -18,30 +18,28 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityKeyLength;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart';
 
 import 'admin_link.dart' show tomSecretsRemotePairFrame, tomSecretsRemoteSocket;
 import 'approval_link.dart';
 import 'outer.dart' show TomSecretsSlotPublicKey;
-import 'pairing_words.dart';
 import 'relay.dart';
 import 'vault_version.dart';
 
 /// The pairing protocol's version (each side's first message carries it).
 const int tomSecretsPairingVersion = 1;
 
-/// The letters of a relay server's join ticket: the alphabet without i, l
-/// and o, which read like 1 and 0.
-const String tomSecretsPairingTicketLetters = 'abcdefghjkmnpqrstuvwxyz';
-
-/// SPAKE2's associated data: the protocol and its version, so both sides
-/// agree on them (RFC 9382 §3.2, against a downgrade).
-const String tomSecretsPairingAad = 'tsm-pair-v1';
+/// tsm's pairing protocol: the hybrid labels of `tsm-pair` (SPAKE2's
+/// associated data `tsm-pair-v1`, the code salt `tsm-pair-code-v1`, the
+/// channel, session and confirmation labels) at version 1.
+final TomPairingProtocol tomSecretsPairingProtocol = TomPairingProtocol(
+  labels: TomHybridLabels.fromPrefix('tsm-pair'),
+);
 
 /// How long the giving side's pairing window stays open (part-sharing).
 const Duration tomSecretsPairingWindow = Duration(minutes: 5);
@@ -50,112 +48,16 @@ const Duration tomSecretsPairingWindow = Duration(minutes: 5);
 
 /// A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the
 /// number 1..999 (it finds the giving side, e.g. in its mDNS record), the
-/// words from [tomSecretsPairingWords].
+/// words from `tom_secure_link`'s [tomPairingWords].
 ///
 /// A window that also waits on a relay shows three words (24 bits, so a
 /// stranger who reaches the relay first has a 1 in 16.7 million guess),
 /// and on a relay server the number carries the relay's join ticket, four
 /// letters the relay checks before it lets a device onto the nameplate
-/// ([ticket], e.g. `7kqfm-guitar-orbit-maple`): without the code no one
-/// joins, guesses or takes the window ([TomSecretsPairingCode.relayed]).
-final class TomSecretsPairingCode {
-  /// The code of [number], [words] (two, or three for a relay) and the
-  /// relay server's join [ticket] (four letters of
-  /// [tomSecretsPairingTicketLetters]), if any.
-  TomSecretsPairingCode(this.number, this.words, {this.ticket})
-    : assert(number >= 1 && number <= 999),
-      assert(words.length == 2 || words.length == 3),
-      assert(ticket == null || _ticketPattern.hasMatch(ticket));
-
-  /// A fresh random code for a window on the LAN alone (two words).
-  factory TomSecretsPairingCode.generate({Random? random}) {
-    final r = random ?? Random.secure();
-    return TomSecretsPairingCode(1 + r.nextInt(999), [
-      tomSecretsPairingWords[r.nextInt(256)],
-      tomSecretsPairingWords[r.nextInt(256)],
-    ]);
-  }
-
-  /// A fresh random code for a window that also waits on a relay under
-  /// [nameplate] (as `TomSecretsRelay.host` answered it: the number, and on
-  /// a relay server the join ticket after it): three words. Throws
-  /// [FormatException] for a nameplate that is neither.
-  factory TomSecretsPairingCode.relayed(String nameplate, {Random? random}) {
-    final m = _nameplatePattern.firstMatch(nameplate);
-    final number = m == null ? null : int.parse(m[1]!);
-    if (number == null || number < 1 || number > 999) {
-      throw FormatException('not a pairing nameplate: $nameplate');
-    }
-    final r = random ?? Random.secure();
-    return TomSecretsPairingCode(number, [
-      for (var i = 0; i < 3; i++) tomSecretsPairingWords[r.nextInt(256)],
-    ], ticket: m![2]);
-  }
-
-  /// The code typed as [text]: spaces and case do not matter; throws
-  /// [FormatException] for anything else.
-  factory TomSecretsPairingCode.parse(String text) {
-    final parts = text
-        .trim()
-        .toLowerCase()
-        .split(RegExp(r'[\s-]+'))
-        .where((p) => p.isNotEmpty)
-        .toList();
-    final m = parts.isEmpty ? null : _nameplatePattern.firstMatch(parts.first);
-    final number = m == null ? null : int.parse(m[1]!);
-    final words = parts.skip(1).toList();
-    if (number == null ||
-        number < 1 ||
-        number > 999 ||
-        words.length < 2 ||
-        words.length > 3 ||
-        !words.every(tomSecretsPairingWords.contains)) {
-      throw FormatException('not a pairing code: $text');
-    }
-    return TomSecretsPairingCode(number, words, ticket: m![2]);
-  }
-
-  static final _nameplatePattern = RegExp(
-    '^([0-9]{1,3})([$tomSecretsPairingTicketLetters]{4})?\$',
-  );
-  static final _ticketPattern = RegExp(
-    '^[$tomSecretsPairingTicketLetters]{4}\$',
-  );
-
-  /// The number.
-  final int number;
-
-  /// The words: two, or three for a window that also waits on a relay.
-  final List<String> words;
-
-  /// The relay server's join ticket, or null.
-  final String? ticket;
-
-  /// The nameplate the relay knows the pairing by: the number, and the
-  /// join ticket after it.
-  String get relayNameplate => '$number${ticket ?? ''}';
-
-  /// `<number>[<ticket>]-<word>-<word>[-<word>]`.
-  String get text => '$relayNameplate-${words.join('-')}';
-
-  /// SPAKE2's w: HKDF-SHA-256 over [text] (salt `tsm-pair-code-v1`), 40
-  /// bytes (64 bits more than the group order's), reduced mod the order
-  /// (RFC 9382 §3.2). The code is one-time and an attacker gets one guess
-  /// at it, so no memory-hard function is needed.
-  BigInt get w =>
-      tomSecretsBigEndian(
-        tomSecretsHkdf(
-          utf8.encode(text),
-          salt: utf8.encode('tsm-pair-code-v1'),
-          info: const [],
-          length: 40,
-        ),
-      ) %
-      tomSecretsSpake2Order;
-
-  @override
-  String toString() => text;
-}
+/// ([TomPairingCode.ticket], e.g. `7kqfm-guitar-orbit-maple`): without the
+/// code no one joins, guesses or takes the window
+/// ([TomPairingCode.relayed]).
+typedef TomSecretsPairingCode = TomPairingCode;
 
 // ── The bundle ──────────────────────────────────────────────────────────
 
@@ -263,9 +165,7 @@ final class TomSecretsPairingPeerKeys {
   /// From [toJson].
   factory TomSecretsPairingPeerKeys.fromJson(Map<String, Object?> json) =>
       TomSecretsPairingPeerKeys(
-        linkKey: TomSecretsLinkPublicKey.fromJson(
-          (json['linkKey']! as Map).cast(),
-        ),
+        linkKey: TomLinkPublicKey.fromJson((json['linkKey']! as Map).cast()),
         approverKey: json['approverKey'] == null
             ? null
             : TomSecretsApproverPublicKey.fromJson(
@@ -321,7 +221,7 @@ final class TomSecretsPairingPeerKeys {
   }
 
   /// The approval-link public key.
-  final TomSecretsLinkPublicKey linkKey;
+  final TomLinkPublicKey linkKey;
 
   /// The approver public key, or null for a device that approves nothing.
   final TomSecretsApproverPublicKey? approverKey;
@@ -547,7 +447,7 @@ final _platformName = RegExp(r'^[a-z][a-z0-9_]{0,31}$');
 /// its public keys. Throws [TomSecretsPairingException]; a wrong code fails
 /// at the key confirmation.
 Future<TomSecretsPairingGiven> tomSecretsGivePairing(
-  TomSecretsApprovalChannel channel, {
+  TomLinkChannel channel, {
   required TomSecretsPairingCode code,
   required String device,
   required Future<TomSecretsPairingBundle?> Function(String receiver) bundleFor,
@@ -555,22 +455,27 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
   Duration timeout = const Duration(seconds: 30),
   BigInt? y,
 }) async {
-  final frames = TomSecretsLinkFrameReader(channel);
-  final io = _Io(channel, frames, timeout);
+  final frames = _PairingFrames(channel, TomLinkFrameReader(channel));
   try {
-    final (:peer, :session, :server) = await _giverHandshake(
-      io,
+    final pairing = await tomPairingGive(
+      frames,
+      protocol: tomSecretsPairingProtocol,
       code: code,
       device: device,
+      roles: const {tomSecretsPairingServerRole},
+      timeout: timeout,
       y: y,
     );
-    final receiver = peer;
+    final io = pairing.io;
+    final session = pairing.session.key;
+    final receiver = pairing.peer;
+    final server = pairing.role == tomSecretsPairingServerRole;
 
     final bundle = server
         ? await serverBundleFor?.call(receiver)
         : await bundleFor(receiver);
     if (bundle != null && bundle.forServer != server) {
-      await io.seal(session, 'B', {'op': 'declined'});
+      io.seal(session, 'B', {'op': 'declined'});
       throw TomSecretsPairingException(
         TomSecretsPairingFailure.protocol,
         server
@@ -579,14 +484,14 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
       );
     }
     if (bundle == null) {
-      await io.seal(session, 'B', {'op': 'declined'});
+      io.seal(session, 'B', {'op': 'declined'});
       throw const TomSecretsPairingException(
         TomSecretsPairingFailure.declined,
         'the device was declined',
       );
     }
-    await io.seal(session, 'B', {'op': 'bundle', 'bundle': bundle.toJson()});
-    final done = await io.sealedAny(session, 'A');
+    io.seal(session, 'B', {'op': 'bundle', 'bundle': bundle.toJson()});
+    final done = await io.sealed(session, 'A', null);
     if (done['op'] == 'refused') {
       throw TomSecretsPairingException(
         TomSecretsPairingFailure.refused,
@@ -606,21 +511,21 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
     return TomSecretsPairingGiven._(
       receiver,
       receiverKeys,
-      _derive(session, 'tsm-pair-token-key-v1'),
+      _tokenKey(session),
       receiverPlatform: platform is String && _platformName.hasMatch(platform)
           ? platform
           : null,
       receiverServer: server,
     );
-  } on TomSecretsPairingException {
-    rethrow;
+  } on TomSecureLinkException catch (e) {
+    throw _pairingError(e);
   } on FormatException catch (e) {
     throw TomSecretsPairingException(
       TomSecretsPairingFailure.protocol,
       e.message,
     );
   } finally {
-    await frames.cancel();
+    await frames.reader.cancel();
     await channel.close();
   }
 }
@@ -634,7 +539,7 @@ Future<TomSecretsPairingGiven> tomSecretsGivePairing(
 /// runs on), which the giving side records in its device record.
 /// Throws [TomSecretsPairingException].
 Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
-  TomSecretsApprovalChannel channel, {
+  TomLinkChannel channel, {
   required TomSecretsPairingCode code,
   required String device,
   String? platform,
@@ -647,19 +552,22 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
   BigInt? x,
   bool server = false,
 }) async {
-  final frames = TomSecretsLinkFrameReader(channel);
-  final io = _Io(channel, frames, timeout);
+  final frames = _PairingFrames(channel, TomLinkFrameReader(channel));
   try {
-    final (:peer, :session) = await _receiverHandshake(
-      io,
+    final pairing = await tomPairingReceive(
+      frames,
+      protocol: tomSecretsPairingProtocol,
       code: code,
       device: device,
+      role: server ? tomSecretsPairingServerRole : null,
+      timeout: timeout,
       x: x,
-      server: server,
     );
-    final giver = peer;
+    final io = pairing.io;
+    final session = pairing.session.key;
+    final giver = pairing.peer;
 
-    final m = await io.sealedAny(session, 'B');
+    final m = await io.sealed(session, 'B', null);
     if (m['op'] == 'declined') {
       throw const TomSecretsPairingException(
         TomSecretsPairingFailure.declined,
@@ -679,7 +587,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
       final reason = server
           ? 'a server takes a server\'s bundle only'
           : 'a server\'s bundle is for a server';
-      await io.seal(session, 'A', {'op': 'refused', 'reason': reason});
+      io.seal(session, 'A', {'op': 'refused', 'reason': reason});
       throw TomSecretsPairingException(
         TomSecretsPairingFailure.refused,
         reason,
@@ -689,390 +597,70 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairing(
     try {
       mine = await keysFor(giver, bundle);
     } on TomSecretsPairingRefusal catch (e) {
-      await io.seal(session, 'A', {'op': 'refused', 'reason': e.reason});
+      io.seal(session, 'A', {'op': 'refused', 'reason': e.reason});
       throw TomSecretsPairingException(
         TomSecretsPairingFailure.refused,
         e.reason,
       );
     }
-    await io.seal(session, 'A', {
+    io.seal(session, 'A', {
       'op': 'done',
       'keys': mine.toJson(),
       'platform': platform ?? Platform.operatingSystem,
     });
-    return TomSecretsPairingReceived._(
-      giver,
-      bundle,
-      _derive(session, 'tsm-pair-token-key-v1'),
-    );
-  } on TomSecretsPairingException {
-    rethrow;
+    return TomSecretsPairingReceived._(giver, bundle, _tokenKey(session));
+  } on TomSecureLinkException catch (e) {
+    throw _pairingError(e);
   } on FormatException catch (e) {
     throw TomSecretsPairingException(
       TomSecretsPairingFailure.protocol,
       e.message,
     );
   } finally {
-    await frames.cancel();
+    await frames.reader.cancel();
     await channel.close();
   }
 }
 
-/// The giving side's SPAKE2 and ML-KEM-768 exchange, up to the confirmed
-/// session key: the receiver's name and the key. [purpose] names what the
-/// pairing is for (null: a device pairing; `remote-admin`); a receiver that
-/// pairs for another is refused.
-Future<({String peer, Uint8List session, bool server})> _giverHandshake(
-  _Io io, {
-  required TomSecretsPairingCode code,
-  required String device,
-  BigInt? y,
-  String? purpose,
-}) async {
-  final hello = await io.plain('hello');
-  if (hello['version'] != tomSecretsPairingVersion) {
-    io.sendPlain({'op': 'error', 'reason': 'version'});
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.version,
-      'the other device speaks another pairing version',
-    );
-  }
-  if (hello['purpose'] != purpose) {
-    io.sendPlain({'op': 'error', 'reason': 'purpose'});
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'the other side pairs for another purpose',
-    );
-  }
-  final receiver = hello['device'];
-  if (receiver is! String || receiver.isEmpty) {
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'no device name',
-    );
-  }
-  final role = hello['role'];
-  if (role != null && role != tomSecretsPairingServerRole) {
-    io.sendPlain({'op': 'error', 'reason': 'role'});
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'the other side pairs in a role this device does not know',
-    );
-  }
-  final server = role == tomSecretsPairingServerRole;
-  final spake = TomSecretsSpake2.b(
-    code.w,
-    aad: tomSecretsPairingAad,
-    a: _identityOf(receiver, server: server),
-    b: utf8.encode(device),
-    y: y,
-  );
-  io.sendPlain({
-    'op': 'hello',
-    'version': tomSecretsPairingVersion,
-    'device': device,
-    'purpose': ?purpose,
-    'message': base64.encode(spake.message),
-  });
-  final keys = _finish(spake, await io.plain('message'));
-  final confirm = await io.plain('confirm');
-  if (!tomSecretsConstantTimeEqual(_bytes(confirm['mac']), keys.confirmA)) {
-    io.sendPlain({'op': 'error', 'reason': 'wrong_code'});
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.wrongCode,
-      'wrong code: a new one is needed',
-    );
-  }
-  io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmB)});
-
-  // Under the SPAKE2 key: the ML-KEM-768 exchange.
-  final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
-  final kem = await io.sealed(channelKey, 'kem', 'A');
-  final ek = _bytes(kem['encapsulationKey']);
-  if (ek.length != MlKem768.publicKeyLength || !MlKem768.isValidPublicKey(ek)) {
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'not an ML-KEM-768 encapsulation key',
-    );
-  }
-  final encapsulation = MlKem768.encapsulate(ek);
-  await io.seal(channelKey, 'B', {
-    'op': 'kem',
-    'ciphertext': base64.encode(encapsulation.ciphertext),
-  });
-  final secret = encapsulation.sharedSecret.extractBytes();
-  encapsulation.sharedSecret.dispose();
-  final session = _sessionKey(keys, ek, encapsulation.ciphertext, secret);
-  await _confirmSession(
-    io,
-    session,
-    keys,
-    ek,
-    encapsulation.ciphertext,
-    giver: true,
-  );
-  return (peer: receiver, session: session, server: server);
-}
-
-/// The receiving side's role in a pairing as a server (protocol.md 9.8).
+/// The receiving side's role in a pairing as a server (protocol.md 9.8),
+/// bound into its SPAKE2 identity.
 const String tomSecretsPairingServerRole = 'server';
 
-/// The receiving side's SPAKE2 identity: its name, and for a server its
-/// role too, so a role changed on the way fails the key confirmation.
-List<int> _identityOf(String device, {required bool server}) =>
-    utf8.encode(server ? '$device\n$tomSecretsPairingServerRole' : device);
+/// The key the bundle's tokens are sealed under: HKDF of the session key
+/// under `tsm-pair-token-key-v1`.
+Uint8List _tokenKey(Uint8List session) =>
+    tomHybridDeriveKey(session, 'tsm-pair-token-key-v1');
 
-/// The receiving side's exchange ([_giverHandshake]).
-Future<({String peer, Uint8List session})> _receiverHandshake(
-  _Io io, {
-  required TomSecretsPairingCode code,
-  required String device,
-  BigInt? x,
-  String? purpose,
-  bool server = false,
-}) async {
-  // The giving side's name is known only from its answer: A's message
-  // depends on both identities, so A sends its name first and its SPAKE2
-  // message once it knows B's.
-  io.sendPlain({
-    'op': 'hello',
-    'version': tomSecretsPairingVersion,
-    'device': device,
-    'purpose': ?purpose,
-    if (server) 'role': tomSecretsPairingServerRole,
-  });
-  final hello = await io.plain('hello');
-  if (hello['version'] != tomSecretsPairingVersion) {
+/// `tom_secure_link`'s failure [e] in tsm's words.
+TomSecretsPairingException _pairingError(TomSecureLinkException e) =>
+    TomSecretsPairingException(switch (e.failure) {
+      TomSecureLinkFailure.wrongCode => TomSecretsPairingFailure.wrongCode,
+      TomSecureLinkFailure.version => TomSecretsPairingFailure.version,
+      _ => TomSecretsPairingFailure.protocol,
+    }, e.message);
+
+/// The frames of one pairing over a channel: a channel that ends (or a
+/// frame that does not come in time) is told as `closed`, a relay that
+/// failed as itself, which the app names (part-relay).
+final class _PairingFrames implements TomHandshakeFrames {
+  _PairingFrames(this.channel, this.reader);
+
+  final TomLinkChannel channel;
+  final TomLinkFrameReader reader;
+
+  @override
+  void send(Uint8List frame) => channel.send(tomLinkFrame(frame));
+
+  @override
+  Future<Uint8List?> next(Duration timeout) async {
+    final frame = await reader.next(timeout);
+    if (frame != null) return frame;
+    final error = reader.error;
+    if (error is TomSecretsRelayException) throw error;
     throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.version,
-      'the other device speaks another pairing version',
+      TomSecretsPairingFailure.closed,
+      'the other device closed the pairing or did not answer in time',
     );
-  }
-  if (hello['purpose'] != purpose) {
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'the other side pairs for another purpose',
-    );
-  }
-  final giver = hello['device'];
-  if (giver is! String || giver.isEmpty) {
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.protocol,
-      'no device name',
-    );
-  }
-  final spake = TomSecretsSpake2.a(
-    code.w,
-    aad: tomSecretsPairingAad,
-    a: _identityOf(device, server: server),
-    b: utf8.encode(giver),
-    x: x,
-  );
-  io.sendPlain({'op': 'message', 'message': base64.encode(spake.message)});
-  final keys = _finish(spake, hello);
-  io.sendPlain({'op': 'confirm', 'mac': base64.encode(keys.confirmA)});
-  final confirm = await io.plain('confirm');
-  if (!tomSecretsConstantTimeEqual(_bytes(confirm['mac']), keys.confirmB)) {
-    throw const TomSecretsPairingException(
-      TomSecretsPairingFailure.wrongCode,
-      'the other device did not prove the code',
-    );
-  }
-
-  final channelKey = _derive(keys.ke, 'tsm-pair-channel-v1');
-  final pair = MlKem768.generateKeyPair();
-  try {
-    await io.seal(channelKey, 'A', {
-      'op': 'kem',
-      'encapsulationKey': base64.encode(pair.publicKey),
-    });
-    final kem = await io.sealed(channelKey, 'kem', 'B');
-    final ciphertext = _bytes(kem['ciphertext']);
-    final shared = MlKem768.decapsulate(ciphertext, pair.secretKey);
-    final secret = shared.extractBytes();
-    shared.dispose();
-    final session = _sessionKey(keys, pair.publicKey, ciphertext, secret);
-    await _confirmSession(
-      io,
-      session,
-      keys,
-      pair.publicKey,
-      ciphertext,
-      giver: false,
-    );
-    return (peer: giver, session: session);
-  } finally {
-    pair.secretKey.dispose();
-  }
-}
-
-TomSecretsSpake2Keys _finish(TomSecretsSpake2 spake, Map<String, Object?> m) =>
-    spake.finish(_bytes(m['message']));
-
-Uint8List _derive(List<int> key, String label) =>
-    tomSecretsHandshakeKey(key, label);
-
-/// The session key (DP-177): HKDF-SHA-256 over Ke || the ML-KEM shared
-/// secret, the salt the hash of the whole transcript (TT, the encapsulation
-/// key, the ciphertext); it holds if either SPAKE2 or ML-KEM holds.
-Uint8List _sessionKey(
-  TomSecretsSpake2Keys keys,
-  List<int> ek,
-  List<int> ciphertext,
-  Uint8List secret,
-) => tomSecretsHandshakeSessionKey(
-  keys.ke,
-  secret,
-  _transcriptHash(keys, ek, ciphertext),
-  'tsm-pair-session-v1',
-);
-
-Uint8List _transcriptHash(
-  TomSecretsSpake2Keys keys,
-  List<int> ek,
-  List<int> ciphertext,
-) => tomSecretsHandshakeTranscriptHash(keys.tt, ek, ciphertext);
-
-/// Both confirm the session key with a MAC before anything else is sent:
-/// the receiver (A) first.
-Future<void> _confirmSession(
-  _Io io,
-  Uint8List session,
-  TomSecretsSpake2Keys keys,
-  List<int> ek,
-  List<int> ciphertext, {
-  required bool giver,
-}) async {
-  final th = _transcriptHash(keys, ek, ciphertext);
-  final macA = tomSecretsHmacSha256(session, [
-    ...utf8.encode('tsm-pair-confirm-A'),
-    ...th,
-  ]);
-  final macB = tomSecretsHmacSha256(session, [
-    ...utf8.encode('tsm-pair-confirm-B'),
-    ...th,
-  ]);
-  if (giver) {
-    final got = await io.sealed(session, 'confirm', 'A');
-    if (!tomSecretsConstantTimeEqual(_bytes(got['mac']), macA)) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'the session key does not match',
-      );
-    }
-    await io.seal(session, 'B', {'op': 'confirm', 'mac': base64.encode(macB)});
-  } else {
-    await io.seal(session, 'A', {'op': 'confirm', 'mac': base64.encode(macA)});
-    final got = await io.sealed(session, 'confirm', 'B');
-    if (!tomSecretsConstantTimeEqual(_bytes(got['mac']), macB)) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'the session key does not match',
-      );
-    }
-  }
-}
-
-Uint8List _bytes(Object? value) {
-  if (value is! String) throw const FormatException('a byte field is missing');
-  return base64.decode(value);
-}
-
-/// The frames of one pairing: plain JSON before the keys stand, then
-/// XChaCha20-Poly1305 (the outer encryption's AEAD, DP-8) with a random
-/// nonce, the sender's role (`A` / `B`) and a counter as associated data.
-final class _Io {
-  _Io(this._channel, this._frames, this._timeout);
-
-  final TomSecretsApprovalChannel _channel;
-  final TomSecretsLinkFrameReader _frames;
-  final Duration _timeout;
-  final TomSecretsHandshakeBox _box = TomSecretsHandshakeBox();
-
-  void sendPlain(Map<String, Object?> m) =>
-      _channel.send(tomSecretsLinkFrame(utf8.encode(jsonEncode(m))));
-
-  Future<Uint8List> _next() async {
-    final frame = await _frames.next(_timeout);
-    // A relay that failed is told as such: the app names it (part-relay).
-    if (frame == null && _frames.error is TomSecretsRelayException) {
-      throw _frames.error!;
-    }
-    if (frame == null) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.closed,
-        'the other device closed the pairing or did not answer in time',
-      );
-    }
-    return frame;
-  }
-
-  Future<Map<String, Object?>> plain(String op) async {
-    final Object? m;
-    try {
-      m = jsonDecode(utf8.decode(await _next()));
-    } on FormatException {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'a frame is no JSON',
-      );
-    }
-    if (m is! Map) {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'a frame is no object',
-      );
-    }
-    final map = m.cast<String, Object?>();
-    if (map['op'] == 'error') {
-      throw TomSecretsPairingException(
-        switch (map['reason']) {
-          'wrong_code' => TomSecretsPairingFailure.wrongCode,
-          'version' => TomSecretsPairingFailure.version,
-          _ => TomSecretsPairingFailure.protocol,
-        },
-        map['reason'] == 'wrong_code'
-            ? 'wrong code: a new one is needed'
-            : 'the other device refused: ${map['reason']}',
-      );
-    }
-    if (map['op'] != op) {
-      throw TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'expected $op, got ${map['op']}',
-      );
-    }
-    return map;
-  }
-
-  Future<void> seal(List<int> key, String role, Map<String, Object?> m) async =>
-      _channel.send(tomSecretsLinkFrame(await _box.seal(key, role, m)));
-
-  Future<Map<String, Object?>> sealedAny(List<int> key, String role) async {
-    final frame = await _next();
-    try {
-      return await _box.open(key, role, frame);
-    } on FormatException {
-      throw const TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'a frame did not open under the pairing key',
-      );
-    }
-  }
-
-  Future<Map<String, Object?>> sealed(
-    List<int> key,
-    String op,
-    String role,
-  ) async {
-    final m = await sealedAny(key, role);
-    if (m['op'] != op) {
-      throw TomSecretsPairingException(
-        TomSecretsPairingFailure.protocol,
-        'expected $op, got ${m['op']}',
-      );
-    }
-    return m;
   }
 }
 
@@ -1090,7 +678,7 @@ final class TomSecretsRemoteAdminDevicePaired {
   final String device;
 
   /// Its public admin link key.
-  final TomSecretsLinkPublicKey linkKey;
+  final TomLinkPublicKey linkKey;
 }
 
 /// What the app learns from a remote-admin pairing: the service's name,
@@ -1109,7 +697,7 @@ final class TomSecretsRemoteAdminServicePaired {
   final Uint8List identityKey;
 
   /// The service's public admin link key.
-  final TomSecretsLinkPublicKey linkKey;
+  final TomLinkPublicKey linkKey;
 }
 
 /// The service's side of a remote-admin pairing over [channel], whose first
@@ -1119,27 +707,30 @@ final class TomSecretsRemoteAdminServicePaired {
 /// and gets [identityKey] and [linkKey]. Throws [TomSecretsPairingException];
 /// a wrong code fails at the key confirmation.
 Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(
-  TomSecretsApprovalChannel channel,
-  TomSecretsLinkFrameReader frames, {
+  TomLinkChannel channel,
+  TomLinkFrameReader frames, {
   required TomSecretsPairingCode code,
   required String service,
   required Uint8List identityKey,
-  required TomSecretsLinkPublicKey linkKey,
+  required TomLinkPublicKey linkKey,
   Duration timeout = const Duration(seconds: 30),
 }) async {
-  final io = _Io(channel, frames, timeout);
+  final pairingFrames = _PairingFrames(channel, frames);
   try {
-    final (:peer, :session, server: _) = await _giverHandshake(
-      io,
+    final pairing = await tomPairingGive(
+      pairingFrames,
+      protocol: tomSecretsPairingProtocol,
       code: code,
       device: service,
       purpose: tomSecretsRemoteAdminPurpose,
+      timeout: timeout,
     );
-    final m = await io.sealed(session, 'device', 'A');
-    final deviceKey = TomSecretsLinkPublicKey.fromJson(
-      (m['linkKey']! as Map).cast(),
-    );
-    await io.seal(session, 'B', {
+    final io = pairing.io;
+    final session = pairing.session.key;
+    final peer = pairing.peer;
+    final m = await io.sealed(session, 'A', 'device');
+    final deviceKey = TomLinkPublicKey.fromJson((m['linkKey']! as Map).cast());
+    io.seal(session, 'B', {
       'op': 'service',
       'identityKey': base64.encode(identityKey),
       'linkKey': linkKey.toJson(),
@@ -1147,6 +738,8 @@ Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(
     return TomSecretsRemoteAdminDevicePaired._(peer, deviceKey);
   } on TomSecretsPairingException {
     rethrow;
+  } on TomSecureLinkException catch (e) {
+    throw _pairingError(e);
   } on Object catch (e) {
     throw TomSecretsPairingException(
       TomSecretsPairingFailure.protocol,
@@ -1162,35 +755,41 @@ Future<TomSecretsRemoteAdminDevicePaired> tomSecretsGiveRemoteAdminPairing(
 /// yet): the user typed [code]; [device] is this app device's name and
 /// [linkKey] its admin link key. Throws [TomSecretsPairingException].
 Future<TomSecretsRemoteAdminServicePaired> tomSecretsReceiveRemoteAdminPairing(
-  TomSecretsApprovalChannel channel, {
+  TomLinkChannel channel, {
   required TomSecretsPairingCode code,
   required String device,
-  required TomSecretsLinkPublicKey linkKey,
+  required TomLinkPublicKey linkKey,
   Duration timeout = const Duration(seconds: 30),
 }) async {
-  final frames = TomSecretsLinkFrameReader(channel);
-  final io = _Io(channel, frames, timeout);
+  final frames = TomLinkFrameReader(channel);
   try {
-    channel.send(tomSecretsLinkFrame(utf8.encode(tomSecretsRemotePairFrame)));
-    final (:peer, :session) = await _receiverHandshake(
-      io,
+    channel.send(tomLinkFrame(utf8.encode(tomSecretsRemotePairFrame)));
+    final pairing = await tomPairingReceive(
+      _PairingFrames(channel, frames),
+      protocol: tomSecretsPairingProtocol,
       code: code,
       device: device,
       purpose: tomSecretsRemoteAdminPurpose,
+      timeout: timeout,
     );
-    await io.seal(session, 'A', {'op': 'device', 'linkKey': linkKey.toJson()});
-    final m = await io.sealed(session, 'service', 'B');
-    final identityKey = _bytes(m['identityKey']);
+    final io = pairing.io;
+    final session = pairing.session.key;
+    final peer = pairing.peer;
+    io.seal(session, 'A', {'op': 'device', 'linkKey': linkKey.toJson()});
+    final m = await io.sealed(session, 'B', 'service');
+    final identityKey = tomBase64Member(m['identityKey']);
     if (identityKey.length != tomSecretsIdentityKeyLength) {
       throw const FormatException('not an identity key');
     }
     return TomSecretsRemoteAdminServicePaired._(
       peer,
       identityKey,
-      TomSecretsLinkPublicKey.fromJson((m['linkKey']! as Map).cast()),
+      TomLinkPublicKey.fromJson((m['linkKey']! as Map).cast()),
     );
   } on TomSecretsPairingException {
     rethrow;
+  } on TomSecureLinkException catch (e) {
+    throw _pairingError(e);
   } on Object catch (e) {
     throw TomSecretsPairingException(
       TomSecretsPairingFailure.protocol,
@@ -1211,7 +810,7 @@ tomSecretsReceiveRemoteAdminPairingAt(
   int port, {
   required TomSecretsPairingCode code,
   required String device,
-  required TomSecretsLinkPublicKey linkKey,
+  required TomLinkPublicKey linkKey,
   Duration timeout = const Duration(seconds: 30),
 }) async {
   final Socket socket;
@@ -1224,7 +823,7 @@ tomSecretsReceiveRemoteAdminPairingAt(
     );
   }
   return tomSecretsReceiveRemoteAdminPairing(
-    TomSecretsSocketChannel(socket),
+    TomSocketChannel(socket),
     code: code,
     device: device,
     linkKey: linkKey,
@@ -1341,7 +940,7 @@ final class TomSecretsPairingWindow {
     final w = TomSecretsPairingWindow._(servers, chosen, [
       for (final s in servers) s.address,
     ], relayChannel);
-    void give(TomSecretsApprovalChannel channel, Duration timeout) {
+    void give(TomLinkChannel channel, Duration timeout) {
       unawaited(
         tomSecretsGivePairing(
               channel,
@@ -1408,7 +1007,7 @@ final class TomSecretsPairingWindow {
         // The code is burnt: nothing else connects, the relay is left.
         unawaited(w._closeServers());
         unawaited(w.relayChannel?.close());
-        give(TomSecretsSocketChannel(socket), stepTimeout);
+        give(TomSocketChannel(socket), stepTimeout);
       });
     }
     return w;
@@ -1466,7 +1065,7 @@ Future<TomSecretsPairingReceived> tomSecretsReceivePairingAt(
     );
   }
   return tomSecretsReceivePairing(
-    TomSecretsSocketChannel(socket),
+    TomSocketChannel(socket),
     code: code,
     device: device,
     keysFor: keysFor,

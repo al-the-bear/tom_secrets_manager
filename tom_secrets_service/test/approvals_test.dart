@@ -26,14 +26,14 @@ import 'package:tom_secrets_core/tom_secrets_core.dart'
         TomSecretsApproverKey,
         TomSecretsDeviceSettings,
         TomSecretsGrantsGroup,
-        TomSecretsLinkKey,
         TomSecretsLinkSession,
         TomSecretsRecordedApprover,
         TomSecretsRecordedHost,
         TomSecretsSignedKind,
-        TomSecretsSignedLabels,
-        TomSecretsSocketChannel;
+        TomSecretsSignedLabels;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkKey;
 
 import 'support/setup.dart';
 
@@ -579,7 +579,7 @@ void main() {
   test('a remote approver over the approval link: the prompt, its answer, '
       'its signed grant applied at once, a revocation', () async {
     final a = await start();
-    final approverLink = await TomSecretsLinkKey.fromSeeds(
+    final approverLink = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 5,
       Uint8List(64)..[0] = 5,
     );
@@ -606,7 +606,7 @@ void main() {
     await a.close();
 
     final session = await TomSecretsLinkSession.initiate(
-      TomSecretsSocketChannel(
+      TomSocketChannel(
         await Socket.connect(InternetAddress.loopbackIPv4, port),
       ),
       me: approverLink,

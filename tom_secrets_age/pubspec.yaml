@@ -17,6 +17,11 @@ dependencies:
   cryptography: ^2.9.0
   # scrypt and X25519 of the classical recipients.
   pointycastle: ^4.0.0
+  # HKDF and the constant-time compare.
+  tom_crypto: ^1.12.0
+  # The length-prefixed encoding, canonical JSON and the signed objects,
+  # SPAKE2 and the Noise channels the protocol builds on.
+  tom_secure_link: ^0.2.0
   # ML-KEM-768 + X25519 (X-Wing), the hybrid recipient type.
   tom_pqc: ^0.1.2
 

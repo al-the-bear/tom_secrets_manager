@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 void main() {
   final t0 = DateTime.utc(2026, 11, 15, 12);
@@ -24,7 +25,7 @@ void main() {
           for (final h in ['bigbeast', 'legiondary01'])
             TomSecretsRecordedHost(
               host: h,
-              linkKey: TomSecretsLinkPublicKey(
+              linkKey: TomLinkPublicKey(
                 Uint8List(32)..[0] = 1,
                 Uint8List(1184)..[0] = 1,
               ),

@@ -8,10 +8,11 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 void main() {
-  late TomSecretsLinkPublicKey giverLink;
-  late TomSecretsLinkPublicKey receiverLink;
+  late TomLinkPublicKey giverLink;
+  late TomLinkPublicKey receiverLink;
   late TomSecretsApproverPublicKey giverApprover;
   late TomSecretsApproverPublicKey receiverApprover;
   setUpAll(() async {

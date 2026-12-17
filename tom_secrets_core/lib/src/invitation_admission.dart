@@ -21,8 +21,8 @@ import 'dart:typed_data';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityWordList;
+import 'package:tom_secure_link/tom_secure_link.dart' show tomLinkFrame;
 
-import 'approval_link.dart' show tomSecretsLinkFrame;
 import 'new_vault.dart';
 import 'outer.dart' show TomSecretsSlotKeyPair;
 import 'primary.dart' show tomSecretsProductGroup;
@@ -351,7 +351,7 @@ final class _SocketChannel implements TomSecretsHandshakeChannel {
 
   @override
   void send(Uint8List frame) {
-    if (!_ended) _socket.add(tomSecretsLinkFrame(frame));
+    if (!_ended) _socket.add(tomLinkFrame(frame));
   }
 
   @override

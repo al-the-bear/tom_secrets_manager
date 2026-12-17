@@ -17,6 +17,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_pqc/tom_pqc.dart' show MlDsa65Ed25519;
+import 'package:tom_secure_link/tom_secure_link.dart' show tomLps;
 
 import 'signed_objects.dart';
 
@@ -230,12 +231,12 @@ Uint8List tomSecretsTreeHeadBytes({
   required String time,
 }) {
   final out = BytesBuilder()
-    ..add(tomSecretsLps(server))
-    ..add(tomSecretsLps(client))
-    ..add(tomSecretsLps(realm))
-    ..add(tomSecretsLps('$size'))
-    ..add(tomSecretsLps(root))
-    ..add(tomSecretsLps(time));
+    ..add(tomLps(server))
+    ..add(tomLps(client))
+    ..add(tomLps(realm))
+    ..add(tomLps('$size'))
+    ..add(tomLps(root))
+    ..add(tomLps(time));
   return out.toBytes();
 }
 

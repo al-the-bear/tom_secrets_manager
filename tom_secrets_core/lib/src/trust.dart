@@ -15,8 +15,9 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkKey, TomLinkPublicKey;
 
-import 'approval_link.dart';
 import 'outer.dart';
 import 'relay_link.dart';
 
@@ -58,10 +59,10 @@ final class TomSecretsRecordedApprover {
   TomSecretsApproverPublicKey approverKey;
 
   /// Its approval-link public key.
-  TomSecretsLinkPublicKey? linkKey;
+  TomLinkPublicKey? linkKey;
 
   /// The link key it replaced, accepted for the migration period.
-  TomSecretsLinkPublicKey? previousLinkKey;
+  TomLinkPublicKey? previousLinkKey;
 
   /// The approval-token key (32 bytes).
   final Uint8List tokenKey;
@@ -102,10 +103,10 @@ final class TomSecretsRecordedApprover {
           (json['approverKey']! as Map).cast(),
         ),
         linkKey: json['linkKey'] is Map
-            ? TomSecretsLinkPublicKey.fromJson((json['linkKey']! as Map).cast())
+            ? TomLinkPublicKey.fromJson((json['linkKey']! as Map).cast())
             : null,
         previousLinkKey: json['previousLinkKey'] is Map
-            ? TomSecretsLinkPublicKey.fromJson(
+            ? TomLinkPublicKey.fromJson(
                 (json['previousLinkKey']! as Map).cast(),
               )
             : null,
@@ -137,7 +138,7 @@ final class TomSecretsRecordedHost {
   final String host;
 
   /// Its approval-link public key.
-  TomSecretsLinkPublicKey linkKey;
+  TomLinkPublicKey linkKey;
 
   /// The approval-token key (32 bytes).
   final Uint8List tokenKey;
@@ -177,9 +178,7 @@ final class TomSecretsRecordedHost {
   factory TomSecretsRecordedHost.fromJson(Map<String, Object?> json) =>
       TomSecretsRecordedHost(
         host: json['host']! as String,
-        linkKey: TomSecretsLinkPublicKey.fromJson(
-          (json['linkKey']! as Map).cast(),
-        ),
+        linkKey: TomLinkPublicKey.fromJson((json['linkKey']! as Map).cast()),
         tokenKey: _b64(json['tokenKey']),
         address: json['address'] as String?,
         linkKeySince: _time(json['linkKeySince']),
@@ -344,8 +343,8 @@ final class TomSecretsTrust {
     required Uint8List tokenKey,
     required DateTime at,
     TomSecretsApproverPublicKey? approverKey,
-    TomSecretsLinkPublicKey? approverLinkKey,
-    TomSecretsLinkPublicKey? hostLinkKey,
+    TomLinkPublicKey? approverLinkKey,
+    TomLinkPublicKey? hostLinkKey,
     String? hostAddress,
     ({String relay, String linkId})? link,
     bool peerIsGiver = false,
@@ -507,10 +506,8 @@ final class TomSecretsTrust {
       );
 
   /// This device's approval-link key pair.
-  Future<TomSecretsLinkKey> linkKey() => TomSecretsLinkKey.fromSeeds(
-    _linkSeeds.sublist(0, 32),
-    _linkSeeds.sublist(32),
-  );
+  Future<TomLinkKey> linkKey() =>
+      TomLinkKey.fromSeeds(_linkSeeds.sublist(0, 32), _linkSeeds.sublist(32));
 
   /// Rotates this device's approver key pair (part-key-rotation): a new
   /// hybrid pair (Ed25519 + ML-DSA-65) replaces it from [now] on, and the
@@ -581,7 +578,7 @@ final class TomSecretsTrust {
   /// The link key pair this device connects to [host] with at [now]: the
   /// current one, or the previous one while the new one has not reached
   /// that host and the migration period lasts.
-  Future<TomSecretsLinkKey> linkKeyFor(String host, {DateTime? now}) {
+  Future<TomLinkKey> linkKeyFor(String host, {DateTime? now}) {
     final recorded = this.host(host);
     final previous = _previousLinkSeeds;
     final until = previousLinkUntil;
@@ -591,7 +588,7 @@ final class TomSecretsTrust {
         previous != null &&
         until != null &&
         at.isBefore(until)) {
-      return TomSecretsLinkKey.fromSeeds(
+      return TomLinkKey.fromSeeds(
         previous.sublist(0, 32),
         previous.sublist(32),
       );
@@ -601,7 +598,7 @@ final class TomSecretsTrust {
 
   /// The previous link key pair while the migration period lasts at [now]
   /// (an approver that still holds it is answered under it), else null.
-  Future<TomSecretsLinkKey?> previousLinkKey({DateTime? now}) async {
+  Future<TomLinkKey?> previousLinkKey({DateTime? now}) async {
     final previous = _previousLinkSeeds;
     final until = previousLinkUntil;
     if (previous == null ||
@@ -609,10 +606,7 @@ final class TomSecretsTrust {
         !(now ?? DateTime.now()).toUtc().isBefore(until)) {
       return null;
     }
-    return TomSecretsLinkKey.fromSeeds(
-      previous.sublist(0, 32),
-      previous.sublist(32),
-    );
+    return TomLinkKey.fromSeeds(previous.sublist(0, 32), previous.sublist(32));
   }
 
   /// Records that the current link key reached [host]; once every host has

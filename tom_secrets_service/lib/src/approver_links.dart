@@ -31,6 +31,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkChannel, TomLinkPublicKey;
 
 import 'approvals.dart';
 import 'identity.dart';
@@ -423,7 +426,7 @@ final class TomSecretsApproverLinks {
       _links[host] ??
       (throw TomSecretsLinkDeliveryException('$host is not a paired host'));
 
-  static bool _sameKey(TomSecretsLinkPublicKey a, TomSecretsLinkPublicKey b) =>
+  static bool _sameKey(TomLinkPublicKey a, TomLinkPublicKey b) =>
       base64.encode(a.x25519) == base64.encode(b.x25519) &&
       base64.encode(a.mlKem768) == base64.encode(b.mlKem768);
 }
@@ -442,7 +445,7 @@ final class _HostLink {
   final String? address;
   final String? relay;
   final String? linkId;
-  TomSecretsLinkPublicKey hostKey;
+  TomLinkPublicKey hostKey;
 
   TomSecretsLinkSession? session;
   final Map<String, Map<String, Object?>> waiting = {};
@@ -469,7 +472,7 @@ final class _HostLink {
 
   /// The channel to the host: its address first (the VPN or the LAN), then
   /// the relay server the pairing agreed on (part-relay).
-  Future<(TomSecretsApprovalChannel, String)> _channel() async {
+  Future<(TomLinkChannel, String)> _channel() async {
     Object? failure;
     final address = this.address;
     if (address != null) {
@@ -485,7 +488,7 @@ final class _HostLink {
           // A write that fails (the host went away) is reported through
           // `done`; the session then ends, and the link is opened again.
           unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
-          return (TomSecretsSocketChannel(socket), 'address');
+          return (TomSocketChannel(socket), 'address');
         } on Object catch (e) {
           failure = e;
         }
@@ -504,7 +507,7 @@ final class _HostLink {
   Future<void> _connect() async {
     if (_stopped) return;
     String? via;
-    TomSecretsApprovalChannel? channel;
+    TomLinkChannel? channel;
     try {
       links.states.set(host, 'host', state: 'connecting');
       final (c, how) = await _channel();

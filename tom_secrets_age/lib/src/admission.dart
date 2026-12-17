@@ -11,8 +11,9 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'handshake.dart';
-import 'hkdf.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomAdmission, tomCanonicalJson;
+
 import 'signed_objects.dart';
 
 /// The label (and ML-DSA context) of an admission request.
@@ -20,6 +21,13 @@ const String tomSecretsAdmissionRequestLabel = 'tsm-admission-request-v1';
 
 /// The label (and composite signature context) of an admission answer.
 const String tomSecretsAdmissionAnswerLabel = 'tsm-admission-answer-v1';
+
+/// tsm's admission labels in `tom_secure_link` (the proof key's salt
+/// `tsm-admission-v1`, [tomSecretsAdmissionRequestLabel],
+/// [tomSecretsAdmissionAnswerLabel]).
+final TomAdmission tomSecretsAdmission = TomAdmission.fromPrefix(
+  'tsm-admission',
+);
 
 /// The members each admission object is signed over, in order.
 const Map<String, List<String>> tomSecretsAdmissionFields = {
@@ -52,12 +60,7 @@ const Map<String, List<String>> tomSecretsAdmissionFields = {
 /// The proof key K: HKDF-SHA-256(link secret || the code's normal form,
 /// salt `tsm-admission-v1`, info empty, 32 bytes).
 Uint8List tomSecretsAdmissionKey(List<int> linkSecret, String normalCode) =>
-    tomSecretsHkdf(
-      [...linkSecret, ...utf8.encode(normalCode)],
-      salt: utf8.encode('tsm-admission-v1'),
-      info: const [],
-      length: 32,
-    );
+    tomSecretsAdmission.proofKey(linkSecret, normalCode);
 
 String _member(Map<String, Object?> object, String name) {
   if (name == 'approverEd25519' || name == 'approverMlDsa65') {
@@ -69,7 +72,7 @@ String _member(Map<String, Object?> object, String name) {
   }
   final value = object[name];
   if (value == null) return '';
-  if (value is Map || value is List) return tomSecretsCanonicalJson(value);
+  if (value is Map || value is List) return tomCanonicalJson(value);
   return '$value';
 }
 
@@ -79,40 +82,27 @@ String _member(Map<String, Object?> object, String name) {
 Uint8List tomSecretsAdmissionSignedBytes(
   String label,
   Map<String, Object?> object,
-) {
-  final out = BytesBuilder()..add(tomSecretsLps(label));
-  for (final name in tomSecretsAdmissionFields[label]!) {
-    out.add(tomSecretsLps(_member(object, name)));
-  }
-  return out.toBytes();
-}
+) => TomAdmission.signedBytes(label, [
+  for (final name in tomSecretsAdmissionFields[label]!) _member(object, name),
+]);
 
 /// HMAC-SHA-256 under the proof key [key] over the signed bytes.
 Uint8List tomSecretsAdmissionMac(
   List<int> key,
   String label,
   Map<String, Object?> object,
-) => tomSecretsHmacSha256(key, tomSecretsAdmissionSignedBytes(label, object));
+) => TomAdmission.mac(key, tomSecretsAdmissionSignedBytes(label, object));
 
 /// Whether [object]'s `mac` is the proof under [key].
 bool tomSecretsAdmissionMacValid(
   List<int> key,
   String label,
   Map<String, Object?> object,
-) {
-  final mac = object['mac'];
-  if (mac is! String) return false;
-  final Uint8List given;
-  try {
-    given = base64.decode(mac);
-  } on FormatException {
-    return false;
-  }
-  return tomSecretsConstantTimeEqual(
-    given,
-    tomSecretsAdmissionMac(key, label, object),
-  );
-}
+) => TomAdmission.macValid(
+  key,
+  tomSecretsAdmissionSignedBytes(label, object),
+  object['mac'],
+);
 
 /// An admission request (its plaintext) for [invitation] at [server]:
 /// signed by the device's new [approver] key, its proof under [key].
@@ -148,7 +138,7 @@ Future<Map<String, Object?>> tomSecretsAdmissionRequest({
   return {
     ...object,
     'signatures': await approver.sign(tomSecretsAdmissionRequestLabel, bytes),
-    'mac': base64.encode(tomSecretsHmacSha256(key, bytes)),
+    'mac': base64.encode(TomAdmission.mac(key, bytes)),
   };
 }
 

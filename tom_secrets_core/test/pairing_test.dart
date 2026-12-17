@@ -16,11 +16,13 @@ import 'dart:math';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkChannel, tomPairingWords;
 
 import 'support/vaults.dart';
 
 /// Two ends of an in-memory channel; [tamper] may change the frames A sends.
-final class _Pipe implements TomSecretsApprovalChannel {
+final class _Pipe implements TomLinkChannel {
   _Pipe(this._in, this._out, [this.tamper]);
 
   final StreamController<List<int>> _in;
@@ -98,8 +100,12 @@ void main() {
       ]) {
         expect(() => TomSecretsPairingCode.parse(bad), throwsFormatException);
       }
-      expect(tomSecretsPairingWords.toSet(), hasLength(256));
-      expect(code.w, isNot(TomSecretsPairingCode.parse('7-guitar-orbit').w));
+      expect(tomPairingWords.toSet(), hasLength(256));
+      final labels = tomSecretsPairingProtocol.labels;
+      expect(
+        code.w(labels),
+        isNot(TomSecretsPairingCode.parse('7-guitar-orbit').w(labels)),
+      );
       expect(code.ticket, isNull);
       expect(code.relayNameplate, '${code.number}');
     });

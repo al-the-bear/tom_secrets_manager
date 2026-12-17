@@ -15,6 +15,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:tom_crypto/tom_crypto.dart' show tomConstantTimeBytesEquals;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
 /// The tunnel could not be used: the relay refused or the server is not
@@ -161,7 +162,7 @@ final class TomSecretsTunnelProxy {
     final samePin =
         pinned == null ||
         (pinned.length == identity.length &&
-            tomSecretsConstantTimeEqual(pinned, identity));
+            tomConstantTimeBytesEquals(pinned, identity));
     if (m['op'] != 'tunnel.server' ||
         m['server'] != server ||
         tomSecretsInvitationFingerprint(identity) != server ||
@@ -187,7 +188,7 @@ final class TomSecretsTunnelProxy {
     try {
       final c = await _connect(relay, server, identity, timeout);
       socket = c.socket;
-      if (!tomSecretsConstantTimeEqual(c.serverKey, _serverKey)) {
+      if (!tomConstantTimeBytesEquals(c.serverKey, _serverKey)) {
         throw const TomSecretsTunnelUnavailable('the link key changed');
       }
       final ws = socket;

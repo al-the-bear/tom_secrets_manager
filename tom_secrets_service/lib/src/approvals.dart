@@ -26,6 +26,7 @@ import 'package:tom_secrets_client/admin.dart'
 import 'package:tom_secrets_client/tom_secrets_client.dart'
     show TomSecretReference;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 import 'access.dart';
 import 'audit.dart';
@@ -2722,7 +2723,7 @@ final class TomSecretsApprovals
   /// anything else, so even a short session takes it.
   void addLinkSession(
     TomSecretsLinkSession session, {
-    TomSecretsLinkPublicKey? linkKey,
+    TomLinkPublicKey? linkKey,
   }) {
     final peer = _LinkPeer(session);
     _links.add(peer);
@@ -3128,7 +3129,7 @@ final class TomSecretsApprovals
           }
           recorded
             ..previousLinkKey = recorded.linkKey
-            ..linkKey = TomSecretsLinkPublicKey(
+            ..linkKey = TomLinkPublicKey(
               base64.decode(m['x25519']! as String),
               base64.decode(m['mlKem768']! as String),
             )

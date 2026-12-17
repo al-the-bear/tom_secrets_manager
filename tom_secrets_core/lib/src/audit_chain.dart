@@ -27,6 +27,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show tomCanonicalJson;
 
 import 'outer.dart';
 
@@ -132,11 +133,10 @@ final class TomSecretsAuditEntry {
   /// The record.
   final Map<String, Object?> record;
 
-  /// SHA-256 (hex) of its canonical encoding ([tomSecretsCanonicalJson] of
+  /// SHA-256 (hex) of its canonical encoding ([tomCanonicalJson] of
   /// [toJson]).
-  String get hash => crypto.sha256
-      .convert(utf8.encode(tomSecretsCanonicalJson(toJson())))
-      .toString();
+  String get hash =>
+      crypto.sha256.convert(utf8.encode(tomCanonicalJson(toJson()))).toString();
 
   /// `{seq, prev, record}`.
   Map<String, Object?> toJson() => {'seq': seq, 'prev': prev, 'record': record};

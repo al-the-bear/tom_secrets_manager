@@ -19,14 +19,13 @@
 ///   (`github:<owner>/<repo>`: pairing when the new device reaches the
 ///   repository already, the mailbox for members of a shared repository).
 /// - **Unchanged protocols:** a [TomSecretsPairingChannel] is a
-///   [TomSecretsApprovalChannel], so the pairing (and the approval link)
+///   [TomLinkChannel], so the pairing (and the approval link)
 ///   run over a relay exactly as over TCP.
 library;
 
 import 'dart:typed_data';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
-
-import 'approval_link.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkChannel;
 
 /// What a relay offers.
 enum TomSecretsRelayService {
@@ -304,8 +303,7 @@ final class TomSecretsRelayException implements Exception {
 /// A pairing's or the approval link's byte channel through a relay: the
 /// approval link's channel (length-prefixed frames, DP-64), with the
 /// nameplate it was opened under.
-abstract interface class TomSecretsPairingChannel
-    implements TomSecretsApprovalChannel {
+abstract interface class TomSecretsPairingChannel implements TomLinkChannel {
   /// The nameplate (a pairing's number, or the link id).
   String get nameplate;
 

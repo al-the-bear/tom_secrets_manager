@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 import 'package:tom_pqc/src/pqc_backend.dart' show pqcBackend;
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart';
 
 import 'support/siblings.dart';
 import 'support/vaults.dart';
@@ -36,7 +37,7 @@ String _hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
 /// The vectors' randomness: fixed ephemeral seeds and encapsulation coins.
-final class _FixedRandom implements TomSecretsLinkRandom {
+final class _FixedRandom implements TomLinkRandom {
   _FixedRandom(this.x25519Seed, this.mlKemSeed, this.coins);
 
   final Uint8List x25519Seed;
@@ -57,7 +58,7 @@ final class _FixedRandom implements TomSecretsLinkRandom {
 }
 
 /// Two ends of an in-memory channel.
-final class _Pipe implements TomSecretsApprovalChannel {
+final class _Pipe implements TomLinkChannel {
   _Pipe(this._in, this._out);
 
   final StreamController<List<int>> _in;
@@ -251,12 +252,9 @@ void main() {
 
   group('the approval link (link_handshake.json)', () {
     final v = _load('link_handshake');
-    Future<TomSecretsLinkKey> keyOf(String side) {
+    Future<TomLinkKey> keyOf(String side) {
       final k = (v[side]! as Map).cast<String, Object?>();
-      return TomSecretsLinkKey.fromSeeds(
-        _b(k['x25519Seed']),
-        _b(k['mlKem768Seed']),
-      );
+      return TomLinkKey.fromSeeds(_b(k['x25519Seed']), _b(k['mlKem768Seed']));
     }
 
     test(
@@ -266,18 +264,20 @@ void main() {
         final host = await keyOf('host');
         final ar = (v['approverRandom']! as Map).cast<String, Object?>();
         final hr = (v['hostRandom']! as Map).cast<String, Object?>();
-        final initiator = TomSecretsLinkInitiator(
+        final initiator = TomKkInitiator(
           approver,
           host.publicKey,
+          protocolName: tomSecretsLinkProtocolName,
           random: _FixedRandom(
             _b(ar['ephemeralX25519Seed']),
             _b(ar['ephemeralMlKem768Seed']),
             [_b(ar['coinsToHostStatic'])],
           ),
         );
-        final responder = TomSecretsLinkResponder(
+        final responder = TomKkResponder(
           host,
           approver.publicKey,
+          protocolName: tomSecretsLinkProtocolName,
           random: _FixedRandom(_b(hr['ephemeralX25519Seed']), null, [
             _b(hr['coinsToApproverEphemeral']),
             _b(hr['coinsToApproverStatic']),
@@ -287,7 +287,7 @@ void main() {
           utf8.encode(v['payload1Text']! as String),
         );
         expect(_hex(m1), v['message1Hex']);
-        expect(_hex(tomSecretsLinkFrame(m1)), v['message1FrameHex']);
+        expect(_hex(tomLinkFrame(m1)), v['message1FrameHex']);
         expect(
           utf8.decode(await responder.readMessage1(m1)),
           v['payload1Text'],
@@ -304,23 +304,21 @@ void main() {
         expect(_hex(hostKeys.responderToInitiator), v['hostToApproverKey']);
 
         final send = {
-          'approver': TomSecretsLinkCipher(approverKeys.initiatorToResponder),
-          'host': TomSecretsLinkCipher(hostKeys.responderToInitiator),
+          'approver': TomLinkCipher(approverKeys.initiatorToResponder),
+          'host': TomLinkCipher(hostKeys.responderToInitiator),
         };
         final receive = {
-          'approver': TomSecretsLinkCipher(hostKeys.initiatorToResponder),
-          'host': TomSecretsLinkCipher(approverKeys.responderToInitiator),
+          'approver': TomLinkCipher(hostKeys.initiatorToResponder),
+          'host': TomLinkCipher(approverKeys.responderToInitiator),
         };
         for (final t in (v['transport']! as List).cast<Map>()) {
           final from = t['from']! as String;
-          final c = await send[from]!.encrypt(
-            utf8.encode(t['plaintext']! as String),
-          );
+          final c = send[from]!.encrypt(utf8.encode(t['plaintext']! as String));
           expect(_hex(c), t['ciphertextHex'], reason: '$from ${t['n']}');
-          expect(utf8.decode(await receive[from]!.decrypt(c)), t['plaintext']);
+          expect(utf8.decode(receive[from]!.decrypt(c)), t['plaintext']);
           if (t['keyAfterRekeyHex'] != null) {
-            await send[from]!.rekey();
-            await receive[from]!.rekey();
+            send[from]!.rekey();
+            receive[from]!.rekey();
             expect(_hex(send[from]!.key), t['keyAfterRekeyHex']);
           }
         }
@@ -331,30 +329,34 @@ void main() {
         'replayed transport frame: refused', () async {
       final approver = await keyOf('approver');
       final host = await keyOf('host');
-      final stranger = await TomSecretsLinkKey.fromSeeds(
+      final stranger = await TomLinkKey.fromSeeds(
         Uint8List(32)..[0] = 7,
         Uint8List(64)..[0] = 7,
       );
-      final m1 = await TomSecretsLinkInitiator(
+      final m1 = await TomKkInitiator(
         approver,
         host.publicKey,
+        protocolName: tomSecretsLinkProtocolName,
       ).writeMessage1(utf8.encode('{"protocol":1,"device":"mbp"}'));
-      Future<void> refused(Uint8List message, TomSecretsLinkKey from) =>
-          expectLater(
-            TomSecretsLinkResponder(host, from.publicKey).readMessage1(message),
-            throwsA(isA<TomSecretsLinkException>()),
-          );
+      Future<void> refused(Uint8List message, TomLinkKey from) => expectLater(
+        TomKkResponder(
+          host,
+          from.publicKey,
+          protocolName: tomSecretsLinkProtocolName,
+        ).readMessage1(message),
+        throwsA(isA<TomSecureLinkException>()),
+      );
       await refused(Uint8List.fromList(m1)..last ^= 1, approver);
       await refused(Uint8List.fromList(m1)..[32 + 1184] ^= 1, approver);
       await refused(m1.sublist(0, 2000), approver);
       await refused(m1, stranger);
-      final cipher = TomSecretsLinkCipher(Uint8List(32));
-      final frame = await cipher.encrypt(utf8.encode('{"op":"ready"}'));
-      final reader = TomSecretsLinkCipher(Uint8List(32));
-      await reader.decrypt(frame);
-      await expectLater(
-        reader.decrypt(frame),
-        throwsA(isA<TomSecretsLinkException>()),
+      final cipher = TomLinkCipher(Uint8List(32));
+      final frame = cipher.encrypt(utf8.encode('{"op":"ready"}'));
+      final reader = TomLinkCipher(Uint8List(32));
+      reader.decrypt(frame);
+      expect(
+        () => reader.decrypt(frame),
+        throwsA(isA<TomSecureLinkException>()),
       );
     });
 
@@ -362,7 +364,7 @@ void main() {
         'still holds the previous one is answered under it', () async {
       final approver = await keyOf('approver');
       final previous = await keyOf('host');
-      final current = await TomSecretsLinkKey.fromSeeds(
+      final current = await TomLinkKey.fromSeeds(
         Uint8List(32)..[2] = 4,
         Uint8List(64)..[2] = 4,
       );
@@ -473,7 +475,7 @@ void main() {
         approvers: [
           (
             device: 'mbp',
-            key: (await TomSecretsLinkKey.fromSeeds(
+            key: (await TomLinkKey.fromSeeds(
               Uint8List(32)..[1] = 9,
               Uint8List(64)..[1] = 9,
             )).publicKey,

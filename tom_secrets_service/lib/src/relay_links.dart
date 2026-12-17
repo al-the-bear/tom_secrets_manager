@@ -22,6 +22,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkChannel;
 
 import 'approvals.dart';
 import 'log.dart';
@@ -279,7 +280,7 @@ final class _ChannelEnded implements Exception {
 /// [inner], read from at once: its bytes are kept for the session until it
 /// listens, [joined] completes at the first ones, [ended] when they end
 /// (the session, the other side or the relay closed it).
-final class _WatchedChannel implements TomSecretsApprovalChannel {
+final class _WatchedChannel implements TomLinkChannel {
   _WatchedChannel(this.inner, this.ended) {
     _subscription = inner.incoming.listen(
       (bytes) {
@@ -294,7 +295,7 @@ final class _WatchedChannel implements TomSecretsApprovalChannel {
     );
   }
 
-  final TomSecretsApprovalChannel inner;
+  final TomLinkChannel inner;
   final Completer<void> ended;
 
   /// Completes at the first bytes.

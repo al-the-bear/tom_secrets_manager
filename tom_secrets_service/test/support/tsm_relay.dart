@@ -17,7 +17,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:tom_github_api/testing.dart';
 import 'package:tom_pqc/tom_pqc.dart';
-import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show tomLps;
 
 /// The relay's checkout, or null: the tests are skipped.
 final String? tsmRelayDir = Platform.environment['TSM_RELAY_DIR'];
@@ -133,10 +133,10 @@ ${githubApi == null ? '' : 'store:\n  githubApi: $githubApi\n'}relay:
       '',
     );
     final message = BytesBuilder()
-      ..add(tomSecretsLps(server))
-      ..add(tomSecretsLps(body))
-      ..add(tomSecretsLps(nonce))
-      ..add(tomSecretsLps(time));
+      ..add(tomLps(server))
+      ..add(tomLps(body))
+      ..add(tomLps(nonce))
+      ..add(tomLps(time));
     final signature = await MlDsa65Ed25519.sign(
       message.toBytes(),
       pair.secretKey,

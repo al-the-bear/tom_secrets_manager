@@ -20,6 +20,9 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkKey, TomLinkPublicKey;
 
 import 'support/setup.dart';
 
@@ -294,7 +297,7 @@ void main() {
 
   test('a host link key that names another device is refused and not '
       'recorded; the session still delivers', () async {
-    final hostKey = await TomSecretsLinkKey.fromSeeds(
+    final hostKey = await TomLinkKey.fromSeeds(
       Uint8List(32)..[0] = 11,
       Uint8List(64)..[0] = 11,
     );
@@ -302,9 +305,12 @@ void main() {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(server.close);
     final answered = Completer<Map<String, Object?>>();
+    // The host announces its key before it answers anything, so the
+    // approver reads the key before the answer that ends its delivery.
+    final announced = Completer<void>();
     server.listen((socket) async {
       final session = await TomSecretsLinkSession.respond(
-        TomSecretsSocketChannel(socket),
+        TomSocketChannel(socket),
         me: hostKey,
         approvers: [(device: 'mbp', key: approverKey.publicKey)],
         host: 'bigbeast',
@@ -315,10 +321,11 @@ void main() {
         if (m['id'] == 'host-link-key') {
           if (!answered.isCompleted) answered.complete(m);
         } else if (m['id'] is int) {
+          await announced.future;
           await session.send({'op': 'ok', 'id': m['id']});
         }
       });
-      final other = await TomSecretsLinkKey.fromSeeds(
+      final other = await TomLinkKey.fromSeeds(
         Uint8List(32)..[0] = 12,
         Uint8List(64)..[0] = 12,
       );
@@ -329,8 +336,9 @@ void main() {
         'x25519': base64.encode(other.publicKey.x25519),
         'mlKem768': base64.encode(other.publicKey.mlKem768),
       });
+      announced.complete();
     });
-    TomSecretsLinkPublicKey? taken;
+    TomLinkPublicKey? taken;
     await tomSecretsDeliverOverLink(
       address: '127.0.0.1:${server.port}',
       me: approverKey,

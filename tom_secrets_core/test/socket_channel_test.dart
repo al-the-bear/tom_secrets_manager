@@ -11,7 +11,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
 
 void main() {
   test('everything sent before close arrives, then the end', () async {
@@ -32,7 +32,7 @@ void main() {
       InternetAddress.loopbackIPv4,
       server.port,
     );
-    final channel = TomSecretsSocketChannel(socket);
+    final channel = TomSocketChannel(socket);
     // More than the socket's buffers hold: most of it is still in this
     // process when close is called.
     const size = 8 << 20;
@@ -49,7 +49,7 @@ void main() {
       server.port,
     );
     await server.close();
-    final channel = TomSecretsSocketChannel(socket);
+    final channel = TomSocketChannel(socket);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     channel.send(List.filled(1 << 20, 1));
     await channel.close().timeout(const Duration(seconds: 10));

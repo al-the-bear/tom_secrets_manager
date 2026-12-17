@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show tomHmacSha256;
 
 void main() {
   late Directory data;
@@ -115,7 +116,7 @@ void main() {
       tomSecretsAdmissionAnswerLabel,
       answer,
     );
-    answer['mac'] = base64.encode(tomSecretsHmacSha256(k, bytes));
+    answer['mac'] = base64.encode(tomHmacSha256(k, bytes));
     answer['signature'] = base64.encode(
       await sign(bytes, tomSecretsAdmissionAnswerLabel, signer),
     );

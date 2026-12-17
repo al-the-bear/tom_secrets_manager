@@ -40,6 +40,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
@@ -111,13 +112,13 @@ Future<TomSecretsApproverKey> tomSecretsMemberSigningKey(
 ) async {
   final seed = key.seed.extractBytes();
   try {
-    final ed = tomSecretsHkdf(
+    final ed = TomHkdf.sha256.derive(
       seed,
       salt: const [],
       info: utf8.encode(_signingEd25519Info),
       length: 32,
     );
-    final ml = tomSecretsHkdf(
+    final ml = TomHkdf.sha256.derive(
       seed,
       salt: const [],
       info: utf8.encode(_signingMlDsaInfo),

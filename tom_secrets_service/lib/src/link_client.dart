@@ -13,6 +13,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/io.dart' show TomSocketChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkKey, TomLinkPublicKey;
 
 /// A message the host refused (`error`), or a link that could not be
 /// opened or closed before every answer.
@@ -55,11 +58,11 @@ final class TomSecretsLinkDeliveryException implements Exception {
 /// under the old keys), and the host is answered `ok`.
 Future<void> tomSecretsDeliverOverLink({
   required String address,
-  required TomSecretsLinkKey me,
-  required TomSecretsLinkPublicKey hostKey,
+  required TomLinkKey me,
+  required TomLinkPublicKey hostKey,
   required String device,
   required List<Map<String, Object?>> messages,
-  Future<void> Function(TomSecretsLinkPublicKey key)? onHostLinkKey,
+  Future<void> Function(TomLinkPublicKey key)? onHostLinkKey,
   Duration timeout = const Duration(seconds: 5),
 }) async {
   final at = address.lastIndexOf(':');
@@ -86,7 +89,7 @@ Future<void> tomSecretsDeliverOverLink({
   StreamIterator<Map<String, Object?>>? answers;
   try {
     session = await TomSecretsLinkSession.initiate(
-      TomSecretsSocketChannel(socket),
+      TomSocketChannel(socket),
       me: me,
       hostKey: hostKey,
       device: device,
@@ -144,7 +147,7 @@ Future<void> tomSecretsDeliverOverLink({
 Future<void> tomSecretsTakeHostLinkKey(
   TomSecretsLinkSession session,
   Map<String, Object?> message,
-  Future<void> Function(TomSecretsLinkPublicKey key)? onHostLinkKey,
+  Future<void> Function(TomLinkPublicKey key)? onHostLinkKey,
 ) async {
   final id = message['id'];
   Future<void> fail(String why) => session.send({
@@ -158,9 +161,9 @@ Future<void> tomSecretsTakeHostLinkKey(
     await fail('the key names another device');
     return;
   }
-  final TomSecretsLinkPublicKey key;
+  final TomLinkPublicKey key;
   try {
-    key = TomSecretsLinkPublicKey(
+    key = TomLinkPublicKey(
       base64.decode(message['x25519']! as String),
       base64.decode(message['mlKem768']! as String),
     );

@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show tomCanonicalJson, tomLps;
 
 void main() {
   Future<TomSecretsApproverKey> key(int seed) =>
@@ -16,7 +18,7 @@ void main() {
 
   test('canonical JSON sorts members at every depth', () {
     expect(
-      tomSecretsCanonicalJson({
+      tomCanonicalJson({
         'b': 1,
         'a': [
           {'z': true, 'y': null},
@@ -88,10 +90,9 @@ void main() {
       'nonce': 'n',
       'time': 't',
     });
-    final expected = BytesBuilder()
-      ..add(tomSecretsLps(TomSecretsStoreLabels.request));
+    final expected = BytesBuilder()..add(tomLps(TomSecretsStoreLabels.request));
     for (final v in ['s', 'c', 'd', '{}', 'n', 't']) {
-      expected.add(tomSecretsLps(v));
+      expected.add(tomLps(v));
     }
     expect(bytes, expected.toBytes());
     expect(utf8.decode(bytes.sublist(4, 24)), 'tsm-store-request-v1');
