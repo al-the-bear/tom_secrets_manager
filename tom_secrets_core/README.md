@@ -43,8 +43,9 @@ core says what a vault is and what each operation does to it.
   one `tom_core_sync` sync unit over `tom_core_storage`'s GitHub backend (the
   REST API, no clone): open reads the head and the file, save writes the file
   over the version it was based on (one request, refused when the file
-  moved), a moved file is merged three-way and committed again. Given an offline cache (the device setting `offlineCache`, off by
-  default: the vaults are then held in memory only), the last file retrieved
+  moved), a moved file is merged three-way and committed again. Given an
+  offline cache (the device setting `offlineCache`, off by default: the
+  vaults are then held in memory only), the last file retrieved
   of each vault is kept, still encrypted, so a vault opens offline and an
   offline edit merges on reconnecting.
 - **Merge.** Entries and groups are records keyed by UUID; a field only one
@@ -448,8 +449,8 @@ Future<void> addEntry(TomStorage storage, Credentials credentials) async {
 A save writes the file over the version it was based on, in one request
 that GitHub refuses when the file moved (a change of another file on the
 branch does not stop it); then the unit reads the new head, merges three-way
-and commits again, up to `maxPushAttempts`. Commit messages name the vault and the device
-(`tsm: fleet.kdbx from build-01`); with
+and commits again, up to `maxPushAttempts`. Commit messages name the vault
+and the device (`tsm: fleet.kdbx from build-01`); with
 `TomGitHubStorage(committer: tomSecretsDeviceCommitter(device))` the device is
 also the commit's author. When the remote cannot be reached or refuses the
 token, the vault opens from the offline cache when one is given

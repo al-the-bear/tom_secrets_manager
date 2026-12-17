@@ -135,9 +135,18 @@ out:
 Beside these, the packages build on the Tom framework: `tom_kdbx_store`
 (KDBX, only in the core), `tom_core_storage` (the storage port and the
 GitHub backend), `tom_core_sync`, `tom_git`, `tom_github_api`,
-`tom_crypto`, `tom_basics`, the Tom UI modules for the apps,
-`tom_core_server` for the relay and `tom_secrets_provider`, and
-`tom_build_base` for the tools.
+`tom_crypto` (HKDF, the AEADs, Poly1305, the constant-time compare),
+`tom_secure_link` (SPAKE2 with ML-KEM-768, the Noise KK and NK hybrid
+channels, the pairing, invitation and admission cores, approval codes,
+the word lists, the key-slot envelope of `.tsmx` and the signed objects;
+in `tom_secrets_age`, the core, the service and the relay), `tom_basics`,
+the Tom UI modules for the apps, `tom_core_server` for the relay and
+`tom_secrets_provider`, and `tom_build_base` for the tools. tsm keeps its
+labels, payloads, object types and file names on top of them; the formats
+are tsm's, byte for byte (the protocol's vectors are tests of both).
+`tom_secrets_client` and `tsm` take none of them: `tsm` links no
+post-quantum code, and the client's identity words and constant-time
+compare are its own (the same lists as `tom_secure_link`'s).
 
 This diagram shows the other languages' clients and the native parts, and
 what each talks to.
@@ -277,9 +286,10 @@ flowchart LR
   by `tomSecretsOuterEncrypt` (format 1, a slot per
   `TomSecretsRepositoryKey`) or `tomSecretsOuterEncryptDevices` (format 2,
   a slot per device's `TomSecretsSlotPublicKey` and one for the recovery
-  key) and read by `tomSecretsOuterDecrypt` (`lib/src/outer.dart`); a
-  device's own key pair is a `TomSecretsSlotKeyPair`, and both formats are
-  read and written. `TomSecretsKeyFile`
+  key) and read by `tomSecretsOuterDecrypt` (`lib/src/outer.dart`), both
+  `tom_secure_link`'s key-slot envelope (`TomKeySlotEnvelope`) under the
+  magic `TSMX`; a device's own key pair is a `TomSecretsSlotKeyPair`, and
+  both formats are read and written. `TomSecretsKeyFile`
   (`lib/src/key_file.dart`) is a KeePass 2.0 XML key file. Tests:
   `stored_vault_test.dart`, with files every later version must open in
   `test/fixtures/outer/`.
@@ -361,12 +371,13 @@ flowchart LR
   `tomSecretsRedeemToken` (`lib/src/approval_code.dart`) are the approval
   codes. Tests: `approval_test.dart`, `trust_rotation_test.dart`,
   `device_change_test.dart`, `outer_devices_test.dart`.
-- **Pairing.** `TomSecretsSpake2` (`lib/src/pairing.dart`) is SPAKE2 per
-  RFC 9382, checked with the RFC's vectors in
-  `test/fixtures/rfc9382_vectors.json`; `TomSecretsPairingCode`,
-  `TomSecretsPairingBundle`, `tomSecretsGivePairing`,
-  `tomSecretsReceivePairing` and `TomSecretsPairingWindow` run it with an
-  ML-KEM-768 exchange inside. `tomSecretsReceivePairingForSetup`
+- **Pairing.** `tomSecretsGivePairing` and `tomSecretsReceivePairing`
+  (`lib/src/pairing.dart`) run `tom_secure_link`'s pairing core — SPAKE2
+  per RFC 9382 with an ML-KEM-768 exchange inside — under
+  `tomSecretsPairingProtocol` (the `tsm-pair` labels), then exchange
+  `TomSecretsPairingBundle` and the peers' keys over its sealed frames;
+  `TomSecretsPairingCode` (`TomPairingCode`) and `TomSecretsPairingWindow`
+  give and find the code. `tomSecretsReceivePairingForSetup`
   (`lib/src/pairing_setup.dart`) and `TomSecretsFirstRun`
   (`lib/src/first_run.dart`) set a new machine up from it;
   `TomSecretsDeviceRecords` (`lib/src/device_records.dart`) is what the
@@ -374,10 +385,12 @@ flowchart LR
   service's identity key among them), its slot public key and its
   revocation. Tests: `pairing_test.dart`, `pairing_setup_test.dart`,
   `first_run_test.dart`.
-- **The approval link.** `TomSecretsLinkInitiator` and
-  `TomSecretsLinkResponder` (`lib/src/approval_link.dart`) run the Noise
-  KK handshake and give a `TomSecretsLinkSession` over a
-  `TomSecretsApprovalChannel`; `lib/src/relay_link.dart` names a link's
+- **The approval link.** `TomSecretsLinkSession`
+  (`lib/src/approval_link.dart`) runs `tom_secure_link`'s Noise KK
+  handshake (`TomKkInitiator`, `TomKkResponder` under
+  `tomSecretsLinkProtocolName`) over a `TomLinkChannel` and carries the
+  link's JSON messages; the admin link (`lib/src/admin_link.dart`) is a
+  `TomKkLink` under its own name; `lib/src/relay_link.dart` names a link's
   channels on a relay server. Tests: `approval_test.dart`,
   `relay_link_test.dart`.
 - **The relays.** `TomSecretsRelay` (`lib/src/relay.dart`) is one
