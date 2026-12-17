@@ -497,6 +497,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.7.0"
+  tom_core_relay_client:
+    dependency: transitive
+    description:
+      name: tom_core_relay_client
+      sha256: "31aefa3c6014fc0fe74189ba82f4b585a875c551708d4163c5240632fce26c32"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.0"
   tom_core_storage:
     dependency: "direct main"
     description:

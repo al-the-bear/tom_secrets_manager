@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0
+
+- The relay server's client is `tom_core_relay_client`'s: `TomSecretsServerRelay`
+  runs on `TomRelayClient` (tsm keeps the relay id, the member key's `age`
+  recipient proof — `tomSecretsRelayProofVersion` — and the failures in its
+  words), `TomSecretsTunnelProxy` on `TomRelayTunnelDevice` under tsm's
+  tunnel protocol name. Wire unchanged.
+- Removed: `TomSecretsRelayPacer`, `TomSecretsRelayBudget`,
+  `TomSecretsRelayBudgetSpent`, `tomSecretsRelayClientBudgets`,
+  `tomSecretsRelayLongestWait`, `tomSecretsRetryAfter` (`TomRelayPacer`,
+  `TomRelayBudget`, `TomRelayBudgetSpent`, `tomRelayClientBudgets`,
+  `tomRelayLongestWait`, `tomRelayRetryAfter`), `TomSecretsRelayUpgradeRefused`
+  and `tomSecretsRelayWebSocket` (`TomRelayUpgradeRefused`,
+  `tomRelayWebSocket`).
+
 ## 0.3.0
 
 - Built on the framework's `tom_secure_link` and `tom_crypto`, every format

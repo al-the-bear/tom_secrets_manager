@@ -3,7 +3,7 @@ description: >-
   The core of the Tom Secrets Manager: secret stores over KDBX files,
   overlays, dimensions and the resolution of secret references, the GitHub
   vault cycle and the outer encryption.
-version: 0.3.0
+version: 0.4.0
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
@@ -56,7 +56,10 @@ dependencies:
     path: ../tom_secrets_age
   # The `.tsmx` key-slot envelope, the signed objects, SPAKE2 and the
   # Noise channels of pairing, the approval link and the admin link.
-  tom_secure_link: ^0.2.0
+  tom_secure_link: ^0.2.1
+  # The relay server's client (tsm:<url>): pairing, links, the mailbox, the
+  # pacer, the tunnel to a server behind a relay.
+  tom_core_relay_client: ^0.1.0
   # Typed certificates (part-structure, DP-179): X.509 certificates, CSRs
   # and their keys generated (ECDSA P-384, RSA 4096) and read (notAfter,
   # the key's length); MIT.

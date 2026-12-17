@@ -44,10 +44,6 @@
   - [TomSecretsStorageRelayFolder](#tomsecretsstoragerelayfolder)
   - [TomSecretsGitHubRelay](#tomsecretsgithubrelay)
   - [TomSecretsServerRelay](#tomsecretsserverrelay)
-  - [TomSecretsRelayUpgradeRefused](#tomsecretsrelayupgraderefused)
-  - [TomSecretsRelayBudget](#tomsecretsrelaybudget)
-  - [TomSecretsRelayBudgetSpent](#tomsecretsrelaybudgetspent)
-  - [TomSecretsRelayPacer](#tomsecretsrelaypacer)
   - [TomSecretsWormholeConnect](#tomsecretswormholeconnect)
   - [TomSecretsWormholeRelay](#tomsecretswormholerelay)
   - [TomSecretsDeviceRecord](#tomsecretsdevicerecord)
@@ -990,7 +986,7 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsServerRelay
 
-**[C]** The own relay server as the relay (`tsm:<url>`, part-relay 1.): all three services over `tom_secrets_relay`'s `/v1` API. Pairing: `POST /v1/pair` allocates the nameplate, both sides open the WebSocket `/v1/pair/<nameplate>`. Link: the WebSocket `/v1/link/<link-id>` with the instance token. Mailbox: `PUT` with the instance token and `Tsm-Expires`; listing, fetching and deleting with the recipient's proof (the relay's challenge decrypted with the member key, kept 4 minutes, asked again once when refused). Credentials travel as `Authorization: Bearer`. Every request and WebSocket opened waits for its turn on the relay's `TomSecretsRelayPacer`; a `429` with `Retry-After` is waited out and asked again once.
+**[C]** The own relay server as the relay (`tsm:<url>`, part-relay 1.): all three services over `tom_core_relay_client`'s `TomRelayClient` (the relay's `/v1` API); this class keeps the relay id, the member key's `age` proof and the failures in tsm's words. Pairing: `POST /v1/pair` allocates the nameplate, both sides open the WebSocket `/v1/pair/<nameplate>`. Link: the WebSocket `/v1/link/<link-id>` with the instance token. Mailbox: `PUT` with the instance token and `Tsm-Expires`; listing, fetching and deleting with the recipient's proof (the relay's challenge decrypted with the member key, kept 4 minutes, asked again once when refused). Credentials travel as `Authorization: Bearer`. Every request and WebSocket opened waits for its turn on the relay's `TomRelayPacer`; a `429` with `Retry-After` is waited out and asked again once.
 
 **Kind:** `final class`
 
@@ -998,70 +994,11 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsServerRelay(id, {token, httpClient, connect, pacer, timeout})` | — | The relay `id` with the instance `token` (null: none; pairing needs none); requests through `httpClient`, WebSockets through `connect` (default `tomSecretsRelayWebSocket`), each in its turn on `pacer` (default `TomSecretsRelayPacer.of(id.address)`). |
+| `TomSecretsServerRelay(id, {token, httpClient, connect, pacer, timeout})` | — | The relay `id` with the instance `token` (null: none; pairing needs none); requests through `httpClient`, WebSockets through `connect` (default `tomRelayWebSocket`), each in its turn on `pacer` (default `TomRelayPacer.of(id.address)`). |
 | `token` | `String?` | The instance token. |
-| `pacer` | `TomSecretsRelayPacer` | Where the requests wait for their turn. |
+| `pacer` | `TomRelayPacer` | Where the requests wait for their turn. |
 | `timeout` | `Duration` | How long a request may take (30 seconds). |
 | `close()` | `void` | Closes the HTTP client. |
-
----
-
-### TomSecretsRelayUpgradeRefused
-
-A WebSocket upgrade the relay answered with `status` instead of 101, with the relay's `message` (its JSON `error`), if any.
-
-**Kind:** `final class`
-
-#### Members
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `TomSecretsRelayUpgradeRefused(status, message, {retryAfter})` | const | A refusal; `retryAfter` from the answer's `Retry-After`. |
-| `status` | `int` | The HTTP status. |
-| `message` | `String?` | What the relay said. |
-| `retryAfter` | `Duration?` | How long the relay asks to wait (a `429`), or null. |
-
----
-
-### TomSecretsRelayBudget
-
-**[C]** One budget of the relay client: `({int limit, Duration window})`, at most `limit` requests within `window`.
-
-**Kind:** `typedef`
-
----
-
-### TomSecretsRelayBudgetSpent
-
-**[C]** A request's turn is further away than the pacer's longest wait (the day's budget spent): thrown instead of holding the caller for hours.
-
-**Kind:** `final class` (implements `Exception`)
-
-#### Members
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `TomSecretsRelayBudgetSpent(until)` | const | Spent until `until`. |
-| `until` | `DateTime` | When the next request may go. |
-
----
-
-### TomSecretsRelayPacer
-
-**[C]** The turns of the requests to one relay server (part-relay, DP-65): a sliding window per budget (`tomSecretsRelayClientBudgets`: 5 a second, 60 a minute, 1,000 a day, about half the relay's per-address defaults), so a device stays under the relay's limits with room for the other processes and devices behind the same address. One pacer per relay address in the process, shared by every `TomSecretsServerRelay` of it; frames inside an open channel are not requests.
-
-**Kind:** `final class`
-
-#### Members
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `TomSecretsRelayPacer({budgets, longestWait, clock, sleep})` | — | A pacer spending `budgets`, the time read from `clock`, waiting with `sleep` (tests replace both). |
-| `of(address)` | `static TomSecretsRelayPacer` | The pacer of the relay at `address` in this process. |
-| `budgets` | `List<TomSecretsRelayBudget>` | The budgets. |
-| `longestWait` | `Duration` | The longest wait before `turn` refuses. |
-| `turn()` | `Future<void>` | Waits for this request's turn (in the order asked) and counts it; throws `TomSecretsRelayBudgetSpent` when the turn is further away than `longestWait` (nothing counted). |
-| `waitOut(retryAfter)` | `Future<bool>` | A request the relay refused for its limits is asked again once after waiting `retryAfter`, when it is no longer than `longestWait`; true when it may be asked again. |
 
 ---
 
@@ -1930,8 +1867,6 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsQrCapacity` | `int` | The most characters a QR code holds (version 40, level L, byte mode): 2953. |
 | `tomSecretsInboxFolder` | `String` | The folder beside a shared vault holding the members' inboxes: `inbox`. |
 | `tomSecretsInboxExpiry` | `Duration` | How long a package stays in an inbox before any member's sync deletes it: 30 days. |
-| `tomSecretsRelayClientBudgets` | `List<TomSecretsRelayBudget>` | **[C]** What the relay client spends on one relay: 5 a second, 60 a minute, 1,000 a day. |
-| `tomSecretsRelayLongestWait` | `Duration` | **[C]** The longest a relay request waits for its turn: 70 seconds. |
 | `tomSecretsWormholeAppId` | `String` | **[C]** The application id the app binds a magic-wormhole server with: `tomsecrets.app/pair/v1`, its own, so its traffic never meets the `wormhole` tools'. |
 | `tomSecretsWormholePublicServer` | `String` | **[C]** The magic-wormhole project's public mailbox server: `wormhole:ws://relay.magic-wormhole.io:4000/v1`. |
 | `tomSecretsWormholeLifetime` | `Duration` | **[C]** How long a hosted pairing waits on a magic-wormhole server for the other side: 10 minutes (DP-180). |
@@ -1970,11 +1905,10 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsPairingAddresses` | `Future<List<InternetAddress>> tomSecretsPairingAddresses()` | This machine's LAN and VPN addresses (`tomSecretsIsPairingAddress`). |
 | `tomSecretsReceivePairingAt` | `Future<TomSecretsPairingReceived> tomSecretsReceivePairingAt(String address, int port, {required TomSecretsPairingCode code, required String device, required Future<TomSecretsPairingPeerKeys> Function(String giver, TomSecretsPairingBundle bundle) keysFor, Duration connectTimeout = const Duration(seconds: 10)})` | The receiving side connecting to a pairing window at `address`:`port` (`tomSecretsReceivePairing` over TCP). Throws `TomSecretsPairingException` (`closed` when nothing answers there). |
 | `tomSecretsReceivePairingVia` | `Future<TomSecretsPairingReceived> tomSecretsReceivePairingVia(TomSecretsRelay relay, {required TomSecretsPairingCode code, required String device, required Future<TomSecretsPairingPeerKeys> Function(String giver, TomSecretsPairingBundle bundle) keysFor, Duration timeout = const Duration(minutes: 5)})` | **[C]** The receiving side through a relay: joins the pairing hosted under the code's number and runs `tomSecretsReceivePairing` over the channel. Throws `TomSecretsRelayException` naming the relay when it fails. |
+| `tomSecretsRelayProofVersion` | `const String` | **[C]** The first word of tsm's relay proof texts, `tsm-relay-proof-v1`. |
 | `tomSecretsRelayProofToken` | `String? tomSecretsRelayProofToken(String text, {required String relay, required String recipient})` | **[C]** The token of a relay proof's `text` (`tsm-relay-proof-v1 <relay> <recipient> <token>`) when it names the relay reached at the authority `relay` and the mailbox `recipient`, else null. |
-| `tomSecretsRelayWebSocket` | `Future<WebSocket> tomSecretsRelayWebSocket(Uri url, Map<String, String> headers)` | **[C]** Opens the WebSocket `url` with `headers`, doing the handshake itself so a refusal keeps its status, the relay's message and its `Retry-After` (`TomSecretsRelayUpgradeRefused`). |
 | `tomSecretsHashcashStamp` | `String tomSecretsHashcashStamp(int bits, String resource, {DateTime? now, Random? random})` | **[C]** A Hashcash v1 stamp of `bits` for `resource` (the mailbox protocol's `submit-permissions`): `1:<bits>:<YYMMDD>:<resource>::<rand>:<counter>`, whose SHA-1 starts with `bits` zero bits; a resource holding a colon throws `ArgumentError`. |
 | `tomSecretsHashcashBits` | `int tomSecretsHashcashBits(String stamp)` | **[C]** How many leading zero bits the SHA-1 of `stamp` has. |
-| `tomSecretsRetryAfter` | `Duration? tomSecretsRetryAfter(String? header)` | **[C]** A `Retry-After` header's delay in seconds, or null (a date or anything else). |
 | `tomSecretsRelayFor` | `TomSecretsRelay tomSecretsRelayFor(TomSecretsRelayId id, {String? token, String device = 'tsm', String? githubApi})` | **[C]** The relay `id` names, built for this device: GitHub with this machine's GitHub `token` (required), the relay server with its instance `token` (optional), a magic-wormhole mailbox server as it is (`TomSecretsWormholeRelay`, pairing only). |
 | `tomSecretsRelayNeedsToken` | `bool tomSecretsRelayNeedsToken(TomSecretsRelayId id)` | **[C]** Whether pairing through `id` needs a token of this machine's own (GitHub's repository token; a relay server's instance token is not needed to pair). |
 | `tomSecretsNewLinkId` | `String tomSecretsNewLinkId()` | **[C]** A new link id: 16 random bytes (128 bits) in base64url without padding. |

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.0
+
+- On `tom_secrets_core` 0.4.0: the relay server's client and the tunnel
+  proxy run on `tom_core_relay_client`; every format unchanged.
+
 ## 0.75.1
 
 - The version in the `welcome` and `status` answers is the package's again

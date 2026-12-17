@@ -170,7 +170,7 @@ library re-exports the KDBX types a caller handles
 | Device records (with each device's platform and slot key) | `TomSecretsDeviceRecords` |
 | Device changes approved by another trusted device | `tomSecretsDeviceChange`, `tomSecretsApproveDeviceChange`, `tomSecretsDeviceChangeProblem`, `tomSecretsSlotDevices` |
 | The service's identity key (ML-DSA-65 + Ed25519) and the one-time key a claim is sealed to | `TomSecretsServiceIdentityKey`, `TomSecretsOneTimeKey`, `TomSecretsPqcIdentityCrypto` |
-| Relays (phase C): one interface for the transports (pairing, mailbox, link), relay ids; GitHub as the relay for pairing (frames as files, polled) and the mailbox (the inbox folders); the relay server (`tsm:`) for pairing, the link and the mailbox, its requests paced; a magic-wormhole mailbox server (`wormhole:`) for pairing; the pairing window hosting on a relay beside the LAN | `TomSecretsRelay`, `TomSecretsRelayId`, `TomSecretsPairingChannel`, `TomSecretsGitHubRelay`, `TomSecretsServerRelay`, `TomSecretsRelayPacer`, `TomSecretsWormholeRelay`, `tomSecretsRelayFor`, `TomSecretsRelayFolder`, `tomSecretsReceivePairingVia` |
+| Relays (phase C): one interface for the transports (pairing, mailbox, link), relay ids; GitHub as the relay for pairing (frames as files, polled) and the mailbox (the inbox folders); the relay server (`tsm:`) for pairing, the link and the mailbox, its requests paced (`tom_core_relay_client`); a magic-wormhole mailbox server (`wormhole:`) for pairing; the pairing window hosting on a relay beside the LAN | `TomSecretsRelay`, `TomSecretsRelayId`, `TomSecretsPairingChannel`, `TomSecretsGitHubRelay`, `TomSecretsServerRelay`, `TomSecretsWormholeRelay`, `tomSecretsRelayFor`, `TomSecretsRelayFolder`, `tomSecretsReceivePairingVia` |
 | The `age` v1 file format (phase C): hybrid `mlkem768x25519` and classical `X25519` recipients, a passphrase (`scrypt`), the armour; checked against the age testkit and `filippo.io/age` | `tomSecretsAgeEncrypt`, `tomSecretsAgeEncryptPassphrase`, `tomSecretsAgeDecrypt`, `tomSecretsAgeArmor`, `TomSecretsAgeIdentity` |
 | Single-entry exports (phase C): entries as a share for members' keys, a passphrase or a classical key, as armoured text, a QR code or a `.tsmshare` file; the `inbox/<member>/` folders' names and expiry | `TomSecretsShare`, `tomSecretsShareOf`, `tomSecretsWriteShare`, `tomSecretsReadShare`, `tomSecretsImportShare`, `tomSecretsShareFitsQr`, `tomSecretsInboxPath`, `tomSecretsInboxExpired` |
 | Shared vaults (phase C): a key file alone, the recipients file `<vault>.keys.age` to the members' hybrid keys, adding and removing members | `TomSecretsSharedVaultKeys`, `tomSecretsWriteRecipientsFile`, `tomSecretsReadRecipientsFile`, `tomSecretsNewSharedVault` |
@@ -556,8 +556,8 @@ services: `TomSecretsServerRelay` allocates the nameplate with
 server's instance token in its token mode; the mailbox reads need the
 recipient's proof, which the relay encrypts to the member key and this
 side decrypts. Its requests are paced under the relay's per-address
-limits (`TomSecretsRelayPacer`: 5 a second, 60 a minute, 1,000 a day per
-relay in the process). A magic-wormhole mailbox server
+limits (`tom_core_relay_client`'s `TomRelayPacer`: 5 a second, 60 a
+minute, 1,000 a day per relay in the process). A magic-wormhole mailbox server
 (`wormhole:ws(s)://…`, the public one or a self-hosted
 `magic-wormhole-mailbox-server`, run unchanged) is a relay for pairing
 only: `TomSecretsWormholeRelay` speaks the mailbox protocol with the

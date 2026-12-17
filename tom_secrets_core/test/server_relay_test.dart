@@ -12,6 +12,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
+import 'package:tom_core_relay_client/tom_core_relay_client.dart'
+    show TomRelayPacer;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 /// A fake relay: one nameplate, WebSockets joined by path, a mailbox in a
@@ -446,7 +448,7 @@ void main() {
       paced = TomSecretsServerRelay(
         TomSecretsRelayId.parse('tsm:${fake.base}'),
         token: 'instance-token-1',
-        pacer: TomSecretsRelayPacer(sleep: (d) async => slept.add(d)),
+        pacer: TomRelayPacer(sleep: (d) async => slept.add(d)),
       );
     });
     tearDown(() => paced.close());

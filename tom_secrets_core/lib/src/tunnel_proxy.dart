@@ -5,7 +5,8 @@
 /// 6.22, R3): a proxy on the loopback address whose every connection is one
 /// stream through the relay (`wss://<relay>/v1/tunnel/<server>`), the
 /// relay's `tunnel.server` checked against the expected server before
-/// anything is sent, then the end-to-end handshake to the server link key.
+/// anything is sent, then the end-to-end handshake to the server link key
+/// (`tom_core_relay_client`'s tunnel device under tsm's protocol name).
 /// The store API (HTTP/1.1, WebSockets) runs unchanged over it, so the
 /// store client and the invitation's WebSocket only see another address.
 library;
@@ -16,7 +17,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:tom_crypto/tom_crypto.dart' show tomConstantTimeBytesEquals;
+import 'package:tom_core_relay_client/tom_core_relay_client.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 /// The tunnel could not be used: the relay refused or the server is not
 /// connected to it (`unavailable`, reason `tunnel`), or the relay named
@@ -55,8 +58,22 @@ final class TomSecretsTunnelProxy {
     Uint8List? identity,
     Duration timeout = const Duration(seconds: 30),
   }) async {
-    final probe = await _connect(relay, server, identity, timeout);
-    await probe.socket.close();
+    // The probe checks the announcement and stops before the handshake.
+    late final ({Uint8List identity, Uint8List serverKey}) probe;
+    try {
+      await _connect(
+        relay,
+        server,
+        identity,
+        timeout,
+        accept: (identity, serverKey) {
+          probe = (identity: identity, serverKey: serverKey);
+          throw const _Probed();
+        },
+      );
+    } on _Probed {
+      // Checked.
+    }
     final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final proxy = TomSecretsTunnelProxy._(
       relay,
@@ -90,72 +107,19 @@ final class TomSecretsTunnelProxy {
   Uri get publicAddress =>
       Uri.parse('tunnel+${relay.replaceFirst(RegExp(r'/$'), '')}/$server');
 
-  static Future<
-    ({
-      WebSocket socket,
-      Uint8List identity,
-      Uint8List serverKey,
-      Stream<List<int>> data,
-    })
-  >
-  _connect(
-    String relay,
+  /// The relay's announcement of [server] checked: it names [server], an
+  /// identity key whose fingerprint is [server] (and [pinned], when given)
+  /// and a link key statement that verifies under it. Answers the identity
+  /// and the link key; throws [TomSecretsTunnelUnavailable] (`impostor`).
+  static Future<({Uint8List identity, Uint8List serverKey})> _check(
+    Map<String, Object?> m,
     String server,
     Uint8List? pinned,
-    Duration timeout,
   ) async {
-    final base = Uri.parse(relay);
-    final url = base.replace(
-      scheme: base.scheme == 'http' ? 'ws' : 'wss',
-      path: '/v1/tunnel/$server',
-    );
-    final WebSocket socket;
-    try {
-      socket = await WebSocket.connect(url.toString()).timeout(timeout);
-    } on Object catch (e) {
-      throw TomSecretsTunnelUnavailable('the relay cannot be reached: $e');
-    }
-    final data = StreamController<List<int>>();
-    final announced = Completer<String?>();
-    socket.listen(
-      (m) {
-        if (m is String) {
-          if (!announced.isCompleted) announced.complete(m);
-        } else if (m is List<int>) {
-          data.add(m);
-        }
-      },
-      onDone: () {
-        if (!announced.isCompleted) announced.complete(null);
-        unawaited(data.close());
-      },
-      onError: (Object _) {
-        if (!announced.isCompleted) announced.complete(null);
-        unawaited(data.close());
-      },
-      cancelOnError: true,
-    );
-    final text = await announced.future.timeout(timeout, onTimeout: () => null);
-    if (text == null) {
-      await socket.close();
-      throw TomSecretsTunnelUnavailable(
-        socket.closeCode == 4404
-            ? 'the server is not connected to its relay'
-            : 'the relay closed the tunnel (${socket.closeReason ?? ''})',
-      );
-    }
-    final Map<String, Object?> m;
-    try {
-      m = (jsonDecode(text) as Map).cast<String, Object?>();
-    } on Object {
-      await socket.close();
-      throw const TomSecretsTunnelUnavailable('the relay answered no tunnel');
-    }
     final Uint8List identity;
     try {
       identity = base64.decode('${m['identity']}');
     } on FormatException {
-      await socket.close();
       throw const TomSecretsTunnelUnavailable('the relay named no identity');
     }
     final key = await tomSecretsVerifyServerKey(m['serverKey'], identity);
@@ -163,43 +127,73 @@ final class TomSecretsTunnelProxy {
         pinned == null ||
         (pinned.length == identity.length &&
             tomConstantTimeBytesEquals(pinned, identity));
-    if (m['op'] != 'tunnel.server' ||
-        m['server'] != server ||
+    if (m['server'] != server ||
         tomSecretsInvitationFingerprint(identity) != server ||
         !samePin ||
         key == null) {
-      await socket.close();
       throw const TomSecretsTunnelUnavailable(
         'the relay named another server or a key that does not verify',
         impostor: true,
       );
     }
-    return (
-      socket: socket,
-      identity: identity,
-      serverKey: key,
-      data: data.stream,
-    );
+    return (identity: identity, serverKey: key);
+  }
+
+  /// One connection to [server] through [relay] (`tom_core_relay_client`'s
+  /// [TomRelayTunnelDevice] under [tomSecretsTunnelProtocolName]), the
+  /// announcement checked by [_check] and by [accept] before the handshake.
+  static Future<TomRelayTunnelDevice> _connect(
+    String relay,
+    String server,
+    Uint8List? pinned,
+    Duration timeout, {
+    required void Function(Uint8List identity, Uint8List serverKey) accept,
+  }) async {
+    try {
+      return await TomRelayTunnelDevice.connect(
+        relay: Uri.parse(relay),
+        server: server,
+        protocolName: tomSecretsTunnelProtocolName,
+        timeout: timeout,
+        keyOf: (announcement) async {
+          final c = await _check(announcement, server, pinned);
+          accept(c.identity, c.serverKey);
+          return TomLinkPublicKey.fromXWing(c.serverKey);
+        },
+      );
+    } on TomSecretsTunnelUnavailable {
+      rethrow;
+    } on _Probed {
+      rethrow;
+    } on TomRelayTunnelUnavailable catch (e) {
+      throw TomSecretsTunnelUnavailable(
+        e.code == tomRelayTunnelNotRegistered
+            ? 'the server is not connected to its relay'
+            : e.message,
+      );
+    } on TomRelayTunnelException catch (e) {
+      throw TomSecretsTunnelUnavailable(e.message);
+    } on Object catch (e) {
+      throw TomSecretsTunnelUnavailable('the relay cannot be reached: $e');
+    }
   }
 
   Future<void> _carry(Socket local, Duration timeout) async {
     _open.add(local);
-    WebSocket? socket;
+    TomRelayTunnelDevice? device;
     try {
-      final c = await _connect(relay, server, identity, timeout);
-      socket = c.socket;
-      if (!tomConstantTimeBytesEquals(c.serverKey, _serverKey)) {
-        throw const TomSecretsTunnelUnavailable('the link key changed');
-      }
-      final ws = socket;
-      final session = await TomSecretsTunnelSession.connect(
-        incoming: c.data,
-        send: ws.add,
-        close: () => unawaited(ws.close()),
-        serverKey: c.serverKey,
-        server: server,
-        timeout: timeout,
+      device = await _connect(
+        relay,
+        server,
+        identity,
+        timeout,
+        accept: (_, key) {
+          if (!tomConstantTimeBytesEquals(key, _serverKey)) {
+            throw const TomSecretsTunnelUnavailable('the link key changed');
+          }
+        },
       );
+      final session = device.session;
       final done = Completer<void>();
       session.plaintext.listen(
         local.add,
@@ -220,11 +214,10 @@ final class TomSecretsTunnelProxy {
         },
       );
       await done.future;
-      await session.close();
     } on Object {
       // The local connection ends; the store client reports it.
     } finally {
-      await socket?.close();
+      await device?.close();
       local.destroy();
       _open.remove(local);
     }
@@ -237,4 +230,9 @@ final class TomSecretsTunnelProxy {
       s.destroy();
     }
   }
+}
+
+/// The probe's stop before the handshake.
+final class _Probed implements Exception {
+  const _Probed();
 }

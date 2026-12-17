@@ -397,11 +397,11 @@ flowchart LR
   interface for pairing, the link and the mailbox, with
   `TomSecretsRelayId` naming one. `TomSecretsGitHubRelay`
   (`lib/src/github_relay.dart`), `TomSecretsServerRelay`
-  (`lib/src/server_relay.dart`, its requests paced by
-  `TomSecretsRelayPacer` in `lib/src/relay_pacer.dart`) and
+  (`lib/src/server_relay.dart`, over `tom_core_relay_client`'s
+  `TomRelayClient` with its `TomRelayPacer`) and
   `TomSecretsWormholeRelay` (`lib/src/wormhole_relay.dart`) implement it;
   `tomSecretsRelayFor` builds the one an id names. Tests:
-  `relay_test.dart`, `server_relay_test.dart`, `relay_pacer_test.dart`,
+  `relay_test.dart`, `server_relay_test.dart`,
   `wormhole_relay_test.dart`.
 
 This diagram shows sharing: member keys, shared vaults and shares.
@@ -1059,12 +1059,14 @@ This diagram shows the relay server's parts.
 flowchart LR
   req["Requests"]:::client
   guard["TomSecretsRelayAddressGuard"]:::library
-  api["TomSecretsRelayServer<br/&gt;relay_api.dart"]:::library
-  rv["TomSecretsRelayRendezvous"]:::library
-  mb["TomSecretsRelayMailbox"]:::library
+  api["TomRelayServer<br/&gt;tom_core_relay"]:::library
+  store["TomSecretsRelayServer<br/&gt;relay_api.dart"]:::library
+  rv["TomRelayRendezvous"]:::library
+  mb["TomRelayMailbox"]:::library
   disk[("Storage directory")]:::vault
   req --&gt; guard
   guard --&gt; api
+  guard -- store, owner --&gt; store
   api -- pairing, links --&gt; rv
   api -- mailbox --&gt; mb
   mb --&gt; disk
@@ -1073,15 +1075,22 @@ flowchart LR
 -->
 
 A `tom_core_server` application started by
-`bin/tom_secrets_relay.dart`. `TomSecretsRelayServer`
-(`lib/src/relay_api.dart`) implements the routes: pairing nameplates, the
-pairing and link WebSockets, and the mailbox with its challenge. On those
-WebSockets it sends the text frame `ping` every `link.pingSeconds` (30 s
-by default, 0 never), which clients ignore, so proxies keep the connection
-open.
-`TomSecretsRelayRendezvous` (`lib/src/rendezvous.dart`) joins two sides of
-a channel. `TomSecretsRelayMailbox` (`lib/src/mailbox.dart`) stores items
-with their expiry, `TomSecretsRelayProofs` checks a recipient's proof.
+`bin/tom_secrets_relay.dart`. The relay's routes — pairing nameplates, the
+pairing and link WebSockets, the mailbox with its challenge, the tunnels —
+are `tom_core_relay`'s `TomRelayServer` over a `TomRelayState`
+(`TomRelayRendezvous` joins two sides of a channel, `TomRelayMailbox`
+stores items with their expiry, `TomRelayProofs` checks a recipient's
+proof, `TomRelayTunnels` carries a server's tunnel). On those WebSockets
+it sends the text frame `ping` every `link.pingSeconds` (30 s by default,
+0 never), which clients ignore, so proxies keep the connection open. tsm
+gives it its recipient proof (`TomSecretsAgeRecipientProof`: the proof
+text encrypted with `age` to the member key) and its tunnel registrar
+(`TomSecretsTunnelRegistrar`: the server's signed `tunnel.register`), in
+`lib/src/relay_proofs.dart`; a store server's own tunnel is
+`tom_core_relay_client`'s `TomRelayTunnelHost`
+(`lib/src/store/tunnel_host.dart`). `TomSecretsRelayServer`
+(`lib/src/relay_api.dart`) serves the store, its owner, invitations, the
+identity and the server key.
 `TomSecretsRelayAddressGuard` (`lib/src/address_guard.dart`) applies the
 allow and deny lists, the per-address limits and the blocks.
 `TomSecretsRelayConfig` (`lib/src/config.dart`) reads `relay:` from the
