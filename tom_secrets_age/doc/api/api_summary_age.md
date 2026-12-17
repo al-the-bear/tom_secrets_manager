@@ -21,7 +21,8 @@ The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 f
 - [Constants](#constants)
 - [Functions](#functions)
 - [Signed objects](#signed-objects)
-- [Handshakes and invitations](#handshakes-and-invitations)
+- [The head log](#the-head-log)
+- [Invitations](#invitations)
 - [Tunnels and offline admission](#tunnels-and-offline-admission)
 
 ---
@@ -292,7 +293,6 @@ A passphrase as an `age` identity: opens a file written with the `scrypt` recipi
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `tomSecretsHkdf` | `Uint8List tomSecretsHkdf(List<int> ikm, {required List<int> salt, required List<int> info, required int length})` | HKDF-SHA-256 (RFC 5869) of `ikm` with `salt` and `info`, `length` bytes. |
 | `tomSecretsMemberKeyFile` | `String tomSecretsMemberKeyFile(TomSecretsAgeRecipient recipient, {required String name, DateTime? created})` | The text of a published member key: `age`'s recipients-file format (so `age -R <file>` encrypts to it), with the name, short fingerprint and date as `#` comments. |
 | `tomSecretsMemberKeyFileName` | `String tomSecretsMemberKeyFileName(String name)` | The file name of `name`'s published member key: `<name>.age-recipient.txt` (lower case, other characters as `_`). |
 | `tomSecretsReadMemberKeys` | `List<TomSecretsReceivedMemberKey> tomSecretsReadMemberKeys(String text)` | The public keys in `text` (a key file, a recipients file with several, a pasted recipient, a scanned QR code's text); blank lines and `#` comments skipped, a `# name: …` comment names the key after it; a line that is no `age` recipient is refused, naming its line. |
@@ -356,6 +356,7 @@ The public half of an approver key, as a host records it at pairing.
 | `ed25519` | `Uint8List` | The Ed25519 public key. |
 | `mlDsa65` | `Uint8List` | The ML-DSA-65 public key. |
 | `keyId` | `String` | Its key id. |
+| `signer` | `TomObjectSignerPublicKey` | The key as a signer of `tom_secure_link`'s signed objects (its id derived under `tsm-approver-key-v1`). |
 
 #### Methods
 
@@ -424,12 +425,9 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `tomSecretsLp` | `Uint8List tomSecretsLp(List<int> bytes)` | `lp(x)`: the length of `bytes` as 4 bytes big-endian, then the bytes. |
-| `tomSecretsLps` | `Uint8List tomSecretsLps(String text)` | `lp` of a text's UTF-8. |
-| `tomSecretsLpList` | `Uint8List tomSecretsLpList(List<String> items)` | A list: its item count as 4 bytes big-endian, then `lps` of each item. |
+| `tomSecretsSignedType` | `TomSignedObjectType tomSecretsSignedType(String label)` | The object type of `label` (`TomSecretsSignedLabels`) in `tom_secure_link`: its signed members of `tomSecretsSignedFields`, each a string, the pin as `tomSecretsPinText` writes it. |
 | `tomSecretsPinText` | `String tomSecretsPinText(Object? pin)` | The text a `pin` member is signed as: `hash`, `off`, `relaxed:<relaxedUntil>`, or empty when absent. |
 | `tomSecretsSignedBytes` | `Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of `object` under `label`: `lps(label)`, then `lps` of each member of `tomSecretsSignedFields` (an absent one as empty). |
-| `tomSecretsApproverKeyId` | `String tomSecretsApproverKeyId(List<int> ed25519, List<int> mlDsa65)` | An approver key's id (9.2): the first 16 bytes, in lower-case hex, of SHA-256(lps("tsm-approver-key-v1") \|\| lp(Ed25519 public) \|\| lp(ML-DSA-65 public)). |
 | `tomSecretsVerifiedBy` | `Future<bool> tomSecretsVerifiedBy(TomSecretsApproverPublicKey key, String label, Uint8List bytes, List<Map<String, Object?>> signatures)` | Whether `signatures` carry, for `key`, an Ed25519 item and an ML-DSA-65 item that both verify over `bytes` under `label` (9.3). |
 | `tomSecretsSignedLabelOf` | `String tomSecretsSignedLabelOf(String label, Map<String, Object?> object)` | The label `object` is signed under as an object of `label`: a grant naming `unit` is a `grantUnit`, one naming `expires` a `grantExpiring`, every other object its `label`. `signObject` and `tomSecretsAcceptedBy` use it. |
 | `tomSecretsGrantUnit` | `String? tomSecretsGrantUnit(Map<String, Object?> object)` | The systemd unit the grant `object` is pinned to (`unit`, protocol.md 7.3), or null for a grant without one. |
@@ -437,8 +435,6 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 | `tomSecretsGrantExpired` | `bool tomSecretsGrantExpired(Map<String, Object?> object, DateTime now)` | Whether the grant has expired at `now`. |
 | `tomSecretsAcceptedBy` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(String label, Map<String, Object?> object, Iterable<TomSecretsApproverPublicKey> recorded)` | The recorded key that signed `object` (a grant, revocation or approval record of `label`) with both algorithms, or null: the object is accepted only then. |
 | `tomSecretsAcceptKeyChange` | `Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(Map<String, Object?> statement, TomSecretsApproverPublicKey oldKey)` | The new key of a key-change `statement` when it is accepted (9.4): its old key is `oldKey`, `newKeyId` is the id of the keys it carries, and the old and the new key both signed it with both algorithms. Null otherwise. |
-| `tomSecretsCanonicalJson` | `String tomSecretsCanonicalJson(Object? value)` | `value` as canonical JSON: object members sorted by name at every depth, no whitespace (protocol.md 6.23). |
-| `tomSecretsMemberText` | `String tomSecretsMemberText(Object? value)` | The text a member of a document is signed as: a string itself, a number or boolean its decimal text, an object or array its canonical JSON, an absent member empty. |
 | `tomSecretsDocumentSignedBytes` | `Uint8List tomSecretsDocumentSignedBytes(String label, Map<String, Object?> object, List<String> fields)` | The signed bytes of the document `object` under `label`: `lps(label)`, then `lps` of each of `fields` as `tomSecretsMemberText` writes it. |
 | `tomSecretsStoreSignedBytes` | `Uint8List tomSecretsStoreSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of the store object `object` of `label` (`TomSecretsStoreLabels`). |
 | `tomSecretsStoreSignedBy` | `Future<bool> tomSecretsStoreSignedBy(String label, Map<String, Object?> object, TomSecretsApproverPublicKey key)` | Whether `object` (a store object of `label`) carries the signatures of `key` with both algorithms (9.3). |
@@ -446,50 +442,34 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 
 ---
 
-## Handshakes and invitations
+## The head log
 
-SPAKE2 (RFC 9382), the pieces a pairing (protocol.md 9.8) and an invitation (6.19) share once SPAKE2 stands, and the invitation's link, code and redemption on both sides. The relay server serves a redemption with them; `tom_secrets_core` redeems one.
+**[D]** A tsm server realm's head log (protocol.md 6.21): the RFC 6962 Merkle tree over the signed heads and write records, its audit and consistency paths and their verification (RFC 9162), and the signed tree head.
 
-### TomSecretsSpake2Keys
-
-What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs.
-
-**Kind:** `final class`
-
-| Property | Type | Description |
+| Name | Signature | Description |
 | --- | --- | --- |
-| `ke` | `Uint8List` | Ke, the shared secret (16 bytes). |
-| `tt` | `Uint8List` | TT, the transcript. |
-| `confirmA` | `Uint8List` | cA = MAC(KcA, TT). |
-| `confirmB` | `Uint8List` | cB = MAC(KcB, TT). |
+| `tomSecretsTreeHeadContext` | `const String` | The context of a tree head's signature, `tsm-store-sth-v1`. |
+| `tomSecretsLeafHash` | `Uint8List tomSecretsLeafHash(List<int> entry)` | SHA-256(0x00 \|\| entry): a leaf's hash. |
+| `tomSecretsNodeHash` | `Uint8List tomSecretsNodeHash(List<int> left, List<int> right)` | SHA-256(0x01 \|\| left \|\| right): an inner node's hash. |
+| `tomSecretsHeadLeaf` | `String tomSecretsHeadLeaf(Map<String, Object?> object)` | The leaf hash (hex) of a write record or a signed head, over its signed bytes. |
+| `tomSecretsHexBytes` | `Uint8List tomSecretsHexBytes(String hex)` | The bytes of lower-case hex; throws `FormatException` for anything else. |
+| `tomSecretsMerkleRoot` | `Uint8List tomSecretsMerkleRoot(List<Uint8List> leaves)` | The root of the tree over the leaf hashes (the hash of nothing for none). |
+| `tomSecretsInclusionPath` | function | The audit path of a leaf at an index in a tree of a size. |
+| `tomSecretsConsistencyProof` | function | The consistency proof between two tree sizes. |
+| `tomSecretsVerifyInclusion` | `bool tomSecretsVerifyInclusion(List<int> leaf, int index, int size, List<Uint8List> path, List<int> root)` | Whether `path` proves `leaf` at `index` in the tree of `size` leaves with `root` (RFC 9162 2.1.3.2). |
+| `tomSecretsVerifyConsistency` | `bool tomSecretsVerifyConsistency(int first, int second, List<int> firstRoot, List<int> secondRoot, List<Uint8List> proof)` | Whether `proof` shows the tree of `first` leaves is a prefix of the tree of `second` leaves (RFC 9162 2.1.4.2). |
+| `tomSecretsTreeHeadBytes` | `Uint8List tomSecretsTreeHeadBytes({required String server, required String client, required String realm, required int size, required String root, required String time})` | The signed bytes of a tree head. |
+| `tomSecretsTreeHeadSignedBy` | `Future<bool> tomSecretsTreeHeadSignedBy(Map<String, Object?> sth, List<int> identity, {String? client, String? realm})` | Whether `sth` is a tree head (of `client`/`realm` when given) signed by the server whose identity key is `identity`. |
 
-### TomSecretsSpake2
+---
 
-One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (uses M) or B (uses N).
+## Invitations
 
-**Kind:** `final class`
-
-| Member | Kind | Description |
-| --- | --- | --- |
-| `TomSecretsSpake2.a(w, {a, b, aad, x})` | factory | Side A with password scalar `w`, identities `a` and `b` and the associated data `aad` (`tsm-pair-v1` for a pairing, `tsm-invite-v1` for an invitation; the RFC's vectors use none); `x` is its secret scalar (random when not given; given only by tests). |
-| `TomSecretsSpake2.b(w, {a, b, aad, y})` | factory | Side B; see `TomSecretsSpake2.a`. |
-| `message` | `Uint8List` | This side's message: pA = w*M + x*P, or pB = w*N + y*P (uncompressed). |
-| `finish(peer)` | `TomSecretsSpake2Keys` | The keys from the peer's message (pB on A, pA on B). Throws `FormatException` for a message that is no point of the curve or is the identity. |
-
-### TomSecretsHandshakeBox
-
-The sealed frames of one handshake: JSON objects in XChaCha20-Poly1305 boxes, each with its sender's role and that role's counter as associated data (`A0`, `B0`, `A1`, ...).
-
-**Kind:** `final class`
-
-| Method | Return Type | Description |
-| --- | --- | --- |
-| `seal(key, role, message)` | `Future<Uint8List>` | `message` sealed under `key` as the next frame of `role`. |
-| `open(key, role, frame)` | `Future<Map<String, Object?>>` | The object in `frame`, the next frame of `role`; throws `FormatException` when it does not open. |
+The invitation's link, code and redemption on both sides (protocol.md 6.19): `tom_secure_link`'s invitation core (SPAKE2 with the ML-KEM-768 exchange inside it) under tsm's labels. The relay server serves a redemption with them; `tom_secrets_core` redeems one.
 
 ### TomSecretsInvitationVia
 
-How the device reaches the server (protocol.md 6.22): `direct` (`tsm-invite:https://`), `tunnel` (`tunnel+https://`), `e2e` (`e2e+https://`). `prefix` and `wireName`.
+How the device reaches the server (protocol.md 6.22): `direct` (`tsm-invite:https://`), `tunnel` (`tunnel+https://`), `e2e` (`e2e+https://`). `prefix`, `wireName`, and `via` (the way as `tom_secure_link`'s `TomInvitationVia` names it).
 
 **Kind:** `enum`
 
@@ -506,19 +486,20 @@ An invitation link, `tsm-invite:[tunnel+|e2e+]https://<host>[:<port>]/<invitatio
 | `via`, `address`, `invitation`, `fingerprint`, `secret` | properties | The parts: the address `https://<host>[:<port>]`, the id (16 characters of base32), the server identity key's fingerprint (64 hex digits), the link secret (base64url). |
 | `secretBytes` | `Uint8List` | The link secret's 16 bytes. |
 | `text` | `String` | The link; `toString()` leaves the secret out. |
+| `link` | `TomInvitationLink` | The link as `tom_secure_link` reads it. |
 | `socketUri([address])` | `Uri` | The redemption's WebSocket, `wss://<host>[:<port>]/v1/invite/<invitation>`, at `address` when given (`ws:` for an `http:` address). |
 
 ### TomSecretsInvitationFormatException
 
 A link or code that is no invitation's; `part` names what is wrong (`scheme`, `parts`, `host`, `port`, `invitation`, `fingerprint`, `secret`, `code`).
 
-**Kind:** `final class implements Exception`
+**Kind:** `typedef` of `tom_secure_link`'s `TomInvitationFormatException`
 
 ### TomSecretsHandshakeChannel
 
-One side's end of a redemption's channel: whole frames, however the transport carries them.
+One side's end of a handshake's channel: whole frames, however the transport carries them.
 
-**Kind:** `abstract interface class`
+**Kind:** `typedef` of `tom_secure_link`'s `TomHandshakeFrames`
 
 | Method | Return Type | Description |
 | --- | --- | --- |
@@ -527,13 +508,7 @@ One side's end of a redemption's channel: whole frames, however the transport ca
 
 ### TomSecretsInvitationFailure / TomSecretsInvitationException
 
-Why a redemption failed: `wrongCode` (with `left`, the tries left), `closed` (burnt, used, revoked, expired, unknown), `impostor` (`service_impostor`: the server did not prove the invitation or the link's identity key), `refused` (the enrolment, `reason` `policy`, `storage`, `token`, `exists`), `protocol`. The exception carries `failure`, `message`, `reason` and `left`.
-
-### TomSecretsInvitationKeys
-
-The keys of a redemption after SPAKE2 and ML-KEM: `transcriptHash` (SHA-256 of TT, the encapsulation key and the ciphertext), `session` (the session key) and the session confirmations `confirmA` and `confirmB`. Built from the SPAKE2 keys, the encapsulation key, the ciphertext and the ML-KEM secret.
-
-**Kind:** `final class`
+Why a redemption failed: `wrongCode` (with `left`, the tries left), `closed` (burnt, used, revoked, expired, unknown), `impostor` (`service_impostor`: the server did not prove the invitation or the link's identity key), `refused` (the enrolment, `reason` `policy`, `storage`, `token`, `exists`), `protocol`. The exception carries `failure`, `message`, `reason` and `left`; `TomSecretsInvitationException.of(e)` reads `tom_secure_link`'s `TomSecureLinkException` in tsm's words.
 
 ### TomSecretsInvitationRedeemed
 
@@ -545,22 +520,19 @@ What the device got: `serverIdentity` (the server's public identity key, proven 
 
 The server's decision on an enrolment: `TomSecretsInvitationDecision.enrolled(answer)` or `TomSecretsInvitationDecision.refused(reason, [message])`.
 
-**Kind:** `final class`
+**Kind:** `typedef` of `tom_secure_link`'s `TomInvitationDecision`
 
 ### TomSecretsInvitationHolder
 
 What the server side needs from the invitation's holder: `closedReason()` (null while open), `w()`, `wrongCode()` (counts a failure, answers the tries left; 0 burns it), `identity`, `sign(transcriptHash)` and `enrol(enrol)`.
 
-**Kind:** `abstract interface class`
+**Kind:** `typedef` of `tom_secure_link`'s `TomInvitationHolder`
 
 ### Handshake and invitation constants
 
 | Constant | Type | Description |
 | --- | --- | --- |
-| `tomSecretsSpake2Order` | `BigInt` | The order of P-256's group. |
-| `tomSecretsInvitationVersion` | `int` | The version of the redemption's `hello` (1). |
-| `tomSecretsInvitationAad` | `String` | `tsm-invite-v1`. |
-| `tomSecretsInvitationDeviceIdentity` | `String` | SPAKE2's identity A, `tsm-invite-device`. |
+| `tomSecretsInvitationProtocol` | `TomInvitationProtocol` | tsm's invitation protocol: the labels of `tsm-invite` (SPAKE2's associated data `tsm-invite-v1`, identities `tsm-invite-device` and `tsm-invite-server` with the id, the code salt, the channel, session and confirmation labels) and links of the scheme `tsm-invite`. |
 | `tomSecretsInvitationServerContext` | `String` | The context of the server's signature, `tsm-invite-server-v1`. |
 | `tomSecretsInvitationTries` | `int` | Wrong codes an invitation takes; the fifth burns it (5). |
 | `tomSecretsInvitationMaxDays` | `int` | The longest validity in days (30). |
@@ -569,20 +541,12 @@ What the server side needs from the invitation's holder: `closedReason()` (null 
 
 | Function | Signature | Description |
 | --- | --- | --- |
-| `tomSecretsBigEndian` | `BigInt tomSecretsBigEndian(List<int> bytes)` | Bytes as an unsigned big-endian integer. |
-| `tomSecretsHmacSha256` | `Uint8List tomSecretsHmacSha256(List<int> key, List<int> data)` | HMAC-SHA-256. |
-| `tomSecretsConstantTimeEqual` | `bool tomSecretsConstantTimeEqual(List<int> a, List<int> b)` | Equality in time independent of where they differ. |
-| `tomSecretsHandshakeKey` | `Uint8List tomSecretsHandshakeKey(List<int> key, String label)` | A 32-byte key by HKDF-SHA-256 under the info `label`. |
-| `tomSecretsHandshakeTranscriptHash` | `Uint8List tomSecretsHandshakeTranscriptHash(List<int> tt, List<int> ek, List<int> ciphertext)` | SHA-256 over SPAKE2's transcript, the encapsulation key and the ciphertext. |
-| `tomSecretsHandshakeSessionKey` | `Uint8List tomSecretsHandshakeSessionKey(List<int> ke, Uint8List secret, List<int> th, String label)` | HKDF-SHA-256 over Ke and the ML-KEM secret (overwritten), salted with the transcript hash. |
-| `tomSecretsInvitationServerIdentity` | `List<int> tomSecretsInvitationServerIdentity(String invitation)` | SPAKE2's identity B, `tsm-invite-server\n<invitation>`. |
 | `tomSecretsInvitationCode` | `String? tomSecretsInvitationCode(String input, Set<String> words)` | The code's normal form (8 digits, or 4 words of the list joined by `-`), spaces, hyphens and case ignored; null when it is no code. |
 | `tomSecretsInvitationNewCode` | `String tomSecretsInvitationNewCode({List<String>? words, Random? random})` | A new code: `1234-5678`, or 4 words of `words`. |
 | `tomSecretsInvitationNewId` | `String tomSecretsInvitationNewId({Random? random})` | A new invitation id (10 random bytes in base32). |
 | `tomSecretsInvitationNewSecret` | `String tomSecretsInvitationNewSecret({Random? random})` | A new link secret (16 random bytes, base64url). |
-| `tomSecretsInvitationW` | `BigInt tomSecretsInvitationW(List<int> linkSecret, String normalCode)` | SPAKE2's password scalar: HKDF-SHA-256(link secret \|\| code, salt `tsm-invite-code-v1`, 40 bytes) mod the group order. |
+| `tomSecretsInvitationW` | `BigInt tomSecretsInvitationW(List<int> linkSecret, String normalCode)` | SPAKE2's password scalar: HKDF-SHA-256(link secret \|\| code, salt `tsm-invite-code-v1`, 40 bytes) mod the group order (`tomSecretsInvitationProtocol.w`). |
 | `tomSecretsInvitationFingerprint` | `String tomSecretsInvitationFingerprint(List<int> publicKey)` | The SHA-256 fingerprint of a public key in hex. |
-| `tomSecretsInvitationChannelKey` | `Uint8List tomSecretsInvitationChannelKey(List<int> ke)` | The channel key under Ke (`tsm-invite-channel-v1`). |
 | `tomSecretsInvitationRedeem` | `Future<TomSecretsInvitationRedeemed> tomSecretsInvitationRedeem(TomSecretsHandshakeChannel channel, {required TomSecretsInvitationLink link, required String normalCode, required Map<String, Object?> enrol, Duration timeout, BigInt? x, Uint8List? kemSeed})` | The device's side: SPAKE2, the KEM, the server's proof under the link's fingerprint, then the enrolment. Throws `TomSecretsInvitationException`. |
 | `tomSecretsInvitationServe` | `Future<TomSecretsInvitationDecision> tomSecretsInvitationServe(TomSecretsHandshakeChannel channel, {required String invitation, required TomSecretsInvitationHolder holder, Duration timeout, BigInt? y})` | The server's side; counts wrong codes through the holder. Throws `TomSecretsInvitationException` when the device did not reach the enrolment. |
 
@@ -627,6 +591,7 @@ An end-to-end stream over a byte duplex: `connect({incoming, send, close, server
 | `tomSecretsAdmissionRequestLabel` | `String` | `tsm-admission-request-v1`. |
 | `tomSecretsAdmissionAnswerLabel` | `String` | `tsm-admission-answer-v1`. |
 | `tomSecretsAdmissionFields` | `Map<String, List<String>>` | The members each admission object is signed over, in order. |
+| `tomSecretsAdmission` | `TomAdmission` | tsm's admission labels in `tom_secure_link`: the proof key's salt `tsm-admission-v1`, the request's and the answer's labels. |
 
 ### Tunnel and admission functions
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0
+
+- Built on the framework's packages, every format unchanged (the protocol's
+  invitation, admission, signature and tunnel vectors pass):
+  - HKDF and the constant-time compare from `tom_crypto` (`TomHkdf`,
+    `tomConstantTimeBytesEquals`); `tomSecretsHkdf` is removed;
+  - SPAKE2, the hybrid handshake's sealed frames, the invitation and
+    admission cores, the Noise NK tunnel stream and the signed objects
+    from `tom_secure_link` under tsm's labels
+    (`tomSecretsInvitationProtocol`, `tomSecretsAdmission`,
+    `tomSecretsTunnelProtocolName`, `tomSecretsSignedType`);
+    `TomSecretsSpake2`, `TomSecretsHandshakeBox`, the `tomSecretsHandshake*`
+    helpers, `tomSecretsHmacSha256`, `tomSecretsLp`, `tomSecretsLps`,
+    `tomSecretsLpList`, `tomSecretsCanonicalJson` and
+    `tomSecretsMemberText` are removed (`tom_secure_link`'s `tomLp`,
+    `tomLps`, `tomLpList`, `tomCanonicalJson`, `tomHmacSha256`).
+- `TomSecretsHandshakeChannel`, `TomSecretsInvitationDecision` and
+  `TomSecretsInvitationHolder` are `tom_secure_link`'s
+  `TomHandshakeFrames`, `TomInvitationDecision` and `TomInvitationHolder`.
+- A tunnel session that is closed while nobody listens to its plaintext
+  ends at once.
+
 ## 0.3.2
 
 - The head log (protocol.md 6.21): the RFC 6962 Merkle tree over the
