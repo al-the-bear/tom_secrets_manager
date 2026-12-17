@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0
+
+- Built on the framework's `tom_secure_link` and `tom_crypto`, every format
+  unchanged (the `.tsmx` fixtures and seeded bytes, the link-handshake,
+  pairing, invitation, admission, signature and approval-code vectors):
+  - the outer encryption (`.tsmx`) is `TomKeySlotEnvelope` under `TSMX`;
+    `TomSecretsRepositoryKey`, `TomSecretsSlotKeyPair` and
+    `TomSecretsSlotPublicKey` wrap its slot keys; the Poly1305 copy
+    (`tomSecretsPoly1305`, `tomSecretsAeadTag`, `tomSecretsXchachaSeal`,
+    `tomSecretsXchachaOpen`) is removed;
+  - the approval link's handshake, keys, cipher, channels and framing are
+    `tom_secure_link`'s (`TomKkInitiator` / `TomKkResponder` under
+    `tomSecretsLinkProtocolName`, `TomLinkKey`, `TomLinkPublicKey`,
+    `TomLinkRandom`, `TomSystemLinkRandom`, `TomLinkCipher`,
+    `TomLinkChannel`, `TomSocketChannel`, `tomLinkFrame`,
+    `TomLinkFrameReader`); the `TomSecretsLink*` and channel types of the
+    same names are removed. `TomSecretsLinkSession` stays (its JSON
+    messages and in-band `rekey`);
+  - the admin link wraps `TomKkLink`;
+  - pairing runs `tomPairingGive` / `tomPairingReceive` under
+    `tomSecretsPairingProtocol`; `TomSecretsPairingCode` is
+    `TomPairingCode` (`w(labels)`); `tomSecretsPairingWords`,
+    `tomSecretsPairingTicketLetters` and `tomSecretsPairingAad` are
+    removed (`tomPairingWords`, `tomPairingTicketLetters`);
+  - approval codes are `TomApprovalCodes` under tsm's labels
+    (`tomSecretsApprovalCodes`); `tomSecretsBase32`, `tomSecretsIsToken`,
+    `tomSecretsSameText` and `TomSecretsTokenMatch` are removed
+    (`TomApprovalMatch`).
+- `tom_secrets_age` 0.4.0.
+
 ## 0.2.90
 
 - `TomSecretsHeadBook`, `TomSecretsSplitView` (protocol.md 6.21): what a

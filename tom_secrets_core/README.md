@@ -54,7 +54,8 @@ core says what a vault is and what each operation does to it.
 - **Key files and outer encryption.** A vault's credential may add a KeePass
   2.0 XML key file. A vault in a repository may also be stored as
   `<vault>.kdbx.tsmx`: encrypted once under a random file key wrapped in key
-  slots (XChaCha20-Poly1305 by default, AES-256-GCM selectable). Format 1
+  slots (XChaCha20-Poly1305 by default, AES-256-GCM selectable): the
+  key-slot envelope of `tom_secure_link` under the magic `TSMX`. Format 1
   has a slot per repository key; format 2 a slot per device that is not
   revoked, wrapped to the device's own MLKEM768-X25519 key pair, and one for
   the vault's recovery key, whose secret is only on the emergency sheet.
@@ -75,10 +76,12 @@ core says what a vault is and what each operation does to it.
   ten-character approval code, which a trusted device answers with a
   single-use token. The approval link connects a host's service and an
   approver's app: a Noise KK handshake with ML-KEM-768 paired to every
-  Diffie-Hellman, then a ChaCha20-Poly1305 transport.
+  Diffie-Hellman, then a ChaCha20-Poly1305 transport (`tom_secure_link`'s
+  Noise and codes under tsm's labels; the JSON session is this package's).
 - **Pairing.** Two of the user's machines pair with a short code
-  (`<number>-<word>-<word>`): SPAKE2 (RFC 9382), an ML-KEM-768 exchange inside,
-  then the giving side's bundle of vault keys. The device records of the
+  (`<number>-<word>-<word>`): SPAKE2 (RFC 9382), an ML-KEM-768 exchange inside
+  (`tom_secure_link`'s pairing core under the `tsm-pair` labels), then the
+  giving side's bundle of vault keys. The device records of the
   primary vault say what every device received and its platform. Revoking
   a device, setting its slot key by hand and forgetting it are device
   changes, carried out once another trusted device approved them (or, with
@@ -161,7 +164,7 @@ library re-exports the KDBX types a caller handles
 | Signed objects (Ed25519 + ML-DSA-65) | `TomSecretsApproverKey`, `tomSecretsSignedBytes`, `tomSecretsAcceptedBy`, `tomSecretsAcceptKeyChange` |
 | Grants group of the primary vault | `TomSecretsGrantsGroup` |
 | Approval code and single-use token | `tomSecretsApprovalCode`, `tomSecretsCodeToken`, `tomSecretsRedeemToken` |
-| Approval link (Noise KK + ML-KEM-768) | `TomSecretsLinkSession`, `TomSecretsApprovalChannel` |
+| Approval link (Noise KK + ML-KEM-768) | `TomSecretsLinkSession` over `tom_secure_link`'s `TomLinkChannel` |
 | Pairing (SPAKE2, RFC 9382) | `TomSecretsPairingCode`, `tomSecretsGivePairing`, `tomSecretsReceivePairing`, `TomSecretsPairingWindow` |
 | Device records (with each device's platform and slot key) | `TomSecretsDeviceRecords` |
 | Device changes approved by another trusted device | `tomSecretsDeviceChange`, `tomSecretsApproveDeviceChange`, `tomSecretsDeviceChangeProblem`, `tomSecretsSlotDevices` |
@@ -822,11 +825,16 @@ vault (`@host:<host>/.tom-secrets/device`) or in a key file.
                            ▼
                    tom_secrets_core ───────────► tom_secrets_client
                            │                     (reference grammar)
-      ┌──────────────┬─────┴──────────┬───────────────┐
-      ▼              ▼                ▼               ▼
- tom_kdbx_store  tom_core_storage  tom_core_sync    tom_pqc
- (KDBX files)    (GitHub backend)  (sync, merge)   (ML-DSA, ML-KEM)
+      ┌──────────────┬─────┴──────────┬───────────────┬──────────────────┐
+      ▼              ▼                ▼               ▼                  ▼
+ tom_kdbx_store  tom_core_storage  tom_core_sync  tom_secrets_age   tom_secure_link
+ (KDBX files)    (GitHub backend)  (sync, merge)  (age, protocol    (SPAKE2, Noise,
+                                                    labels)          envelopes,
+                                                                     signed objects)
 ```
+
+`tom_secure_link` and `tom_secrets_age` build on `tom_crypto` (HKDF, the
+AEADs) and `tom_pqc` (ML-KEM-768, ML-DSA-65).
 
 ## Further documentation
 
@@ -839,6 +847,8 @@ vault (`@host:<host>/.tom-secrets/device`) or in a key file.
   built on this core.
 - `tom_kdbx_store`, `tom_core_storage` and `tom_core_sync`: the KDBX layer, the
   storage backends and the sync engine this package builds on.
+- `tom_secure_link` and `tom_crypto`: the handshakes, channels, envelopes,
+  signed objects and primitives the protocol's formats are built from.
 
 ## Status
 
