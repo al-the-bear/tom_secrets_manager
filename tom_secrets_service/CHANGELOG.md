@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.75.1
+
+- The version in the `welcome` and `status` answers is the package's again
+  (0.75.0 named 0.74.0).
+
 ## 0.75.0
 
 - On `tom_secrets_core` 0.3.0: the approval link, the admin link and
