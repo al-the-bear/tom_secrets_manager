@@ -841,7 +841,7 @@ top-level sections.
 | `store.challengeSeconds` | int | 60 | a store challenge's lifetime; it is single use |
 | `store.sessionMinutes` | int | 15 | a store session's lifetime |
 | `store.challengesPerMinute` | int | 60 | store challenges per address |
-| `store.requestsPerMinute` | int | 1200 | store requests per session |
+| `store.requestsPerMinute` | int | 1200 | store requests per device key: its sessions' operations and blobs and its signed client-admin requests |
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
 | `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
 | `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
