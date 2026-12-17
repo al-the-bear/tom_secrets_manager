@@ -782,8 +782,21 @@ OS's runtime directory).
 
 Read by `TomSecretsRelayConfig` (`tom_secrets_relay`) from `config=<path>`,
 `TSM_RELAY_CONFIG` or `./relay.yaml`. The top level holds
-`tom_core_server`'s keys (`port`, default `47910`; `host`; `logLevel`); the
-relay's own keys are under `relay:`.
+`tom_core_server`'s keys (`port`, default `47910`; `host`; `logLevel`; the
+metrics below); the relay's own keys are under `relay:`. The relay makes
+its `deny`, `allow`, `trustedProxies` and `dos.*` settings into
+`tom_core_server`'s rate limiting (address filters, three `address` rules,
+escalating blocks), so the framework's own `rateLimits` key is not read.
+
+| Key (top level) | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `metricsEndpoint` | bool | `false` | serve `tom_core_server`'s metrics (Prometheus text) at `metricsPath` |
+| `metricsPath` | path | `/metrics` | where |
+| `metricsToken` | text | none | the bearer token a scrape sends; empty: none asked |
+| `otlpEndpoint` | URL | none | push the metrics to an OpenTelemetry collector (OTLP/HTTP); empty: off |
+| `otlpHeaders` | text | none | headers of that push (`name=value,...`) |
+| `otlpMetricsIntervalSeconds` | int | 60 | how often |
+
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -791,10 +804,10 @@ relay's own keys are under `relay:`.
 | `tokens` | map of name to token | none | the instance tokens, each 16 characters or more |
 | `deny`, `allow` | CIDR lists | empty | addresses refused; with `allow` set, only those admitted |
 | `trustedProxies` | list | `127.0.0.1`, `::1` | proxies whose `X-Forwarded-For` is believed |
-| `storage` | path | `relay-data` | the mailbox and the block list |
+| `storage` | path | `relay-data` | the mailbox and, without the store, `relay.sqlite` with the block list (with the store the block list is in its database) |
 | `publicUrl` | URL | none | the address devices reach the relay at, named in every proof challenge; unset: the trusted proxy's `X-Forwarded-Host`, else `Host` |
-| `dos.perSecond`, `dos.perMinute`, `dos.perDay` | int | 10, 120, 2000 | requests per address |
-| `dos.blockHours` | list of hours | `[24, 48, 168]` | the blocks; each further one doubles |
+| `dos.perSecond`, `dos.perMinute`, `dos.perDay` | int | 10, 120, 2000 | requests to `/v1` per address (`address` rules of `tom_core_server`'s rate limiting) |
+| `dos.blockHours` | list of hours | `[24, 48, 168]` | the blocks; each further one doubles, at most a year |
 | `dos.rememberDays` | int | 90 | how long a block is remembered |
 | `pairing.nameplatesPerHour` | int | 10 | nameplates per address |
 | `pairing.joinsPerHour` | int | 20 | pairing connections per address per hour, refused or not |
@@ -842,7 +855,7 @@ top-level sections.
 | `keys.kmsRegion` | text | the ARN's, else `AWS_REGION` | **[D]** AWS: the region of the KMS key |
 | `keys.kmsEndpoint` | URL | the provider's | **[D]** AWS and Google: a private endpoint or an emulator in place of the public one |
 | `keys.kmsAlgorithm` | `RSA-OAEP-256`, `RSA-OAEP`, `A256KW` | `RSA-OAEP-256` | **[D]** Azure: the wrapping algorithm (`A256KW` on a Managed HSM) |
-| `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), its default database (`store.sqlite`) with its migration tree (`migrations/`), realms (`clients/<client>/realms/<realm>/`) and uploads |
+| `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), its default database (`store.sqlite`, also the audit trail and the block list) with its migration tree (`migrations/`), the audit's anchors (`audit-anchors/`), realms (`clients/<client>/realms/<realm>/`) and uploads |
 | `database.type` | `sqlite`, `mariadb`, `postgresql` | `sqlite` | **[D]** the store's database (protocol.md 6.24): the clients as tenants, the realms, device lists, invitations, used nonces and the secret store; `sqlite` for one instance, `mariadb` or `postgresql` shared by several |
 | `database.databaseName` | text | `store.sqlite` | **[D]** SQLite: the file (relative: in `storage.directory`; `:memory:` for none); MariaDB, PostgreSQL: the database |
 | `database.host`, `database.port`, `database.username`, `database.password` | text, int | none, the engine's port | **[D]** MariaDB, PostgreSQL: where the database is and who the server is there |
