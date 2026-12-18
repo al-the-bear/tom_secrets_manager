@@ -434,15 +434,25 @@ wrote.
 ### TomSecretsKeychainBundleStore
 
 `TomSecretStore` (with `TomSecretStoreAvailability`) over a program's one
-macOS keychain item, `tom_secrets_client`'s `TomSecretsKeychainBundle`,
-whose access list trusts that program alone (configuration.md, The
-keychain): the service's and the manager app's stores on macOS.
+macOS keychain item, `tom_core_storage`'s `TomMacKeychainItem`, whose
+access list trusts that program alone (configuration.md, The keychain): the
+service's and the manager app's stores on macOS.
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsKeychainBundleStore(TomSecretsKeychainBundle bundle)` | constructor | The store over [bundle] |
+| `TomSecretsKeychainBundleStore(TomMacKeychainItem bundle)` | constructor | The store over [bundle] |
 | `read` / `write` / `delete` / `isAvailable` | | As `TomSecretStore`; a failing call throws `TomSecretStoreException` |
-| `migrate(bool Function(String handle) owns, {TomSecretsLegacyKeychain legacy})` | `Future<List<String>>` | Moves the legacy `security`-made items [owns] picks into the item and deletes them; nothing when the keychain cannot be read now |
+| `migrate(bool Function(String handle) owns, {TomMacLegacyKeychain? legacy})` | `Future<List<String>>` | Moves the legacy `security`-made items [owns] picks into the item and deletes them (default: [tomSecretsLegacyKeychain]); nothing when the keychain cannot be read now |
+
+The product's names over `tom_core_storage`'s keychain:
+`tomSecretsKeychainItem({account, label, keychainPath})` (its item under
+the service `tom-secrets-manager`), `tomSecretsLegacyKeychain({keychainPath})`
+(the `security`-made items, the product's own items left out) and
+`tomSecretsDeleteDataDirectoryKeychainItems(dataDirectory, {keychainPath})`,
+which deletes a data directory's identity key item and service item
+without reading them and answers how many were there (for a test that
+started the service in a scratch data directory; an item another program
+made is deleted with the `security` command).
 
 ### TomSecretsStagedSecretStore
 
