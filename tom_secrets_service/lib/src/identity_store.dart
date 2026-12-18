@@ -27,11 +27,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:tom_core_storage/io.dart'
+    show TomMacKeychain, tomMacErrSecItemNotFound;
 import 'package:tom_secrets_client/admin.dart'
     show
-        TomSecretsMacKeychain,
         tomSecretsKeychainFileFor,
-        tomSecretsErrSecItemNotFound,
         tomSecretsServiceIdentityKeychainAccount,
         tomSecretsKeychainService;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -77,10 +77,11 @@ final class TomSecretsKeychainIdentityStore
   @override
   Future<Map<String, Object?>> seal(Uint8List secret, File file) async {
     final account = tomSecretsServiceIdentityKeychainAccount(file);
-    final mac = TomSecretsMacKeychain.instance;
+    final mac = TomMacKeychain.instance;
     // One item per key file: a rotated key replaces it.
-    mac.delete(account, keychainPath);
+    mac.delete(tomSecretsKeychainService, account, keychainPath);
     final status = mac.add(
+      tomSecretsKeychainService,
       account,
       secret,
       'Tom Secrets Manager service identity',
@@ -102,13 +103,14 @@ final class TomSecretsKeychainIdentityStore
         'the identity key file names no keychain item',
       );
     }
-    final (status, bytes) = TomSecretsMacKeychain.instance.read(
+    final (status, bytes) = TomMacKeychain.instance.read(
+      tomSecretsKeychainService,
       account,
       keychainPath,
     );
     if (status == 0 && bytes != null) return bytes;
     throw TomSecretsIdentityKeyUnavailable(switch (status) {
-      tomSecretsErrSecItemNotFound =>
+      tomMacErrSecItemNotFound =>
         'the keychain item of the identity key is gone ($account)',
       _errSecInteractionNotAllowed =>
         'the keychain is locked, or asks for an approval this session '
@@ -124,7 +126,11 @@ final class TomSecretsKeychainIdentityStore
   Future<void> forget(Map<String, Object?> sealed, File file) async {
     final account = sealed['account'];
     if (account is String) {
-      TomSecretsMacKeychain.instance.delete(account, keychainPath);
+      TomMacKeychain.instance.delete(
+        tomSecretsKeychainService,
+        account,
+        keychainPath,
+      );
     }
   }
 }

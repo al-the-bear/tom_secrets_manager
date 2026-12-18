@@ -133,8 +133,14 @@ out:
   service's vault code inside the app.
 
 Beside these, the packages build on the Tom framework: `tom_kdbx_store`
-(KDBX, only in the core), `tom_core_storage` (the storage port and the
-GitHub backend), `tom_core_sync`, `tom_git`, `tom_github_api`,
+(KDBX, only in the core), `tom_core_storage` (the storage port, the
+GitHub backend and the macOS per-program keychain item), `tom_core_sync`,
+`tom_git` (with its branch compaction), `tom_github_api` (with the GitHub
+App tokens and the token check), `tom_core_cloud_credentials` (SigV4 and
+STS for derived AWS credentials), `tom_local_service` (process hardening,
+the checks of who answers, the runtime and data directories, the Windows
+ACLs; also in the client), `tom_core_pqc` (the server identity algorithm
+of the service's and the relay's identity keys),
 `tom_crypto` (HKDF, the AEADs, Poly1305, the constant-time compare),
 `tom_secure_link` (SPAKE2 with ML-KEM-768, the Noise KK and NK hybrid
 channels, the pairing, invitation and admission cores, approval codes,
@@ -144,9 +150,11 @@ the Tom UI modules for the apps, `tom_core_server` for the relay and
 `tom_secrets_provider`, and `tom_build_base` for the tools. tsm keeps its
 labels, payloads, object types and file names on top of them; the formats
 are tsm's, byte for byte (the protocol's vectors are tests of both).
-`tom_secrets_client` and `tsm` take none of them: `tsm` links no
-post-quantum code, and the client's identity words and constant-time
-compare are its own (the same lists as `tom_secure_link`'s).
+`tom_secrets_client` takes only `tom_local_service`, and `tsm` adds
+`tom_core_storage` for its keychain item: `tsm` links no post-quantum
+code, and the client's identity words, constant-time compare, pins and
+identity check are its own (the same lists and formats as the
+framework's), so a program that reads secrets links no framework.
 
 This diagram shows the other languages' clients and the native parts, and
 what each talks to.
@@ -458,7 +466,8 @@ with its own test:
 | Exports | `tomSecretsExportKdbx`, `tomSecretsExportCsv`, `tomSecretsExportBitwardenJson`, `tomSecretsExportEnpassJson` | `export.dart`, `export_enpass.dart` | `import_export_more_test.dart` |
 | Health | `tomSecretsHealthReport`, `TomSecretsBreachCheck` | `health.dart` | `health_test.dart` |
 | Device settings | `TomSecretsDeviceSettings`, `TomSecretsDeviceContainer`, `TomSecretsDeviceKeys`, `TomSecretsLockPolicy` | `device_settings.dart` | `device_settings_test.dart` |
-| The service's identity key | `TomSecretsServiceIdentityKey`, `TomSecretsOneTimeKey`, `TomSecretsPqcIdentityCrypto` | `service_identity.dart` | `service_identity_test.dart` |
+| The service's identity key (on `tom_core_pqc`) | `TomSecretsServiceIdentityKey`, `TomSecretsOneTimeKey`, `TomSecretsPqcIdentityCrypto` | `service_identity.dart` | `service_identity_test.dart` |
+| The keychain items (on `tom_core_storage`) | `TomSecretsKeychainBundleStore`, `tomSecretsKeychainItem`, `tomSecretsLegacyKeychain`, `tomSecretsDeleteDataDirectoryKeychainItems` | `keychain_stores.dart` | `keychain_stores_test.dart`, `mac_keychain_items_test.dart` |
 | GitHub tokens | `tomSecretsParseTokenExpiration` | `github_token.dart` | — |
 | Logins and typing | `tomSecretsMatchLogins`, `TomSecretsTotp`, `TomSecretsPasswordGenerator`, `tomSecretsParseAutoType` | `url_match.dart`, `totp.dart`, `password_generator.dart`, `auto_type.dart` | `url_match_test.dart`, `totp_setup_test.dart`, `password_generator_test.dart`, `auto_type_test.dart` |
 
@@ -468,7 +477,8 @@ All files are in `lib/src/`, all tests in `test/`.
 
 The executable is `bin/tom_secrets_service.dart`. It hardens the process
 (`tomSecretsHardenProcess`, `tom_secrets_client`'s
-`package:tom_secrets_client/hardening.dart`, which the tsm server shares).
+`package:tom_secrets_client/hardening.dart` over `tom_local_service`, which
+the tsm server shares).
 Installed for the
 system on Linux (`TomSecretsSystemMode`, `lib/src/system_mode.dart`), it
 takes the user's identity key with the group `tsm-identity`'s rights and
@@ -633,7 +643,8 @@ flowchart LR
 - **Logs.** `TomSecretsLog` (`lib/src/log.dart`) is the operational log;
   `TomSecretsAuditLog` (`lib/src/audit.dart`) the encrypted audit log.
 - **Hardening.** `tomSecretsHardenProcess`, from `tom_secrets_client`'s
-  `hardening.dart` (re-exported). Test: the client's `hardening_test.dart`.
+  `hardening.dart` over `tom_local_service` (re-exported). Test: the
+  client's `hardening_test.dart`.
 
 Tests live in `test/`, with a running service built by
 `test/support/setup.dart` and raw frames by `test/support/raw_client.dart`.

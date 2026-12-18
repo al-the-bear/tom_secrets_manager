@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.77.0
+
+- On `tom_secrets_core` 0.5.0 and `tom_secrets_client` 0.3.0: the process
+  hardening, the runtime directory and the checks of who answers are
+  `tom_local_service`'s, the keychain item `tom_core_storage`'s, the
+  identity key's algorithm `tom_core_pqc`'s.
+- The GitHub token checks (`tomSecretsCheckGitHubToken`,
+  `tomSecretsCheckServerToken`) run `tom_github_api`'s `GitHubTokenCheck`;
+  the `token_*` codes and messages are unchanged
+  (`TomSecretsTokenProblem` is a typedef of `GitHubTokenProblem`).
+- The identity key in the macOS keychain through `tom_core_storage`'s
+  `TomMacKeychain`.
+
 ## 0.76.0
 
 - On `tom_secrets_core` 0.4.0: the relay server's client and the tunnel

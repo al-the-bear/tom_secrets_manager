@@ -141,7 +141,8 @@ String tomSecretsCompactionMessage({
 /// the head it read; a save that landed in between refuses it, and the
 /// compaction reads the head again and starts over, up to [maxAttempts]
 /// times. Nothing to cut (the window reaches back to the root, or the head
-/// is a root already) pushes nothing.
+/// is a root already) pushes nothing. The rewrite and the push are
+/// `gitCompactRemoteBranch`'s; tsm adds its root message and trailers.
 Future<TomSecretsCompactionResult> tomSecretsCompact({
   required GitHttpRemote remote,
   required TomSecretsCommitReader reader,
@@ -155,101 +156,58 @@ Future<TomSecretsCompactionResult> tomSecretsCompact({
     throw ArgumentError.value(retentionDays, 'retentionDays', 'at least 0');
   }
   final at = (now ?? DateTime.now()).toUtc();
-  final windowStart = at.subtract(Duration(days: retentionDays));
   final identity = tomSecretsDeviceCommitter(device);
   final person = GitPerson.now(identity.name, identity.email, at: at);
-  final ref = 'refs/heads/$branch';
-
-  for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-    final headId = (await remote.listPushRefs()).refs[ref];
-    if (headId == null) {
-      throw TomSecretsCompactionException('the remote has no branch $branch');
-    }
-    final head = headId.hex;
-
-    // The first-parent line, newest first, down to the commit that holds
-    // the files as they were at the window's start.
-    final line = <TomSecretsCommit>[];
-    TomSecretsCommit? base;
-    var id = head;
-    while (true) {
-      final commit = await reader.readCommit(id);
-      final committed = commit.committedAt;
-      if (retentionDays == 0 ||
-          (committed != null && committed.isBefore(windowStart))) {
-        base = commit;
-        break;
-      }
-      line.add(commit);
-      if (commit.parents.isEmpty) break;
-      id = commit.parents.first;
-    }
-    if (base == null || base.parents.isEmpty) {
-      return TomSecretsCompactionResult(
-        oldHead: head,
-        newHead: head,
-        root: base?.id ?? line.last.id,
-        kept: line.length,
-        compacted: false,
-      );
-    }
-
-    final objects = <GitObject>[];
-    GitObjectId write(GitCommit commit) {
-      final object = commit.toObject();
-      objects.add(object);
-      return GitObjectId.hash('commit', object.content);
-    }
-
-    final root = write(
-      GitCommit(
-        tree: GitObjectId.fromHex(base.tree),
-        parents: const [],
-        author: person,
-        committer: person,
-        message: tomSecretsCompactionMessage(
-          compactedBy: device,
-          oldHead: head,
-          retentionDays: retentionDays,
-        ),
+  final GitCompactionResult result;
+  try {
+    result = await gitCompactRemoteBranch(
+      remote: remote,
+      branch: branch,
+      readCommit: (id) async =>
+          _gitCommit(await reader.readCommit(id.hex), person),
+      rootAuthor: person,
+      rootMessage: (oldHead) => tomSecretsCompactionMessage(
+        compactedBy: device,
+        oldHead: oldHead.hex,
+        retentionDays: retentionDays,
       ),
+      keepSince: retentionDays == 0
+          ? null
+          : at.subtract(Duration(days: retentionDays)),
+      maxAttempts: maxAttempts,
     );
-    var tip = root;
-    for (final commit in line.reversed) {
-      final committer = commit.committer ?? person;
-      tip = write(
-        GitCommit(
-          tree: GitObjectId.fromHex(commit.tree),
-          parents: [tip],
-          author: commit.author ?? committer,
-          committer: committer,
-          message: commit.message.endsWith('\n')
-              ? commit.message
-              : '${commit.message}\n',
-        ),
-      );
-    }
-
-    final result = await remote.push([
-      GitRefUpdate(ref, oldId: headId, newId: tip),
-    ], gitWritePack(objects));
-    if (result.ok) {
-      return TomSecretsCompactionResult(
-        oldHead: head,
-        newHead: tip.hex,
-        root: root.hex,
-        kept: line.length,
-        compacted: true,
-      );
-    }
-    final current = (await remote.listPushRefs()).refs[ref];
-    if (result.unpackError != null || current == headId) {
-      throw TomSecretsCompactionException('the remote refused it: $result');
-    }
+  } on GitCompactionException catch (e) {
+    throw e.race
+        ? TomSecretsCompactionException(
+            'saves landed during each of $maxAttempts attempts',
+            race: true,
+          )
+        : TomSecretsCompactionException(e.message);
   }
-  throw TomSecretsCompactionException(
-    'saves landed during each of $maxAttempts attempts',
-    race: true,
+  return TomSecretsCompactionResult(
+    oldHead: result.oldHead.hex,
+    newHead: result.newHead.hex,
+    root: result.root.hex,
+    kept: result.kept,
+    compacted: result.compacted,
+  );
+}
+
+/// [commit] as `tom_git` re-creates it. A reader that does not know who
+/// made a commit (or when) leaves it to [fallback], the compacting device
+/// now: such a commit is never older than the window, so it is kept, and
+/// it is re-created with [fallback] as its committer (and author, when that
+/// is unknown too). Its message ends with a line break, as git writes it.
+GitCommit _gitCommit(TomSecretsCommit commit, GitPerson fallback) {
+  final committer = commit.committer ?? fallback;
+  return GitCommit(
+    tree: GitObjectId.fromHex(commit.tree),
+    parents: [for (final p in commit.parents) GitObjectId.fromHex(p)],
+    author: commit.author ?? committer,
+    committer: committer,
+    message: commit.message.endsWith('\n')
+        ? commit.message
+        : '${commit.message}\n',
   );
 }
 

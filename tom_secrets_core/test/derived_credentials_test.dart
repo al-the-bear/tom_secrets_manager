@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// Derived credentials (protocol.md 5.2, decision 78): SigV4 and RS256
-/// against their published test vectors (AWS's SigV4 test suite, RFC 7515
-/// Appendix A.2), a source entry's fields, the deriver against fake STS and
-/// GitHub endpoints (the request it signs, the answer, failing closed) and
-/// the cache. Demo data and published demo keys only.
+/// Derived credentials (protocol.md 5.2, decision 78): a source entry's
+/// fields, the deriver against fake STS and GitHub endpoints (the request it
+/// signs, the App's JWT, the answer, failing closed with tsm's messages) and
+/// the cache. SigV4 and RS256 themselves are tom_core_cloud_credentials' and
+/// tom_github_api's, checked there against their published vectors. Demo
+/// data and published demo keys only.
 library;
 
 import 'dart:convert';
@@ -15,145 +16,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pointycastle/export.dart' as pc;
 import 'package:test/test.dart';
+import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 import 'support/rfc7515_key.dart';
 import 'support/vaults.dart';
 
 void main() {
-  group('SigV4 (AWS SigV4 test suite)', () {
-    final time = DateTime.utc(2015, 8, 30, 12, 36);
-    const id = 'AKIDEXAMPLE';
-    const secret = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
-
-    test('get-vanilla', () {
-      final s = tomSecretsSigV4(
-        method: 'GET',
-        path: '/',
-        headers: {
-          'Host': 'example.amazonaws.com',
-          'X-Amz-Date': tomSecretsAmzDate(time),
-        },
-        accessKeyId: id,
-        secretAccessKey: secret,
-        region: 'us-east-1',
-        service: 'service',
-        time: time,
-      );
-      expect(
-        s.canonicalRequest,
-        'GET\n/\n\nhost:example.amazonaws.com\nx-amz-date:20150830T123600Z\n'
-        '\nhost;x-amz-date\n'
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      );
-      expect(
-        s.stringToSign,
-        'AWS4-HMAC-SHA256\n20150830T123600Z\n'
-        '20150830/us-east-1/service/aws4_request\n'
-        'bb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63',
-      );
-      expect(
-        s.authorization,
-        'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/'
-        'aws4_request, SignedHeaders=host;x-amz-date, '
-        'Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d'
-        '763fbf31',
-      );
-    });
-
-    test('post-x-www-form-urlencoded', () {
-      final s = tomSecretsSigV4(
-        method: 'POST',
-        path: '/',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Host': 'example.amazonaws.com',
-          'X-Amz-Date': '20150830T123600Z',
-        },
-        body: utf8.encode('Param1=value1'),
-        accessKeyId: id,
-        secretAccessKey: secret,
-        region: 'us-east-1',
-        service: 'service',
-        time: time,
-      );
-      expect(
-        s.canonicalRequest.split('\n').last,
-        '9095672bbd1f56dfc5b65f3e153adc8731a4a654192329106275f4c7b24d0b6e',
-      );
-      expect(
-        s.authorization,
-        endsWith(
-          'SignedHeaders=content-type;host;x-amz-date, '
-          'Signature=ff11897932ad3f4e8b18135d722051e5ac45fc38421b1da7b9d196a0'
-          'fe09473a',
-        ),
-      );
-    });
-  });
-
-  group('RS256 (RFC 7515 A.2)', () {
-    test('the example JWS', () async {
-      final key = await TomSecretsSshPrivateKey.decode(
-        utf8.encode(rfc7515Pem()),
-      );
-      final jws = await tomSecretsJwtRs256(
-        key,
-        header: '{"alg":"RS256"}',
-        payload:
-            '{"iss":"joe",\r\n "exp":1300819380,\r\n '
-            '"http://example.com/is_root":true}',
-      );
-      expect(
-        jws,
-        'eyJhbGciOiJSUzI1NiJ9'
-        '.'
-        'eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFt'
-        'cGxlLmNvbS9pc19yb290Ijp0cnVlfQ'
-        '.'
-        'cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7'
-        'AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4'
-        'BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K'
-        '0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqv'
-        'hJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrB'
-        'p0igcN_IoypGlUPQGe77Rw',
-      );
-      key.dispose();
-    });
-
-    test('a GitHub App JWT: issued a minute back, 9 minutes ahead, by the '
-        'App, verifying under its public key', () async {
-      final now = DateTime.utc(2026, 12, 5, 12);
-      final jwt = await tomSecretsGitHubAppJwt(
-        appId: '123456',
-        pem: utf8.encode(rfc7515Pem()),
-        now: now,
-      );
-      final parts = jwt.split('.');
-      Object? json(String s) => jsonDecode(
-        utf8.decode(base64Url.decode(s.padRight((s.length + 3) ~/ 4 * 4, '='))),
-      );
-      expect(json(parts[0]), {'alg': 'RS256', 'typ': 'JWT'});
-      final seconds = now.millisecondsSinceEpoch ~/ 1000;
-      expect(json(parts[1]), {
-        'iat': seconds - 60,
-        'exp': seconds + 540,
-        'iss': '123456',
-      });
-      expect(_verifies(jwt), isTrue);
-      await expectLater(
-        tomSecretsGitHubAppJwt(
-          appId: '1',
-          pem: utf8.encode('no key'),
-          now: now,
-        ),
-        throwsA(
-          isA<TomSecretsDeriveException>().having((e) => e.config, 'c', true),
-        ),
-      );
-    });
-  });
-
   group('a source entry', () {
     test('AWS: the mark, the defaults, the bounds', () {
       final v = DemoVault();
@@ -303,22 +172,26 @@ void main() {
         'DurationSeconds': '900',
       });
       // The signature is the one SigV4 gives for exactly this request.
-      final expected = tomSecretsSigV4(
-        method: 'POST',
-        path: '/',
-        headers: {
-          'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
-          'host': '127.0.0.1:9',
-          'x-amz-date': '20261205T120000Z',
-        },
-        body: seen.bodyBytes,
-        accessKeyId: 'AKIADEMO',
-        secretAccessKey: 'demo-secret',
-        region: 'us-east-1',
-        service: 'sts',
-        time: now,
-      );
-      expect(seen.headers['authorization'], expected.authorization);
+      final expected =
+          const TomAwsV4Signer(
+            credentials: TomAwsCredentials(
+              accessKeyId: 'AKIADEMO',
+              secretAccessKey: 'demo-secret',
+            ),
+            region: 'us-east-1',
+            service: 'sts',
+          ).signedHeaders(
+            method: 'POST',
+            uri: Uri.parse('http://127.0.0.1:9/'),
+            headers: const {
+              'content-type':
+                  'application/x-www-form-urlencoded; charset=utf-8',
+            },
+            payloadHash: TomAwsV4Signer.hashPayload(seen.bodyBytes),
+            now: now,
+          );
+      expect(seen.headers['x-amz-date'], '20261205T120000Z');
+      expect(seen.headers['authorization'], expected['authorization']);
       expect(seen.headers['authorization'], isNot(contains('demo-secret')));
     });
 
@@ -348,6 +221,35 @@ void main() {
         'DurationSeconds': '3600',
       });
     });
+
+    test(
+      'AWS: the global endpoint, or the region named on the source',
+      () async {
+        final seen = <Uri>[];
+        final deriver = TomSecretsDeriver(
+          client: MockClient((r) async {
+            seen.add(r.url);
+            return http.Response(stsAnswer, 200);
+          }),
+          now: () => now,
+        );
+        for (final region in [null, 'us-east-1', 'eu-central-1']) {
+          await deriver.derive(
+            TomSecretsAwsSource(
+              accessKeyId: 'AKIADEMO',
+              secretAccessKey: 'demo-secret',
+              region: region,
+            ),
+            sessionName: 's',
+          );
+        }
+        expect(seen, [
+          Uri.parse('https://sts.amazonaws.com/'),
+          Uri.parse('https://sts.us-east-1.amazonaws.com/'),
+          Uri.parse('https://sts.eu-central-1.amazonaws.com/'),
+        ]);
+      },
+    );
 
     test('GitHub: the token from a JWT, narrowed', () async {
       late http.Request seen;
@@ -384,24 +286,112 @@ void main() {
       );
       final auth = seen.headers['authorization']!;
       expect(auth, startsWith('Bearer '));
-      expect(_verifies(auth.substring(7)), isTrue);
+      final jwt = auth.substring(7);
+      expect(_verifies(jwt), isTrue);
+      // The App's JWT: issued a minute back, 9 minutes ahead, by the App.
+      final parts = jwt.split('.');
+      Object? json(String s) => jsonDecode(
+        utf8.decode(base64Url.decode(s.padRight((s.length + 3) ~/ 4 * 4, '='))),
+      );
+      expect(json(parts[0]), {'alg': 'RS256', 'typ': 'JWT'});
+      final seconds = now.millisecondsSinceEpoch ~/ 1000;
+      expect(json(parts[1]), {
+        'iat': seconds - 60,
+        'exp': seconds + 540,
+        'iss': '123456',
+      });
       expect(jsonDecode(seen.body), {
         'repositories': ['tom_core'],
         'permissions': {'contents': 'read'},
       });
     });
 
-    test('fails closed: unreachable, refused, no credentials', () async {
-      for (final client in [
-        MockClient((_) async => throw const SocketLikeException()),
-        MockClient(
-          (_) async => http.Response(
-            '<ErrorResponse><Error><Code>AccessDenied</Code></Error>'
-            '</ErrorResponse>',
-            403,
+    test('GitHub: a key that does not read is the source\'s fault', () async {
+      var calls = 0;
+      final deriver = TomSecretsDeriver(
+        client: MockClient((_) async {
+          calls++;
+          return http.Response('{}', 201);
+        }),
+        githubApi: Uri.parse('http://127.0.0.1:9/'),
+        now: () => now,
+      );
+      await expectLater(
+        deriver.derive(
+          TomSecretsGitHubAppSource(
+            appId: '1',
+            installationId: '2',
+            privateKey: Uint8List.fromList(utf8.encode('no key')),
           ),
+          sessionName: 's',
         ),
-        MockClient((_) async => http.Response('<x/>', 200)),
+        throwsA(
+          isA<TomSecretsDeriveException>()
+              .having((e) => e.config, 'config', true)
+              .having(
+                (e) => e.message,
+                'message',
+                'github-app.pem holds no readable private key',
+              ),
+        ),
+      );
+      expect(calls, 0, reason: 'nothing is asked of GitHub');
+    });
+
+    test('AWS: a session name STS takes no part of is refused as STS refuses '
+        'it, without asking', () async {
+      var calls = 0;
+      final deriver = TomSecretsDeriver(
+        client: MockClient((_) async {
+          calls++;
+          return http.Response(stsAnswer, 200);
+        }),
+        stsEndpoint: Uri.parse('http://127.0.0.1:9/'),
+        now: () => now,
+      );
+      await expectLater(
+        deriver.derive(aws, sessionName: 's'),
+        throwsA(
+          isA<TomSecretsDeriveException>()
+              .having((e) => e.config, 'config', false)
+              .having(
+                (e) => e.message,
+                'message',
+                'STS refused: ValidationError',
+              ),
+        ),
+      );
+      expect(calls, 0);
+    });
+
+    test('fails closed: unreachable, refused, no credentials', () async {
+      for (final (client, stsMessage, githubMessage) in [
+        (
+          MockClient((_) async => throw const SocketLikeException()),
+          'STS could not be reached',
+          'GitHub could not be reached',
+        ),
+        (
+          MockClient(
+            (_) async => http.Response(
+              '<ErrorResponse><Error><Code>AccessDenied</Code></Error>'
+              '</ErrorResponse>',
+              403,
+            ),
+          ),
+          'STS refused: AccessDenied',
+          'GitHub refused the token: HTTP 403',
+        ),
+        (
+          MockClient((_) async => http.Response('<x/>', 403)),
+          'STS refused: HTTP 403',
+          'GitHub refused the token: HTTP 403',
+        ),
+        (
+          MockClient((_) async => http.Response('<x/>', 200)),
+          'STS answered no credentials',
+          'GitHub answered no token',
+        ),
       ]) {
         final deriver = TomSecretsDeriver(
           client: client,
@@ -410,13 +400,11 @@ void main() {
           now: () => now,
         );
         await expectLater(
-          deriver.derive(aws, sessionName: 's'),
+          deriver.derive(aws, sessionName: 'tsm-h-p'),
           throwsA(
-            isA<TomSecretsDeriveException>().having(
-              (e) => e.config,
-              'config',
-              false,
-            ),
+            isA<TomSecretsDeriveException>()
+                .having((e) => e.config, 'config', false)
+                .having((e) => e.message, 'message', stsMessage),
           ),
         );
         await expectLater(
@@ -428,7 +416,11 @@ void main() {
             ),
             sessionName: 's',
           ),
-          throwsA(isA<TomSecretsDeriveException>()),
+          throwsA(
+            isA<TomSecretsDeriveException>()
+                .having((e) => e.config, 'config', false)
+                .having((e) => e.message, 'message', githubMessage),
+          ),
         );
       }
       final refused = TomSecretsDeriver(
@@ -442,7 +434,7 @@ void main() {
         stsEndpoint: Uri.parse('http://127.0.0.1:9/'),
       );
       await expectLater(
-        refused.derive(aws, sessionName: 's'),
+        refused.derive(aws, sessionName: 'tsm-h-p'),
         throwsA(
           isA<TomSecretsDeriveException>().having(
             (e) => e.message,

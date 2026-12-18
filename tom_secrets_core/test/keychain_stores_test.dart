@@ -62,7 +62,7 @@ void main() {
         0,
       );
       final store = TomSecretsKeychainBundleStore(
-        TomSecretsKeychainBundle(
+        tomSecretsKeychainItem(
           account: tomSecretsServiceKeychainAccount(dir.path),
           label: 'demo',
           keychainPath: keychain,
@@ -74,7 +74,7 @@ void main() {
       expect(
         await store.migrate(
           (h) => !tomSecretsIsAdminProgramHandle(h),
-          legacy: TomSecretsLegacyKeychain(keychainPath: keychain),
+          legacy: tomSecretsLegacyKeychain(keychainPath: keychain),
         ),
         ['tsm.repository-key.0123'],
       );

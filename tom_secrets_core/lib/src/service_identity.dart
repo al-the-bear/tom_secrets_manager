@@ -9,15 +9,21 @@
 /// this process ([TomSecretsPqcIdentityCrypto]) or, for `tsm`, by the
 /// service executable's helper mode ([tomSecretsIdentityHelperAnswer]).
 /// The formats, the pins and the decision are `tom_secrets_client`'s
-/// (`admin.dart`), which links no post-quantum code.
+/// (`admin.dart`), which links no post-quantum code. The algorithms are the
+/// framework's server identity algorithm (`tom_core_pqc`'s
+/// `TomPqcServerIdentity`, `TomPqcServerIdentityCrypto`,
+/// `TomPqcOneTimeKey`); the key file, its secret stores and rotation stay
+/// tsm's.
 library;
 
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:tom_core_kernel/tom_core_kernel.dart'
+    show TomServerIdentitySigningKey;
+import 'package:tom_core_pqc/tom_core_pqc.dart';
 import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
-import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secrets_client/admin.dart';
 
 /// The file of the service's identity key in its data directory.
@@ -27,10 +33,14 @@ const String tomSecretsServiceIdentityFile = tomSecretsServiceIdentityFileName;
 /// key that many rotations back still follows to the current one.
 const int tomSecretsIdentityChangesKept = 8;
 
-/// The identity primitives run in this process.
+/// The identity primitives run in this process: the framework's
+/// ([TomPqcServerIdentityCrypto]) behind tsm's interface.
 final class TomSecretsPqcIdentityCrypto implements TomSecretsIdentityCrypto {
   /// The primitives.
   const TomSecretsPqcIdentityCrypto();
+
+  static const TomPqcServerIdentityCrypto _crypto =
+      TomPqcServerIdentityCrypto();
 
   @override
   Future<bool> verify({
@@ -38,22 +48,17 @@ final class TomSecretsPqcIdentityCrypto implements TomSecretsIdentityCrypto {
     required Uint8List message,
     required Uint8List signature,
     required Uint8List context,
-  }) => MlDsa65Ed25519.verify(message, signature, publicKey, context: context);
+  }) => _crypto.verify(
+    publicKey: publicKey,
+    message: message,
+    signature: signature,
+    context: context,
+  );
 
   @override
   Future<({Uint8List ciphertext, Uint8List sharedSecret})> encapsulate(
     Uint8List publicKey,
-  ) async {
-    final sealed = await MlKem768X25519.encapsulate(publicKey);
-    try {
-      return (
-        ciphertext: sealed.ciphertext,
-        sharedSecret: sealed.sharedSecret.extractBytes(),
-      );
-    } finally {
-      sealed.sharedSecret.dispose();
-    }
-  }
+  ) => _crypto.encapsulate(publicKey);
 }
 
 /// One request of the identity helper mode answered: `verify`
@@ -142,7 +147,9 @@ final class TomSecretsServiceIdentityKey {
        _sealed = sealed,
        _kept = kept;
 
-  final MlDsa65Ed25519KeyPair _pair;
+  final TomServerIdentitySigningKey _pair;
+
+  static const TomPqcServerIdentity _algorithm = TomPqcServerIdentity();
   final File? _file;
   final TomSecretsIdentitySecretStore? _store;
   // What the file records of the secret when a store keeps it.
@@ -174,7 +181,7 @@ final class TomSecretsServiceIdentityKey {
   /// directory).
   static Future<TomSecretsServiceIdentityKey> generate({DateTime? now}) async =>
       TomSecretsServiceIdentityKey._(
-        await MlDsa65Ed25519.generateKeyPair(),
+        await _algorithm.generate(),
         (now ?? DateTime.now()).toUtc(),
         const [],
         null,
@@ -239,7 +246,7 @@ final class TomSecretsServiceIdentityKey {
       return moved;
     }
     final key = TomSecretsServiceIdentityKey._(
-      await MlDsa65Ed25519.generateKeyPair(),
+      await _algorithm.generate(),
       (now ?? DateTime.now()).toUtc(),
       const [],
       file,
@@ -289,11 +296,9 @@ final class TomSecretsServiceIdentityKey {
         file.path,
       );
     }
-    final MlDsa65Ed25519KeyPair pair;
+    final TomServerIdentitySigningKey pair;
     try {
-      pair = await MlDsa65Ed25519.keyPairFromSecretKey(
-        SecretBytes.fromBytes(secret),
-      );
+      pair = await _algorithm.fromSecretKey(secret);
     } on Object {
       throw FileSystemException(
         'the service\'s identity key cannot be read',
@@ -327,7 +332,7 @@ final class TomSecretsServiceIdentityKey {
     if (file == null) return;
     final store = _store;
     if (store != null) {
-      final secret = _pair.secretKey.extractBytes();
+      final secret = _pair.extractSecretKey();
       try {
         final sealed = await store.seal(secret, file);
         _writeFile(file, {...sealed, 'store': store.name});
@@ -353,7 +358,7 @@ final class TomSecretsServiceIdentityKey {
 
   void _writeFile(File file, Map<String, Object?>? sealed) {
     file.parent.createSync(recursive: true);
-    final secret = sealed == null ? _pair.secretKey.extractBytes() : null;
+    final secret = sealed == null ? _pair.extractSecretKey() : null;
     final temp = File('${file.path}.tmp');
     try {
       temp.writeAsStringSync(
@@ -379,7 +384,7 @@ final class TomSecretsServiceIdentityKey {
 
   /// The composite signature of [message] with [context].
   Future<Uint8List> sign(Uint8List message, Uint8List context) =>
-      MlDsa65Ed25519.sign(message, _pair.secretKey, context: context);
+      _pair.sign(message, context);
 
   /// What the service answers an `identify` with: its key, a new
   /// [oneTimeKey]'s public key, the signature over the exchange and the
@@ -418,7 +423,7 @@ final class TomSecretsServiceIdentityKey {
     String? kept,
     DateTime? now,
   }) async {
-    final next = await MlDsa65Ed25519.generateKeyPair();
+    final next = await _algorithm.generate();
     final statement = TomSecretsIdentityChange(
       from: publicKey,
       to: next.publicKey,
@@ -460,7 +465,7 @@ final class TomSecretsServiceIdentityKey {
   /// open before the unlock, behind the same boundary as this key (the
   /// remote admin state, protocol.md 6.9). A rotated key derives another.
   Uint8List deriveKey(String label) {
-    final secret = _pair.secretKey.extractBytes();
+    final secret = _pair.extractSecretKey();
     try {
       return TomHkdf.sha256.derive(
         secret,
@@ -478,33 +483,6 @@ final class TomSecretsServiceIdentityKey {
 }
 
 /// The one-time key of one admin connection: a claim's secrets are sealed
-/// to it, and only the process that made it opens them.
-final class TomSecretsOneTimeKey {
-  TomSecretsOneTimeKey._(this._pair);
-
-  final MlKem768X25519KeyPair _pair;
-
-  /// A new key pair.
-  static Future<TomSecretsOneTimeKey> generate() async =>
-      TomSecretsOneTimeKey._(await MlKem768X25519.generateKeyPair());
-
-  /// The public key.
-  Uint8List get publicKey => _pair.publicKey;
-
-  /// The shared secret of [ciphertext] (32 bytes), for
-  /// `tomSecretsOpenClaim`.
-  Future<Uint8List> decapsulate(Uint8List ciphertext) async {
-    final secret = await MlKem768X25519.decapsulate(
-      ciphertext,
-      _pair.secretKey,
-    );
-    try {
-      return secret.extractBytes();
-    } finally {
-      secret.dispose();
-    }
-  }
-
-  /// Wipes the secret key.
-  void dispose() => _pair.secretKey.dispose();
-}
+/// to it, and only the process that made it opens them (`generate`,
+/// `publicKey`, `decapsulate`, `dispose`).
+typedef TomSecretsOneTimeKey = TomPqcOneTimeKey;

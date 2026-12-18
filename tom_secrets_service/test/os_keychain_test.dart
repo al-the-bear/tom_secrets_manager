@@ -30,7 +30,12 @@ void main() {
   });
 
   test('the OS keychain of this machine keeps the device key', () async {
-    final store = TomDesktopSecretStore(service: 'tom-secrets-manager-test');
+    final store = TomDesktopSecretStore(
+      service: 'tom-secrets-manager-test',
+      // The `security` items, as this test always kept: no program item of
+      // a test's service is left in the login keychain.
+      macSecurityCommand: true,
+    );
     if (!await store.isAvailable()) {
       markTestSkipped('no keychain answers in this session');
       return;

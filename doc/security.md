@@ -171,8 +171,10 @@ the product trusts `/usr/bin/security`: the items an older version made
 with it are moved and deleted. The First run hands the secrets it makes to
 the service (`keychain.take`); the app keeps none of the service's.
 On Linux and Windows the keychain is per user, not per program: the
-user's own programs read it. (`client/admin/mac_keychain.dart`,
-`service/service_keychain.dart`, configuration.md, The keychain.)
+user's own programs read it. (`tom_core_storage`'s `io/mac_keychain.dart`
+under `client/admin/keychain_names.dart`'s names,
+`core/keychain_stores.dart`, `service/service_keychain.dart`,
+configuration.md, The keychain.)
 
 This diagram shows which key opens which.
 
@@ -551,7 +553,8 @@ process of the user reads its memory, and Linux then hides its executable
 socket and user checks hold and the executable cannot be compared; a peer
 whose executable can be read must match. What tells the service apart from
 any other process of the user there is its identity key.
-(`client/admin/service_trust.dart`, `protocol.md` 6.0.)
+(`client/admin/service_trust.dart` over `tom_local_service`'s
+`service_trust.dart` and `peer_check.dart`, `protocol.md` 6.0.)
 
 ### Who answers a client
 
@@ -635,7 +638,8 @@ show too. The words, compared once, are the one check a person makes.
 `tsm` links no post-quantum code. The signature check and the encapsulation
 are run for it by the service executable beside it (its helper mode); the
 password never passes the helper. (`client/admin/service_identity.dart`,
-`core/service_identity.dart`, `protocol.md` 6.1, 6.2.)
+`core/service_identity.dart` over `tom_core_pqc`'s server identity
+algorithm, `protocol.md` 6.1, 6.2.)
 
 ### Where the identity key is kept
 
@@ -2071,7 +2075,8 @@ before, and daily once due. (`core/device_settings.dart`,
   dumpable on Linux; on Windows it sets the error mode and a process DACL
   that refuses memory read and write to all but SYSTEM; on macOS it calls
   `ptrace(PT_DENY_ATTACH)`. The macOS app is built with the hardened
-  runtime. (`service/hardening.dart`.)
+  runtime. (`tom_local_service`'s `hardening.dart`, through
+  `client/hardening.dart`.)
 - **A server requires it.** A server (server mode) on the `production`
   profile refuses to unlock, and stops, while core dumps are on or another
   process of the user could attach (Linux: not dumpable failed and the
@@ -2089,8 +2094,8 @@ before, and daily once due. (`core/device_settings.dart`,
   shown beside it on the Pairing screen. What it cannot do: root, or a
   kernel debugger, still reads the memory of any process; a desktop's
   service is held to none of it, since a user's session cannot always
-  give it. (`service/hardening.dart`, `service/service.dart`
-  `hardeningGaps`.)
+  give it. (`tom_local_service`'s `hardening.dart`, through
+  `client/hardening.dart`; `service/service.dart` `hardeningGaps`.)
 - **The data directory is the user's alone** (a Windows system install's:
   its service account's, above). It holds the device
   settings container, the service's identity key (`service-identity.json`;
@@ -2103,7 +2108,8 @@ before, and daily once due. (`core/device_settings.dart`,
   logs `data_directory_tightened`, and refuses one another user owns or
   one it cannot tighten (exit code 8, `data_directory`). On Linux and
   macOS it also sets its umask to 077, so every file it writes is 0600.
-  (`client/admin/data_directory.dart`, `service/hardening.dart`,
+  (`client/admin/data_directory.dart` over `tom_local_service`'s
+  `data_directory.dart`, `client/hardening.dart`,
   `core/first_run.dart`.)
 - **Logs without values.** The operational log never holds a value,
   password, key or token; an exception is logged by its type and code,

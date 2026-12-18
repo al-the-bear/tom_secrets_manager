@@ -70,7 +70,7 @@ Future<TomSecretStore> tomSecretsServiceKeychain(
     );
   }
   final store = TomSecretsKeychainBundleStore(
-    TomSecretsKeychainBundle(
+    tomSecretsKeychainItem(
       account: tomSecretsServiceKeychainAccount(dataDirectory),
       label: tomSecretsServiceKeychainLabel,
       // A scratch installation's keychain file (TSM_KEYCHAIN), never for

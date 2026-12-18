@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0
+
+- **On tom_core's packages, every format unchanged:**
+  - derived credentials: STS `AssumeRole` / `GetSessionToken` through
+    `tom_core_cloud_credentials`' `TomAwsSts` (SigV4 `TomAwsV4Signer`), the
+    GitHub App's installation token through `tom_github_api`'s
+    `GitHubAppClient` and `GitHubAppJwt`; the credentials, cache and
+    failures in tsm's words as before;
+  - compaction: `tomSecretsCompact` runs `tom_git`'s
+    `gitCompactRemoteBranch` (tsm keeps its workflow, settings, trailers
+    and messages);
+  - the service's identity key and one-time keys: `tom_core_pqc`'s server
+    identity algorithm (`TomPqcServerIdentity`,
+    `TomPqcServerIdentityCrypto`); `TomSecretsOneTimeKey` is a typedef of
+    `TomPqcOneTimeKey`;
+  - the macOS keychain item: `tom_core_storage`'s `TomMacKeychainItem` and
+    `TomMacLegacyKeychain` under the product's names
+    (`tomSecretsKeychainItem`, `tomSecretsLegacyKeychain`);
+    `TomSecretsKeychainBundleStore` takes a `TomMacKeychainItem`, and
+    `tomSecretsDeleteDataDirectoryKeychainItems` moved here from
+    `tom_secrets_client`.
+- Removed: `TomSecretsSigV4`, `tomSecretsSigV4`, `tomSecretsAmzDate`,
+  `tomSecretsJwtRs256`, `tomSecretsGitHubAppJwt`.
+- On `tom_secrets_client` 0.3.0.
+
 ## 0.4.0
 
 - The relay server's client is `tom_core_relay_client`'s: `TomSecretsServerRelay`

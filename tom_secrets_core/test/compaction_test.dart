@@ -598,6 +598,53 @@ void main() {
       expect(server.requests['push'], 2);
     });
 
+    test('saves landing during every attempt: it gives up as a race; a '
+        'branch the remote does not have is named', () async {
+      await commitAt(server.repository, {'vaults/fleet.kdbx': 'v0'}, 9);
+      await commitAt(server.repository, {'vaults/fleet.kdbx': 'v1'}, 5);
+      server.beforePush = () async {
+        await commitAt(server.repository, {'vaults/fleet.kdbx': 'saved'}, 0);
+      };
+      await expectLater(
+        tomSecretsCompact(
+          remote: remote,
+          reader: reader(),
+          branch: 'main',
+          device: 'mbp',
+          now: now,
+          maxAttempts: 2,
+        ),
+        throwsA(
+          isA<TomSecretsCompactionException>()
+              .having((e) => e.race, 'race', isTrue)
+              .having(
+                (e) => e.message,
+                'message',
+                'saves landed during each of 2 attempts',
+              ),
+        ),
+      );
+      expect(server.requests['push'], 2);
+      await expectLater(
+        tomSecretsCompact(
+          remote: remote,
+          reader: reader(),
+          branch: 'other',
+          device: 'mbp',
+          now: now,
+        ),
+        throwsA(
+          isA<TomSecretsCompactionException>()
+              .having((e) => e.race, 'race', isFalse)
+              .having(
+                (e) => e.message,
+                'message',
+                'the remote has no branch other',
+              ),
+        ),
+      );
+    });
+
     test('a github: vault\'s remote: the repository over smart HTTP, the '
         'token as x-access-token', () async {
       final remote = tomSecretsGitHubRemote(

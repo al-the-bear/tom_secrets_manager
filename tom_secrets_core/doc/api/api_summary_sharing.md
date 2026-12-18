@@ -1787,9 +1787,7 @@ Short-lived credentials derived from a source entry (protocol.md 5.2, decision 7
 - `TomSecretsGitHubAppSource({appId, installationId, privateKey, repositories, permissions})`: the App's id, the installation, its private key (PEM) and the narrowing.
 - `TomSecretsDerivedCredential({kind, value, expires})`: what the program gets (AWS: the `credential_process` JSON; GitHub: the token) and when it stops working.
 - `tomSecretsDerivationSessionName(host, program)` → `String`: `tsm-<host>-<program>` in the characters STS takes, at most 64.
-- `TomSecretsSigV4` (typedef `({canonicalRequest, stringToSign, authorization})`); `tomSecretsSigV4({method, path, query, headers, body, accessKeyId, secretAccessKey, region, service, time})` → `TomSecretsSigV4` (AWS Signature Version 4); `tomSecretsAmzDate(time)` → `String`.
-- `tomSecretsJwtRs256(key, {payload, header})` → `Future<String>`: a JWT signed with RS256 by an RSA `TomSecretsSshPrivateKey`; `tomSecretsGitHubAppJwt({appId, pem, now})` → `Future<String>`: a GitHub App's JWT (issued a minute back, 9 minutes ahead).
-- `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`: `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS `AssumeRole` / `GetSessionToken`, or GitHub's installation token); throws `TomSecretsDeriveException`.
+- `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`: `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS `AssumeRole` / `GetSessionToken` through `tom_core_cloud_credentials`' `TomAwsSts`, signed with SigV4; or GitHub's installation token through `tom_github_api`'s `GitHubAppClient`, from the App's RS256 JWT); throws `TomSecretsDeriveException`.
 - `TomSecretsDerivationCache({now})`: `margin` (5 minutes), `key(program, store, entry)`, `get(key)` (null within `margin` of the expiry), `put(key, credential)`, `clear()`, `length`.
 
 ### The audit chain

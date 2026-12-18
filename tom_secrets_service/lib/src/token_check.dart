@@ -10,28 +10,22 @@
 /// (`GitHub-Authentication-Token-Expiration`).
 library;
 
-import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
-import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_github_api/tom_github_api.dart';
 
-/// Why a token was refused.
-enum TomSecretsTokenProblem {
-  /// GitHub refused the token: mistyped, expired or revoked (401).
-  refused,
+/// Why a token was refused: the token is not granted the repository
+/// ([GitHubTokenProblem.noAccess]), may not write there
+/// ([GitHubTokenProblem.readOnly]), is refused by GitHub
+/// ([GitHubTokenProblem.refused]), or GitHub could not be reached
+/// ([GitHubTokenProblem.unreachable]).
+typedef TomSecretsTokenProblem = GitHubTokenProblem;
 
-  /// The token does not see the repository (404): it is not granted it.
-  noAccess,
-
-  /// The token sees the repository but may not write to it (403/404 on the
-  /// branch).
-  readOnly,
-
-  /// GitHub could not be reached.
-  unreachable,
-}
+/// The prefix of the short-lived branch a write check creates and deletes:
+/// the vault repositories' only workflow runs on a schedule or by hand, so
+/// the branch starts nothing.
+const String tomSecretsTokenCheckBranchPrefix = 'tsm-token-check-';
 
 /// A token [check] refused.
 final class TomSecretsTokenCheckException implements Exception {
@@ -58,8 +52,9 @@ final class TomSecretsTokenCheckException implements Exception {
 
 /// Checks [token] against the repository [owner]/[repository] on the GitHub
 /// API at [baseUrl]: it sees the repository and can create and delete a
-/// branch there. Answers the expiry GitHub reported (null: none, a token
-/// that does not expire). Throws [TomSecretsTokenCheckException].
+/// branch there ([GitHubTokenCheck.requireWrite]). Answers the expiry GitHub
+/// reported (null: none, a token that does not expire). Throws
+/// [TomSecretsTokenCheckException].
 Future<DateTime?> tomSecretsCheckGitHubToken({
   required String owner,
   required String repository,
@@ -68,113 +63,89 @@ Future<DateTime?> tomSecretsCheckGitHubToken({
   http.Client? client,
 }) async {
   final transport = client ?? http.Client();
-  DateTime? expiry;
-  final base = baseUrl.endsWith('/')
-      ? baseUrl.substring(0, baseUrl.length - 1)
-      : baseUrl;
-  final repo = '$base/repos/$owner/$repository';
-  final headers = {
-    'Authorization': 'Bearer $token',
-    'Accept': 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
-
-  Future<_Answer> send(String method, String url, [Object? body]) async {
-    final request = _request(method, url, headers, body);
-    final http.StreamedResponse streamed;
-    try {
-      streamed = await transport.send(request);
-    } on SocketException catch (e) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.unreachable,
-        'GitHub could not be reached: ${e.message}',
-      );
-    } on http.ClientException catch (e) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.unreachable,
-        'GitHub could not be reached: $e',
-      );
-    }
-    final header = streamed.headers[tomSecretsTokenExpirationHeader];
-    if (header != null) expiry = tomSecretsParseTokenExpiration(header);
-    final text = await streamed.stream.bytesToString();
-    if (streamed.statusCode == 401) {
-      throw const TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.refused,
-        'GitHub refused the token: it may be mistyped, expired or revoked.',
-      );
-    }
-    return _Answer(streamed.statusCode, text);
-  }
-
+  final recorder = _Recorder(transport);
+  final check = _check(token, baseUrl, recorder);
   try {
-    final about = await send('GET', repo);
-    if (about.status == 404 || about.status == 403) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.noAccess,
-        'The token does not see $owner/$repository: grant it this '
-        'repository.',
-      );
-    }
-    _expectOk(about, 'reading $owner/$repository');
-    final branch = (about.json as Map)['default_branch'] as String;
-    final ref = await send('GET', '$repo/git/ref/heads/$branch');
-    _expectOk(ref, 'reading the branch $branch');
-    final sha = (((ref.json as Map)['object'] as Map)['sha']) as String;
-    final random = Random.secure();
-    final probe =
-        'tsm-token-check-'
-        '${List.generate(6, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
-    final created = await send('POST', '$repo/git/refs', {
-      'ref': 'refs/heads/$probe',
-      'sha': sha,
-    });
-    if (created.status == 403 || created.status == 404) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.readOnly,
-        'The token may read $owner/$repository but not write to it: give '
-        'it the permission Contents: Read and write.',
-      );
-    }
-    _expectOk(created, 'creating the check branch');
-    final deleted = await send('DELETE', '$repo/git/refs/heads/$probe');
-    _expectOk(deleted, 'deleting the check branch $probe');
-    return expiry;
+    return (await check.requireWrite(owner, repository)).expiresAt;
+  } on GitHubTokenCheckException catch (e) {
+    throw recorder.refusal(e, '$owner/$repository');
   } finally {
     if (client == null) transport.close();
   }
 }
 
-http.Request _request(
-  String method,
-  String url,
-  Map<String, String> headers,
-  Object? body,
-) {
-  final request = http.Request(method, Uri.parse(url))..headers.addAll(headers);
-  if (body != null) {
-    request
-      ..headers['Content-Type'] = 'application/json'
-      ..body = jsonEncode(body);
+GitHubTokenCheck _check(String token, String baseUrl, http.Client client) =>
+    GitHubTokenCheck(
+      token: token,
+      baseUrl: baseUrl,
+      branchPrefix: tomSecretsTokenCheckBranchPrefix,
+      httpClient: client,
+    );
+
+/// The client a [GitHubTokenCheck] sends through, remembering the last
+/// request and the error that kept it from GitHub: tsm's refusals name the
+/// cause as tsm always has (a socket's own message, the step without the
+/// repository), and a failure that is not the network's goes on as it is.
+final class _Recorder extends http.BaseClient {
+  _Recorder(this._inner);
+
+  final http.Client _inner;
+
+  /// The last request sent.
+  http.BaseRequest? last;
+
+  /// The error sending [last] threw, with its stack.
+  (Object, StackTrace)? failed;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    last = request;
+    failed = null;
+    try {
+      return await _inner.send(request);
+    } on Object catch (e, stack) {
+      failed = (e, stack);
+      rethrow;
+    }
   }
-  return request;
-}
 
-void _expectOk(_Answer answer, String what) {
-  if (answer.status >= 200 && answer.status < 300) return;
-  throw TomSecretsTokenCheckException(
-    TomSecretsTokenProblem.unreachable,
-    'GitHub answered ${answer.status} while $what.',
-  );
-}
+  /// [e] in tsm's words; [slug] is the repository checked.
+  TomSecretsTokenCheckException refusal(
+    GitHubTokenCheckException e,
+    String slug,
+  ) {
+    if (failed case (final error, final stack)) {
+      return switch (error) {
+        SocketException() => TomSecretsTokenCheckException(
+          TomSecretsTokenProblem.unreachable,
+          'GitHub could not be reached: ${error.message}',
+        ),
+        http.ClientException() => TomSecretsTokenCheckException(
+          TomSecretsTokenProblem.unreachable,
+          'GitHub could not be reached: $error',
+        ),
+        _ => Error.throwWithStackTrace(error, stack),
+      };
+    }
+    return TomSecretsTokenCheckException(e.problem, switch (e.problem) {
+      TomSecretsTokenProblem.refused =>
+        'GitHub refused the token: it may be mistyped, expired or revoked.',
+      TomSecretsTokenProblem.noAccess =>
+        'The token does not see $slug: grant it this repository.',
+      TomSecretsTokenProblem.readOnly =>
+        'The token may read $slug but not write to it: give it the '
+            'permission Contents: Read and write.',
+      // `GitHub answered 500 while reading the branch main of o/r.`
+      TomSecretsTokenProblem.unreachable => e.message.replaceFirst(
+        RegExp(' (?:of|in) ${RegExp.escape(slug)}\\.\$'),
+        '.',
+      ),
+    });
+  }
 
-final class _Answer {
-  _Answer(this.status, this.text);
-
-  final int status;
-  final String text;
-
-  Object? get json => text.isEmpty ? null : jsonDecode(text);
+  /// Whether GitHub answered [e] (a status), rather than not being reached.
+  bool answered(GitHubTokenCheckException e) =>
+      failed == null && e.problem == TomSecretsTokenProblem.unreachable;
 }
 
 /// What [tomSecretsCheckServerToken] found about a server's own token
@@ -215,11 +186,14 @@ final class TomSecretsServerTokenReach {
 /// repositories and its control repository) it reaches, whether it reaches
 /// [primary] (the primary vault's repository), whether it can write (a
 /// short-lived branch created and deleted again in the first repository it
-/// reaches), and which other repositories GitHub lists for it
-/// (`/user/repos`, which lists a fine-grained token's own). Throws
-/// [TomSecretsTokenCheckException] for a token GitHub refuses or a GitHub
-/// that cannot be reached; everything else is in the answer, for the
-/// caller to decide.
+/// reaches; never in the primary's), and which other repositories GitHub
+/// lists for it. Throws [TomSecretsTokenCheckException] for a token GitHub
+/// refuses or a GitHub that cannot be reached; everything else is in the
+/// answer, for the caller to decide.
+///
+/// Each part is a [GitHubTokenCheck.reach] of its own, so that a status
+/// GitHub answers the primary's read or the write proof with is an answer
+/// (not reached, cannot write), as it is for tsm, not a failed check.
 Future<TomSecretsServerTokenReach> tomSecretsCheckServerToken({
   required String token,
   required List<String> repositories,
@@ -228,101 +202,52 @@ Future<TomSecretsServerTokenReach> tomSecretsCheckServerToken({
   http.Client? client,
 }) async {
   final transport = client ?? http.Client();
-  DateTime? expiry;
-  final base = baseUrl.endsWith('/')
-      ? baseUrl.substring(0, baseUrl.length - 1)
-      : baseUrl;
-  final headers = {
-    'Authorization': 'Bearer $token',
-    'Accept': 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
-
-  Future<_Answer> send(String method, String url, [Object? body]) async {
-    final http.StreamedResponse streamed;
-    try {
-      streamed = await transport.send(_request(method, url, headers, body));
-    } on SocketException catch (e) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.unreachable,
-        'GitHub could not be reached: ${e.message}',
-      );
-    } on http.ClientException catch (e) {
-      throw TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.unreachable,
-        'GitHub could not be reached: $e',
-      );
-    }
-    final header = streamed.headers[tomSecretsTokenExpirationHeader];
-    if (header != null) expiry = tomSecretsParseTokenExpiration(header);
-    final text = await streamed.stream.bytesToString();
-    if (streamed.statusCode == 401) {
-      throw const TomSecretsTokenCheckException(
-        TomSecretsTokenProblem.refused,
-        'GitHub refused the token: it may be mistyped, expired or revoked.',
-      );
-    }
-    return _Answer(streamed.statusCode, text);
-  }
-
+  final recorder = _Recorder(transport);
+  final check = _check(token, baseUrl, recorder);
   try {
-    final reached = <String>[];
-    final missing = <String>[];
-    final branches = <String, String>{};
-    for (final slug in repositories) {
-      final about = await send('GET', '$base/repos/$slug');
-      if (about.status == 404 || about.status == 403) {
-        missing.add(slug);
-        continue;
-      }
-      _expectOk(about, 'reading $slug');
-      reached.add(slug);
-      branches[slug] = '${(about.json as Map)['default_branch']}';
-    }
+    final asked = await check.reach(
+      repositories,
+      checkWrite: false,
+      listOthers: false,
+    );
     var reachesPrimary = false;
     if (primary != null && !repositories.contains(primary)) {
-      final about = await send('GET', '$base/repos/$primary');
-      reachesPrimary = about.status >= 200 && about.status < 300;
+      try {
+        reachesPrimary = (await check.reach(
+          [primary],
+          checkWrite: false,
+          listOthers: false,
+        )).reached.isNotEmpty;
+      } on GitHubTokenCheckException catch (e) {
+        if (!recorder.answered(e)) rethrow;
+      }
     }
     var writes = false;
-    if (reached.isNotEmpty) {
-      final slug = reached.first;
-      final repo = '$base/repos/$slug';
-      final ref = await send('GET', '$repo/git/ref/heads/${branches[slug]}');
-      if (ref.status >= 200 && ref.status < 300) {
-        final sha = (((ref.json as Map)['object'] as Map)['sha']) as String;
-        final random = Random.secure();
-        final probe =
-            'tsm-token-check-'
-            '${List.generate(6, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
-        final created = await send('POST', '$repo/git/refs', {
-          'ref': 'refs/heads/$probe',
-          'sha': sha,
-        });
-        if (created.status >= 200 && created.status < 300) {
-          writes = true;
-          await send('DELETE', '$repo/git/refs/heads/$probe');
-        }
+    if (asked.reached.isNotEmpty) {
+      try {
+        writes = (await check.reach([
+          asked.reached.first,
+        ], listOthers: false)).canWrite;
+      } on GitHubTokenCheckException catch (e) {
+        if (!recorder.answered(e)) rethrow;
+        // The branch was made when only its deletion was answered badly.
+        writes = recorder.last?.method == 'DELETE';
       }
     }
-    final beyond = <String>[];
-    final listed = await send('GET', '$base/user/repos?per_page=100');
-    if (listed.status >= 200 && listed.status < 300 && listed.json is List) {
-      for (final r in listed.json! as List) {
-        final name = r is Map ? r['full_name'] : null;
-        if (name is String && !repositories.contains(name) && name != primary) {
-          beyond.add(name);
-        }
-      }
-    }
+    final listed = await check.reach(const [], checkWrite: false);
     return TomSecretsServerTokenReach(
-      reached: reached,
-      missing: missing,
+      reached: asked.reached,
+      missing: asked.missing,
       reachesPrimary: reachesPrimary,
       writes: writes,
-      beyond: beyond..sort(),
-      expires: expiry,
+      beyond: [
+        for (final name in listed.beyond)
+          if (!repositories.contains(name) && name != primary) name,
+      ],
+      expires: check.metadata.expiresAt,
     );
+  } on GitHubTokenCheckException catch (e) {
+    throw recorder.refusal(e, repositories.join(', '));
   } finally {
     if (client == null) transport.close();
   }

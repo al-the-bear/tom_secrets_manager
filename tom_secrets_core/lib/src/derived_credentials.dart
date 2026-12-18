@@ -11,13 +11,13 @@
 /// - **AWS:** an `api-token` entry with the access key id (UserName) and the
 ///   secret (Password). A request is answered by STS `AssumeRole` (with
 ///   `tsm.derive.aws.roleArn`) or `GetSessionToken` (without), signed with
-///   SigV4 ([tomSecretsSigV4]); the answer is the temporary key id, secret,
+///   SigV4 ([TomAwsSts]); the answer is the temporary key id, secret,
 ///   session token and expiry, as AWS's `credential_process` prints them.
 /// - **GitHub App:** an entry with `tsm.derive.github.appId`,
 ///   `tsm.derive.github.installationId` and the App's private key as the
 ///   attachment `github-app.pem`. A request is answered with an
 ///   installation access token (one hour), asked for with a JWT signed with
-///   RS256 ([tomSecretsGitHubAppJwt]).
+///   RS256 ([GitHubAppClient]).
 ///
 /// [TomSecretsDeriver] makes them; [TomSecretsDerivationCache] keeps one per
 /// program and secret until 5 minutes before it expires. Anything that goes
@@ -28,11 +28,10 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
+import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart';
+import 'package:tom_github_api/tom_github_api.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
-
-import 'ssh_private_key.dart';
 
 /// The entry fields of a derivation source.
 abstract final class TomSecretsDeriveFields {
@@ -366,186 +365,21 @@ final class TomSecretsDerivedCredential {
 
 /// The STS role session name of a derivation for [program] on [host]:
 /// `tsm-<host>-<program>`, the characters STS takes (`[\w+=,.@-]`), at most
-/// 64.
-String tomSecretsDerivationSessionName(String host, String program) {
-  final name = 'tsm-$host-$program'.replaceAll(RegExp(r'[^\w+=,.@-]'), '-');
-  return name.length > 64 ? name.substring(0, 64) : name;
-}
-
-// ── SigV4 ────────────────────────────────────────────────────────────────
-
-/// A request signed with AWS Signature Version 4: the canonical request,
-/// the string to sign and the `Authorization` header (also for checking
-/// against AWS's test suite).
-typedef TomSecretsSigV4 = ({
-  String canonicalRequest,
-  String stringToSign,
-  String authorization,
-});
-
-/// Signs a request with SigV4: [method] [path] with [query], [headers]
-/// (which must hold `host` and `x-amz-date`, and `x-amz-security-token`
-/// when signing with temporary keys) and [body], for [service] in [region]
-/// at [time].
-TomSecretsSigV4 tomSecretsSigV4({
-  required String method,
-  required String path,
-  Map<String, String> query = const {},
-  required Map<String, String> headers,
-  List<int> body = const [],
-  required String accessKeyId,
-  required String secretAccessKey,
-  required String region,
-  required String service,
-  required DateTime time,
-}) {
-  final amzDate = _amzDate(time);
-  final date = amzDate.substring(0, 8);
-  final canonicalHeaders = {
-    for (final MapEntry(:key, :value) in headers.entries)
-      key.toLowerCase(): value.trim().replaceAll(RegExp(r'\s+'), ' '),
-  };
-  final names = canonicalHeaders.keys.toList()..sort();
-  final signedHeaders = names.join(';');
-  final queryKeys = query.keys.toList()..sort();
-  final canonicalQuery = [
-    for (final k in queryKeys) '${_awsEncode(k)}=${_awsEncode(query[k]!)}',
-  ].join('&');
-  final canonicalPath = path.isEmpty
-      ? '/'
-      : path.split('/').map(_awsEncode).join('/');
-  final canonicalRequest = [
-    method.toUpperCase(),
-    canonicalPath,
-    canonicalQuery,
-    for (final n in names) '$n:${canonicalHeaders[n]}',
-    '',
-    signedHeaders,
-    crypto.sha256.convert(body).toString(),
-  ].join('\n');
-  final scope = '$date/$region/$service/aws4_request';
-  final stringToSign = [
-    'AWS4-HMAC-SHA256',
-    amzDate,
-    scope,
-    crypto.sha256.convert(utf8.encode(canonicalRequest)).toString(),
-  ].join('\n');
-  List<int> hmac(List<int> key, String data) =>
-      crypto.Hmac(crypto.sha256, key).convert(utf8.encode(data)).bytes;
-  final kDate = hmac(utf8.encode('AWS4$secretAccessKey'), date);
-  final kSigning = hmac(hmac(hmac(kDate, region), service), 'aws4_request');
-  final signature = crypto.Hmac(
-    crypto.sha256,
-    kSigning,
-  ).convert(utf8.encode(stringToSign)).toString();
-  return (
-    canonicalRequest: canonicalRequest,
-    stringToSign: stringToSign,
-    authorization:
-        'AWS4-HMAC-SHA256 Credential=$accessKeyId/$scope, '
-        'SignedHeaders=$signedHeaders, Signature=$signature',
-  );
-}
-
-/// SigV4's `X-Amz-Date` of [time]: `20150830T123600Z`.
-String tomSecretsAmzDate(DateTime time) => _amzDate(time);
-
-String _amzDate(DateTime time) {
-  final t = time.toUtc();
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${t.year.toString().padLeft(4, '0')}${two(t.month)}${two(t.day)}'
-      'T${two(t.hour)}${two(t.minute)}${two(t.second)}Z';
-}
-
-/// RFC 3986 encoding as SigV4 asks: everything but the unreserved
-/// characters, upper-case hex.
-String _awsEncode(String text) {
-  final out = StringBuffer();
-  for (final b in utf8.encode(text)) {
-    final c = String.fromCharCode(b);
-    if (RegExp(r'[A-Za-z0-9\-_.~]').hasMatch(c)) {
-      out.write(c);
-    } else {
-      out.write('%${b.toRadixString(16).toUpperCase().padLeft(2, '0')}');
-    }
-  }
-  return out.toString();
-}
-
-// ── RS256 ────────────────────────────────────────────────────────────────
-
-/// A JWT signed with RS256 (RSASSA-PKCS1-v1_5 with SHA-256) by [key], an
-/// RSA key: `base64url(header).base64url(payload).base64url(signature)`.
-/// [header] defaults to `{"alg":"RS256","typ":"JWT"}`; given as text, the
-/// header and payload are signed as written (for RFC 7515's example).
-Future<String> tomSecretsJwtRs256(
-  TomSecretsSshPrivateKey key, {
-  required String payload,
-  String header = '{"alg":"RS256","typ":"JWT"}',
-}) async {
-  if (key.keyType != 'ssh-rsa') {
-    throw const TomSecretsDeriveException(
-      'the key is no RSA key',
-      config: true,
-    );
-  }
-  final input =
-      '${_b64url(utf8.encode(header))}.${_b64url(utf8.encode(payload))}';
-  final blob = await key.sign(
-    utf8.encode(input),
-    flags: TomSecretsSshSignFlags.rsaSha256,
-  );
-  return '$input.${_b64url(_secondString(blob))}';
-}
-
-/// The JWT a GitHub App authenticates with: issued by [appId] a minute
-/// before [now] (for clock drift), expiring 9 minutes after it (GitHub
-/// takes at most 10), signed with the App's private key [pem].
-Future<String> tomSecretsGitHubAppJwt({
-  required String appId,
-  required List<int> pem,
-  required DateTime now,
-}) async {
-  final TomSecretsSshPrivateKey key;
-  try {
-    key = await TomSecretsSshPrivateKey.decode(pem);
-  } on TomSecretsSshKeyException {
-    throw const TomSecretsDeriveException(
-      'github-app.pem holds no readable private key',
-      config: true,
-    );
-  }
-  try {
-    final seconds = now.toUtc().millisecondsSinceEpoch ~/ 1000;
-    return await tomSecretsJwtRs256(
-      key,
-      payload: jsonEncode({
-        'iat': seconds - 60,
-        'exp': seconds + 540,
-        'iss': appId,
-      }),
-    );
-  } finally {
-    key.dispose();
-  }
-}
-
-/// The second `string` of an SSH signature blob: the signature itself.
-Uint8List _secondString(Uint8List blob) {
-  final d = ByteData.sublistView(blob);
-  final first = d.getUint32(0);
-  final at = 4 + first;
-  final len = d.getUint32(at);
-  return Uint8List.sublistView(blob, at + 4, at + 4 + len);
-}
-
-String _b64url(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+/// 64 ([tomAwsSessionName]).
+String tomSecretsDerivationSessionName(String host, String program) =>
+    tomAwsSessionName('tsm-$host-$program');
 
 // ── The deriver ──────────────────────────────────────────────────────────
 
 /// Makes derived credentials over [client]. [stsEndpoint] replaces AWS's
 /// STS endpoint and [githubApi] GitHub's API (tests, GitHub Enterprise);
 /// [now] is the clock.
+///
+/// The calls themselves are the framework's ([TomAwsSts],
+/// [GitHubAppClient]); this class reads the source, keeps tsm's endpoint
+/// choice and timeout, and turns every failure into a
+/// [TomSecretsDeriveException] whose message names the endpoint's answer,
+/// never the source.
 final class TomSecretsDeriver {
   /// A deriver over [client].
   TomSecretsDeriver({
@@ -588,165 +422,115 @@ final class TomSecretsDeriver {
     TomSecretsAwsSource source,
     String sessionName,
   ) async {
-    final region = source.region ?? 'us-east-1';
-    final endpoint =
-        stsEndpoint ??
-        Uri.parse(
-          source.region == null
-              ? 'https://sts.amazonaws.com/'
-              : 'https://sts.${source.region}.amazonaws.com/',
-        );
-    final form = <String, String>{
-      if (source.roleArn case final role?) ...{
-        'Action': 'AssumeRole',
-        'RoleArn': role,
-        'RoleSessionName': sessionName,
-        'ExternalId': ?source.externalId,
-      } else
-        'Action': 'GetSessionToken',
-      'Version': '2011-06-15',
-      'DurationSeconds': '${source.durationSeconds}',
-    };
-    final body = utf8.encode(
-      [
-        for (final MapEntry(:key, :value) in form.entries)
-          '${_awsEncode(key)}=${_awsEncode(value)}',
-      ].join('&'),
+    // A region named on the source always takes its regional endpoint (even
+    // us-east-1); TomAwsSts would send us-east-1 to the global one.
+    final sts = TomAwsSts(
+      region: source.region ?? 'us-east-1',
+      endpoint:
+          stsEndpoint ??
+          Uri.parse(
+            source.region == null
+                ? 'https://sts.amazonaws.com/'
+                : 'https://sts.${source.region}.amazonaws.com/',
+          ),
+      httpClient: client,
+      clock: () => now().toUtc(),
+      timeout: timeout,
     );
-    final time = now().toUtc();
-    final headers = {
-      'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
-      'host': endpoint.hasPort && !_defaultPort(endpoint)
-          ? '${endpoint.host}:${endpoint.port}'
-          : endpoint.host,
-      'x-amz-date': _amzDate(time),
-    };
-    final signed = tomSecretsSigV4(
-      method: 'POST',
-      path: endpoint.path.isEmpty ? '/' : endpoint.path,
-      headers: headers,
-      body: body,
+    final credentials = TomAwsCredentials(
       accessKeyId: source.accessKeyId,
       secretAccessKey: source.secretAccessKey,
-      region: region,
-      service: 'sts',
-      time: time,
     );
-    final http.Response response;
+    final TomAwsTemporaryCredentials temporary;
     try {
-      response = await client
-          .post(
-            endpoint,
-            headers: {
-              'content-type': headers['content-type']!,
-              'x-amz-date': headers['x-amz-date']!,
-              'authorization': signed.authorization,
-            },
-            body: body,
-          )
-          .timeout(timeout);
+      temporary = await switch (source.roleArn) {
+        final role? => sts.assumeRole(
+          credentials: credentials,
+          roleArn: role,
+          sessionName: sessionName,
+          externalId: source.externalId,
+          durationSeconds: source.durationSeconds,
+        ),
+        null => sts.getSessionToken(
+          credentials: credentials,
+          durationSeconds: source.durationSeconds,
+        ),
+      };
+    } on TomCloudCredentialException catch (e) {
+      throw TomSecretsDeriveException(switch (e.key) {
+        'cloud_credentials.aws_sts.refused' => 'STS refused: ${_stsCode(e)}',
+        // A session name STS would refuse is checked before sending; STS
+        // itself answers such a request with ValidationError.
+        'cloud_credentials.aws_sts.invalid' => 'STS refused: ValidationError',
+        'cloud_credentials.aws_sts.malformed' => 'STS answered no credentials',
+        _ => 'STS could not be reached',
+      });
     } on Object {
       throw const TomSecretsDeriveException('STS could not be reached');
     }
-    final text = response.body;
-    if (response.statusCode != 200) {
-      final code = _xml(text, 'Code') ?? 'HTTP ${response.statusCode}';
-      throw TomSecretsDeriveException('STS refused: $code');
-    }
-    final id = _xml(text, 'AccessKeyId');
-    final secret = _xml(text, 'SecretAccessKey');
-    final token = _xml(text, 'SessionToken');
-    final expires = DateTime.tryParse(_xml(text, 'Expiration') ?? '');
-    if (id == null || secret == null || token == null || expires == null) {
-      throw const TomSecretsDeriveException('STS answered no credentials');
-    }
     return TomSecretsDerivedCredential(
       kind: TomSecretsDerivationKind.aws,
-      value: jsonEncode({
-        'Version': 1,
-        'AccessKeyId': id,
-        'SecretAccessKey': secret,
-        'SessionToken': token,
-        'Expiration': expires.toUtc().toIso8601String(),
-      }),
-      expires: expires.toUtc(),
+      value: jsonEncode(temporary.toCredentialProcessJson()),
+      expires: temporary.expiration.toUtc(),
     );
+  }
+
+  /// STS's error code, or `HTTP <status>` when the answer named none.
+  static String _stsCode(TomCloudCredentialException e) {
+    final code = '${e.parameters?['code'] ?? ''}';
+    return code.isEmpty ? 'HTTP ${e.statusCode}' : code;
   }
 
   Future<TomSecretsDerivedCredential> _github(
     TomSecretsGitHubAppSource source,
   ) async {
-    final jwt = await tomSecretsGitHubAppJwt(
-      appId: source.appId,
-      pem: source.privateKey,
-      now: now(),
-    );
-    final base = githubApi.toString().replaceAll(RegExp(r'/+$'), '');
-    final uri = Uri.parse(
-      '$base/app/installations/${source.installationId}/access_tokens',
-    );
-    final http.Response response;
+    final GitHubAppClient app;
     try {
-      response = await client
-          .post(
-            uri,
-            headers: {
-              'authorization': 'Bearer $jwt',
-              'accept': 'application/vnd.github+json',
-              'x-github-api-version': '2022-11-28',
-              'content-type': 'application/json',
-            },
-            body: jsonEncode({
-              if (source.repositories.isNotEmpty)
-                'repositories': source.repositories,
-              if (source.permissions.isNotEmpty)
-                'permissions': source.permissions,
-            }),
+      app = GitHubAppClient(
+        appId: source.appId,
+        privateKeyPem: utf8.decode(source.privateKey),
+        httpClient: client,
+        baseUrl: githubApi.toString(),
+        clock: now,
+      );
+    } on FormatException {
+      throw const TomSecretsDeriveException(
+        'github-app.pem holds no readable private key',
+        config: true,
+      );
+    }
+    final installation = int.tryParse(source.installationId);
+    if (installation == null) {
+      throw const TomSecretsDeriveException(
+        'a GitHub App source needs tsm.derive.github.appId and '
+        'tsm.derive.github.installationId (numbers)',
+        config: true,
+      );
+    }
+    final GitHubInstallationToken token;
+    try {
+      token = await app
+          .createInstallationToken(
+            installation,
+            repositories: source.repositories,
+            permissions: source.permissions,
           )
           .timeout(timeout);
+    } on GitHubException catch (e) {
+      throw TomSecretsDeriveException(
+        'GitHub refused the token: HTTP ${e.statusCode}',
+      );
+    } on FormatException {
+      throw const TomSecretsDeriveException('GitHub answered no token');
     } on Object {
       throw const TomSecretsDeriveException('GitHub could not be reached');
     }
-    if (response.statusCode != 201 && response.statusCode != 200) {
-      throw TomSecretsDeriveException(
-        'GitHub refused the token: HTTP ${response.statusCode}',
-      );
-    }
-    final Object? json;
-    try {
-      json = jsonDecode(response.body);
-    } on FormatException {
-      throw const TomSecretsDeriveException('GitHub answered no token');
-    }
-    final token = json is Map ? json['token'] : null;
-    final expires = json is Map
-        ? DateTime.tryParse('${json['expires_at']}')
-        : null;
-    if (token is! String || token.isEmpty || expires == null) {
-      throw const TomSecretsDeriveException('GitHub answered no token');
-    }
     return TomSecretsDerivedCredential(
       kind: TomSecretsDerivationKind.github,
-      value: token,
-      expires: expires.toUtc(),
+      value: token.token,
+      expires: token.expiresAt.toUtc(),
     );
   }
-
-  static bool _defaultPort(Uri uri) =>
-      (uri.scheme == 'https' && uri.port == 443) ||
-      (uri.scheme == 'http' && uri.port == 80);
-
-  static String? _xml(String text, String element) {
-    final m = RegExp('<$element>([^<]*)</$element>').firstMatch(text);
-    return m == null ? null : _unescape(m.group(1)!.trim());
-  }
-
-  static String _unescape(String s) => s
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&apos;', "'")
-      .replaceAll('&amp;', '&');
 }
 
 // ── The cache ────────────────────────────────────────────────────────────
