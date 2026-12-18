@@ -20,7 +20,8 @@ core says what a vault is and what each operation does to it.
   locator names where it lives: `file:<absolute path>`,
   `github:<owner>/<repo>[@<branch>]/<path>`,
   `tsm:https://<server>/<client>/<realm>/<path>` (a vault on a tsm server,
-  `tsm:tunnel+https://<relay>/<server>/…` through its tunnel;
+  `tsm:tunnel+https://<relay>/<server>/…` through its tunnel,
+  `tsm:e2e+https://<host>/…` behind a third-party tunnel;
   `TomSecretsTsmLocator`), or `git:` (recognised). The primary
   vault lists every further vault with its keys, so unlocking the primary opens
   everything.

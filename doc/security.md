@@ -2202,8 +2202,11 @@ kinds (`tom_secrets_relay` 0.10.0, `tom_secrets_core` 0.2.89,
 `tom_secrets_service` 0.72.0, `tsm` 0.2.67), and so is split-view
 protection with signed heads, the head log with its proofs and the gossip
 between devices (`tom_secrets_relay` 0.11.0, `tom_secrets_core` 0.2.90,
-`tom_secrets_service` 0.73.0); realms on devices, R4 and the rest of the
-deployment and workload parts are specified and not built yet. It says
+`tom_secrets_service` 0.73.0), and so is R4, a third-party tunnel in front
+of the server, end to end through `/v1/e2e` (`tom_secrets_relay` 0.18.0,
+`tom_secrets_core` 0.5.1, `tom_secrets_service` 0.77.1, `tsm` 0.2.69);
+realms on devices and the rest of the deployment and workload parts are
+specified and not built yet. It says
 what the design protects against, so the code is held to it.
 
 ### What the head log proves
@@ -2411,6 +2414,22 @@ service. No option below gives anyone a vault's content.
 | R3 tunnel through a relay | the relay operator: which server id, when, how much, the devices' addresses; never a client, a realm or content (end to end to the server link key); run the relay yourself to keep an operator out | the relay operator, the server's outbound access |
 | R4 third-party tunnel | the tunnel provider (Cloudflare, Tailscale): the server's address, the devices' addresses, times, volumes; content is end to end encrypted to the server link key, though the provider terminates TLS | the tunnel provider |
 | R5 offline admission by files | whoever carries the files: that a device was admitted to a server; the files are sealed and the proof needs the code, so they admit nothing | whoever carries (or loses) the files; the device reaches the server later by R1 to R4 |
+
+Through R3 and R4 the server carries each stream's plaintext to its own
+listener on the loopback address. Such a request is never taken as one
+from this host: `owner.loopbackOnly` refuses an owner request that came
+through a stream, since a device outside sent it (the relay records each
+stream's connection, `relay_state.dart` `carryStream`). Behind a tunnel
+provider every device arrives from the provider's connector: name it in
+`relay.trustedProxies`, so that the count of `/v1/e2e` connections per
+address and the blocks take the device its `X-Forwarded-For` names, not
+the connector. The requests inside the streams all reach the listener
+from the loopback address and share its per-address limits, as R3's do.
+Under R4
+the device takes the server link key from `GET /v1/server-key` through
+the provider and uses it only when it verifies under the identity key the
+link or its pin names (`tunnel_proxy.dart`, `openE2e`), so a provider
+that answers another key opens nothing.
 
 **Where the vaults are stored:**
 
