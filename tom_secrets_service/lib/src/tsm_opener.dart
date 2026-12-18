@@ -218,20 +218,28 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     TomSecretsTsmLocator vault,
     Uint8List identity,
   ) async {
-    if (!vault.tunnel) {
+    if (!vault.tunnel && !vault.e2e) {
       return TomSecretsStoreClient(vault.address, identity, http: _http);
     }
     // R3 (protocol.md 6.22): through the server's tunnel, end to end to
     // its link key; the relay's naming of the server is checked first.
+    // R4: behind a third-party tunnel, end to end through /v1/e2e; the
+    // server key read there is checked under the pinned identity first.
     final key = vault.serverAddress;
     var proxy = _proxies[key];
     if (proxy == null) {
       try {
-        proxy = await TomSecretsTunnelProxy.open(
-          relay: vault.address.toString(),
-          server: vault.server!,
-          identity: identity,
-        );
+        proxy = vault.e2e
+            ? await TomSecretsTunnelProxy.openE2e(
+                host: vault.address.toString(),
+                server: tomSecretsInvitationFingerprint(identity),
+                identity: identity,
+              )
+            : await TomSecretsTunnelProxy.open(
+                relay: vault.address.toString(),
+                server: vault.server!,
+                identity: identity,
+              );
       } on TomSecretsTunnelUnavailable catch (e) {
         if (e.impostor) {
           throw TomSecretsSaveException(

@@ -172,9 +172,14 @@ final class TomSecretsStoreClient {
   String get _origin {
     final o = origin;
     // Through a tunnel the server is known by its tunnel address
-    // (`tunnel+https://<relay>/<server>`, protocol.md 6.22), path included.
+    // (`tunnel+https://<relay>/<server>`, protocol.md 6.22), path included;
+    // behind a third-party tunnel by `e2e+https://<host>`.
     if (o.scheme.startsWith('tunnel+')) {
       return o.toString().replaceFirst(RegExp(r'/$'), '');
+    }
+    if (o.scheme.startsWith('e2e+')) {
+      final port = o.hasPort ? ':${o.port}' : '';
+      return '${o.scheme}://${o.host.toLowerCase()}$port';
     }
     final port =
         o.hasPort &&

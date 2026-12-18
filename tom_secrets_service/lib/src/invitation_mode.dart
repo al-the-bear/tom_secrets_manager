@@ -14,7 +14,8 @@
 /// secret: the device's realm keys are inside the realm's primary).
 ///
 /// An invitation through a tunnel (protocol.md 6.22, R3) is redeemed through
-/// the relay, end to end to the server link key. Offline admission (6.23,
+/// the relay, one behind a third-party tunnel (R4) through `/v1/e2e` at the
+/// server's public address, both end to end to the server link key. Offline admission (6.23,
 /// R5): with an invitation file the mode writes the admission request; with
 /// an answer file it imports the answer (the code typed again) and writes
 /// the realm's primary by the answer's reach.

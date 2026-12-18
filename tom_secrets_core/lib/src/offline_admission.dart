@@ -418,6 +418,32 @@ Future<TomSecretsAdmissionImported> tomSecretsImportAdmissionAnswer({
       identity,
       proxy,
     );
+  } else if (reach['via'] == 'e2e') {
+    // R4 (protocol.md 6.22): behind a third-party tunnel, end to end
+    // through /v1/e2e at the server's public address.
+    final TomSecretsTunnelProxy proxy;
+    try {
+      proxy = await TomSecretsTunnelProxy.openE2e(
+        host: address ?? '${reach['address']}',
+        server: link.fingerprint,
+        identity: identity,
+        knownAs: '${reach['address']}',
+      );
+    } on TomSecretsTunnelUnavailable catch (e) {
+      throw TomSecretsInvitationException(
+        e.impostor
+            ? TomSecretsInvitationFailure.impostor
+            : TomSecretsInvitationFailure.protocol,
+        e.message,
+        reason: e.impostor ? 'service_impostor' : 'unreachable',
+      );
+    }
+    server = TomSecretsInvitationServer.reached(
+      proxy.address,
+      proxy.publicAddress,
+      identity,
+      proxy,
+    );
   } else {
     final public = '${reach['address']}';
     server = TomSecretsInvitationServer.reached(

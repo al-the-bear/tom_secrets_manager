@@ -48,12 +48,15 @@ void main() {
       () => tomSecretsInvitationAddress(l, 'http://tsm.example.org'),
       throwsA(isA<TomSecretsInvitationException>()),
     );
+    // Behind a third-party tunnel (R4) the link names the server's public
+    // address, reached there end to end.
     final e2e = TomSecretsInvitationLink.parse(
       l.text.replaceFirst('tsm-invite:', 'tsm-invite:e2e+'),
     );
+    expect(e2e.via, TomSecretsInvitationVia.e2e);
     expect(
-      () => tomSecretsInvitationAddress(e2e),
-      throwsA(isA<TomSecretsInvitationException>()),
+      tomSecretsInvitationAddress(e2e).toString(),
+      'https://tsm.example.org',
     );
   });
 

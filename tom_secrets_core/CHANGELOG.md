@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1
+
+- R4, a third-party tunnel in front of a tsm server (protocol.md 6.22):
+  `TomSecretsTunnelProxy.openE2e` reads the server key through the tunnel
+  (`GET /v1/server-key`), checks it under the identity key (a forged
+  statement or another identity is refused, `impostor`) and carries every
+  connection end to end to the server link key through the WebSocket
+  `/v1/e2e`; its `publicAddress` is `e2e+https://<host>` (`knownAs` when
+  the host is another way to the server). `TomSecretsTsmLocator` reads
+  `tsm:e2e+https://<host>/<client>/<realm>/<vault>` (`e2e`); the store
+  client takes `e2e+` origins as the address the server signs for;
+  invitations `tsm-invite:e2e+https://…` are redeemed and an offline
+  admission answer's `reach` `e2e` is followed.
+
 ## 0.5.0
 
 - **On tom_core's packages, every format unchanged:**

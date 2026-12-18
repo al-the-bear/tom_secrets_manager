@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.77.1
+
+- `tsm:e2e+https://…` vaults (R4, protocol.md 6.22) are opened end to end
+  through the third-party tunnel's `/v1/e2e`; the invitation mode redeems
+  `tsm-invite:e2e+https://…` links (`tom_secrets_core` 0.5.1).
+
 ## 0.77.0
 
 - On `tom_secrets_core` 0.5.0 and `tom_secrets_client` 0.3.0: the process

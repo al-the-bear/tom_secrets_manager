@@ -54,18 +54,12 @@ bool _loopback(Uri address) {
 /// The address a device reaches the server of [link] at: [address] when
 /// given (another address of the same server, e.g. on a VPN; `http` only on
 /// a loopback address), else the link's. For a link through a tunnel, the
-/// relay's address. A third-party tunnel (`e2e`) is not served yet.
+/// relay's address; behind a third-party tunnel (`e2e`), the server's
+/// public address there.
 Uri tomSecretsInvitationAddress(
   TomSecretsInvitationLink link, [
   String? address,
 ]) {
-  if (link.via == TomSecretsInvitationVia.e2e) {
-    throw const TomSecretsInvitationException(
-      TomSecretsInvitationFailure.protocol,
-      'invitations through a third-party tunnel (e2e) are not redeemed by '
-      'this version',
-    );
-  }
   final uri = Uri.parse(address ?? link.address);
   if (uri.scheme != 'https' && !(uri.scheme == 'http' && _loopback(uri))) {
     throw const TomSecretsInvitationException(
@@ -124,16 +118,24 @@ Future<TomSecretsInvitationServer> tomSecretsInvitationServer(
   String? address,
 }) async {
   final base = tomSecretsInvitationAddress(link, address);
-  if (link.via == TomSecretsInvitationVia.tunnel) {
-    // R3 (protocol.md 6.22): the relay names the server and its keys; the
-    // proxy checks them against the link's fingerprint before anything is
-    // sent, and every request runs end to end to the server link key.
+  if (link.via == TomSecretsInvitationVia.tunnel ||
+      link.via == TomSecretsInvitationVia.e2e) {
+    // R3 (protocol.md 6.22): the relay names the server and its keys; R4:
+    // the server key is read through the third-party tunnel. The proxy
+    // checks them against the link's fingerprint before anything is sent,
+    // and every request runs end to end to the server link key.
     final TomSecretsTunnelProxy proxy;
     try {
-      proxy = await TomSecretsTunnelProxy.open(
-        relay: base.toString(),
-        server: link.fingerprint,
-      );
+      proxy = link.via == TomSecretsInvitationVia.e2e
+          ? await TomSecretsTunnelProxy.openE2e(
+              host: base.toString(),
+              server: link.fingerprint,
+              knownAs: link.address,
+            )
+          : await TomSecretsTunnelProxy.open(
+              relay: base.toString(),
+              server: link.fingerprint,
+            );
     } on TomSecretsTunnelUnavailable catch (e) {
       throw TomSecretsInvitationException(
         e.impostor

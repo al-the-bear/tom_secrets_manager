@@ -171,31 +171,45 @@ final class TomSecretsGitHubLocator extends TomSecretsVaultLocator {
 final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
   /// The vault [path] of [client]'s realm [realm] on the server at
   /// [address] (its origin); through a tunnel ([tunnel]) [address] is the
-  /// relay and [server] the server's id.
+  /// relay and [server] the server's id; behind a third-party tunnel
+  /// ([e2e]) [address] is the server's public address, reached end to end
+  /// through `/v1/e2e` there.
   const TomSecretsTsmLocator({
     required this.address,
     required this.client,
     required this.realm,
     required this.path,
     this.tunnel = false,
+    this.e2e = false,
     this.server,
   });
 
-  /// Reads `tsm:https://<host>[:<port>]/<client>/<realm>/<vault-path>` or
-  /// `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<vault-path>`.
+  /// Reads `tsm:https://<host>[:<port>]/<client>/<realm>/<vault-path>`,
+  /// `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<vault-path>` or
+  /// `tsm:e2e+https://<host>[:<port>]/<client>/<realm>/<vault-path>`.
   /// A `tsm:` id without a path names a relay server (9.8), not a vault;
   /// any other path is refused.
   factory TomSecretsTsmLocator.parse(String text) {
     final tunnel = text.startsWith('tsm:tunnel+https://');
+    final e2e =
+        text.startsWith('tsm:e2e+https://') ||
+        text.startsWith('tsm:e2e+http://');
     if (!text.startsWith('tsm:https://') &&
         !text.startsWith('tsm:http://') &&
-        !tunnel) {
+        !tunnel &&
+        !e2e) {
       throw TomSecretsLocatorException(
         'a tsm: locator is tsm:https://<host>[:<port>]/<client>/<realm>/'
         '<vault-path>, not $text',
       );
     }
-    final rest = text.substring(tunnel ? 'tsm:tunnel+'.length : 4);
+    final rest = text.substring(
+      tunnel
+          ? 'tsm:tunnel+'.length
+          : e2e
+          ? 'tsm:e2e+'.length
+          : 4,
+    );
     final uri = Uri.tryParse(rest);
     if (uri == null || uri.host.isEmpty || uri.hasQuery || uri.hasFragment) {
       throw TomSecretsLocatorException('$text names no server address');
@@ -253,6 +267,7 @@ final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
       realm: realm,
       path: path,
       tunnel: tunnel,
+      e2e: e2e,
       server: tunnel ? segments[0] : null,
     );
   }
@@ -263,6 +278,10 @@ final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
 
   /// Whether the server is reached through its tunnel at [address].
   final bool tunnel;
+
+  /// Whether the server is behind a third-party tunnel at [address] and
+  /// reached end to end through `/v1/e2e` there (R4).
+  final bool e2e;
 
   /// Through a tunnel, the server's id (its identity key's fingerprint).
   final String? server;
@@ -277,10 +296,14 @@ final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
   final String path;
 
   /// The server's address as the store and the pins name it: the origin,
-  /// or `tunnel+https://<relay>/<server>`.
+  /// `tunnel+https://<relay>/<server>`, or `e2e+https://<host>`.
   String get serverAddress {
     final origin = address.toString().replaceFirst(RegExp(r'/$'), '');
-    return tunnel ? 'tunnel+$origin/$server' : origin;
+    return tunnel
+        ? 'tunnel+$origin/$server'
+        : e2e
+        ? 'e2e+$origin'
+        : origin;
   }
 
   @override
@@ -299,6 +322,7 @@ final class TomSecretsTsmLocator extends TomSecretsVaultLocator {
     realm: realm,
     path: path,
     tunnel: tunnel,
+    e2e: e2e,
     server: server,
   );
 }
