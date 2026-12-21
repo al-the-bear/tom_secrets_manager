@@ -35,10 +35,11 @@ typedef TomSecretsReadRealmAudit =
     Future<Map<String, Object?>> Function(String locator, int from);
 
 final class _Realm {
-  _Realm(this.key, this.locator, this.client, this.realm);
+  _Realm(this.key, this.locator, this.address, this.client, this.realm);
 
   final String key;
   String locator;
+  final String address;
   final String client;
   final String realm;
   bool active = true;
@@ -56,9 +57,11 @@ final class _Realm {
 /// The subscriptions of this device.
 final class TomSecretsStorePushes {
   /// Subscriptions opened by [subscribe]; [onChange] is told of a pushed
-  /// change of a realm (its key `server/client/realm`), [onAlert] of an
-  /// alert (`outside_write`, `revoked`, `audit_broken`); the realms' audit
-  /// is kept under [directory].
+  /// change of a realm (its key `<address>/<client>/<realm>`), [onAlert]
+  /// of an alert (its `kind` `outside_write`, `revoked`, `audit_broken`,
+  /// where: `address`, `server`, `client`, `serverRealm`); the realms'
+  /// audit is kept under [directory] (each realm by that key, its `audit`
+  /// id).
   TomSecretsStorePushes({
     required this.subscribe,
     required this.readAudit,
@@ -115,7 +118,13 @@ final class TomSecretsStorePushes {
         held.locator = e.value.text;
         continue;
       }
-      final r = _Realm(e.key, e.value.text, e.value.client, e.value.realm);
+      final r = _Realm(
+        e.key,
+        e.value.text,
+        e.value.serverAddress,
+        e.value.client,
+        e.value.realm,
+      );
       _realms[e.key] = r;
       unawaited(_run(r));
     }
@@ -136,11 +145,21 @@ final class TomSecretsStorePushes {
     unawaited(r.subscription?.close());
   }
 
+  /// The server realm of [r] as the admin messages name it: the server's
+  /// address and fingerprint (once known), the client, the realm.
+  static Map<String, Object?> _where(_Realm r) => {
+    'address': r.address,
+    if (r.identity case final id?)
+      'server': crypto.sha256.convert(id).toString(),
+    'client': r.client,
+    'serverRealm': r.realm,
+  };
+
   /// The subscriptions as `status.push` reports them.
   List<Map<String, Object?>> get report => [
     for (final r in _realms.values)
       {
-        'realm': r.key,
+        ..._where(r),
         'state': r.state,
         if (r.admin) 'admin': true,
         if (r.since != null) 'since': r.since!.toUtc().toIso8601String(),
@@ -221,12 +240,14 @@ final class TomSecretsStorePushes {
       case 'head' || 'deleted' || 'devices' || 'admins':
         onChange(r.key);
       case 'revoked':
-        onAlert({'alert': 'revoked', 'realm': r.key});
+        onAlert({'kind': 'revoked', ..._where(r)});
       case 'alert':
         onAlert({
-          for (final x in e.entries)
-            if (x.key != 'op' && x.key != 'kind') x.key: x.value,
-          'realm': r.key,
+          'kind': e['alert'],
+          ..._where(r),
+          'vault': ?e['vault'],
+          'blob': ?e['blob'],
+          'seen': ?e['seen'],
         });
       case 'audit':
         await _intake(r, e);
@@ -251,7 +272,13 @@ final class TomSecretsStorePushes {
     } on Object {
       // A state that does not read starts over (the records stay).
     }
-    return {'realm': key, 'seq': 0, 'hash': tomSecretsStoreAuditGenesis};
+    final r = _realms[key];
+    return {
+      'audit': key,
+      if (r != null) ..._where(r),
+      'seq': 0,
+      'hash': tomSecretsStoreAuditGenesis,
+    };
   }
 
   void _saveState(String key, Map<String, Object?> state) {
@@ -274,7 +301,7 @@ final class TomSecretsStorePushes {
         if (x is Map && (x['seq'] as int? ?? 0) > held)
           x.cast<String, Object?>(),
     ]..sort((a, b) => (a['seq']! as int).compareTo(b['seq']! as int));
-    var head = (e['head'] as Map?)?.cast<String, Object?>() ?? const {};
+    var head = (e['auditHead'] as Map?)?.cast<String, Object?>() ?? const {};
     if (records.isEmpty) return;
     if (records.first['seq'] != held + 1) {
       // A gap (a push lost while away): the records since are read.
@@ -284,7 +311,7 @@ final class TomSecretsStorePushes {
           for (final x in (batch['records'] as List? ?? const []))
             if (x is Map) x.cast<String, Object?>(),
         ];
-        head = (batch['head'] as Map?)?.cast<String, Object?>() ?? const {};
+        head = (batch['auditHead'] as Map?)?.cast<String, Object?>() ?? const {};
       } on Object catch (x) {
         onLog?.call('store_audit_gap', {
           'realm': r.key,
@@ -308,8 +335,8 @@ final class TomSecretsStorePushes {
       state['problemAt'] = _clock().toUtc().toIso8601String();
       _saveState(r.key, state);
       onAlert({
-        'alert': 'audit_broken',
-        'realm': r.key,
+        'kind': 'audit_broken',
+        ..._where(r),
         'problem': check.problem,
         'seq': ?check.seq,
       });
@@ -341,9 +368,13 @@ final class TomSecretsStorePushes {
           () {
             final state = (jsonDecode(f.readAsStringSync()) as Map)
                 .cast<String, Object?>();
-            final key = '${state['realm']}';
+            final key = '${state['audit']}';
             return {
-              'realm': key,
+              'audit': key,
+              'address': ?state['address'],
+              'server': ?state['server'],
+              'client': ?state['client'],
+              'serverRealm': ?state['serverRealm'],
               'records': state['seq'],
               'received': ?state['received'],
               'problem': ?state['problem'],

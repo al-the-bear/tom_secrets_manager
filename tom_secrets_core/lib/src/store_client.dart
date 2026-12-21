@@ -400,7 +400,8 @@ final class TomSecretsStoreClient {
   }
 
   /// **[D]** The realm's audit after the record [from] (a client admin's
-  /// session, protocol.md 6.17): `{records[], head}`, at most 500 records.
+  /// session, protocol.md 6.17): `{records[], auditHead}`, at most 500
+  /// records.
   Future<Map<String, Object?>> audit(
     TomSecretsStoreClientSession session, {
     int from = 0,

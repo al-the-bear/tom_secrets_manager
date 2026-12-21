@@ -64,7 +64,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.78.0';
+const String tomSecretsServiceVersion = '0.79.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -973,18 +973,38 @@ final class TomSecretsService
     });
   }
 
-  /// An alert of a realm (`outside_write`, `revoked`, `audit_broken`): the
-  /// apps are told (`store_alert`), the status and the audit keep it.
+  /// An alert of a tsm server realm (`outside_write`, `revoked`,
+  /// `audit_broken`): the apps are told (`store_alert`, its realm the
+  /// service's), the status and the audit keep it.
   void _storeAlert(Map<String, Object?> alert) {
-    final json = {...alert, 'at': now.toUtc().toIso8601String()};
+    final vault = alert['vault'];
+    final stores = vault is String
+        ? _storesOfServerRealm('${alert['client']}', '${alert['serverRealm']}')
+        : const <String, String>{};
+    final json = {
+      'realm': 'default',
+      ...alert,
+      'store': ?stores[vault],
+      'message': switch (alert['kind']) {
+        'outside_write' =>
+          '$vault was written to the repository directly, not through the '
+              'server, while only the server may write it',
+        'revoked' => 'the server no longer lists this device',
+        'audit_broken' =>
+          'the server\'s audit does not check (${alert['problem']})',
+        _ => null,
+      },
+      'at': now.toUtc().toIso8601String(),
+    };
     _storeAlerts.add(json);
     while (_storeAlerts.length > 50) {
       _storeAlerts.removeAt(0);
     }
     log.info('store_alert', {
-      'alert': alert['alert'],
-      'realm': alert['realm'],
-      'vault': alert['vault'],
+      'kind': alert['kind'],
+      'client': alert['client'],
+      'serverRealm': alert['serverRealm'],
+      'vault': vault,
     });
     _emit({'op': 'store_alert', ...json});
     auditAdd(
@@ -993,11 +1013,12 @@ final class TomSecretsService
         host: config.host,
         identity: const {'kind': 'store-alert'},
         refs: [
-          'realm: ${alert['realm']}',
-          if (alert['vault'] != null) 'vault: ${alert['vault']}',
+          'realm: ${alert['address']}/${alert['client']}/'
+              '${alert['serverRealm']}',
+          if (vault != null) 'vault: $vault',
           if (alert['problem'] != null) 'problem: ${alert['problem']}',
         ],
-        outcome: '${alert['alert']}',
+        outcome: '${alert['kind']}',
       ),
     );
   }
@@ -1007,12 +1028,13 @@ final class TomSecretsService
   List<Map<String, Object?>> storeAudits() =>
       _pushes?.auditRealms() ?? const [];
 
-  /// **[D]** The audit of the realm [realm] after [from] (`audit.store.query`).
+  /// **[D]** The audit of the server realm whose audit id is [audit]
+  /// after [from] (`audit.store.query`).
   List<Map<String, Object?>> storeAuditQuery(
-    String realm, {
+    String audit, {
     int from = 0,
     int limit = 1000,
-  }) => _pushes?.auditQuery(realm, from: from, limit: limit) ?? const [];
+  }) => _pushes?.auditQuery(audit, from: from, limit: limit) ?? const [];
 
   // --- split-view protection (protocol.md 6.21) ----------------------------
 
@@ -12161,16 +12183,16 @@ final class _AdminSession {
           'stores': service.storeAudits(),
         });
       case 'audit.store.query':
-        final realm = m['realm'];
-        if (realm is! String) return malformed('realm');
+        final audit = m['audit'];
+        if (audit is! String) return malformed('audit');
         final from = m['from'];
         final limit = m['limit'];
         connection.send({
           'op': 'auditStore',
           'id': id,
-          'realm': realm,
+          'audit': audit,
           'records': service.storeAuditQuery(
-            realm,
+            audit,
             from: from is int ? from : 0,
             limit: limit is int && limit > 0 && limit <= 5000 ? limit : 1000,
           ),

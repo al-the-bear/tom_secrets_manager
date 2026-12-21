@@ -214,7 +214,9 @@ void main() {
     await create();
     await subscribed();
     final realm = (await pushes()).single;
-    expect(realm['realm'], endsWith('/$client/main'));
+    expect(realm['client'], client);
+    expect(realm['serverRealm'], 'main');
+    expect(realm['address'], relay.address);
     expect(realm['admin'], isTrue, reason: 'this device is the client admin');
     final (store, session) = await phoneOn(relay);
     events.clear();
@@ -244,7 +246,7 @@ void main() {
           .cast<Map>();
       if (stores.isEmpty) return false;
       final answer = await admin.request('audit.store.query', {
-        'realm': stores.single['realm'],
+        'audit': stores.single['audit'],
       });
       records = (answer['records']! as List).cast<Map>();
       return records.any((r) => r['event'] == 'written');

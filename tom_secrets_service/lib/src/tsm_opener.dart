@@ -375,7 +375,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }
 
   /// **[D]** The audit of the realm of [locator] after the record [from],
-  /// read as this device's client admin: `{records[], head}`.
+  /// read as this device's client admin: `{records[], auditHead}`.
   Future<Map<String, Object?>> realmAudit(String locator, int from) async {
     final vault = _parse(locator);
     final a = await _access(vault);

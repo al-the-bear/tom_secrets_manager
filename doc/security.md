@@ -2204,7 +2204,11 @@ protection with signed heads, the head log with its proofs and the gossip
 between devices (`tom_secrets_relay` 0.11.0, `tom_secrets_core` 0.2.90,
 `tom_secrets_service` 0.73.0), and so is R4, a third-party tunnel in front
 of the server, end to end through `/v1/e2e` (`tom_secrets_relay` 0.18.0,
-`tom_secrets_core` 0.5.1, `tom_secrets_service` 0.77.1, `tsm` 0.2.69);
+`tom_secrets_core` 0.5.1, `tom_secrets_service` 0.77.1, `tsm` 0.2.69),
+and so are the realm's audit and the devices' subscriptions
+(`tom_secrets_relay` 0.21.0, `tom_secrets_age` 0.5.0, `tom_secrets_core`
+0.5.4, `tom_secrets_service` 0.79.0, `tom_secrets_client` 0.3.2, `tsm`
+0.2.70);
 realms on devices and the rest of the deployment and workload parts are
 specified and not built yet. It says
 what the design protects against, so the code is held to it.
@@ -2241,6 +2245,45 @@ not:
 - **What it keeps:** the last tree head verified, the heads seen and the
   split views, per realm, in `store-heads.json` in its data directory. It
   holds no secret (vault paths, versions, blobs and signatures).
+
+### What the realm's audit and the subscriptions give
+
+A server of one's own knows who read a vault and tells the devices of a
+change at once (protocol.md 6.17):
+
+- **Who read what:** every head read, blob fetch, write, removal, list
+  change and refusal of a realm is recorded with the device and its key
+  id, the vault, the version, the time and the source address, never a
+  blob. The records are a hash chain whose head the server signs with
+  its identity key; the client admins' devices receive them on their
+  subscriptions, check the chain and the signature, keep them in
+  `store-audit/` in their data directory and acknowledge them. The server
+  keeps a record until every client admin acknowledged it.
+- **What the client admin is told:** its apps compute alerts from it, as
+  for a host's shipped audit (protocol.md 7.8): a device that was listed
+  and is now refused (a revoked or compromised device trying again), a
+  device fetching a vault it never fetched before, more distinct vaults
+  fetched in 10 minutes than the limit, and a burst of refusals. A batch
+  that does not check (a gap, a reordered or changed record, a head not
+  signed by the pinned key) is refused and raises `audit_broken`.
+- **What it does not prove:** the server writes the records. A server
+  that lies from the start, or omits a fetch, is not caught by the chain;
+  the chain proves that what a device received was not changed later and
+  that nothing it received went missing, and the head log (above) proves
+  what was written. A device that never reaches the server's audit (no
+  client admin online) only lags.
+- **A revocation reaches every online device at once:** when a device
+  list drops a device, the server closes that device's subscriptions
+  (code 4401) and refuses its sessions; its later tries are refused and
+  recorded, and its approvers are alerted.
+- **Outside writes to an adopted repository** in server-only mode reach
+  every client admin's device as `store_alert` `outside_write` within the
+  watch interval (`store.watchSeconds`), named in `tsm status`: a device
+  still holding a GitHub token writes past the server, and its token is
+  what the user revokes.
+- **A subscription carries no secret:** it pushes heads, list changes and
+  alerts; the device fetches as before, with every check. Losing it costs
+  only time: the device refreshes as before.
 
 ### Realms on a device
 

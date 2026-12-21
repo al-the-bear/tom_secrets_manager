@@ -1060,6 +1060,38 @@ A split view shows in the app with the conflicting heads: which device saw
 which version and blob. The user keeps one (`splitView.resolve`): it is
 fetched and written over every other as a new version, and writes go on.
 
+### A change pushed to the devices
+
+While unlocked, every device subscribes to the realms of the server vaults
+it serves (protocol.md 6.17): `GET /v1/store/subscribe`, a WebSocket
+opened with its session token, as the client admin where it is one.
+
+1. The server answers `store.subscribed`; a client admin's subscription
+   then carries the realm's audit records it has not acknowledged.
+2. A device writes a vault. The server records the write in the realm's
+   audit and pushes the new head (`store.push` `head`) to every
+   subscription whose device may read the vault, and the audit record to
+   the client admins'; another instance of the server hears of it over the
+   cluster bus and pushes it to its own subscriptions.
+3. The receiving service refreshes at once: it asks the head, checks it
+   against the head log and fetches the blob (A fetch with proofs).
+4. A client admin's service checks the audit records against what it held
+   and the server's signature, keeps them and acknowledges them; its apps
+   compute the alerts (a revoked device trying again, a vault fetched for
+   the first time, the fetch volume, refusals in a burst).
+5. A device-list change that drops a device ends its subscription with
+   `revoked` (code 4401) and its sessions at once; its next try is refused
+   and recorded, and the client admins are alerted.
+6. In a `github` realm with subscribers the server watches the repository
+   (`store.watchSeconds`); a commit it did not make is pushed as a head,
+   and while the realm is server-only it is `outside_write`: an `alert`
+   push to the client admins, `store_alert` in their apps and in `tsm
+   status`.
+
+Every `pingSeconds` the server sends `ping` so a proxy keeps the socket
+open. A lost subscription is opened again after 1, 2, 4 ... 60 seconds;
+meanwhile the normal refresh goes on.
+
 ## The approval link
 
 ### Opened directly

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.79.0
+
+- **[D]** Subscriptions to the tsm server realms (protocol.md 6.17): while
+  unlocked the service subscribes to the realm of every `tsm:` vault it
+  serves (and of every adopted repository it reaches through a server), as
+  the client admin where this device is one; a pushed change refreshes at
+  once, a lost subscription is opened again after 1 to 60 seconds while the
+  normal refresh goes on (`status.push`).
+- **[D]** The realm's audit: a client admin's service checks every batch
+  (gap, reordered, changed, the head signed by the pinned key), keeps it in
+  `store-audit/` and acknowledges it; `audit.stores` and
+  `audit.store.query` read it for the apps' alerts.
+- **[D]** `store_alert` with `outside_write` (an adopted repository written
+  directly while server-only), `revoked` and `audit_broken`, named by the
+  server's realm; `status.storeAlerts` keeps them since the unlock.
+
 ## 0.78.0
 
 - Shared vaults on a tsm server (tsm_next3b, protocol.md 6.4, 6.17): the

@@ -394,12 +394,15 @@ void main() {
       reason: 'the outside write raised store_alert',
     );
     final alert = events.firstWhere((e) => e['op'] == 'store_alert');
-    expect(alert['alert'], 'outside_write');
+    expect(alert['kind'], 'outside_write');
     expect(alert['vault'], 'team.kdbx');
-    expect(alert['realm'], endsWith('/$client/home'));
+    expect(alert['store'], 'team');
+    expect(alert['client'], client);
+    expect(alert['serverRealm'], 'home');
+    expect(alert['realm'], 'default');
     final status = await admin.request('status');
     expect(
-      (status['storeAlerts']! as List).cast<Map>().map((a) => a['alert']),
+      (status['storeAlerts']! as List).cast<Map>().map((a) => a['kind']),
       contains('outside_write'),
     );
   });
