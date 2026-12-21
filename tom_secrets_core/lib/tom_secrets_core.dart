@@ -78,6 +78,7 @@ export 'src/ssh_key.dart';
 export 'src/ssh_private_key.dart';
 export 'src/store.dart';
 export 'src/store_client.dart';
+export 'src/owner_client.dart';
 export 'src/tunnel_proxy.dart';
 export 'src/stored_vault.dart';
 export 'src/totp.dart';

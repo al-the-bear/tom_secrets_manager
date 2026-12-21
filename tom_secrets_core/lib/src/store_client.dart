@@ -109,6 +109,14 @@ final class TomSecretsStoreClient {
   static Future<Map<String, Object?>> getJson(Uri url, {HttpClient? http}) =>
       _request('GET', url, http: http);
 
+  /// `POST` [body] to [url] as JSON; the answer. Throws
+  /// [TomSecretsStoreClientException].
+  static Future<Map<String, Object?>> postJson(
+    Uri url,
+    Object body, {
+    HttpClient? http,
+  }) => _request('POST', url, body: body, http: http);
+
   static Future<Map<String, Object?>> _request(
     String method,
     Uri url, {
@@ -226,6 +234,14 @@ final class TomSecretsStoreClient {
   }
 
   bool _proven = false;
+
+  /// Has the server prove its pinned identity key over a fresh challenge
+  /// (as before a session): throws [TomSecretsStoreClientException]
+  /// (`service_key_changed`, `service_impostor`) when it does not. An
+  /// owner's client asks this before its first request.
+  Future<void> proveIdentity() async {
+    await _proveIdentity();
+  }
 
   /// A fresh challenge the server signed with its identity key, checked
   /// against the pinned key (`service_key_changed` before anything is

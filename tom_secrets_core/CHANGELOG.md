@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.2
+
+- An owner's client of a tsm server (protocol.md 6.18, 6.26):
+  `TomSecretsOwnerSigningKey` (made, or read from the file
+  `tom_secrets_relay owner keygen` writes), `TomSecretsOwnerClient`
+  (`lookUp` a server's identity words and owner set, owner requests signed
+  and sent after the server proved its pinned key, the clients, realms and
+  invitations read, the waiting proposals read and cosigned; a change the
+  threshold does not cover answers the proposal it became).
+- `TomSecretsStoreClient.proveIdentity()` and `postJson`.
+
 ## 0.5.1
 
 - R4, a third-party tunnel in front of a tsm server (protocol.md 6.22):
