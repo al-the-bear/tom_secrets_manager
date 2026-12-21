@@ -846,6 +846,7 @@ top-level sections.
 | `store.requestsPerMinute` | int | 1200 | store requests per device key: its sessions' operations and blobs and its signed client-admin requests |
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
 | `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
+| `store.watchSeconds` | int | 60 | **[D]** how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
 | `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
 | `tunnel.token` | text | none | **[D]** an instance token of that relay, which the tunnel registers with |
 | `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
