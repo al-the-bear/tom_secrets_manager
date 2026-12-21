@@ -662,7 +662,7 @@ packages:
       path: "../tom_secrets_core"
       relative: true
     source: path
-    version: "0.5.4"
+    version: "0.5.5"
   tom_secure_link:
     dependency: "direct main"
     description:
