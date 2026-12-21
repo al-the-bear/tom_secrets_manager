@@ -399,6 +399,80 @@ final class TomSecretsStoreClient {
     };
   }
 
+  /// **[D]** The realm's audit after the record [from] (a client admin's
+  /// session, protocol.md 6.17): `{records[], head}`, at most 500 records.
+  Future<Map<String, Object?>> audit(
+    TomSecretsStoreClientSession session, {
+    int from = 0,
+  }) => _request(
+    'POST',
+    address.replace(path: '/v1/store/ops'),
+    body: {
+      'op': 'store.audit',
+      'client': session.client,
+      'realm': session.realm,
+      'from': from,
+    },
+    token: session.token,
+    http: _http,
+  );
+
+  /// **[D]** Tells the server this client admin's device holds the
+  /// realm's audit up to [upTo].
+  Future<void> auditAck(TomSecretsStoreClientSession session, int upTo) =>
+      _request(
+        'POST',
+        address.replace(path: '/v1/store/ops'),
+        body: {
+          'op': 'store.audit.ack',
+          'client': session.client,
+          'realm': session.realm,
+          'upTo': upTo,
+        },
+        token: session.token,
+        http: _http,
+      );
+
+  /// **[D]** Subscribes [session]'s device to its realm
+  /// (`GET /v1/store/subscribe`, protocol.md 6.17): a WebSocket on which
+  /// the server pushes new heads, device lists, the device's revocation,
+  /// alerts and, to a client admin, the realm's audit. Throws
+  /// [TomSecretsStoreClientException] when the server refuses or cannot be
+  /// reached (the caller keeps its normal refresh).
+  Future<TomSecretsStoreSubscription> subscribe(
+    TomSecretsStoreClientSession session, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final ws = address.replace(
+      scheme: address.scheme == 'https' ? 'wss' : 'ws',
+      path: '/v1/store/subscribe',
+    );
+    final WebSocket socket;
+    try {
+      socket = await WebSocket.connect(
+        ws.toString(),
+        headers: {'authorization': 'Tsm ${session.token}'},
+        customClient: _http,
+      ).timeout(timeout);
+    } on WebSocketException catch (e) {
+      throw TomSecretsStoreClientException(
+        'unavailable',
+        'the server refused the subscription: ${e.message}',
+      );
+    } on SocketException catch (e) {
+      throw TomSecretsStoreClientException(
+        'unavailable',
+        'the server cannot be reached: ${e.message}',
+      );
+    } on TimeoutException {
+      throw const TomSecretsStoreClientException(
+        'unavailable',
+        'the subscription was not answered in time',
+      );
+    }
+    return TomSecretsStoreSubscription._(socket, session);
+  }
+
   /// **[D]** The realm's mode the last [heads] answered (`direct`,
   /// `serverOnly`, `migrating`), or null before any.
   String? lastMode;
@@ -840,4 +914,63 @@ bool _same(List<int> a, List<int> b) {
     diff |= a[i] ^ b[i];
   }
   return diff == 0;
+}
+
+/// **[D]** A device's subscription to its realm (protocol.md 6.17): the
+/// server's messages as [events] (`store.subscribed` first, then
+/// `store.push` with `kind` head, deleted, devices, admins, revoked,
+/// session_ended, alert or audit); the keepalive `ping` is dropped. Ends
+/// when the server closes it ([closeCode] 4401: revoked or the session
+/// ended) or the connection is lost.
+final class TomSecretsStoreSubscription {
+  TomSecretsStoreSubscription._(this._socket, this.session) {
+    _subscription = _socket.listen(
+      (m) {
+        if (m is! String || m == 'ping') return;
+        try {
+          final json = jsonDecode(m);
+          if (json is Map) _events.add(json.cast<String, Object?>());
+        } on FormatException {
+          // Not a message of the protocol: dropped.
+        }
+      },
+      onDone: () => unawaited(_events.close()),
+      onError: (Object _) => unawaited(_events.close()),
+      cancelOnError: true,
+    );
+  }
+
+  final WebSocket _socket;
+  late final StreamSubscription<Object?> _subscription;
+  final StreamController<Map<String, Object?>> _events = StreamController();
+
+  /// The session it was opened with.
+  final TomSecretsStoreClientSession session;
+
+  /// The server's messages, until the subscription ends.
+  Stream<Map<String, Object?>> get events => _events.stream;
+
+  /// Why the server closed it (4401: revoked or the session ended), or null.
+  int? get closeCode => _socket.closeCode;
+
+  /// Tells the server this client admin's device holds the realm's audit
+  /// up to [upTo].
+  void ack(int upTo) {
+    try {
+      _socket.add(jsonEncode({'op': 'store.audit.ack', 'upTo': upTo}));
+    } on Object {
+      // Closed: the next subscription sends it again.
+    }
+  }
+
+  /// Ends it.
+  Future<void> close() async {
+    await _subscription.cancel();
+    try {
+      await _socket.close(1000, 'done');
+    } on Object {
+      // Gone already.
+    }
+    if (!_events.isClosed) await _events.close();
+  }
 }

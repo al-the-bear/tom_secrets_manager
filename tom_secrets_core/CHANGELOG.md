@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.4
+
+- **[D]** A device's subscription to its realm on a tsm server
+  (`TomSecretsStoreClient.subscribe`, `TomSecretsStoreSubscription`,
+  protocol.md 6.17): the server's pushes (new heads, device lists, the
+  revocation, alerts, the realm's audit) as events, the keepalive dropped;
+  `audit` and `auditAck` read and acknowledge the realm's audit as a client
+  admin. Built on `tom_secrets_age` 0.5.0.
+
 ## 0.5.3
 
 - Shared vaults on a tsm server: a recipients file may carry `server`
