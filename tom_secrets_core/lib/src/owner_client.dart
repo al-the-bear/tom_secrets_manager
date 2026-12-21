@@ -433,6 +433,12 @@ final class TomSecretsOwnerClient {
         'invitations',
       );
 
+  /// **[D]** The backup exports the server keeps, newest first
+  /// (`owner.backups`, protocol.md 6.25): each `{file, size, created,
+  /// sealed}`.
+  Future<List<Map<String, Object?>>> backups() async =>
+      _list(await send({'op': 'owner.backups'}), 'backups');
+
   /// The waiting proposals and the owner set.
   Future<
     ({

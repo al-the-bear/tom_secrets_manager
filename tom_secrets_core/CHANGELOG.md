@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.6
+
+- **[D]** `TomSecretsOwnerClient.backups()`: the backup exports a tsm
+  server keeps, newest first (`owner.backups`, protocol.md 6.25), for the
+  app's Servers screen.
+
 ## 0.5.5
 
 - **[D]** A server vault's mirror on GitHub (protocol.md 6.17): a vault's
