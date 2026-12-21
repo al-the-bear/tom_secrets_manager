@@ -1242,12 +1242,14 @@ What a shared vault's recipients file holds: the vault's keys (a key file, a rep
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `TomSecretsSharedVaultKeys.generate(vault, {members, outer = false})` | factory | New keys (a fresh KeePass key file of 32 random bytes; a fresh repository key when `outer`) for `members`. |
+| `TomSecretsSharedVaultKeys.generate(vault, {members, outer = false, server})` | factory | New keys (a fresh KeePass key file of 32 random bytes; a fresh repository key when `outer`) for `members`; `server` for a vault on a tsm server. |
 | `TomSecretsSharedVaultKeys.fromJson(json)` | factory | The keys of a recipients file's plaintext; throws `TomSecretsSharedVaultException` (`malformed`). |
 | `vault` | `String` | The vault's store name. |
 | `keyFile` | `Uint8List` | The KDBX key file's bytes: the vault's only credential. |
 | `repositoryKey` | `String?` | The repository's outer key (base64), when outer encrypted. |
 | `members` | `List<TomSecretsSharedVaultMember>` | The members it is written for. |
+| `server` | `TomSecretsSharedVaultServer?` | **[D]** How a vault on a tsm server is reached: the server's identity key and the vault's own key there (`identity`, `device`, `seeds`), kept by every member change and rotation; null for `file:` and `github:`. |
+| `withServer(server)` | `TomSecretsSharedVaultKeys` | **[D]** The same keys reached as `server` says (a move to or off a tsm server). |
 | `credentials` | `Credentials` | The credentials that open the vault. |
 | `hasMember(recipient)` | `bool` | Whether `recipient` is a member. |
 | `withMember(member)` | `TomSecretsSharedVaultKeys` | The same keys for the members and `member` (adding a member). |
@@ -1259,6 +1261,8 @@ What a shared vault's recipients file holds: the vault's keys (a key file, a rep
 | `dispose()` | `void` | Zeroes the key file. |
 
 ---
+
+**[D]** `tomSecretsNewSharedVaultServer(identity)` → `TomSecretsSharedVaultServer` (`({identity, device, seeds})`): a key of the vault's own on a tsm server, its device `tsm-shared-<8 hex>` (`tomSecretsSharedRealmDevicePrefix`), never the realm key of the user's other vaults there.
 
 ### TomSecretsRotationKind
 

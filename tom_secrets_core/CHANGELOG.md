@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3
+
+- Shared vaults on a tsm server: a recipients file may carry `server`
+  (the server's identity key and the vault's own key there), kept by every
+  member change and rotation; `withServer` sets or drops it on a move;
+  `tomSecretsNewSharedVaultServer` makes the vault's key
+  (`tsm-shared-<8 hex>`). Files of the earlier format read as before.
+
 ## 0.5.2
 
 - An owner's client of a tsm server (protocol.md 6.18, 6.26):

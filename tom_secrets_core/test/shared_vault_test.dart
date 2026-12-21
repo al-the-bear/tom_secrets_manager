@@ -203,4 +203,33 @@ void main() {
       );
     },
   );
+
+  test('a shared vault on a tsm server carries its own key there, kept by '
+      'member changes and rotation, and set or dropped by a move', () async {
+    final server = tomSecretsNewSharedVaultServer('aWRlbnRpdHk=');
+    expect(server.device, startsWith(tomSecretsSharedRealmDevicePrefix));
+    expect(base64.decode(server.seeds), hasLength(64));
+    final keys = TomSecretsSharedVaultKeys.generate(
+      'team',
+      members: [member('Alice', alice), member('Bob', bob)],
+      server: server,
+    );
+    final file = await tomSecretsWriteRecipientsFile(keys);
+    final read = await tomSecretsReadRecipientsFile(file, bob);
+    expect(read.server, server);
+    final withCarol = keys.withMember(member('Carol', carol));
+    expect(withCarol.server, server);
+    final withoutBob = keys.withoutMember(bob.recipient);
+    expect(withoutBob.server, server);
+    expect(keys.rotated().server, server);
+    expect(keys.withServer(null).server, isNull);
+    expect(keys.withServer(null).toJson().containsKey('server'), isFalse);
+    expect(
+      () => TomSecretsSharedVaultKeys.fromJson({
+        ...keys.toJson(),
+        'server': {'identity': 'x'},
+      }),
+      throwsA(isA<TomSecretsSharedVaultException>()),
+    );
+  });
 }

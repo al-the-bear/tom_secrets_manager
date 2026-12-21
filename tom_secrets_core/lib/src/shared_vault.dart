@@ -26,6 +26,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
@@ -78,14 +79,48 @@ final class TomSecretsSharedVaultException implements Exception {
       'TomSecretsSharedVaultException(${reason.name}): $message';
 }
 
+/// **[D]** The device name prefix of a shared vault's own key on a tsm
+/// server: a key listed in that vault's device list alone, never the
+/// realm key of the user's other vaults there.
+const String tomSecretsSharedRealmDevicePrefix = 'tsm-shared-';
+
+/// **[D]** How a shared vault on a tsm server is reached (protocol.md
+/// 6.17): the server's identity key the creator compared, and the vault's
+/// own key (device name and seeds, base64) its device list names, so every
+/// member reads and writes it.
+typedef TomSecretsSharedVaultServer = ({
+  String identity,
+  String device,
+  String seeds,
+});
+
+/// **[D]** A new key of its own for a shared vault on the tsm server
+/// [identity] (base64): a device name `tsm-shared-<8 hex>` and 64 random
+/// bytes of seeds (Ed25519 then ML-DSA-65).
+TomSecretsSharedVaultServer tomSecretsNewSharedVaultServer(String identity) {
+  final r = Random.secure();
+  final seeds = [for (var i = 0; i < 64; i++) r.nextInt(256)];
+  final id = [
+    for (var i = 0; i < 4; i++)
+      r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+  return (
+    identity: identity,
+    device: '$tomSecretsSharedRealmDevicePrefix$id',
+    seeds: base64.encode(seeds),
+  );
+}
+
 /// What a shared vault's recipients file holds: the vault's keys and its
-/// members. [dispose] zeroes the keys.
+/// members, and for a vault on a tsm server how it is reached. [dispose]
+/// zeroes the keys.
 final class TomSecretsSharedVaultKeys {
   TomSecretsSharedVaultKeys._({
     required this.vault,
     required this.keyFile,
     required this.repositoryKey,
     required List<TomSecretsSharedVaultMember> members,
+    this.server,
   }) : members = List.unmodifiable(members);
 
   /// New keys for the shared vault [vault] (a fresh KeePass key file of 32
@@ -96,6 +131,7 @@ final class TomSecretsSharedVaultKeys {
     String vault, {
     required List<TomSecretsSharedVaultMember> members,
     bool outer = false,
+    TomSecretsSharedVaultServer? server,
   }) {
     tomSecretsCheckSharedVaultMembers(members);
     return TomSecretsSharedVaultKeys._(
@@ -105,6 +141,7 @@ final class TomSecretsSharedVaultKeys {
           ? TomSecretsRepositoryKey.generate().toBase64()
           : null,
       members: members,
+      server: server,
     );
   }
 
@@ -122,6 +159,14 @@ final class TomSecretsSharedVaultKeys {
     final keyFile = json['keyFile'];
     final repositoryKey = json['repositoryKey'];
     final members = json['members'];
+    final server = json['server'];
+    if (server != null &&
+        (server is! Map ||
+            server['identity'] is! String ||
+            server['device'] is! String ||
+            server['seeds'] is! String)) {
+      bad('a malformed server');
+    }
     if (vault is! String ||
         keyFile is! String ||
         (repositoryKey != null && repositoryKey is! String) ||
@@ -151,6 +196,13 @@ final class TomSecretsSharedVaultKeys {
         keyFile: base64.decode(keyFile),
         repositoryKey: repositoryKey as String?,
         members: read,
+        server: server is Map
+            ? (
+                identity: server['identity'] as String,
+                device: server['device'] as String,
+                seeds: server['seeds'] as String,
+              )
+            : null,
       );
     } on Object {
       bad('a key is not base64');
@@ -169,6 +221,21 @@ final class TomSecretsSharedVaultKeys {
 
   /// The members it is written for, in their order.
   final List<TomSecretsSharedVaultMember> members;
+
+  /// **[D]** How the vault is reached on a tsm server, or null for a
+  /// `file:` or `github:` vault.
+  final TomSecretsSharedVaultServer? server;
+
+  /// **[D]** The same keys reached as [server] says (a shared vault moved
+  /// to a tsm server: its own key there; null: moved off one).
+  TomSecretsSharedVaultKeys withServer(TomSecretsSharedVaultServer? server) =>
+      TomSecretsSharedVaultKeys._(
+        vault: vault,
+        keyFile: Uint8List.fromList(keyFile),
+        repositoryKey: repositoryKey,
+        members: members,
+        server: server,
+      );
 
   /// The credentials that open the vault.
   Credentials get credentials =>
@@ -189,6 +256,7 @@ final class TomSecretsSharedVaultKeys {
       keyFile: Uint8List.fromList(keyFile),
       repositoryKey: repositoryKey,
       members: next,
+      server: server,
     );
   }
 
@@ -210,6 +278,7 @@ final class TomSecretsSharedVaultKeys {
           if (m.recipient != recipient) m,
       ],
       outer: repositoryKey != null,
+      server: server,
     );
   }
 
@@ -235,6 +304,7 @@ final class TomSecretsSharedVaultKeys {
       keyFile: Uint8List.fromList(keyFile),
       repositoryKey: repositoryKey,
       members: next,
+      server: server,
     );
   }
 
@@ -244,6 +314,7 @@ final class TomSecretsSharedVaultKeys {
     vault,
     members: members,
     outer: repositoryKey != null,
+    server: server,
   );
 
   /// The id of the key file (`tomSecretsKeyId`), as a rotation record names
@@ -256,6 +327,8 @@ final class TomSecretsSharedVaultKeys {
     'vault': vault,
     'keyFile': base64.encode(keyFile),
     'repositoryKey': ?repositoryKey,
+    if (server case final s?)
+      'server': {'identity': s.identity, 'device': s.device, 'seeds': s.seeds},
     'members': [
       for (final m in members)
         {'name': m.name, 'recipient': m.recipient.encoded},
