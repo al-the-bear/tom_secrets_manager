@@ -2465,8 +2465,15 @@ sealed under a key derived from the identity key. A writer to that
 database can deny service or change the tenancy (a client's policy, its
 admin list, a vault's device list) as the server itself could: give the
 server's instances alone access to it, as to its storage directory.
-With `credentials: role` no access key is kept at all; the bucket policy
-should name the server's identity alone.
+With `credentials: role` no access key is kept at all, and neither with
+`credentials: gcp`: the server asks the metadata server for a short-lived
+OAuth token of the service account it runs as (cached until a minute before
+it expires), so whoever reads its storage directory, database or memory
+dump finds no lasting credential of the bucket, only a token that ends
+within the hour. The bucket policy (on Google Cloud the bucket's IAM
+binding, uniform bucket-level access) should name the server's identity
+alone; any process on the same instance or pod that reaches the metadata
+server gets the same token, so the server's instance runs nothing else.
 
 **Backups:**
 
