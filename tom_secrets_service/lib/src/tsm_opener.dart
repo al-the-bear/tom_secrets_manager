@@ -21,8 +21,9 @@
 ///   merged three-way, a remote older than the base refused as a rollback;
 ///   the vaults are held in memory only unless the offline cache is on.
 /// - **The refresh** asks `store.head` and fetches a blob only when the head
-///   moved (`If-None-Match` with the blob held); pushed changes are
-///   tsm_next5.
+///   moved (`If-None-Match` with the blob held); a subscription to the
+///   realm ([subscribe], protocol.md 6.17) makes the service refresh at
+///   once when the server pushes a change.
 library;
 
 import 'dart:async';
@@ -337,6 +338,55 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     } on TomSecretsStoreClientException catch (e) {
       throw _translate(vault, e);
     }
+  }
+
+  /// **[D]** A subscription to the realm of [locator] (protocol.md 6.17),
+  /// with the server's pinned identity key: as this device's client admin
+  /// when [asAdmin] (it is pushed the realm's audit and its alerts; refused
+  /// with [TomTokenRejectedException] where this device is none), else
+  /// under the realm key.
+  Future<({TomSecretsStoreSubscription subscription, Uint8List identity})>
+  subscribe(String locator, {required bool asAdmin}) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    if (!asAdmin) {
+      return (
+        subscription: await _with(
+          vault,
+          a.identity,
+          a.device,
+          a.key,
+          (c, s) => c.subscribe(s),
+        ),
+        identity: a.identity,
+      );
+    }
+    final me = await admin();
+    return (
+      subscription: await _with(
+        vault,
+        a.identity,
+        me.device,
+        () async => me.key,
+        (c, s) => c.subscribe(s),
+      ),
+      identity: a.identity,
+    );
+  }
+
+  /// **[D]** The audit of the realm of [locator] after the record [from],
+  /// read as this device's client admin: `{records[], head}`.
+  Future<Map<String, Object?>> realmAudit(String locator, int from) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    final me = await admin();
+    return _with(
+      vault,
+      a.identity,
+      me.device,
+      () async => me.key,
+      (c, s) => c.audit(s, from: from),
+    );
   }
 
   Object _translate(

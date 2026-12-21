@@ -59,6 +59,7 @@ import 'settings_change.dart';
 import 'system_mode.dart' show TomSecretsWindowsSystemMode;
 import 'token_check.dart';
 import 'split_views.dart';
+import 'store_push.dart';
 import 'tsm_opener.dart';
 import 'vault_set.dart';
 
@@ -914,6 +915,104 @@ final class TomSecretsService
           onHeadsChanged: _headsChanged,
         )
       : null;
+
+  // --- subscriptions to tsm server realms (protocol.md 6.17) --------------
+
+  /// **[D]** This device's subscriptions to the realms of its `tsm:`
+  /// vaults, while unlocked.
+  late final TomSecretsStorePushes? _pushes = _tsm == null
+      ? null
+      : TomSecretsStorePushes(
+          subscribe: (locator, {required asAdmin}) =>
+              _tsm.subscribe(locator, asAdmin: asAdmin),
+          readAudit: _tsm.realmAudit,
+          onChange: _pushedChange,
+          onAlert: _storeAlert,
+          directory: config.bootstrap.dataDirectory,
+          onLog: log.info,
+          clock: config.clock,
+        );
+
+  Timer? _pushRefresh;
+  Timer? _pushSync;
+
+  /// Subscribes to the served realms now and keeps the subscriptions in
+  /// step with the vaults served (a vault created, added, moved or
+  /// removed) while unlocked.
+  void _startPushes() {
+    if (_pushes == null) return;
+    _syncPushes();
+    _pushSync?.cancel();
+    _pushSync = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!isLocked) _syncPushes();
+    });
+  }
+
+  /// The alerts of tsm server realms since the unlock (`status.storeAlerts`),
+  /// the newest last, at most 50.
+  final List<Map<String, Object?>> _storeAlerts = [];
+
+  /// The served `tsm:` vaults' realms are subscribed to; the others ended.
+  void _syncPushes() => _pushes?.sync([
+    for (final s in _vaults.status)
+      if (s.locator case final l?)
+        if (l.startsWith('tsm:'))
+          l
+        // A repository adopted by a tsm server and used through it.
+        else
+          ?_routeLocator(l),
+  ]);
+
+  /// A pushed change: the vaults are refreshed at once (several pushes in
+  /// a moment are one refresh).
+  void _pushedChange(String realmKey) {
+    if (isLocked) return;
+    _pushRefresh?.cancel();
+    _pushRefresh = Timer(const Duration(milliseconds: 150), () {
+      if (!isLocked) unawaited(refresh(force: true));
+    });
+  }
+
+  /// An alert of a realm (`outside_write`, `revoked`, `audit_broken`): the
+  /// apps are told (`store_alert`), the status and the audit keep it.
+  void _storeAlert(Map<String, Object?> alert) {
+    final json = {...alert, 'at': now.toUtc().toIso8601String()};
+    _storeAlerts.add(json);
+    while (_storeAlerts.length > 50) {
+      _storeAlerts.removeAt(0);
+    }
+    log.info('store_alert', {
+      'alert': alert['alert'],
+      'realm': alert['realm'],
+      'vault': alert['vault'],
+    });
+    _emit({'op': 'store_alert', ...json});
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'store-alert'},
+        refs: [
+          'realm: ${alert['realm']}',
+          if (alert['vault'] != null) 'vault: ${alert['vault']}',
+          if (alert['problem'] != null) 'problem: ${alert['problem']}',
+        ],
+        outcome: '${alert['alert']}',
+      ),
+    );
+  }
+
+  /// **[D]** The realms whose audit this device keeps as a client admin
+  /// (`audit.stores`).
+  List<Map<String, Object?>> storeAudits() =>
+      _pushes?.auditRealms() ?? const [];
+
+  /// **[D]** The audit of the realm [realm] after [from] (`audit.store.query`).
+  List<Map<String, Object?>> storeAuditQuery(
+    String realm, {
+    int from = 0,
+    int limit = 1000,
+  }) => _pushes?.auditQuery(realm, from: from, limit: limit) ?? const [];
 
   // --- split-view protection (protocol.md 6.21) ----------------------------
 
@@ -1869,6 +1968,7 @@ final class TomSecretsService
       log.error('device_record_failed', e);
     }
     _emit({'op': 'unlocked'});
+    _startPushes();
     await _takeNextKeys();
     await _readTokenExpiries();
     _remindKeys();
@@ -2351,6 +2451,7 @@ final class TomSecretsService
     _startTimers();
     _announceUnlocked();
     _emit({'op': 'unlocked'});
+    _startPushes();
     await _readTokenExpiries();
     _remindKeys();
   }
@@ -3067,6 +3168,8 @@ final class TomSecretsService
         if (!isLocked) await deliverToHosts();
         // What read-only servers sent this device (protocol.md 6.14).
         if (!isLocked && !serverMode) await readMailboxes();
+        // The realms of the tsm: vaults now served (protocol.md 6.17).
+        if (!isLocked) _syncPushes();
         if (!isLocked && report.reopened.contains(_vaults.primaryName)) {
           await _takeNextKeys();
           // Another device changed the primary's vault list: the servers'
@@ -3688,6 +3791,10 @@ final class TomSecretsService
     _mailedWaiting.clear();
     _waitingRoutes.clear();
     await _dropApprovals();
+    _pushRefresh?.cancel();
+    _pushSync?.cancel();
+    await _pushes?.stopAll();
+    _storeAlerts.clear();
     _vaults.lock();
     _device = null;
     _hostKeys = null;
@@ -3946,6 +4053,11 @@ final class TomSecretsService
     if (!isLocked) 'links': _linkStates.report,
     // [D] The split views of tsm server vaults (protocol.md 6.21).
     if (!isLocked && splitViews.isNotEmpty) 'splitViews': splitViews,
+    // [D] The subscriptions to tsm server realms and their alerts
+    // (protocol.md 6.17).
+    if (!isLocked && (_pushes?.report.isNotEmpty ?? false))
+      'push': _pushes!.report,
+    if (!isLocked && _storeAlerts.isNotEmpty) 'storeAlerts': _storeAlerts,
     // Remote admin (protocol.md 6.9): where it listens, how many devices.
     if (!config.inApp) 'remoteAdmin': remoteAdminReport(),
     // The browser extensions admitted (protocol.md 5.5): a development
@@ -11327,6 +11439,8 @@ final class _AdminSession {
     'hosts.state',
     'audit.host.query',
     'audit.verify',
+    'audit.stores',
+    'audit.store.query',
     'approvals.list',
     'approvals.watch',
     'keys',
@@ -12037,6 +12151,29 @@ final class _AdminSession {
           'op': 'auditHosts',
           'id': id,
           'hosts': await service.auditHosts(),
+        });
+      // [D] The tsm server realms' audit this client admin's device keeps
+      // (protocol.md 6.17).
+      case 'audit.stores':
+        connection.send({
+          'op': 'auditStores',
+          'id': id,
+          'stores': service.storeAudits(),
+        });
+      case 'audit.store.query':
+        final realm = m['realm'];
+        if (realm is! String) return malformed('realm');
+        final from = m['from'];
+        final limit = m['limit'];
+        connection.send({
+          'op': 'auditStore',
+          'id': id,
+          'realm': realm,
+          'records': service.storeAuditQuery(
+            realm,
+            from: from is int ? from : 0,
+            limit: limit is int && limit > 0 && limit <= 5000 ? limit : 1000,
+          ),
         });
       case 'audit.host.query':
         final host = m['host'];
@@ -15156,6 +15293,8 @@ final class _AdminSession {
           'hosts.state' ||
           'audit.host.query' ||
           'audit.verify' ||
+          'audit.stores' ||
+          'audit.store.query' ||
           'approvals.watch' ||
           'approvals.watch.answer':
         try {

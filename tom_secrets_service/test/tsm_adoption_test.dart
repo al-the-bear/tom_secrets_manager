@@ -71,7 +71,7 @@ void main() {
     if (tsmRelayDir == null) return;
     github = FakeGitHubServer();
     bridge = await FakeGitHubBridge.start(github);
-    relay = await TsmRelay.start(githubApi: bridge.address);
+    relay = await TsmRelay.start(githubApi: bridge.address, watchSeconds: 1);
     identity = await relay.identity();
   });
   tearDownAll(() async {
@@ -343,4 +343,64 @@ void main() {
     expect(wrong['kind'], 'malformed');
     expect(wrong['reason'], 'token');
   }, skip: tsmRelayDir == null ? 'TSM_RELAY_DIR is not set' : false);
+
+  test('a direct commit to the adopted repository reaches this device by '
+      'push; in server-only mode it raises store_alert outside_write on '
+      'the client admin\'s device and in its status', () async {
+    if (tsmRelayDir == null) return markTestSkipped('TSM_RELAY_DIR unset');
+    await admin.request(
+      'serverRealm.adopt',
+      server({'realm': 'home', 'token': 'github_pat_demo'}),
+    );
+    await admin.request('serverRealm.useServer', {'on': true});
+    final events = <Map<String, Object?>>[];
+    await admin.request('subscribe');
+    final sub = admin.events.listen(events.add);
+    addTearDown(sub.cancel);
+    Future<void> until(
+      bool Function() done, {
+      Duration within = const Duration(seconds: 15),
+      String? reason,
+    }) async {
+      final end = DateTime.now().add(within);
+      while (!done()) {
+        if (DateTime.now().isAfter(end)) fail(reason ?? 'not in time');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    await until(
+      () => ((service.statusReport()['push'] as List?) ?? const []).any(
+        (p) => (p as Map)['state'] == 'connected',
+      ),
+      reason: 'subscribed',
+    );
+    // Parallel access: a device writing GitHub directly; the server's head
+    // watch finds it and pushes it.
+    await direct(teamAt(), _vault('team', _teamPassword, {'Token': 'v9'}));
+    await until(
+      () =>
+          events.any((e) => e['op'] == 'store_changed' && e['store'] == 'team'),
+      reason: 'the direct commit was pushed',
+    );
+    expect(await get('team/Svc/Token'), 'v9');
+    expect(events.where((e) => e['op'] == 'store_alert'), isEmpty);
+
+    await admin.request('serverRealm.serverOnly', {'on': true});
+    events.clear();
+    await direct(teamAt(), _vault('team', _teamPassword, {'Token': 'v10'}));
+    await until(
+      () => events.any((e) => e['op'] == 'store_alert'),
+      reason: 'the outside write raised store_alert',
+    );
+    final alert = events.firstWhere((e) => e['op'] == 'store_alert');
+    expect(alert['alert'], 'outside_write');
+    expect(alert['vault'], 'team.kdbx');
+    expect(alert['realm'], endsWith('/$client/home'));
+    final status = await admin.request('status');
+    expect(
+      (status['storeAlerts']! as List).cast<Map>().map((a) => a['alert']),
+      contains('outside_write'),
+    );
+  });
 }

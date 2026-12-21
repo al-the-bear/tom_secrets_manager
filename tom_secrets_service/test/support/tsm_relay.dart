@@ -36,6 +36,7 @@ final class TsmRelay {
   /// [port] and [storage] those of a server started again.
   static Future<TsmRelay> start({
     String? githubApi,
+    int? watchSeconds,
     int? port,
     Directory? storage,
   }) async {
@@ -50,7 +51,7 @@ final class TsmRelay {
 port: $port
 host: 127.0.0.1
 logLevel: warn
-${githubApi == null ? '' : 'store:\n  githubApi: $githubApi\n'}relay:
+${githubApi == null && watchSeconds == null ? '' : 'store:\n'}${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? '' : '  watchSeconds: $watchSeconds\n'}relay:
   mode: open
   storage: ${storage.path}/data
   dos:
