@@ -1021,13 +1021,6 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     String? outerKey,
     Map<String, Uint8List> beside = const {},
   }) async {
-    if (beside.isNotEmpty) {
-      throw TomSecretsSaveException(
-        'unsupported',
-        'a tsm: vault keeps no files beside it',
-        reason: 'tsm',
-      );
-    }
     final vault = _parse(locator);
     _refuseSplit(vault);
     final previous = _held[locator]?.blob ?? _sha(base);
@@ -1043,6 +1036,11 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       ),
     );
     _held[locator] = _Held(blob, version, stored);
+    // A shared vault's recipients file goes with its re-keyed save.
+    for (final MapEntry(:key, :value) in beside.entries) {
+      final current = await readBeside(locator, key);
+      await writeBeside(locator, key, value, baseRevision: current?.revision);
+    }
     return TomSecretsCommitted(
       opened: TomSecretsOpenedVault(
         locator: locator,
@@ -1055,37 +1053,103 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     );
   }
 
-  /// A tsm server keeps vaults only: there is nothing beside one.
+  /// **[D]** Where the file [name] beside [vault] is kept in its realm:
+  /// `<vault path>.beside/<name>`, read and written under the vault's
+  /// device list (protocol.md 6.17). [name] is relative to the vault's
+  /// folder, as beside a `file:` or `github:` vault.
+  static String besidePath(TomSecretsTsmLocator vault, String name) =>
+      '${vault.path}.beside/$name';
+
+  static void _checkName(String name) {
+    final segments = name.split('/');
+    if (name.isEmpty ||
+        segments.any((s) => s.isEmpty || s == '.' || s == '..')) {
+      throw TomSecretsSaveException(
+        'malformed',
+        '$name is not a file beside a vault',
+        reason: 'path',
+      );
+    }
+  }
+
+  /// **[D]** The file [name] beside the vault, with its revision (its
+  /// blob), or null when there is none.
   @override
   Future<({Uint8List bytes, String revision})?> readBeside(
     String locator,
     String name,
   ) async {
-    _parse(locator);
-    return null;
+    final vault = _parse(locator);
+    _checkName(name);
+    final path = besidePath(vault, name);
+    return _realm(vault, (c, s) async {
+      final head = (await c.heads(s, vaults: [path]))[path];
+      if (head == null) return null;
+      final blob = '${head['blob']}';
+      return (bytes: await c.fetch(s, blob), revision: blob);
+    });
   }
 
+  /// **[D]** The file [name] beside a vault the primary does not list
+  /// (another member's shared vault, protocol.md 6.17), read as this
+  /// device, a client admin of its client, on the server whose identity
+  /// key [identity] the user compared; null when there is none.
+  Future<({Uint8List bytes, String revision})?> readBesideAsAdmin(
+    String locator,
+    String name,
+    Uint8List identity,
+  ) async {
+    final vault = _parse(locator);
+    _checkName(name);
+    final path = besidePath(vault, name);
+    final me = await admin();
+    return _with(vault, identity, me.device, () async => me.key, (c, s) async {
+      final head = (await c.heads(s, vaults: [path]))[path];
+      if (head == null) return null;
+      final blob = '${head['blob']}';
+      return (bytes: await c.fetch(s, blob), revision: blob);
+    });
+  }
+
+  /// **[D]** The files below [folder] beside the vault (its name relative
+  /// to the vault's folder, `inbox/<member>/<file>`), with their revisions.
   @override
   Future<Map<String, String>> listBeside(String locator, String folder) async {
-    _parse(locator);
-    return const {};
+    final vault = _parse(locator);
+    final prefix = besidePath(vault, '$folder/');
+    final base = besidePath(vault, '');
+    return _realm(vault, (c, s) async {
+      final heads = await c.heads(s);
+      return {
+        for (final MapEntry(:key, :value) in heads.entries)
+          if (key.startsWith(prefix))
+            key.substring(base.length): '${value['blob']}',
+      };
+    });
   }
 
-  /// Removes the vault itself when [paths] names its file; other files are
-  /// refused (a tsm server keeps vaults only).
+  /// Removes [paths]: the vault itself when one names its file, the files
+  /// beside it otherwise; a file that is gone already is skipped.
   @override
   Future<void> deleteBeside(String locator, List<String> paths) async {
     final vault = _parse(locator);
-    for (final p in paths) {
-      if (p != vault.fileName) {
-        throw TomSecretsSaveException(
-          'unsupported',
-          'a tsm: vault keeps no files beside it',
-          reason: 'tsm',
-        );
-      }
-    }
     if (paths.isEmpty) return;
+    for (final p in paths) {
+      if (p == vault.fileName) continue;
+      _checkName(p);
+      final path = besidePath(vault, p);
+      await _realm(vault, (c, s) async {
+        final head = (await c.heads(s, vaults: [path]))[path];
+        if (head == null) return;
+        await c.delete(
+          s,
+          vault: path,
+          previousBlob: '${head['blob']}',
+          headVersion: _versionOf(head),
+        );
+      });
+    }
+    if (!paths.contains(vault.fileName)) return;
     _refuseSplit(vault);
     final head = await _head(vault);
     if (head == null) return;
@@ -1101,17 +1165,38 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     _held.remove(locator);
   }
 
+  /// **[D]** Writes the file [name] beside the vault over [baseRevision]
+  /// (the blob as read; null: there is none yet), a signed write as for
+  /// the vault; a file that moved since is `denied`, `stale_base`.
+  /// Answers its new revision.
   @override
   Future<String> writeBeside(
     String locator,
     String name,
     Uint8List bytes, {
     required String? baseRevision,
-  }) async => throw TomSecretsSaveException(
-    'unsupported',
-    'a tsm: vault keeps no files beside it',
-    reason: 'tsm',
-  );
+  }) async {
+    final vault = _parse(locator);
+    _checkName(name);
+    final path = besidePath(vault, name);
+    return _realm(vault, (c, s) async {
+      final head = (await c.heads(s, vaults: [path]))[path];
+      if ('${head?['blob'] ?? ''}' != (baseRevision ?? '')) {
+        throw TomSecretsSaveException(
+          'denied',
+          '$name moved since it was read',
+          reason: 'stale_base',
+        );
+      }
+      return c.write(
+        s,
+        vault: path,
+        bytes: bytes,
+        version: (head == null ? 0 : _versionOf(head)) + 1,
+        previousBlob: baseRevision ?? '',
+      );
+    });
+  }
 
   /// Moves the vault within tsm servers: written at [to] first, then [from]
   /// removed.

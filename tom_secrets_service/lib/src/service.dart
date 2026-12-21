@@ -63,7 +63,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.77.1';
+const String tomSecretsServiceVersion = '0.78.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1163,18 +1163,22 @@ final class TomSecretsService
     return (device: config.host, key: await trust.approverKey());
   }
 
-  late final TomSecretsVaultSet _vaults = TomSecretsVaultSet(
-    opener:
-        config.opener ??
-        TomSecretsLocatorOpener(
-          file: TomSecretsFileOpener(slots: _slots),
-          github: _github,
-          tsm: _tsm,
-          route: _routeLocator,
-        ),
-    clock: config.clock,
-    slots: _slots,
-  )..onPrimaryKeysChanged = _primaryKeysTaken;
+  late final TomSecretsVaultSet _vaults =
+      TomSecretsVaultSet(
+          opener:
+              config.opener ??
+              TomSecretsLocatorOpener(
+                file: TomSecretsFileOpener(slots: _slots),
+                github: _github,
+                tsm: _tsm,
+                route: _routeLocator,
+              ),
+          clock: config.clock,
+          slots: _slots,
+        )
+        ..onPrimaryKeysChanged = _primaryKeysTaken
+        // Another member's shared vault on a tsm server, read as this device.
+        ..tsmAdminReader = _tsm?.readBesideAsAdmin;
 
   /// The set took up the primary's next keys (part-key-rotation): they are
   /// its keys in the keychain from now on.
@@ -6172,6 +6176,7 @@ final class TomSecretsService
     String? store,
     String? location,
     String? githubToken,
+    Uint8List? serverIdentity,
   }) async {
     final at = location ?? (store == null ? null : _vaults.locatorOf(store));
     if (at == null) {
@@ -6183,7 +6188,10 @@ final class TomSecretsService
         : null;
     if (githubToken != null && slug != null) _offeredTokens[slug] = githubToken;
     try {
-      final read = await _vaults.recipientsAt(at);
+      final read = await _vaults.recipientsAt(
+        at,
+        serverIdentity: serverIdentity,
+      );
       return read == null
           ? null
           : (location: at, bytes: read.bytes, revision: read.revision);
@@ -6269,6 +6277,8 @@ final class TomSecretsService
     bool keepSource = true,
     String? githubToken,
     String? serverIdentity,
+    Uint8List? recipients,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     final from = _vaults.statusOf(store)?.locator;
     final revision = await _serial(
@@ -6279,6 +6289,8 @@ final class TomSecretsService
           keepSource: keepSource,
           githubToken: githubToken,
           serverIdentity: serverIdentity,
+          recipients: recipients,
+          sharedServer: sharedServer,
         ),
       ),
     );
@@ -6756,6 +6768,7 @@ final class TomSecretsService
     DateTime? keysDue,
     Uint8List? recipients,
     String? serverIdentity,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     final revision = await _serial(
       () => _tellingStates(
@@ -6768,6 +6781,7 @@ final class TomSecretsService
           keysDue: keysDue,
           recipients: recipients,
           serverIdentity: serverIdentity,
+          sharedServer: sharedServer,
         ),
       ),
     );
@@ -6882,6 +6896,7 @@ final class TomSecretsService
     String location, {
     TomSecretsHeldKeys? keys,
     String? githubToken,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     final revision = await _serial(
       () => _tellingStates(
@@ -6890,6 +6905,7 @@ final class TomSecretsService
           location,
           keys: keys,
           githubToken: githubToken,
+          sharedServer: sharedServer,
         ),
       ),
     );
@@ -9119,6 +9135,26 @@ TomSecretsHeldKeys? _keysOf(
   } on FormatException {
     return null;
   }
+}
+
+/// **[D]** A shared vault's own key on a tsm server from [m]
+/// (`sharedKey {device, seeds}` with `serverIdentity`, protocol.md 6.4):
+/// null when the request names none, false when it cannot be read.
+Object? _sharedServerOf(Map<String, Object?> m) {
+  final key = m['sharedKey'];
+  if (key == null) return null;
+  final identity = m['serverIdentity'];
+  if (key is! Map ||
+      key['device'] is! String ||
+      key['seeds'] is! String ||
+      identity is! String) {
+    return false;
+  }
+  return (
+    identity: identity,
+    device: key['device'] as String,
+    seeds: key['seeds'] as String,
+  );
 }
 
 /// The primary's new keys a re-keyed `save` carries (`keys`, protocol.md
@@ -13849,16 +13885,28 @@ final class _AdminSession {
         final keep = m['keepSource'];
         final token = m['githubToken'];
         final serverIdentity = m['serverIdentity'];
+        final wireRecipients = m['recipients'];
+        final shared = _sharedServerOf(m);
+        Uint8List? recipients;
+        try {
+          recipients = wireRecipients is String
+              ? base64.decode(wireRecipients)
+              : null;
+        } on FormatException {
+          recipients = null;
+        }
         if (store is! String ||
             location is! String ||
             (keep != null && keep is! bool) ||
             (token != null && (token is! String || token.isEmpty)) ||
-            (serverIdentity != null && serverIdentity is! String)) {
+            (serverIdentity != null && serverIdentity is! String) ||
+            (wireRecipients != null && recipients == null) ||
+            shared == false) {
           connection.sendError(
             id,
             'malformed',
             'vault.relocate carries store, location and perhaps keepSource, '
-                'githubToken, serverIdentity',
+                'githubToken, serverIdentity, recipients, sharedKey',
             {'reason': 'relocate'},
           );
           return;
@@ -13876,6 +13924,8 @@ final class _AdminSession {
             keepSource: keep != false,
             githubToken: token as String?,
             serverIdentity: serverIdentity as String?,
+            recipients: recipients,
+            sharedServer: shared as TomSecretsSharedVaultServer?,
           );
           connection.send({
             'op': 'ok',
@@ -14017,7 +14067,9 @@ final class _AdminSession {
         final location = m['location'];
         final wireKeys = m['keys'];
         final token = m['githubToken'];
-        if (store is! String ||
+        final shared = _sharedServerOf(m);
+        if (shared == false ||
+            store is! String ||
             location is! String ||
             (wireKeys != null && wireKeys is! Map) ||
             (token != null && (token is! String || token.isEmpty))) {
@@ -14041,7 +14093,11 @@ final class _AdminSession {
         }
         TomSecretsHeldKeys? keys;
         if (wireKeys != null) {
-          keys = _newKeysOf((wireKeys as Map).cast<String, Object?>());
+          keys = _newKeysOf(
+            (wireKeys as Map).cast<String, Object?>(),
+            // A shared vault opens by its key file alone.
+            keyFileOnly: shared != null,
+          );
           if (keys == null) {
             connection.sendError(id, 'malformed', 'keys cannot be read', {
               'reason': 'keys',
@@ -14055,6 +14111,7 @@ final class _AdminSession {
             location,
             keys: keys,
             githubToken: token as String?,
+            sharedServer: shared as TomSecretsSharedVaultServer?,
           );
           connection.send({
             'op': 'ok',
@@ -14103,7 +14160,9 @@ final class _AdminSession {
         final keysDue = due is String ? DateTime.tryParse(due) : null;
         final wireRecipients = m['recipients'];
         final serverIdentity = m['serverIdentity'];
-        if (store is! String ||
+        final shared = _sharedServerOf(m);
+        if (shared == false ||
+            store is! String ||
             location is! String ||
             bytes is! String ||
             wireKeys is! Map ||
@@ -14163,6 +14222,7 @@ final class _AdminSession {
             keysDue: keysDue,
             recipients: recipients,
             serverIdentity: serverIdentity as String?,
+            sharedServer: shared as TomSecretsSharedVaultServer?,
           );
           connection.send({
             'op': 'ok',
@@ -14192,10 +14252,18 @@ final class _AdminSession {
         final store = m['store'];
         final location = m['location'];
         final token = m['githubToken'];
+        final identity = m['serverIdentity'];
+        Uint8List? identityKey;
+        try {
+          identityKey = identity is String ? base64.decode(identity) : null;
+        } on FormatException {
+          identityKey = null;
+        }
         if ((store == null) == (location == null) ||
             (store != null && store is! String) ||
             (location != null && location is! String) ||
-            (token != null && (token is! String || token.isEmpty))) {
+            (token != null && (token is! String || token.isEmpty)) ||
+            (identity != null && identityKey == null)) {
           connection.sendError(
             id,
             'malformed',
@@ -14219,6 +14287,7 @@ final class _AdminSession {
             store: store as String?,
             location: location as String?,
             githubToken: token as String?,
+            serverIdentity: identityKey,
           );
           if (read == null) {
             connection.sendError(

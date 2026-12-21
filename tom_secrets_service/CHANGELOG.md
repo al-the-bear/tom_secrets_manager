@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.78.0
+
+- Shared vaults on a tsm server (tsm_next3b, protocol.md 6.4, 6.17): the
+  tsm opener reads, lists, writes and deletes the files beside a vault
+  (`<vault>.beside/<name>`, signed writes under the vault's device list),
+  and a re-keyed save writes the recipients file with the vault.
+  `vault.create` takes a shared vault on a `tsm:` locator with its own key
+  there (`sharedKey`, never the realm key of the user's other vaults);
+  `vault.recipients` reads another member's vault at a `tsm:` location as a
+  client admin of the server (`serverIdentity`); `vault.add` takes a
+  shared vault's own key; `vault.relocate` moves a shared vault with its
+  recipients file (`recipients`) and inbox packages, in either direction
+  between `file:`, `github:` and `tsm:`. The inbox requests work beside a
+  `tsm:` shared vault.
+
 ## 0.77.1
 
 - `tsm:e2e+https://…` vaults (R4, protocol.md 6.22) are opened end to end

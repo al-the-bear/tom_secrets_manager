@@ -2310,6 +2310,22 @@ which device fetched and wrote what, the device lists' public keys.
   none. Separate storage per realm means a mistake in one path cannot
   reach another client's files.
 
+**A shared vault on a tsm server** is shared within one client: its
+members are devices of that client. The vault has a key of its own on the
+server, listed in its device list alone and carried to the members in its
+recipients file (encrypted to their member keys); a member never receives
+the realm key of the creator's other vaults. Its recipients file and inbox
+packages lie beside it (`<vault>.beside/`) under the same device list, so
+whoever may write the vault may write them, and nobody else. A client
+admin reads every vault of its client (it fetches the recipients file of a
+vault shared with it that way), but only a member key opens what it holds.
+A member removed is re-keyed out: the vault and its recipients file are
+written under a new key file the removed member cannot open. Until the
+vault's key on the server is replaced as well, the removed member can
+still write or delete the vault's encrypted file there (not read it); the
+other members see such a write as a head they cannot open, and the
+history keeps the earlier versions.
+
 **The owner's power.** The owner key admits, changes, suspends and
 removes clients, sets their policies, and makes and revokes invitations;
 it sees sizes and times per client. It cannot read a vault, sign a device

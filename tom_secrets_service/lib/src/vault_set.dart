@@ -2849,18 +2849,53 @@ final class TomSecretsVaultSet {
   /// (`vault.recipients`, part-sharing) and its revision, or null when the
   /// vault has none. Throws the storage's failure when the remote cannot be
   /// reached or refuses the token.
-  Future<({Uint8List bytes, String revision})?> recipientsAt(String location) {
+  Future<({Uint8List bytes, String revision})?> recipientsAt(
+    String location, {
+    Uint8List? serverIdentity,
+  }) {
     final parsed = TomSecretsVaultLocator.parse(location);
     if (parsed is! TomSecretsFileLocator &&
-        parsed is! TomSecretsGitHubLocator) {
+        parsed is! TomSecretsGitHubLocator &&
+        parsed is! TomSecretsTsmLocator) {
       throw TomSecretsSaveException(
         'malformed',
-        'a shared vault is a file: or a github: vault',
+        'a shared vault is a file:, github: or tsm: vault',
         reason: 'location',
+      );
+    }
+    // **[D]** A tsm: vault the primary does not list (another member's,
+    // protocol.md 6.17): read as this device, a client admin of the
+    // server, which proves the identity key the user compared.
+    if (parsed is TomSecretsTsmLocator &&
+        !TomSecretsPrimaryVaults(
+          _primary!.file,
+        ).list().any((k) => k.locator == location)) {
+      if (serverIdentity == null || tsmAdminReader == null) {
+        throw TomSecretsSaveException(
+          'malformed',
+          'a vault on a tsm server is read with the server\'s identity key '
+              'the user compared',
+          reason: 'serverIdentity',
+        );
+      }
+      return tsmAdminReader!(
+        location,
+        _recipientsName(location),
+        serverIdentity,
       );
     }
     return opener.readBeside(location, _recipientsName(location));
   }
+
+  /// **[D]** Reads a file beside a `tsm:` vault the primary does not list,
+  /// as this device (a client admin of the server) on the server whose
+  /// identity key is given: the service's tsm opener.
+  Future<({Uint8List bytes, String revision})?> Function(
+    String locator,
+    String name,
+    Uint8List identity,
+  )?
+  tsmAdminReader;
 
   /// **[C]** Writes the recipients file of the store [name]
   /// (`vault.recipients.set`, part-sharing: a member added), over
@@ -3319,6 +3354,7 @@ final class TomSecretsVaultSet {
     DateTime? keysDue,
     Uint8List? recipients,
     String? serverIdentity,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     _refuseIfReadOnly();
     final primary = _primary;
@@ -3353,14 +3389,9 @@ final class TomSecretsVaultSet {
         'location',
       );
     }
-    final tsm = _tsmFieldsFor(parsed, serverIdentity, refuse);
-    if (recipients != null && parsed is TomSecretsTsmLocator) {
-      refuse(
-        'unsupported',
-        'a shared vault is not kept on a tsm server yet',
-        'tsm',
-      );
-    }
+    final tsm = recipients != null && parsed is TomSecretsTsmLocator
+        ? _sharedTsmFields(serverIdentity, sharedServer, refuse)
+        : _tsmFieldsFor(parsed, serverIdentity, refuse);
     if (location == primary.locator ||
         list.list().any((k) => k.locator == location)) {
       refuse('malformed', 'another vault is at $location already', 'location');
@@ -3522,7 +3553,9 @@ final class TomSecretsVaultSet {
       if (other is TomSecretsTsmLocator &&
           other.repositoryIdentity == at.repositoryIdentity &&
           k.realmDevice != null &&
-          k.realmKey != null) {
+          k.realmKey != null &&
+          // A shared vault's own key is never another vault's.
+          !k.realmDevice!.startsWith(tomSecretsSharedRealmDevicePrefix)) {
         if (k.serverIdentity != serverIdentity) {
           refuse(
             'denied',
@@ -3545,6 +3578,46 @@ final class TomSecretsVaultSet {
       seeds: fresh.seeds,
     );
   }
+
+  /// **[D]** The access of a shared vault on a tsm server: its own key
+  /// ([shared], made by the app and written into its recipients file), on
+  /// the server whose identity key the user compared ([serverIdentity]).
+  /// Refused (`malformed`, `realmKey`) without one, or with a key that is
+  /// not a shared vault's own.
+  ({String identity, String device, String seeds}) _sharedTsmFields(
+    String? serverIdentity,
+    TomSecretsSharedVaultServer? shared,
+    Never Function(String kind, String message, [String? reason]) refuse,
+  ) {
+    if (shared == null ||
+        !shared.device.startsWith(tomSecretsSharedRealmDevicePrefix) ||
+        (serverIdentity != null && serverIdentity != shared.identity)) {
+      refuse(
+        'malformed',
+        'a shared vault on a tsm server needs a key of its own '
+            '(realmDevice tsm-shared-…, realmKey) on the server compared',
+        'realmKey',
+      );
+    }
+    try {
+      if (base64.decode(shared.seeds).length != 64 ||
+          base64.decode(shared.identity).isEmpty) {
+        throw const FormatException('length');
+      }
+    } on FormatException {
+      refuse('malformed', 'the shared vault\'s key cannot be read', 'realmKey');
+    }
+    return (
+      identity: shared.identity,
+      device: shared.device,
+      seeds: shared.seeds,
+    );
+  }
+
+  /// **[D]** The files a [relocate] of a shared vault took along from each
+  /// copy left in place (its recipients file and inbox packages), removed
+  /// with it by [dropCopy].
+  final Map<String, List<String>> _movedBeside = {};
 
   /// **[D]** The keys of the copies a [relocate] left in place, by their
   /// locator, until [dropCopy] removes them: their access (a token, a realm
@@ -3572,6 +3645,8 @@ final class TomSecretsVaultSet {
     bool keepSource = true,
     String? githubToken,
     String? serverIdentity,
+    Uint8List? recipients,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     _refuseIfReadOnly();
     final opened = _opened[name];
@@ -3631,7 +3706,42 @@ final class TomSecretsVaultSet {
       );
     }
     final old = list.byName(name)!;
-    final tsm = _tsmFieldsFor(to, serverIdentity, refuse);
+    final shared =
+        TomSecretsMetadata.read(opened.file).kind == TomSecretsVaultKind.shared;
+    if (!shared && (recipients != null || sharedServer != null)) {
+      refuse(
+        'malformed',
+        'only a shared vault moves with a recipients file',
+        'recipients',
+      );
+    }
+    final tsm = shared && to is TomSecretsTsmLocator
+        ? _sharedTsmFields(serverIdentity, sharedServer, refuse)
+        : _tsmFieldsFor(to, serverIdentity, refuse);
+    // A shared vault takes its recipients file (as the app wrote it for
+    // the new place, else as it is) and its inbox packages along.
+    final beside = <String, Uint8List>{};
+    if (shared) {
+      final fromName = _recipientsName(from);
+      final current = await _beside(() => opener.readBeside(from, fromName));
+      final file = recipients ?? current?.bytes;
+      if (file == null) {
+        refuse(
+          'not_found',
+          'the vault has no recipients file',
+          'no_recipients',
+        );
+      }
+      beside[_recipientsName(location)] = file;
+      final inbox = await _beside(
+        () => opener.listBeside(from, tomSecretsInboxFolder),
+      );
+      for (final path in inbox.keys) {
+        final package = await _beside(() => opener.readBeside(from, path));
+        if (package != null) beside[path] = package.bytes;
+      }
+      _movedBeside[from] = [if (current != null) fromName, ...inbox.keys];
+    }
     final moved = TomSecretsVaultKeys(
       name: name,
       locator: location,
@@ -3665,6 +3775,7 @@ final class TomSecretsVaultSet {
     } on Object catch (e) {
       list.put(old);
       _movedCopies.remove(from);
+      _movedBeside.remove(from);
       if (e is TomSecretsSaveException) rethrow;
       final failure = tomSecretsFetchFailureOf(e);
       if (failure == null) rethrow;
@@ -3678,6 +3789,11 @@ final class TomSecretsVaultSet {
     }
     _opened[name] = created;
     _keys[name] = list.byName(name)!;
+    for (final MapEntry(:key, :value) in beside.entries) {
+      await _beside(
+        () => opener.writeBeside(location, key, value, baseRevision: null),
+      );
+    }
     try {
       await writePrimary();
     } on Object catch (e) {
@@ -3706,7 +3822,10 @@ final class TomSecretsVaultSet {
     }
     final at = TomSecretsVaultLocator.parse(location);
     try {
-      await opener.deleteBeside(location, [at.fileName]);
+      await opener.deleteBeside(location, [
+        at.fileName,
+        ...?_movedBeside[location],
+      ]);
     } on Object catch (e) {
       if (e is TomSecretsSaveException) rethrow;
       final failure = tomSecretsFetchFailureOf(e);
@@ -3717,6 +3836,7 @@ final class TomSecretsVaultSet {
       );
     }
     _movedCopies.remove(location);
+    _movedBeside.remove(location);
   }
 
   /// The locator of the further vault [name] the primary lists. Throws
@@ -3855,6 +3975,7 @@ final class TomSecretsVaultSet {
     String location, {
     TomSecretsHeldKeys? keys,
     String? githubToken,
+    TomSecretsSharedVaultServer? sharedServer,
   }) async {
     final primary = _primary;
     final machine = _machine;
@@ -3880,13 +4001,24 @@ final class TomSecretsVaultSet {
       refuse('malformed', '$location is not a vault locator', 'location');
     }
     if (parsed is! TomSecretsFileLocator &&
-        parsed is! TomSecretsGitHubLocator) {
-      refuse('malformed', 'a vault is a file: or a github: vault', 'location');
+        parsed is! TomSecretsGitHubLocator &&
+        parsed is! TomSecretsTsmLocator) {
+      refuse(
+        'malformed',
+        'a vault is a file:, github: or tsm: vault',
+        'location',
+      );
     }
     if (location == primary.locator ||
         list.list().any((k) => k.locator == location)) {
       refuse('malformed', 'a listed vault is at $location already', 'location');
     }
+    // **[D]** A shared vault on a tsm server is added with its own key there
+    // (from its recipients file); a vault removed with its keys kept takes
+    // them back.
+    final tsmShared = parsed is TomSecretsTsmLocator && sharedServer != null
+        ? _sharedTsmFields(null, sharedServer, refuse)
+        : null;
     final kept = list.removedAt(location);
     final held =
         keys ??
@@ -3928,9 +4060,9 @@ final class TomSecretsVaultSet {
             ? kept?.githubTokenExpires
             : null,
         expires: kept?.expires,
-        serverIdentity: kept?.serverIdentity,
-        realmDevice: kept?.realmDevice,
-        realmKey: kept?.realmKey,
+        serverIdentity: tsmShared?.identity ?? kept?.serverIdentity,
+        realmDevice: tsmShared?.device ?? kept?.realmDevice,
+        realmKey: tsmShared?.seeds ?? kept?.realmKey,
       ),
     );
     final TomSecretsOpenedVault opened;
