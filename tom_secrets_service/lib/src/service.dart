@@ -64,7 +64,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.79.0';
+const String tomSecretsServiceVersion = '0.80.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -913,6 +913,11 @@ final class TomSecretsService
           saveBook: _saveHeadBook,
           onSplitView: _splitViewFound,
           onHeadsChanged: _headsChanged,
+          // [D] A vault's mirror on GitHub (protocol.md 6.17).
+          readMirror: (mirror) => _github!.read(mirror),
+          writeMirror: (mirror, bytes, version) =>
+              _github!.writeMirror(mirror, bytes, version: version),
+          knownVersion: (locator) => _vaults.knownVersions.of(locator),
         )
       : null;
 
@@ -5804,6 +5809,12 @@ final class TomSecretsService
     if (tsmLocator != null && (_tsm?.parallelAccessAt(tsmLocator) ?? false)) {
       json['parallelAccess'] = true;
     }
+    // [D] Its mirror on GitHub (protocol.md 6.17).
+    if (tsmLocator != null) {
+      if (_tsm?.mirrorReport()[tsmLocator] case final mirror?) {
+        json['mirror'] = mirror;
+      }
+    }
     return json;
   }
 
@@ -6436,6 +6447,115 @@ final class TomSecretsService
     });
     _emit({'op': 'store_changed', 'store': store, 'revision': revision});
     return (revision: revision, previous: from);
+  }
+
+  /// **[D]** Sets the mirror of the `tsm:` store [store] to the `github:`
+  /// locator [mirror], or removes it (null), in the primary's vault list
+  /// (`vault.mirror`, protocol.md 6.17); a new mirror gets the version held
+  /// at once. Answers the mirror's state.
+  Future<Map<String, Object?>?> setVaultMirror(
+    String store,
+    String? mirror,
+  ) async {
+    final primary = _vaults.primary;
+    final tsm = _tsm;
+    if (primary == null || tsm == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final list = TomSecretsPrimaryVaults(primary.file);
+    final keys = list.byName(store);
+    if (keys == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'the primary lists no vault $store',
+        reason: 'store',
+      );
+    }
+    final locator = _tsmLocatorOf(keys.locator);
+    if (locator == null) {
+      throw TomSecretsSaveException(
+        'malformed',
+        '$store is no vault on a tsm server: only those have a mirror',
+        reason: 'store',
+      );
+    }
+    Object? parsed;
+    if (mirror != null) {
+      try {
+        parsed = TomSecretsVaultLocator.parse(mirror);
+      } on TomSecretsLocatorException {
+        parsed = null;
+      }
+    }
+    if (mirror != null && parsed is! TomSecretsGitHubLocator) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'a mirror is a github: locator, not $mirror',
+        reason: 'mirror',
+      );
+    }
+    list.put(keys.copyWith(mirror: mirror, removeMirror: mirror == null));
+    await savePrimary();
+    if (mirror == null) return null;
+    final held = _vaults.heldStored(store);
+    if (held != null) {
+      final file = await tsm.decode(
+        locator,
+        held,
+        keys.credentials,
+        outerKey: keys.outerKey,
+      );
+      await tsm.mirrorNow(locator, held, tomSecretsVaultVersionOf(file));
+    }
+    return tsm.mirrorReport()[locator];
+  }
+
+  /// **[D]** "Restore the server from the mirror" (`vault.restoreFromMirror`,
+  /// protocol.md 6.17): the mirror's newest file of the `tsm:` store
+  /// [store] written to its server, new or emptied, as a new version; the
+  /// realm's head log begins again in this device's book. Answers the
+  /// version restored and the server's revision.
+  Future<Map<String, Object?>> restoreVaultFromMirror(String store) async {
+    final primary = _vaults.primary;
+    final tsm = _tsm;
+    if (primary == null || tsm == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final keys = TomSecretsPrimaryVaults(primary.file).byName(store);
+    final locator = keys == null ? null : _tsmLocatorOf(keys.locator);
+    if (keys == null || locator == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'the primary lists no vault $store on a tsm server',
+        reason: 'store',
+      );
+    }
+    final opened = await tsm.restoreFromMirror(
+      locator,
+      credentials: keys.credentials,
+      outerKey: keys.outerKey,
+    );
+    final version = tomSecretsVaultVersionOf(opened.file);
+    log.info('vault_restored_from_mirror', {
+      'store': store,
+      'version': version,
+    });
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'mirror-restore'},
+        refs: ['store: $store', 'version: $version'],
+        outcome: 'restored',
+      ),
+    );
+    await refresh(force: true);
+    return {
+      'store': store,
+      'version': version,
+      'revision': ?opened.revision,
+      'logRestarted': true,
+    };
   }
 
   /// **[D]** Removes the copy a [relocateVault] left at [location]
@@ -14144,6 +14264,62 @@ final class _AdminSession {
         } on TomSecretsSaveException catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
         }
+      // [D] A tsm: vault's mirror on GitHub (protocol.md 6.17).
+      case 'vault.mirror':
+        final store = m['store'];
+        final mirror = m['mirror'];
+        if (store is! String || (mirror != null && mirror is! String)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.mirror names a store and a github: mirror or null',
+            {'reason': store is! String ? 'store' : 'mirror'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp && !await _passwordProven(id, 'vault.mirror', m)) return;
+        try {
+          final state = await service.setVaultMirror(store, mirror as String?);
+          connection.send({
+            'op': 'vaultMirror',
+            'id': id,
+            'store': store,
+            'mirror': ?state,
+          });
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        }
+      case 'vault.restoreFromMirror':
+        final store = m['store'];
+        if (store is! String) {
+          connection.sendError(
+            id,
+            'malformed',
+            'vault.restoreFromMirror names a store',
+            {'reason': 'store'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (!isApp &&
+            !await _passwordProven(id, 'vault.restoreFromMirror', m)) {
+          return;
+        }
+        try {
+          final restored = await service.restoreVaultFromMirror(store);
+          connection.send({'op': 'vaultRestored', 'id': id, ...restored});
+        } on TomSecretsSaveException catch (e) {
+          connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+        } on TomUnreachableException catch (e) {
+          connection.sendError(id, 'offline', e.message, {'reason': 'offline'});
+        }
       case 'vault.dropCopy':
         final location = m['location'];
         if (location is! String) {
@@ -15339,6 +15515,7 @@ final class _AdminSession {
     if (const {
       'vault.move',
       'vault.relocate',
+      'vault.mirror',
       'vault.remove',
       'vault.add',
       'vault.create',

@@ -707,6 +707,39 @@ final class TomSecretsGitHubOpener
     return tomSecretsBlobId(bytes);
   }
 
+  /// **[D]** Writes [bytes], version [version] of a `tsm:` vault, as its
+  /// mirror at [locator] (protocol.md 6.17): the branch's tree with that
+  /// file replaced, as one commit without a parent force-moved onto the
+  /// branch, so the mirror repository keeps one version of each file and
+  /// needs no compaction. A repository without a commit gets its first
+  /// through the storage.
+  Future<void> writeMirror(
+    String locator,
+    Uint8List bytes, {
+    required int version,
+  }) async {
+    final vault = _parse(locator);
+    try {
+      await _commitTree(
+        vault,
+        writes: {vault.path: bytes},
+        expected: const {},
+        refusals: const {},
+        message: 'tsm: mirror of version $version from $device',
+        moving: 'the mirror branch moved meanwhile; write again',
+        orphan: true,
+      );
+    } on GitHubException catch (e) {
+      if (e.statusCode != 404 && e.statusCode != 409) rethrow;
+      // An empty repository: its first commit through the storage.
+      await _repository(vault).storage.commit(
+        locator,
+        TomChangeset.singleFile(bytes),
+        message: 'tsm: mirror of version $version from $device',
+      );
+    }
+  }
+
   /// **[C]** The relay folder of [locator]'s repository (part-relay): its
   /// root, where both sides of a pairing find `relay/pair/…`, through the
   /// repository's storage, whose branch snapshot answers an unchanged branch
@@ -825,6 +858,7 @@ final class TomSecretsGitHubOpener
     required String message,
     required String moving,
     String movingReason = 'branch_moving',
+    bool orphan = false,
   }) async {
     final (git, branch) = await _git(vault);
     final owner = vault.owner;
@@ -874,7 +908,7 @@ final class TomSecretsGitHubOpener
         repo: repo,
         message: message,
         treeSha: next.sha,
-        parentShas: [head.sha],
+        parentShas: orphan ? const [] : [head.sha],
         author: identity,
         committer: identity,
       );
@@ -884,6 +918,7 @@ final class TomSecretsGitHubOpener
           repo: repo,
           ref: 'heads/$branch',
           sha: made.sha,
+          force: orphan,
         );
       } on GitHubException catch (e) {
         if (e.statusCode == 422 || e.statusCode == 409) {

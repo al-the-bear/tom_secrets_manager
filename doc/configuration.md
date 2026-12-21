@@ -292,6 +292,21 @@ admin, listed the realm key in the vault's device list. A server key that
 no longer matches the pin stops every request with `service_key_changed`
 before anything is sent.
 
+**The mirror on GitHub** (`tsm.mirror`, protocol.md 6.17): a `tsm:`
+vault's entry may name a `github:` locator, set in the app (Keys, "Mirror
+on GitHub…") or with `vault.mirror`. The device that writes a version to
+the server pushes the same encrypted file there, as one commit without a
+parent force-moved onto the branch, so the repository keeps one version
+of each file and needs no compaction workflow (`.tsm/compaction.yaml` is
+not needed there). A push GitHub refuses waits and goes at the next
+refresh (the store's `mirror` in `status`, state `pending`). While the
+server cannot be reached and the mirror holds a newer version than the
+head this device verified last, the vault is served from it read-only
+(`source` `mirror`): saves are refused until the server is back, and a
+mirror older than the version this device has seen is refused. The
+mirror's repository is reached with its token as any `github:` vault's
+(the keychain, the primary's entry, the GitHub App sign-in).
+
 ```yaml
 primary: github:example-org/vaults/primary.kdbx.tsmx
 # a further vault, as the primary lists it:
@@ -501,7 +516,7 @@ never.
 | The file's custom data | `tsm.version` | the vault's version, raised by every write; a device takes no file below the highest it has seen (protocol.md 6.8) |
 | An entry's custom data | `tsm.conflict` | an unsettled merge conflict |
 | An imported entry | `tsm.import.<source>.id` (also `.updated`, `.imported`, `.category`) | matching on a later import |
-| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.server-identity`, `tsm.realm-device`, `tsm.realm-key` (a `tsm:` vault, above), `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
+| `.tom-secrets/vaults` (primary) | `tsm.locator`, `tsm.outer-key`, `tsm.github-token`, `tsm.github-token-expires`, `tsm.server-identity`, `tsm.realm-device`, `tsm.realm-key`, `tsm.mirror` (a `tsm:` vault, above), `tsm.next-password`, `tsm.next-outer-key`, `tsm.previous-outer-key`; attachments `keyfile`, `next-keyfile` | every further vault and its keys, with a rotation's next and previous keys; `tsm.outer-key` is an outer key text (protocol.md 6.6): the repository key, and for a vault with per-device keys also `rec:<recovery public key>` |
 | `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
 | `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.compromised` (when it was declared compromised, protocol.md 6.13), `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON), `tsm.addresses` (its network addresses, JSON, written by the device itself) and `tsm.addresses-seen`, `tsm.labels` (the user's labels, JSON), `tsm.server-mode`, `tsm.held-primary`, `tsm.served-vaults` (a server's served vault identities, JSON), `tsm.security-profile` (the device's security profile statement `tsm-profile-v1`, signed by the approver that set it, JSON; absent: `production`, protocol.md 6.12), `tsm.control` and `tsm.layout` (a server's control location and its layout, protocol.md 6.14; absent: beside the primary, L0), `tsm.control-moved-from` (the old key file of a move not finished) | the device records |
@@ -798,7 +813,6 @@ escalating blocks), so the framework's own `rateLimits` key is not read.
 | `otlpEndpoint` | URL | none | push the metrics to an OpenTelemetry collector (OTLP/HTTP); empty: off |
 | `otlpHeaders` | text | none | headers of that push (`name=value,...`) |
 | `otlpMetricsIntervalSeconds` | int | 60 | how often |
-
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

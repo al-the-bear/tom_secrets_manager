@@ -37,6 +37,7 @@ import 'package:tom_core_storage/tom_core_storage.dart'
     show
         TomContainerNotFoundException,
         TomTokenRejectedException,
+        TomTokenRequiredException,
         TomUnreachableException;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
@@ -50,11 +51,21 @@ final class TomSecretsTsmAccess {
     required this.identity,
     required this.device,
     required this.seeds,
+    this.mirror,
   });
 
   /// The access an entry of the primary keeps, or null when it keeps none.
-  static TomSecretsTsmAccess? of(TomSecretsVaultKeys keys) =>
-      _from(keys.serverIdentity, keys.realmDevice, keys.realmKey);
+  static TomSecretsTsmAccess? of(TomSecretsVaultKeys keys) {
+    final access = _from(keys.serverIdentity, keys.realmDevice, keys.realmKey);
+    final mirror = keys.mirror;
+    if (access == null || mirror == null) return access;
+    return TomSecretsTsmAccess(
+      identity: access.identity,
+      device: access.device,
+      seeds: access.seeds,
+      mirror: mirror,
+    );
+  }
 
   /// **[D]** The access an adopted realm's record keeps (protocol.md 6.20),
   /// or null when it does not read.
@@ -88,6 +99,9 @@ final class TomSecretsTsmAccess {
 
   /// The realm key's seeds.
   final Uint8List seeds;
+
+  /// **[D]** The vault's mirror on GitHub (a `github:` locator), or null.
+  final String? mirror;
 
   /// The realm key.
   Future<TomSecretsApproverKey> key() =>
@@ -126,6 +140,20 @@ final class _Held {
   final Uint8List stored;
 }
 
+/// **[D]** What this device knows of a vault's mirror.
+final class _Mirror {
+  _Mirror(this.mirror);
+
+  final String mirror;
+  String state = 'current';
+  int? version;
+  String? reason;
+  DateTime? at;
+
+  /// A push that failed, tried again at the next refresh.
+  Uint8List? pending;
+}
+
 /// Opens, reads and writes `tsm:` vaults.
 final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   /// An opener asking [access] for each vault's pinned server key and realm
@@ -143,6 +171,9 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     this.saveBook,
     this.onSplitView,
     this.onHeadsChanged,
+    this.readMirror,
+    this.writeMirror,
+    this.knownVersion,
   }) : _useCache = useCache ?? _never,
        _clock = clock ?? DateTime.now,
        _http = http,
@@ -162,6 +193,29 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   /// Told when this device took a new head of a realm (its key
   /// `server/client/realm`): its gossip goes out.
   final void Function(String realmKey)? onHeadsChanged;
+
+  /// **[D]** Reads a vault's mirror on GitHub (protocol.md 6.17).
+  final Future<Uint8List> Function(String mirror)? readMirror;
+
+  /// **[D]** Writes [bytes] (the vault's version [version]) as its mirror:
+  /// one commit without history, force-moved onto the branch.
+  final Future<void> Function(String mirror, Uint8List bytes, int version)?
+  writeMirror;
+
+  /// **[D]** The highest version this device has seen of a vault
+  /// (protocol.md 6.8): a mirror older than it is refused.
+  final int Function(String locator)? knownVersion;
+
+  final Map<String, _Mirror> _mirrors = {};
+
+  /// The vaults served read-only from their mirror while their server
+  /// cannot be reached.
+  final Set<String> _onMirror = {};
+
+  /// A vault's mirror file refused (older than this device has seen, or not
+  /// newer than the head it verified), by locator: its hash, so the refresh
+  /// does not read it again.
+  final Map<String, String> _mirrorPassed = {};
 
   /// A vault of each realm this device reached, to reach the realm again
   /// for gossip.
@@ -841,6 +895,16 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       if (e is! TomUnreachableException && e is! TomTokenRejectedException) {
         rethrow;
       }
+      if (e is TomUnreachableException) {
+        final fallback = await _fromMirror(
+          vault,
+          locator,
+          credentials,
+          outerKey,
+          e,
+        );
+        if (fallback != null) return fallback;
+      }
       final cached = await cache?.get(locator);
       if (cached == null) rethrow;
       return TomSecretsOpenedVault(
@@ -871,6 +935,9 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     final blob = '${head['blob']}';
     final newHead = _held[locator]?.blob != blob;
     _held[locator] = _Held(blob, version, stored);
+    // The server is back: the mirror's copy is left.
+    _onMirror.remove(locator);
+    _mirrorPassed.remove(locator);
     if (newHead) await _takeHead(vault, '$version', blob);
     final now = _clock().toUtc();
     await cache?.put(
@@ -906,11 +973,298 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }
 
   /// The head's blob: the refresh reopens the vault only when it moved.
+  ///
+  /// **[D]** While the server cannot be reached, a mirror whose file is
+  /// another than the one held answers `mirror:<hash>`, so the refresh
+  /// opens the vault again, from the mirror when it is newer (protocol.md
+  /// 6.17); a mirror push that failed is tried again once the server
+  /// answers.
   @override
   Future<String> revision(String locator) async {
-    final head = await _head(_parse(locator));
+    final vault = _parse(locator);
+    final Map<String, Object?>? head;
+    try {
+      head = await _head(vault);
+    } on TomUnreachableException {
+      final moved = await _mirrorMoved(vault, locator);
+      if (moved != null) return moved;
+      rethrow;
+    }
     if (head == null) throw TomContainerNotFoundException(locator);
+    await _retryMirror(vault, locator);
     return '${head['blob']}';
+  }
+
+  // --- the mirror on GitHub (protocol.md 6.17) ------------------------------
+
+  Future<String?> _mirrorOf(TomSecretsTsmLocator vault) async {
+    if (readMirror == null && writeMirror == null) return null;
+    try {
+      return (await access(vault))?.mirror;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// A save of a vault served from its mirror waits for its server.
+  void _refuseOnMirror(String locator) {
+    if (!_onMirror.contains(locator)) return;
+    throw TomSecretsSaveException(
+      'unavailable',
+      'the server of $locator cannot be reached: the vault is served '
+          'read-only from its mirror on GitHub; save again once the server '
+          'is back',
+      reason: 'mirror_read_only',
+    );
+  }
+
+  /// Pushes [bytes] (version [version]) to [vault]'s mirror; a failure is
+  /// kept for the next refresh and never fails the server write.
+  Future<void> _pushMirror(
+    TomSecretsTsmLocator vault,
+    String locator,
+    Uint8List bytes,
+    int version,
+  ) async {
+    final mirror = await _mirrorOf(vault);
+    final write = writeMirror;
+    if (mirror == null || write == null) {
+      _mirrors.remove(locator);
+      return;
+    }
+    final m = _mirrors[locator] = _Mirror(mirror)
+      ..version = version
+      ..pending = bytes;
+    try {
+      await write(mirror, bytes, version);
+      m
+        ..state = 'current'
+        ..pending = null
+        ..reason = null
+        ..at = _clock().toUtc();
+    } on Object catch (e) {
+      m
+        ..state = 'pending'
+        ..reason = _reasonOf(e);
+    }
+  }
+
+  /// **[D]** Pushes [bytes] (version [version]) of [locator] to its mirror
+  /// now (a mirror just set).
+  Future<void> mirrorNow(String locator, Uint8List bytes, int version) =>
+      _pushMirror(_parse(locator), locator, bytes, version);
+
+  Future<void> _retryMirror(TomSecretsTsmLocator vault, String locator) async {
+    final m = _mirrors[locator];
+    final pending = m?.pending;
+    if (m == null || pending == null) return;
+    await _pushMirror(vault, locator, pending, m.version ?? 0);
+  }
+
+  static String _reasonOf(Object e) => switch (e) {
+    TomUnreachableException() => 'offline',
+    TomTokenRejectedException() ||
+    TomTokenRequiredException() => 'token_expired',
+    TomSecretsSaveException(:final reason?) => reason,
+    _ => e.runtimeType.toString(),
+  };
+
+  /// `mirror:<hash>` when [vault]'s mirror holds another file than the one
+  /// served now, and was not refused before.
+  Future<String?> _mirrorMoved(
+    TomSecretsTsmLocator vault,
+    String locator,
+  ) async {
+    final mirror = await _mirrorOf(vault);
+    final read = readMirror;
+    if (mirror == null || read == null) return null;
+    final Uint8List bytes;
+    try {
+      bytes = await read(mirror);
+    } on Object {
+      return null;
+    }
+    final sha = _sha(bytes);
+    if (sha == _held[locator]?.blob || sha == _mirrorPassed[locator]) {
+      return null;
+    }
+    return 'mirror:$sha';
+  }
+
+  /// The vault served while its server cannot be reached ([offline]): its
+  /// mirror's file, read-only, when it is newer than the head this device
+  /// verified last; else the copy held. A mirror older than the version
+  /// this device has seen is refused (protocol.md 6.8). Null when neither
+  /// is there.
+  Future<TomSecretsOpenedVault?> _fromMirror(
+    TomSecretsTsmLocator vault,
+    String locator,
+    Credentials credentials,
+    String? outerKey,
+    TomUnreachableException offline,
+  ) async {
+    final mirror = await _mirrorOf(vault);
+    final read = readMirror;
+    if (mirror == null || read == null) return null;
+    final m = _mirrors.putIfAbsent(locator, () => _Mirror(mirror));
+    final kept = _held[locator];
+    Future<TomSecretsOpenedVault?> held() async => kept == null
+        ? null
+        : TomSecretsOpenedVault(
+            locator: locator,
+            file: await decode(
+              locator,
+              kept.stored,
+              credentials,
+              outerKey: outerKey,
+            ),
+            stored: kept.stored,
+            revision: kept.blob,
+            source: 'tsm',
+            fetchedAt: _clock().toUtc(),
+            offlineReason: offline,
+          );
+    final Uint8List bytes;
+    final KdbxFile file;
+    try {
+      bytes = await read(mirror);
+      file = await decode(locator, bytes, credentials, outerKey: outerKey);
+    } on Object catch (e) {
+      m
+        ..state = 'unreadable'
+        ..reason = _reasonOf(e);
+      return held();
+    }
+    final version = tomSecretsVaultVersionOf(file);
+    final known = knownVersion?.call(locator) ?? 0;
+    final sha = _sha(bytes);
+    if (version < known) {
+      // An older file than this device has seen: never served.
+      _mirrorPassed[locator] = sha;
+      m
+        ..state = 'refused'
+        ..version = version
+        ..reason = 'rolled_back';
+      return held();
+    }
+    if (kept != null && version <= kept.version) {
+      _mirrorPassed[locator] = sha;
+      return held();
+    }
+    _onMirror.add(locator);
+    m
+      ..state = 'serving'
+      ..version = version
+      ..reason = null;
+    return TomSecretsOpenedVault(
+      locator: locator,
+      file: file,
+      stored: bytes,
+      revision: 'mirror:$sha',
+      source: 'mirror',
+      fetchedAt: _clock().toUtc(),
+      offlineReason: offline,
+    );
+  }
+
+  /// **[D]** The mirror of each mirrored vault (`status` `stores[].mirror`):
+  /// its locator, `state` (`current`, `pending`: a push waits for the next
+  /// refresh, `serving`: the vault is served from it read-only,
+  /// `refused`: older than this device has seen, `unreadable`), the
+  /// version pushed or served, why it failed.
+  Map<String, Map<String, Object?>> mirrorReport() => {
+    for (final e in _mirrors.entries)
+      e.key: {
+        'locator': e.value.mirror,
+        'state': e.value.state,
+        'version': ?e.value.version,
+        'reason': ?e.value.reason,
+        'at': ?e.value.at?.toIso8601String(),
+      },
+  };
+
+  /// **[D]** Restores [locator]'s server from its mirror (protocol.md
+  /// 6.17): the mirror's newest file written to the server as a new
+  /// version (on a new or emptied server the realm and the vault made
+  /// first, as the client's admin), the realm's head log begun again in
+  /// this device's book. Refused when the server holds that version or a
+  /// newer one (`denied`, `not_newer`).
+  Future<TomSecretsOpenedVault> restoreFromMirror(
+    String locator, {
+    required Credentials credentials,
+    String? outerKey,
+  }) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    final mirror = a.mirror;
+    final read = readMirror;
+    if (mirror == null || read == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$locator has no mirror',
+        reason: 'mirror',
+      );
+    }
+    final bytes = await read(mirror);
+    final file = await decode(locator, bytes, credentials, outerKey: outerKey);
+    final version = tomSecretsVaultVersionOf(file);
+    // The old log's tree heads would read as a log that shrank.
+    book.restart(_realmKeyOf(vault, a.identity));
+    _verified.clear();
+    await _saveBook();
+    _held.remove(locator);
+    _onMirror.remove(locator);
+    _mirrorPassed.remove(locator);
+    Map<String, Object?>? head;
+    try {
+      head = await _head(vault);
+    } on TomContainerNotFoundException {
+      head = null;
+    }
+    if (head == null) {
+      final opened = await create(
+        locator,
+        file,
+        stored: bytes,
+        credentials: credentials,
+        outerKey: outerKey,
+      );
+      _mirrors[locator] = _Mirror(mirror)
+        ..state = 'current'
+        ..version = version;
+      return opened;
+    }
+    if (_versionOf(head) >= version) {
+      throw TomSecretsSaveException(
+        'denied',
+        'the server holds version ${head['version']} of $locator, the '
+            'mirror $version: nothing to restore',
+        reason: 'not_newer',
+      );
+    }
+    final blob = await _realm(
+      vault,
+      (c, s) => c.write(
+        s,
+        vault: vault.path,
+        bytes: bytes,
+        version: version,
+        previousBlob: '${head!['blob']}',
+      ),
+    );
+    _held[locator] = _Held(blob, version, bytes);
+    await _takeHead(vault, '$version', blob);
+    _mirrors[locator] = _Mirror(mirror)
+      ..state = 'current'
+      ..version = version;
+    return TomSecretsOpenedVault(
+      locator: locator,
+      file: file,
+      stored: bytes,
+      revision: blob,
+      source: 'tsm',
+      fetchedAt: _clock().toUtc(),
+    );
   }
 
   @override
@@ -957,6 +1311,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }) async {
     final vault = _parse(locator);
     _refuseSplit(vault);
+    _refuseOnMirror(locator);
     var previous = _held[locator]?.blob ?? _sha(base);
     var bytes = stored ?? await encode(locator, file, outerKey: outerKey);
     var merged = false;
@@ -985,6 +1340,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
             fetchedAt: _clock().toUtc(),
           ),
         );
+        await _pushMirror(vault, locator, bytes, version);
         return TomSecretsCommitted(
           opened: TomSecretsOpenedVault(
             locator: locator,
@@ -1073,6 +1429,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }) async {
     final vault = _parse(locator);
     _refuseSplit(vault);
+    _refuseOnMirror(locator);
     final previous = _held[locator]?.blob ?? _sha(base);
     final version = tomSecretsVaultVersionOf(file);
     final blob = await _realm(
@@ -1086,6 +1443,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       ),
     );
     _held[locator] = _Held(blob, version, stored);
+    await _pushMirror(vault, locator, stored, version);
     // A shared vault's recipients file goes with its re-keyed save.
     for (final MapEntry(:key, :value) in beside.entries) {
       final current = await readBeside(locator, key);
@@ -1335,6 +1693,42 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     final blob = await asAdmin(
       (c, s) => c.write(s, vault: vault.path, bytes: stored, version: version),
     );
+    try {
+      await _listDevices(asAdmin, vault, a, realmKey, me);
+    } on TomSecretsSaveException catch (e) {
+      // A server emptied of its vaults that kept its tenancy (a restore
+      // from the mirror, protocol.md 6.17) still holds the vault's device
+      // list: kept as it is.
+      if (e.reason != 'rolled_back') rethrow;
+    }
+    _held[locator] = _Held(blob, version, stored);
+    await _pushMirror(vault, locator, stored, version);
+    return TomSecretsOpenedVault(
+      locator: locator,
+      file: file,
+      stored: stored,
+      revision: blob,
+      source: 'tsm',
+      fetchedAt: _clock().toUtc(),
+    );
+  }
+
+  /// The first device list of [vault]: its realm key and this device's
+  /// approver key, both approvers that write.
+  Future<void> _listDevices(
+    Future<void> Function(
+      Future<void> Function(
+        TomSecretsStoreClient client,
+        TomSecretsStoreClientSession session,
+      )
+      body,
+    )
+    asAdmin,
+    TomSecretsTsmLocator vault,
+    TomSecretsTsmAccess a,
+    TomSecretsApproverKey realmKey,
+    ({String device, TomSecretsApproverKey key}) me,
+  ) async {
     await asAdmin(
       (c, s) => c.setDevices(
         s,
@@ -1356,15 +1750,6 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
           },
         ],
       ),
-    );
-    _held[locator] = _Held(blob, version, stored);
-    return TomSecretsOpenedVault(
-      locator: locator,
-      file: file,
-      stored: stored,
-      revision: blob,
-      source: 'tsm',
-      fetchedAt: _clock().toUtc(),
     );
   }
 

@@ -2285,6 +2285,29 @@ change at once (protocol.md 6.17):
   alerts; the device fetches as before, with every check. Losing it costs
   only time: the device refreshes as before.
 
+### What a server vault's mirror exposes
+
+A vault on a server may be mirrored to a GitHub repository (protocol.md
+6.17) so it survives the server:
+
+- **On GitHub:** the same encrypted file a `github:` vault keeps there,
+  its size and when it changed (one commit per version, without history),
+  and the repository's name, which may say what it holds. GitHub's and
+  the repository's access control decide who reads it; nobody without the
+  vault's keys opens it.
+- **Not on GitHub:** the server's head log, its device lists and its
+  audit; the mirror is no part of the split-view protection.
+- **A mirror cannot roll a device back:** it is served only while the
+  server cannot be reached, only when newer than the head the device
+  verified last, and never older than the version the device has seen
+  (protocol.md 6.8); it is read-only, so nothing a forged mirror holds is
+  written back. Whoever can write the repository can still show a device
+  a newer, forged file only with the vault's keys, which a mirror does not
+  give.
+- **A restore** writes the mirror's version to the server as a new
+  version and begins the head log again: the history the old log proved
+  is not carried over.
+
 ### Realms on a device
 
 A device may hold several primaries, each a **realm** with its own master

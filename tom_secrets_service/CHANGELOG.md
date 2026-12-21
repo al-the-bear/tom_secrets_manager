@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.80.0
+
+- **[D]** A server vault's mirror on GitHub (protocol.md 6.17, the vault
+  entry's `tsm.mirror`): the device that writes a version to the tsm
+  server pushes the same file to the mirror as one orphan commit
+  force-moved onto the branch; a push GitHub refuses is kept and tried
+  again at the next refresh, never failing the server write
+  (`status.stores[].mirror`).
+- **[D]** While the server cannot be reached and the mirror holds a newer
+  version than the head verified last, the vault is served from it
+  read-only (`source` `mirror`); saves are refused (`unavailable`,
+  `mirror_read_only`) and a mirror older than the version seen is refused
+  (6.8). The server answering again ends it.
+- **[D]** `vault.mirror` sets or removes a vault's mirror and pushes the
+  version held; `vault.restoreFromMirror` writes the mirror's newest
+  version to a new or emptied server as a signed write and starts the
+  vault realm's head log again (core 0.5.5's `TomSecretsHeadBook.restart`).
+
 ## 0.79.0
 
 - **[D]** Subscriptions to the tsm server realms (protocol.md 6.17): while

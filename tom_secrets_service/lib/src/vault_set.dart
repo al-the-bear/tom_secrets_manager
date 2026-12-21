@@ -1225,9 +1225,11 @@ final class TomSecretsStoreStatus {
   final int notPushed;
 
   /// The protocol's `source` (5.2): `file`, `github`, **[D]** `tsm` or
-  /// `cache` as read; a store not read yet answers by its locator's kind.
+  /// `cache`, **[D]** `mirror` (a `tsm:` vault served read-only from its
+  /// mirror on GitHub) as read; a store not read yet answers by its
+  /// locator's kind.
   String get wireSource => switch (source) {
-    'file' || 'github' || 'tsm' || 'cache' => source!,
+    'file' || 'github' || 'tsm' || 'cache' || 'mirror' => source!,
     _ => backend,
   };
 
@@ -2374,6 +2376,18 @@ final class TomSecretsVaultSet {
     TomSecretsHeldKeys? newKeys,
     Uint8List? recipients,
   }) async {
+    // [D] A `tsm:` vault served from its mirror while its server is down
+    // is read-only: nothing is written, nor kept to write (protocol.md
+    // 6.17).
+    if (_opened[name]?.source == 'mirror') {
+      throw TomSecretsSaveException(
+        'unavailable',
+        'the server of $name cannot be reached: the vault is served '
+            'read-only from its mirror on GitHub; save again once the server '
+            'is back',
+        reason: 'mirror_read_only',
+      );
+    }
     try {
       final result = await _saveNow(
         name,
@@ -4615,8 +4629,12 @@ final class TomSecretsVaultSet {
         if (taken != null) return taken;
       }
       _fetched(name, keyChanged ? null : opened.offlineReason);
-      if (opened.offlineReason != null && held != null) {
-        // The copy held is at least as new as the cached one.
+      if (opened.offlineReason != null &&
+          held != null &&
+          opened.source != 'mirror') {
+        // The copy held is at least as new as the cached one. (A `tsm:`
+        // vault's mirror is served only when newer than the head this
+        // device verified, protocol.md 6.17.)
         _setStatus(
           name,
           locator,
