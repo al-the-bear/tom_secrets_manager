@@ -210,6 +210,15 @@ final class TomSecretsHeadBook {
   void takeMine(String realmKey, String leaf) =>
       _realm(realmKey).mine.add(leaf);
 
+  /// **[D]** Starts the book of [realmKey] again: its tree head, the heads
+  /// seen and handed over, and its split views forgotten. A server restored
+  /// from a vault's mirror (protocol.md 6.17) begins a new head log; the
+  /// old log's tree heads would read as a log that shrank.
+  void restart(String realmKey) {
+    _realms.remove(realmKey);
+    splitViews.removeWhere((s) => s.realmKey == realmKey);
+  }
+
   /// The open split view raised for exactly [vault] (`*`: the realm's) in
   /// [realmKey], or null.
   TomSecretsSplitView? openSplitViewOf(String realmKey, String vault) =>

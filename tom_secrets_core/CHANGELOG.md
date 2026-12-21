@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5
+
+- **[D]** A server vault's mirror on GitHub (protocol.md 6.17): a vault's
+  entry in the primary keeps `tsm.mirror` (`TomSecretsVaultKeys.mirror`, a
+  `github:` locator, only on a `tsm:` vault); `TomSecretsHeadBook.restart`
+  begins a realm's head-log book again after a restore from the mirror.
+
 ## 0.5.4
 
 - **[D]** A device's subscription to its realm on a tsm server

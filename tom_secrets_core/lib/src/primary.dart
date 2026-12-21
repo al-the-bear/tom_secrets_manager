@@ -61,6 +61,12 @@ abstract final class TomSecretsVaultFields {
   /// **[D]** The device name a `tsm:` vault's realm key is listed under.
   static const realmDevice = KdbxKey('tsm.realm-device');
 
+  /// **[D]** A `tsm:` vault's mirror: a `github:` locator the device that
+  /// writes a version to the server also pushes it to, the same bytes, for
+  /// disaster recovery and a read-only fallback while the server is down
+  /// (protocol.md 6.17).
+  static const mirror = KdbxKey('tsm.mirror');
+
   /// **[D]** The realm key of a `tsm:` vault (base64 of its two 32-byte
   /// seeds, Ed25519 then ML-DSA-65): the approver key the user's devices
   /// authenticate to the realm with, listed in the vault's device list.
@@ -86,6 +92,7 @@ final class TomSecretsVaultKeys {
     this.serverIdentity,
     this.realmDevice,
     this.realmKey,
+    this.mirror,
   });
 
   /// The entry's title: the vault's name.
@@ -138,6 +145,9 @@ final class TomSecretsVaultKeys {
   /// **[D]** Its realm key's seeds (base64, 64 bytes), or null.
   final String? realmKey;
 
+  /// **[D]** A `tsm:` vault's mirror (a `github:` locator), or null.
+  final String? mirror;
+
   /// **[C]** Whether a guided rotation prepared next keys for it.
   bool get hasNext =>
       nextPassword != null || nextKeyFile != null || nextOuterKey != null;
@@ -173,6 +183,8 @@ final class TomSecretsVaultKeys {
     String? serverIdentity,
     String? realmDevice,
     String? realmKey,
+    String? mirror,
+    bool removeMirror = false,
   }) => TomSecretsVaultKeys(
     name: name,
     locator: locator ?? this.locator,
@@ -193,6 +205,7 @@ final class TomSecretsVaultKeys {
     serverIdentity: serverIdentity ?? this.serverIdentity,
     realmDevice: realmDevice ?? this.realmDevice,
     realmKey: realmKey ?? this.realmKey,
+    mirror: removeMirror ? null : (mirror ?? this.mirror),
   );
 
   /// The credentials that open the vault (`Credentials.composite` takes the
@@ -280,17 +293,29 @@ final class TomSecretsPrimaryVaults {
       serverIdentity: text(TomSecretsVaultFields.serverIdentity),
       realmDevice: text(TomSecretsVaultFields.realmDevice),
       realmKey: text(TomSecretsVaultFields.realmKey),
+      mirror: text(TomSecretsVaultFields.mirror),
     );
   }
 
   /// Writes [keys] (a new entry, or the entry of the same name): adding a
   /// vault, or changing its password in the same save as the vault itself.
   ///
-  /// Throws [ArgumentError] for the primary's own locator or a bad locator.
+  /// Throws [ArgumentError] for the primary's own locator, a bad locator,
+  /// or a mirror that is no `github:` locator of a `tsm:` vault.
   void put(TomSecretsVaultKeys keys) {
-    TomSecretsVaultLocator.parse(keys.locator);
+    final parsed = TomSecretsVaultLocator.parse(keys.locator);
     if (keys.locator == primaryLocator) {
       throw ArgumentError.value(keys.locator, 'locator', 'the primary itself');
+    }
+    if (keys.mirror case final mirror?) {
+      if (parsed is! TomSecretsTsmLocator ||
+          TomSecretsVaultLocator.parse(mirror) is! TomSecretsGitHubLocator) {
+        throw ArgumentError.value(
+          mirror,
+          'mirror',
+          'a tsm: vault\'s mirror is a github: locator',
+        );
+      }
     }
     final group = _group(create: true)!;
     var entry = group.entries.where((e) => e.label == keys.name).firstOrNull;
@@ -337,6 +362,7 @@ final class TomSecretsPrimaryVaults {
       );
       set(TomSecretsVaultFields.realmDevice, keys.realmDevice, secret: false);
       set(TomSecretsVaultFields.realmKey, keys.realmKey);
+      set(TomSecretsVaultFields.mirror, keys.mirror, secret: false);
       target.removeBinary(TomSecretsVaultFields.nextKeyFile);
       if (keys.nextKeyFile != null) {
         target.createBinary(

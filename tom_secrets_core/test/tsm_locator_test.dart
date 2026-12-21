@@ -95,4 +95,59 @@ void main() {
     expect(moved.locator, 'file:/demo/team.kdbx');
     expect(moved.realmKey, 'c2VlZHM=');
   });
+
+  test('a tsm: vault entry keeps its mirror on GitHub; another vault or '
+      'locator is refused (protocol.md 6.17)', () {
+    final file = KdbxFormat().create(
+      Credentials(ProtectedValue.fromString('demo password')),
+      'demo',
+    );
+    final list = TomSecretsPrimaryVaults(file);
+    final keys = TomSecretsVaultKeys(
+      name: 'team',
+      locator: 'tsm:https://tsm.example.org/acme/main/team.kdbx',
+      password: 'demo vault password',
+      mirror: 'github:al-the-bear/demo-mirror/team.kdbx',
+    );
+    list.put(keys);
+    expect(
+      list.byName('team')!.mirror,
+      'github:al-the-bear/demo-mirror/team.kdbx',
+    );
+    list.put(list.byName('team')!.copyWith(removeMirror: true));
+    expect(list.byName('team')!.mirror, isNull);
+    expect(
+      () => list.put(keys.copyWith(mirror: 'file:/demo/team.kdbx')),
+      throwsArgumentError,
+    );
+    expect(
+      () => list.put(
+        TomSecretsVaultKeys(
+          name: 'web',
+          locator: 'github:al-the-bear/demo/web.kdbx',
+          password: 'demo vault password',
+          mirror: 'github:al-the-bear/demo-mirror/web.kdbx',
+        ),
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('the head book of a realm begins again', () {
+    final book = TomSecretsHeadBook()
+      ..takeTreeHead({
+        'server': 's',
+        'client': 'acme',
+        'realm': 'main',
+        'size': 3,
+        'root': '0' * 64,
+        'time': '2026-12-21T10:00:00Z',
+        'signature': 'x',
+      })
+      ..takeMine('s/acme/main', 'leaf');
+    expect(book.treeHeadOf('s/acme/main'), isNotNull);
+    book.restart('s/acme/main');
+    expect(book.treeHeadOf('s/acme/main'), isNull);
+    expect(book.mineOf('s/acme/main'), isEmpty);
+  });
 }
