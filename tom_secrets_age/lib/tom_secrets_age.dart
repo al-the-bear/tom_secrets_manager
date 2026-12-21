@@ -19,4 +19,5 @@ export 'src/head_log.dart';
 export 'src/invitation.dart';
 export 'src/recipient.dart';
 export 'src/signed_objects.dart';
+export 'src/store_audit.dart';
 export 'src/tunnel.dart';

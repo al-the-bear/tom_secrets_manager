@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- A realm's store audit (protocol.md 6.17): the record hash
+  (`tomSecretsStoreAuditHash`, canonical JSON without `hash`), the head the
+  server's identity key signs (`tomSecretsStoreAuditHeadBytes`, context
+  `tsm-store-audithead-v1`, `tomSecretsStoreAuditHeadSignedBy`), the events
+  (`TomSecretsStoreAuditEvents`) and the check of a batch against what a
+  device held (`tomSecretsCheckStoreAudit`: gap, reordered, changed,
+  bad head).
+
 ## 0.4.0
 
 - Built on the framework's packages, every format unchanged (the protocol's
