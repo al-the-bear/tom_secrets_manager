@@ -196,6 +196,7 @@ The secrets, by handle (on Linux and Windows each is an item of its own):
 | `tsm.server-realms`, `tsm.server-realm.<owner>/<repo>` | **[D]** the adopted repositories this device reaches through a tsm server (a JSON list), and each one's record: the server, client, realm, the server's identity key and the realm key (protocol.md 6.20); read before the primary is opened, which may be fetched through the server | the service (`serverRealm.useServer`) |
 | `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app and `tsm`, each its own (on macOS neither reads the other's: the one without a key claims its own, protocol.md 6.2) |
 | `tsm.remote-admin.link-key` | this app device's admin link key for remote services (protocol.md 6.9): its X25519 and ML-KEM-768 seeds, made at its first pairing with one | the desktop app |
+| `tsm.owner-key` | **[D]** this device's owner key of tsm servers (protocol.md 6.26): the key file `tom_secrets_relay owner keygen` writes (public and secret key), made or imported on the Servers screen | the desktop app |
 
 The First run makes the service's secrets in the app: it holds them in
 memory, starts the service and hands them over (`keychain.take`) before the
@@ -974,5 +975,7 @@ Kept in `app-preferences.json` in the data directory.
 | `relays.list`, `relays.pairing` | — | the relays and the one used for pairing |
 | `service.remembered`, `service.history` | — | the service chosen at the start (`inApp`, `local`, `remote:<id>`) and the ones used before |
 | `service.remotes` | — | the services on other machines paired for remote admin (protocol.md 6.9): id, name, address, when paired, this device's name there, the service's public identity and link keys |
+| `owner.servers` | — | **[D]** the tsm servers this device owns (the Servers screen, protocol.md 6.26): id, name, address and the pinned identity key |
+| `owner.declined` | — | **[D]** the proposals this owner declined (`<server id>/<proposal id>`), not told again while they wait |
 | `reminders.snoozed`, `reminders.notifiedOn`, `reminders.ageNotifiedOn` | — | the key reminders' state; `ageNotifiedOn` the day the weekly notification of the system secrets' ages was last shown |
 | `approvalWatch.on` | off | `true`: Clients › "Waiting on a server" polls the paired servers' published requests every 15 seconds (protocol.md 7.5) |

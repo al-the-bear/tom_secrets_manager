@@ -125,6 +125,7 @@ library re-exports the KDBX types a caller handles
 | New vault, KDBX 4.1 with Argon2id | `tomSecretsNewVault`, `tomSecretsDefaultArgon2` |
 | Vault locators (`file:`, `github:`, `tsm:`, `git:`) | `TomSecretsVaultLocator.parse`, `TomSecretsTsmLocator` |
 | A repository adopted by a tsm server, its locators served as `tsm:` | `TomSecretsServerRealm`, `TomSecretsServerRealms` |
+| A tsm server's owner: the owner key (`owner keygen`'s file), the server looked up by its words and pinned, owner requests signed, the proposals read and cosigned (protocol.md 6.18, 6.26) | `TomSecretsOwnerSigningKey`, `TomSecretsOwnerClient`, `TomSecretsWaitingOwnerRequest` |
 | What a device knows of a tsm server realm's head log: the tree head verified, the heads seen, the split views found (protocol.md 6.21) | `TomSecretsHeadBook`, `TomSecretsSplitView` |
 | Metadata entry and shared configuration; the vault kinds, among them `development` with the checks it relaxes | `TomSecretsMetadata`, `TomSecretsVaultKind`, `TomSecretsDevelopmentRelaxation`, `TomSecretsConfig` |
 | Stores indexed with overlays and flat keys | `TomSecretsStore`, `TomSecretsIndexedEntry` |
