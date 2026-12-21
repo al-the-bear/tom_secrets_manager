@@ -851,7 +851,7 @@ top-level sections.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `store.enabled` | bool | `true` | whether the server keeps vaults at all |
+| `store.enabled` | bool | `false` | whether the server keeps vaults at all: without it the server is the relay alone (pairing, approval links, mailboxes, tunnels), answers no store path and makes no key |
 | `store.keepVersions` | int | 20 | versions kept per vault in `local` and `path` realms (a client's policy may say fewer) |
 | `store.maxBlobBytes` | int | 67108864 | the largest vault file (64 MiB; a policy may say less) |
 | `store.challengeSeconds` | int | 60 | a store challenge's lifetime; it is single use |
@@ -861,6 +861,8 @@ top-level sections.
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
 | `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
 | `store.watchSeconds` | int | 60 | **[D]** how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
+| `store.backupDirectory` | path | `backups` beside the store's folder | **[D]** where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group |
+| `store.backupKeep` | int | 7 | **[D]** how many exports the backup folder keeps; the oldest go after each backup |
 | `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
 | `tunnel.token` | text | none | **[D]** an instance token of that relay, which the tunnel registers with |
 | `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
