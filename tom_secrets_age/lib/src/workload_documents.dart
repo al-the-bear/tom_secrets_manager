@@ -85,6 +85,7 @@ const Map<String, List<String>> tomSecretsWorkloadFields = {
     'approvers',
     'server',
     'config',
+    'moved',
   ],
   TomSecretsWorkloadLabels.release: [
     'id',
@@ -159,6 +160,19 @@ Future<TomSecretsApproverPublicKey?> tomSecretsWorkloadSignedBy(
   final signatures = tomSignaturesOf(object);
   for (final key in trusted) {
     if (await tomSecretsVerifiedBy(key, label, bytes, signatures)) return key;
+  }
+  // A group key file written before `moved` was signed: accepted in that
+  // form only while it names no pointer.
+  if (label == TomSecretsWorkloadLabels.groupKeys && object['moved'] == null) {
+    final older = TomAdmission.signedBytes(label, [
+      for (final name in tomSecretsWorkloadFields[label]!)
+        if (name != 'moved') _member(object, name),
+    ]);
+    for (final key in trusted) {
+      if (await tomSecretsVerifiedBy(key, label, older, signatures)) {
+        return key;
+      }
+    }
   }
   return null;
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2
+
+- The group key file (`tsm-groupkeys-v1`) signs `moved` (protocol.md
+  9.4). A key file signed before a field was added is accepted in that
+  older form only while it holds none of the added fields
+  (`tsm-hostkeys-v1` before `server` and `moved`, `tsm-groupkeys-v1`
+  before `moved`): 0.5.1 said such a file verified as it was, which was
+  not so, since every listed field is signed, an absent one as empty.
+
 ## 0.5.1
 
 - **[D]** The workload documents (protocol.md 6.27, 6.28, 9.4):

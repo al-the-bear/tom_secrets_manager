@@ -328,8 +328,46 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(
   for (final key in recorded) {
     if (await tomSecretsVerifiedBy(key, signed, bytes, signatures)) return key;
   }
+  // An object written before its label signed more fields: accepted in
+  // the older form only while it holds none of the fields added since, so
+  // nothing unsigned rides along.
+  final legacy = _legacySignedFields[signed];
+  if (legacy == null) return null;
+  final added = tomSecretsSignedFields[signed]!.where(
+    (f) => !legacy.contains(f),
+  );
+  if (added.any((f) => object[f] != null)) return null;
+  final Uint8List older;
+  try {
+    older = TomSignedObjectType(
+      label: signed,
+      fields: legacy,
+      memberText: _signedMemberText,
+    ).signedBytes(object);
+  } on Object {
+    return null;
+  }
+  for (final key in recorded) {
+    if (await tomSecretsVerifiedBy(key, signed, older, signatures)) return key;
+  }
   return null;
 }
+
+/// The fields a label signed before fields were added to it
+/// ([tomSecretsAcceptedBy] takes an object in that form while it holds none
+/// of the added fields): `tsm-hostkeys-v1` before `server` and `moved`.
+const Map<String, List<String>> _legacySignedFields = {
+  TomSecretsSignedLabels.hostKeys: [
+    'host',
+    'version',
+    'writer',
+    'written',
+    'vaults',
+    'grants',
+    'approvers',
+    'config',
+  ],
+};
 
 /// The new key of a key-change [statement] when it is accepted (9.4): its
 /// old key is [oldKey], `newKeyId` is the id of the keys it carries, and the
