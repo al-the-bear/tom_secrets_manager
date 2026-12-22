@@ -680,6 +680,11 @@ for `tsm uninstall`).
 | `TSM_NOW` | the compaction script in each vault repository | the clock in epoch seconds, for tests | the current time |
 | `TSM_ENROLL_TOKEN`, `TSM_ENROLL_TOKEN_FILE` | `tsm start` | **[D]** an enrollment token (E3, protocol.md 6.27), or the file holding it: on a machine not set up yet, `tsm start` joins the group first; removed from the environment the service inherits; ignored on a machine set up already | — |
 | `TSM_ENROLL_BUNDLE_FILE` | `tsm start`, `tsm enroll` | **[D]** the group's enrollment bundle (`tsm groups bundle`) | `--bundle` |
+| `TSM_ENROLL_PROOF` | `tsm start` | **[D]** the platform proof a machine joins with (E4, protocol.md 6.27): `aws-sts`, `aws-iid`, `gcp`, `azure` or `kubernetes`; no secret, the enrollment mode makes the proof from the platform | — |
+| `TSM_ENROLL_AWS_REGION` | the enrollment mode, the service (`aws-sts`) | the STS region the proof is signed for; the group's policy rule must name it (`stsRegion`) | `us-east-1` |
+| `TSM_ENROLL_TOKEN_PATH` | the enrollment mode, the service (`kubernetes`) | the projected service-account token with the audience `tsm` | `/var/run/secrets/tokens/tsm` |
+| `AWS_EC2_METADATA_SERVICE_ENDPOINT` | the enrollment mode, the service (`aws-iid`) | another instance metadata service than `http://169.254.169.254` | `http://169.254.169.254` |
+| `AZURE_CLIENT_ID` | the enrollment mode, the service (`azure`) | the user-assigned managed identity a machine with several proves itself as | the system-assigned one |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
 
