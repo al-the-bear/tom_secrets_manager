@@ -525,10 +525,10 @@ packages:
     dependency: transitive
     description:
       name: tom_core_kernel
-      sha256: e924e0493a187a57991d14543d1d62b13410c4863b5376bf5d275142c49a32c0
+      sha256: "09b88efd82249396930ed424d7a6ef699edb23265f909ec9929f87bea68c244c"
       url: "https://pub.dev"
     source: hosted
-    version: "1.20.0"
+    version: "1.21.0"
   tom_core_kernel_base:
     dependency: transitive
     description:
@@ -662,7 +662,7 @@ packages:
       path: "../tom_secrets_core"
       relative: true
     source: path
-    version: "0.5.7"
+    version: "0.6.0"
   tom_secure_link:
     dependency: "direct main"
     description:
