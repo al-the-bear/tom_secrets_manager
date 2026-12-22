@@ -63,8 +63,10 @@ import 'store_push.dart';
 import 'tsm_opener.dart';
 import 'vault_set.dart';
 
+part 'service_groups.dart';
+
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.81.0';
+const String tomSecretsServiceVersion = '0.82.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -514,8 +516,22 @@ final class TomSecretsService
     implements
         TomSecretsApprovalHost,
         TomSecretsAgentHost,
-        TomSecretsRemoteAdminHost {
+        TomSecretsRemoteAdminHost,
+        TomSecretsGroupMemberHost {
   TomSecretsService._(this.config) : _adminKey = config.adminKey;
+
+  /// **[D]** Server mode as a member of a server group (protocol.md 6.28):
+  /// the group its key file names (`hosts/groups/<group>.tsmx`), else null.
+  @override
+  String? get memberGroup =>
+      serverMode ? tomSecretsGroupOfKeyFile(hostKeysLocator ?? '') : null;
+
+  /// The grant host this server's key file is for: its own name, or a
+  /// member's group's `group:<group>`.
+  String get _keyFileHost => switch (memberGroup) {
+    final group? => tomSecretsGroupHost(group),
+    null => config.host,
+  };
 
   /// Starts the service: makes the data directory (and a cache directory
   /// outside it) the user's alone, tightening a looser one
@@ -2350,6 +2366,13 @@ final class TomSecretsService
     }
   }
 
+  /// **[D]** The enrollment requests waiting for this approver's answer,
+  /// by request id (protocol.md 6.27).
+  final Map<String, _PendingEnrollment> _enrollments = {};
+
+  /// **[D]** When this member last sent its enrollment request again.
+  DateTime? _enrollmentResent;
+
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
   String? _hostKeysRevision;
@@ -2398,11 +2421,12 @@ final class TomSecretsService
   /// identity key or the key file's locator rules server mode out.
   Future<void> unlockServer() async {
     final locator = hostKeysLocator!;
-    if (!locator.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
+    if (!locator.endsWith('/${tomSecretsHostKeysPath(config.host)}') &&
+        memberGroup == null) {
       throw TomSecretsServerModeException(
         'host_keys',
-        'host_keys names ${tomSecretsHostKeysPath(config.host)} beside the '
-            'primary vault',
+        'host_keys names ${tomSecretsHostKeysPath(config.host)} (or a server '
+            'group\'s hosts/groups/<group>.tsmx) in its control location',
       );
     }
     final containerKey = _serverContainerKey();
@@ -2543,6 +2567,8 @@ final class TomSecretsService
         'version': ?_hostKeys?.version,
       };
       log.info('host_keys_refused', {'reason': e.reason});
+      // Not a member yet (protocol.md 6.27): the request goes again.
+      if (e.reason == 'no_slot') await _resendEnrollment();
       return false;
     } on Object catch (e) {
       final reason = tomSecretsIsFetchFailure(e)
@@ -2803,7 +2829,8 @@ final class TomSecretsService
   Future<void> _followMovedHostKeys() async {
     final target = _hostKeys?.moved;
     if (target == null) return;
-    if (!target.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
+    if (memberGroup != null ||
+        !target.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
       throw TomSecretsHostKeysException(
         'malformed',
         'the pointer names $target, not this host\'s key file',
@@ -2862,7 +2889,7 @@ final class TomSecretsService
     TomSecretsHostKeys keys;
     Future<TomSecretsHostKeys> open() => tomSecretsOpenHostKeys(
       bytes,
-      host: config.host,
+      host: _keyFileHost,
       secret: slot,
       trusted: [for (final a in trust.approvers) a.approverKey],
       versionSeen: seen > held ? seen : held,
@@ -2885,6 +2912,15 @@ final class TomSecretsService
     _hostKeys = keys;
     _hostKeysRevision = revision;
     _hostKeysBytes = bytes;
+    // A member of a group (protocol.md 6.28): the versions the group has
+    // seen of its vaults, never its own first use; the enrollment that
+    // made it a member is done.
+    if (keys.isGroup) {
+      if (keys.versionsSeen.isNotEmpty) {
+        await _device?.seeVersions(keys.versionsSeen);
+      }
+      await _enrollmentDone();
+    }
     // Read-only (protocol.md 6.14): every write refused from now on.
     _vaults.readOnlyServer = keys.server?.readOnly ?? false;
     // An approver's acknowledgement of the audit written into the file.
@@ -2938,7 +2974,7 @@ final class TomSecretsService
     try {
       statements = await tomSecretsHostKeysKeyChanges(
         bytes,
-        host: config.host,
+        host: _keyFileHost,
         secret: slot,
       );
     } finally {
@@ -4434,24 +4470,17 @@ final class TomSecretsService
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
     }
+    // A member of a server group: its key file is the group's.
+    if (_groupOfServer(host) case final group?) return _readGroupKeysOf(group);
     final read = await _atControl(
       host,
       (root) =>
           _vaults.readBesidePrimary(tomSecretsHostKeysPath(host), root: root),
     );
     if (read == null) return null;
-    final trusted = <TomSecretsApproverPublicKey>[
-      (await trust.approverKey()).publicKey,
-    ];
-    for (final r in TomSecretsDeviceRecords(primary.file).list()) {
-      final key = r.approverKey;
-      if (r.isRevoked || key == null || r.device == host) continue;
-      try {
-        trusted.add(TomSecretsApproverPublicKey.fromJson(key));
-      } on Object {
-        // A record whose key does not read vouches for nothing.
-      }
-    }
+    // Signed by this device or the user's other devices, never by a server
+    // (a server's approver key signs only its own lists and audit heads).
+    final trusted = await _keyFileSigners();
     final slot = await trust.slotKey();
     try {
       final keys = await tomSecretsOpenHostKeys(
@@ -4509,6 +4538,10 @@ final class TomSecretsService
     final primary = _vaults.primary;
     if (primary == null) {
       throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    // A member of a server group, or the group itself: the group's file.
+    if (_groupOfServer(host) case final group?) {
+      return updateGroupKeys(group, change, create: create);
     }
     final record = TomSecretsDeviceRecords(primary.file).byDevice(host);
     if (record == null || !record.serverMode || record.isRevoked) {
@@ -5487,13 +5520,18 @@ final class TomSecretsService
     if (!force && fingerprint == _serverKeysSynced) return;
     final servers = [
       for (final r in TomSecretsDeviceRecords(primary.file).list())
-        if (r.serverMode && !r.isRevoked && trust.host(r.device) != null)
+        if (r.serverMode &&
+            !r.isRevoked &&
+            r.group == null &&
+            trust.host(r.device) != null)
           r.device,
     ];
     final byName = {for (final k in listed) k.name: k};
     _syncingServerKeys = true;
     var allWritten = true;
     try {
+      // The server groups' key files (protocol.md 6.28), as a server's.
+      allWritten = await _syncGroupKeyFiles(byName, configYaml);
       for (final host in servers) {
         try {
           final written = await updateServerKeys(host, (keys) async {
@@ -5743,7 +5781,14 @@ final class TomSecretsService
   TomSecretsGrantReader? get grantReader {
     if (isLocked) return null;
     if (serverMode) {
-      return tomSecretsHostKeysGrantReader(_hostKeys?.grants ?? const []);
+      final read = tomSecretsHostKeysGrantReader(_hostKeys?.grants ?? const []);
+      final group = memberGroup;
+      if (group == null) return read;
+      // A member reads its own objects and its group's.
+      return (host, kind) => [
+        ...read(host, kind),
+        if (host == config.host) ...read(tomSecretsGroupHost(group), kind),
+      ];
     }
     final primary = _vaults.primary;
     return primary == null ? null : TomSecretsGrantsGroup(primary.file).read;
@@ -7433,6 +7478,7 @@ final class TomSecretsService
       bool serverMode,
       String? control,
       TomSecretsServerLayout? layout,
+      String? group,
     })?
     record,
     String? serviceKey,
@@ -7442,6 +7488,23 @@ final class TomSecretsService
     final primary = _vaults.primary;
     if (trust == null || primary == null) throw StateError('locked');
     if (slotKey != null) TomSecretsSlotPublicKey.fromBase64(slotKey);
+    // A server paired into a group (E1, protocol.md 6.27): a group this
+    // device's primary keeps, and the keys its member entry needs.
+    final group = record?.group;
+    if (group != null) {
+      if (_groups().of(group) == null) {
+        throw ArgumentError('the primary keeps no server group $group');
+      }
+      if (!(record?.serverMode ?? false) ||
+          slotKey == null ||
+          serviceKey == null ||
+          approverKey == null) {
+        throw ArgumentError(
+          'a member of a server group pairs as a server with its slot, '
+          'approver and identity keys',
+        );
+      }
+    }
     final at = now;
     trust.recordPeer(
       device: device,
@@ -7484,9 +7547,35 @@ final class TomSecretsService
                         ? TomSecretsServerLayout.besidePrimary
                         : null)
               : null,
+          group: group,
         ),
       );
       await savePrimary();
+      if (group != null) {
+        await updateGroupKeys(
+          group,
+          (keys) async => keys
+              .withMember(
+                TomSecretsGroupMember(
+                  device: device,
+                  identity: tomSecretsIdentityFingerprint(
+                    base64.decode(serviceKey!),
+                  ),
+                  approverKey: approverKey!,
+                  slotKey: TomSecretsSlotPublicKey.fromBase64(slotKey!),
+                  added: at,
+                  addedBy: trust.device,
+                  versions: {'protocol': 1},
+                ),
+              )
+              .withVersionsSeen({
+                for (final v in keys.served)
+                  if ((_device?.knownVersions.of(v.locator) ?? 0) > 0)
+                    v.locator: _device!.knownVersions.of(v.locator),
+              }),
+        );
+        log.info('group_member_paired', {'group': group, 'device': device});
+      }
       // The new device's slot in every format-2 vault this machine holds,
       // so it opens them at its first unlock.
       if (slotKey != null) await rewriteSlotVaults();
@@ -8132,7 +8221,16 @@ final class TomSecretsService
         approver: signed['approver'] as String?,
       ),
     );
-    if (server) {
+    final memberOf = records.byDevice(device)?.group;
+    if (server && memberOf != null) {
+      // A member of a server group (protocol.md 6.28): the group's file is
+      // written again without its slot; the other members keep serving.
+      try {
+        await _removeGroupMember(memberOf, device, compromised: plan != null);
+      } on Object catch (e) {
+        log.error('group_member_remove_failed', e);
+      }
+    } else if (server) {
       try {
         await _atControl(
           device,
@@ -8602,7 +8700,10 @@ final class TomSecretsService
     _mailboxReadAt = now;
     final servers = [
       for (final r in TomSecretsDeviceRecords(primary.file).list())
-        if (r.serverMode && !r.isRevoked && trust.host(r.device) != null)
+        if (r.serverMode &&
+            !r.isRevoked &&
+            r.group == null &&
+            trust.host(r.device) != null)
           r.device,
     ];
     for (final h in servers) {
@@ -8617,7 +8718,11 @@ final class TomSecretsService
         });
       }
     }
-    final relays = {for (final h in servers) ...?_hostMailRelays[h]};
+    final relays = {
+      for (final h in servers) ...?_hostMailRelays[h],
+      // The groups' relays: their members' mail and enrollment requests.
+      ...await _groupMailRelays(),
+    };
     if (relays.isEmpty) return;
     final pair = await _selfSlot();
     if (pair == null) return;
@@ -8656,8 +8761,17 @@ final class TomSecretsService
         await relay.fetch(me, itemId),
         me: me,
       );
+      // An enrollment request (protocol.md 6.27) comes from a machine no
+      // approver knows yet: its own signatures and proof decide.
+      if (mail.kind == TomSecretsServerMailKind.enroll) {
+        await _takeEnrollMail(mail);
+        await relay.delete(me, itemId);
+        return;
+      }
       final hostKey = _auditHostKey(mail.host);
-      if (hostKey == null || trust.host(mail.host) == null) {
+      if (hostKey == null ||
+          (trust.host(mail.host) == null &&
+              _groupOfServer(mail.host) == null)) {
         log.info('mail_refused', {'reason': 'unknown_host'});
       } else {
         await _takeServerMail(mail, hostKey);
@@ -8706,6 +8820,8 @@ final class TomSecretsService
         final taken = await _auditTakeEntries(h, mail.entries, mail.heads);
         await _acknowledgeInKeyFile(h, taken.state.seq);
         log.info('mail_audit', {'host': h, 'seq': taken.state.seq});
+      case TomSecretsServerMailKind.enroll:
+        await _takeEnrollMail(mail);
     }
   }
 
@@ -8751,7 +8867,9 @@ final class TomSecretsService
   /// device record) signed them; the ones still waiting. Throws
   /// [TomSecretsSaveException] (`not_found`, `denied`, the store states).
   Future<TomSecretsWaitingList?> watchApprovals(String watched) async {
-    if (trust.host(watched) == null) {
+    // A member of a server group needs no pairing with this device: the
+    // group's approvers answer it (protocol.md 6.28).
+    if (trust.host(watched) == null && _groupOfServer(watched) == null) {
       throw TomSecretsSaveException(
         'not_found',
         'this device approves for no host $watched',
@@ -11676,6 +11794,9 @@ final class _AdminSession {
     'relay.revision',
     'relay.token.list',
     'host.keys.get',
+    'groups.list',
+    'group.members',
+    'group.enrollments',
     'github.app',
     'github.repository.targets',
     'remote.list',
@@ -12016,6 +12137,13 @@ final class _AdminSession {
               folder: m['folder'] as String?,
               pin: m['pin'],
               unit: m['unit'] == true,
+              // "For every member of <group>" (protocol.md 6.28).
+              grantHost: m['forGroup'] == true
+                  ? switch (service._groupOfServer(host)) {
+                      final group? => tomSecretsGroupHost(group),
+                      null => throw ArgumentError('no group'),
+                    }
+                  : null,
             ),
           );
         } on ArgumentError {
@@ -12876,6 +13004,7 @@ final class _AdminSession {
                     layout: r['layout'] == null
                         ? null
                         : _layoutArgument(r['layout'], malformed),
+                    group: r['group'] as String?,
                   ),
             serviceKey: r?['serviceKey'] as String?,
             slotKey: r?['slotKey'] as String?,
@@ -15509,6 +15638,17 @@ final class _AdminSession {
         await service.stop();
       // A server's key file (protocol.md 6.10): its vaults, read and
       // changed by one of its approvers.
+      // [D] Server groups and enrollment (protocol.md 6.27, 6.28).
+      case 'groups.list' ||
+          'group.create' ||
+          'group.vaults.set' ||
+          'group.members' ||
+          'group.member.remove' ||
+          'group.token.create' ||
+          'group.bundle' ||
+          'group.enrollments' ||
+          'group.enroll.answer':
+        await _groupRequest(id, op, m);
       case 'host.keys.get' || 'host.keys.set':
         final host = m['host'];
         final names = m['vaults'];

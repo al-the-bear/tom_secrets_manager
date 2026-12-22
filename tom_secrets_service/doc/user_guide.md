@@ -530,6 +530,26 @@ records, its approvers' public keys and the configuration of its vaults
   master password, a claim included (`tsm start` keeps the admin key), and
   `tsm settings set` (a paired desktop changes the settings over the
   approval link).
+- **A member of a server group** (protocol.md 6.28) reads its group's
+  key file, `hosts/groups/<group>.tsmx`, in place of a key file of its
+  own: the same vaults, grants and vault versions for every member. It
+  opens with the member's own slot and is checked like a server's key
+  file; until an approver added the member, it is `refused` with
+  `no_slot` and the service serves nothing. A member removed from the
+  group, or declared compromised, gets `no_slot` from then on.
+- **Enrollment** (protocol.md 6.27) sets a machine up as a group member
+  without a person logging in to pair it: `tsm enroll --request` writes a
+  request an approver admits (E2), or `tsm start` with an enrollment
+  token in `TSM_ENROLL_TOKEN` (or `TSM_ENROLL_TOKEN_FILE`) and the group's
+  bundle (`TSM_ENROLL_BUNDLE_FILE`) runs the service executable's
+  enrollment mode first (E3). The mode makes the machine's keys, writes
+  `bootstrap.yaml` naming the group key file and `enrollment.json` (the
+  bundle's public part and the request), and puts the request into the
+  group's approvers' mailboxes; the token reaches it on standard input
+  only and the service is started without it in its environment. While
+  the group key file has no slot for it, the service sends the request
+  again every hour; once the file opens, `enrollment.json` is deleted. On
+  Linux the enrollment needs the system install, as server mode does.
 
 ### Process hardening a server needs
 

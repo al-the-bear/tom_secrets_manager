@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.7
+
+- **[D]** Server groups and enrollment (protocol.md 6.27, 6.28):
+  - the enrollment token (`TomSecretsEnrollToken`: generated, parsed, its
+    proof key), the enrollment request (`TomSecretsEnrollRequest`: made
+    and signed with the machine's new approver key, its binding, its id,
+    the token's MAC checked) and the enrollment bundle
+    (`TomSecretsEnrollmentBundle`, its tokens hidden from `toString`);
+  - the group key file: `TomSecretsHostKeys.group` with members
+    (`TomSecretsGroupMember`, state active, removed or compromised), the
+    tokens' records, pins, the vault versions seen, the policy and the
+    release keys, sealed to the active members' and the approvers' slot
+    keys (`tomSecretsSealGroupKeys`), opened and checked by
+    `tomSecretsOpenGroupKeys` (and `tomSecretsOpenHostKeys` for a
+    `group:` host), merged with a removed member staying removed and a
+    used token staying used;
+  - the primary's `.tom-secrets/server-groups` (`TomSecretsServerGroups`)
+    and `.tom-secrets/enroll-tokens` (`TomSecretsEnrollTokenKeys`, the
+    proof keys every approver checks with);
+  - a device record's `group`; a `serverMail` of kind `enroll`;
+  - `TomSecretsFirstRun.runEnrolled`: a machine set up in server mode
+    from a bundle, its approvers recorded, the group key file its key
+    file; a pairing's server bundle may name a group key file (E1).
+
 ## 0.5.6
 
 - **[D]** `TomSecretsOwnerClient.backups()`: the backup exports a tsm

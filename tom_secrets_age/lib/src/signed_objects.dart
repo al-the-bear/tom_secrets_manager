@@ -122,6 +122,8 @@ const Map<String, List<String>> tomSecretsSignedFields = {
     'grants',
     'approvers',
     'config',
+    'server',
+    'moved',
   ],
   TomSecretsSignedLabels.share: ['body'],
   TomSecretsSignedLabels.auditHead: ['host', 'seq', 'hash', 'time'],

@@ -1712,6 +1712,74 @@ The server puts with the relay's instance token, which its key file
 carries; a stolen token lets its holder put packages on that relay, within
 its limits, and nothing more.
 
+### Server groups and enrolling isolated machines
+
+A **server group** (protocol.md 6.28) is the set of machines that run one
+service. Its members share one key file, `hosts/groups/<group>.tsmx` in
+the group's control location: a format-2 outer file sealed to every
+active member's own slot key and the approvers' slot keys, its path bound
+in, holding the signed object `tsm-groupkeys-v1` (the vaults, the grants,
+the vault versions seen, the members with their key ids, the tokens'
+records). What it protects and what it does not:
+
+- **A member opens only its own slot.** Removing a member, or declaring it
+  compromised, writes the file again without its slot (a device change,
+  approved by another trusted device where one exists): its next fetch is
+  `no_slot`, and the other members serve on. A compromised member's report
+  offers the guided rotation of the vaults it held, which are the group's.
+- **Members are not trusted as signers.** A member's approver key signs
+  only its own requests, waiting lists and audit heads. A key file (a
+  server's or a group's) verifies only under an approver that is neither a
+  server nor a group member, so a member taken over cannot write a key file
+  the others accept.
+- **A fresh member takes the vault versions seen from the file**, never
+  from its first fetch, so a new instance cannot be handed an older vault
+  (6.8).
+- **Grants for the group.** A lasting answer "for every member of
+  `<group>`" holds on every member and is always pinned by the program's
+  hash; without it, a grant holds for the member that asked.
+
+**Enrollment** (protocol.md 6.27) is how a machine joins. It makes its own
+identity, approver and slot keys; its request is signed with its new
+approver key, so it proves it holds the key it names.
+
+- **E1** pairs over SSH (`tsm pair --server --group`): the code is the
+  proof.
+- **E2** carries files over SSH: the request is public keys and
+  signatures; the approver compares the machine's words (from its identity
+  key) with the ones the machine printed before admitting it. Carrying the
+  files admits nobody.
+- **E3** uses an **enrollment token** (`tsmenroll1.<group>.<id>.<secret>`).
+  Only the HMAC key derived from its secret (HKDF-SHA-256, salt
+  `tsm-enroll-token-v1`) is kept, in the primary vault, which the members
+  cannot read; the group file records only its id, expiry and whether it
+  was used. The request's proof is an HMAC over its signed bytes, so a
+  token cannot be moved to another request. A token is single use, lives
+  at most a day, and a request with a used, expired or unknown token is
+  refused, audited (`enrollment_refused:enroll_token`) and shown to the
+  approvers. The token reaches the service only on its standard input in
+  the enrollment mode: `tsm start` removes `TSM_ENROLL_TOKEN` and
+  `TSM_ENROLL_TOKEN_FILE` from the environment the service inherits, so a
+  later look at the service's environment (`/proc/<pid>/environ`) finds
+  none. A token still in the deployment after the machine is set up is
+  ignored. Whoever reads the deployment's secrets before the machine used
+  the token can enroll one machine in its place; the approver then sees
+  two requests and approves one.
+- **The enrollment bundle** a machine is set up from names the group key
+  file, the approvers' public keys and the relays (with their instance
+  tokens) and optionally a read token for the control location. The
+  approvers it names are the ones whose signatures the machine trusts, so
+  the bundle is a deployment secret: give it at the start like the token,
+  never in an image.
+
+**Images.** No key, key file, token or bundle is baked into an image: a
+machine built from it would share its identity with every copy.
+`tsm doctor --image <folder | image>` looks for a set-up data directory
+(the device settings container, a bootstrap naming a primary or a key
+file, the identity key, `enrollment.json`), a server's or a group's key
+file, a tsm server's keys, and, in text files, a token, a bundle, an `age`
+secret key or a GitHub token; the deployment kits' build steps run it.
+
 ### Security profiles
 
 Every device runs one of three security profiles (protocol.md 6.12). They

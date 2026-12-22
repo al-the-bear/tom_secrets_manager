@@ -172,6 +172,26 @@ Future<void> main() async {
       await stdout.flush();
       exit(code);
     }
+    // `tsm enroll` / `tsm start` with a token (protocol.md 6.27): the
+    // enrollment mode sets a workload machine up to join a server group.
+    final enrollment = TomSecretsEnrollHandover.fromJson(first);
+    if (enrollment != null) {
+      if (system != null &&
+          !_samePath(enrollment.dataDirectory, system.dataDirectory)) {
+        throw FormatException(
+          'a system-installed service enrolls only the user\'s own data '
+          'directory (${system.dataDirectory})',
+        );
+      }
+      final code = await tomSecretsRunEnrollMode(
+        enrollment,
+        lines: lines,
+        answer: (m) => stdout.writeln(jsonEncode(m)),
+        systemIdentityKey: systemKey,
+      );
+      await stdout.flush();
+      exit(code);
+    }
     // `tsm invite` (protocol.md 6.19): the invitation mode admits this
     // device to a tsm server and writes the realm's primary, then ends.
     final invitation = TomSecretsInvitationHandover.fromJson(first);

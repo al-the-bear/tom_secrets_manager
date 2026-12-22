@@ -28,7 +28,12 @@ enum TomSecretsServerMailKind {
   withdrawn,
 
   /// A batch of the audit chain with its signed heads.
-  audit;
+  audit,
+
+  /// **[D]** An enrollment request of a machine joining a group (protocol.md
+  /// 6.27): [TomSecretsServerMail.request]. Its `host` is the machine's
+  /// name; what counts is the request's own signatures and proof.
+  enroll;
 
   /// The kind written as [text], or null.
   static TomSecretsServerMailKind? of(String? text) =>
@@ -61,7 +66,20 @@ final class TomSecretsServerMail {
     this.approvalIds = const [],
     this.entries = const [],
     this.heads = const [],
+    this.request,
   });
+
+  /// **[D]** A machine's enrollment request [request] (its JSON).
+  factory TomSecretsServerMail.enroll(
+    String device,
+    Map<String, Object?> request, {
+    required DateTime sent,
+  }) => TomSecretsServerMail(
+    host: device,
+    kind: TomSecretsServerMailKind.enroll,
+    sent: sent,
+    request: request,
+  );
 
   /// The waiting requests: [waiting] is the signed object.
   factory TomSecretsServerMail.waiting(
@@ -123,6 +141,9 @@ final class TomSecretsServerMail {
   /// [TomSecretsServerMailKind.audit]: the signed heads.
   final List<Map<String, Object?>> heads;
 
+  /// **[D]** [TomSecretsServerMailKind.enroll]: the enrollment request.
+  final Map<String, Object?>? request;
+
   /// The plaintext of the package (`serverMail`, common.json).
   Map<String, Object?> toJson() => {
     'version': 1,
@@ -136,6 +157,7 @@ final class TomSecretsServerMail {
       'entries': [for (final e in entries) e.toJson()],
       'heads': heads,
     },
+    'request': ?request,
   };
 
   /// The package of [json]. Throws [TomSecretsServerMailException].
@@ -170,6 +192,9 @@ final class TomSecretsServerMail {
           for (final h in (json['heads'] as List? ?? const []))
             (h as Map).cast<String, Object?>(),
         ],
+        request: kind == TomSecretsServerMailKind.enroll
+            ? (json['request']! as Map).cast<String, Object?>()
+            : null,
       );
     } on TomSecretsServerMailException {
       rethrow;

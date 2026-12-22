@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1
+
+- **[D]** The workload documents (protocol.md 6.27, 6.28, 9.4):
+  `TomSecretsWorkloadLabels` (the enrollment request, the enrollment
+  policy, the group member list, the group key file, the release
+  statement), `tomSecretsWorkloadSignedBytes`, `tomSecretsSignWorkload`
+  and `tomSecretsWorkloadSignedBy`, checked against the protocol's
+  `workloads.json` vectors.
+- `tsm-hostkeys-v1` signs `server` and `moved` as protocol.md 9.4 lists
+  them (absent members sign as empty, so a key file without them still
+  verifies).
+
 ## 0.5.0
 
 - A realm's store audit (protocol.md 6.17): the record hash

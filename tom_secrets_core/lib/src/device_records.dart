@@ -45,6 +45,7 @@ const _securityProfile = KdbxKey('tsm.security-profile');
 const _control = KdbxKey('tsm.control');
 const _layout = KdbxKey('tsm.layout');
 const _controlMovedFrom = KdbxKey('tsm.control-moved-from');
+const _serverGroup = KdbxKey('tsm.server-group');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -96,6 +97,7 @@ final class TomSecretsDeviceRecord {
     this.control,
     this.layout,
     this.controlMovedFrom,
+    this.group,
   });
 
   /// The device's name.
@@ -204,6 +206,10 @@ final class TomSecretsDeviceRecord {
   /// this is cleared.
   final String? controlMovedFrom;
 
+  /// **[D]** For a member of a server group (protocol.md 6.28): the group.
+  /// Its key file is the group's, its grants the group's and its own.
+  final String? group;
+
   /// The layout that holds: [layout], else L0 for a server without a
   /// control location, else null.
   TomSecretsServerLayout? get effectiveLayout =>
@@ -239,6 +245,7 @@ final class TomSecretsDeviceRecord {
     Object? control = _keep,
     Object? layout = _keep,
     Object? controlMovedFrom = _keep,
+    Object? group = _keep,
     DateTime? paired,
   }) {
     T pick<T>(Object? given, T current) =>
@@ -270,6 +277,7 @@ final class TomSecretsDeviceRecord {
       control: pick(control, this.control),
       layout: pick(layout, this.layout),
       controlMovedFrom: pick(controlMovedFrom, this.controlMovedFrom),
+      group: pick(group, this.group),
     );
   }
 
@@ -319,6 +327,7 @@ final class TomSecretsDeviceRecord {
     'control': ?control,
     'layout': ?layout?.wireName,
     'controlMovedFrom': ?controlMovedFrom,
+    'group': ?group,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -359,6 +368,7 @@ final class TomSecretsDeviceRecord {
       control: json['control'] as String?,
       layout: TomSecretsServerLayout.of(json['layout'] as String?),
       controlMovedFrom: json['controlMovedFrom'] as String?,
+      group: json['group'] as String?,
     );
   }
 }
@@ -452,6 +462,7 @@ final class TomSecretsDeviceRecords {
         controlMovedFrom: r.control != null
             ? r.controlMovedFrom
             : joined.controlMovedFrom,
+        group: r.group ?? joined.group,
       );
     }
     return joined;
@@ -526,6 +537,7 @@ final class TomSecretsDeviceRecords {
       set(_control, record.control);
       set(_layout, record.layout?.wireName);
       set(_controlMovedFrom, record.controlMovedFrom);
+      set(_serverGroup, record.group);
     });
   }
 
@@ -753,6 +765,7 @@ final class TomSecretsDeviceRecords {
       control: text(_control),
       layout: TomSecretsServerLayout.of(text(_layout)),
       controlMovedFrom: text(_controlMovedFrom),
+      group: text(_serverGroup),
     );
   }
 

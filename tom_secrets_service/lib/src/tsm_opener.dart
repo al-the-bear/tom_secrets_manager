@@ -328,7 +328,8 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }
 
   /// Runs [body] with a session of [vault]'s realm under [device] / [key];
-  /// a session the server ended is opened again once. Store refusals are
+  /// a session the server ended, or that a migration of the realm made
+  /// stale, is opened again once. Store refusals are
   /// told apart as the vault set expects: an unreachable server
   /// ([TomUnreachableException]), a refused key ([TomTokenRejectedException]),
   /// another server key (`denied`, `service_key_changed`).
@@ -361,7 +362,13 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
         }
         return await body(client, session);
       } on TomSecretsStoreClientException catch (e) {
-        if (e.kind == 'denied' && e.reason == 'session' && attempt == 0) {
+        // A session the server ended, or one made for the realm before it
+        // moved to another storage (a migration starts a new generation of
+        // the realm, protocol.md 6.20, and the old sessions find no realm):
+        // signed in again once.
+        if (attempt == 0 &&
+            ((e.kind == 'denied' && e.reason == 'session') ||
+                (e.kind == 'not_found' && e.reason == 'realm'))) {
           _sessions.remove(id);
           continue;
         }

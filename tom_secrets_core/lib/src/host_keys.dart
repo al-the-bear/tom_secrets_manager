@@ -30,6 +30,8 @@ import 'dart:typed_data';
 
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'control_location.dart' show TomSecretsServerLayout;
+import 'enrollment.dart'
+    show tomSecretsGroupKeysPath, tomSecretsGroupOfHost, tomSecretsGroupHost;
 import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
@@ -63,6 +65,9 @@ const int tomSecretsHostKeysMaxBytes = 4 * 1024 * 1024;
 /// for a host name that is no single path segment (as for the waiting
 /// requests).
 String tomSecretsHostKeysPath(String host) {
+  // A group's key file (protocol.md 6.28) for its grant host `group:<g>`.
+  final group = tomSecretsGroupOfHost(host);
+  if (group != null) return tomSecretsGroupKeysPath(group);
   // The same rules as `waiting/<host>.tsmx`.
   final waiting = tomSecretsWaitingPath(host);
   return '$tomSecretsHostKeysFolder/'
@@ -430,7 +435,146 @@ final class TomSecretsHostKeysServer {
       'readOnly: $readOnly, ${relays.length} relays, ***)';
 }
 
-/// What a server's key file holds (protocol.md 6.10).
+/// **[D]** A member of a server group as its key file lists it (protocol.md
+/// 6.28): the machine's [device] name, its service [identity] (the
+/// fingerprint), its approver key (which signs only its own requests,
+/// waiting lists and audit heads), its slot key (the file is sealed to it
+/// while it is [state] `active`), when and by whom it was added, and the
+/// versions it reported.
+final class TomSecretsGroupMember {
+  /// The member [device].
+  const TomSecretsGroupMember({
+    required this.device,
+    required this.identity,
+    required this.approverKey,
+    required this.slotKey,
+    required this.added,
+    required this.addedBy,
+    this.state = 'active',
+    this.versions = const {},
+  });
+
+  /// Its name.
+  final String device;
+
+  /// Its service identity's fingerprint (lower-case hex).
+  final String identity;
+
+  /// Its approver public key.
+  final TomSecretsApproverPublicKey approverKey;
+
+  /// Its slot public key.
+  final TomSecretsSlotPublicKey slotKey;
+
+  /// When it was added.
+  final DateTime added;
+
+  /// The approver device that added it.
+  final String addedBy;
+
+  /// `active`, `removed` or `compromised`: only an active member has a slot.
+  final String state;
+
+  /// The versions it runs (service, protocol, state).
+  final Map<String, Object?> versions;
+
+  /// Whether the file is sealed to it.
+  bool get active => state == 'active';
+
+  /// This member in [state].
+  TomSecretsGroupMember withState(String state) => TomSecretsGroupMember(
+    device: device,
+    identity: identity,
+    approverKey: approverKey,
+    slotKey: slotKey,
+    added: added,
+    addedBy: addedBy,
+    state: state,
+    versions: versions,
+  );
+
+  /// The member as the file (and `groupMembers`) holds it.
+  Map<String, Object?> toJson() => {
+    'device': device,
+    'identity': identity,
+    'approverKey': approverKey.toJson(),
+    'approverKeyId': approverKey.keyId,
+    'slotKey': slotKey.toBase64(),
+    'slotKeyId': slotKey.keyIdHex,
+    'added': added.toUtc().toIso8601String(),
+    'addedBy': addedBy,
+    'state': state,
+    'versions': versions,
+  };
+
+  /// The member of [j].
+  factory TomSecretsGroupMember.fromJson(Map<String, Object?> j) {
+    final state = j['state'] ?? 'active';
+    if (state is! String ||
+        !const {'active', 'removed', 'compromised'}.contains(state)) {
+      throw FormatException('a member\'s state is $state');
+    }
+    return TomSecretsGroupMember(
+      device: j['device']! as String,
+      identity: j['identity']! as String,
+      approverKey: TomSecretsApproverPublicKey.fromJson(
+        (j['approverKey']! as Map).cast<String, Object?>(),
+      ),
+      slotKey: TomSecretsSlotPublicKey.fromBase64(j['slotKey']! as String),
+      added: DateTime.parse(j['added']! as String).toUtc(),
+      addedBy: j['addedBy']! as String,
+      state: state,
+      versions: (j['versions'] as Map? ?? const {}).cast<String, Object?>(),
+    );
+  }
+
+  @override
+  String toString() => 'TomSecretsGroupMember($device, $state)';
+}
+
+/// **[D]** An enrollment token as a group key file records it (protocol.md
+/// 6.27): its [id], when it [expires], and the member that [used] it (null
+/// while it is open). Its proof key is never in the file.
+final class TomSecretsEnrollTokenRecord {
+  /// The record of token [id].
+  const TomSecretsEnrollTokenRecord({
+    required this.id,
+    required this.expires,
+    this.used,
+  });
+
+  /// The token's id.
+  final String id;
+
+  /// When it expires.
+  final DateTime expires;
+
+  /// The device that used it, or null.
+  final String? used;
+
+  /// Whether it may still enroll a machine at [now].
+  bool openAt(DateTime now) => used == null && now.toUtc().isBefore(expires);
+
+  /// The record as the file holds it.
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'expires': expires.toUtc().toIso8601String(),
+    'used': ?used,
+  };
+
+  /// The record of [j].
+  factory TomSecretsEnrollTokenRecord.fromJson(Map<String, Object?> j) =>
+      TomSecretsEnrollTokenRecord(
+        id: j['id']! as String,
+        expires: DateTime.parse(j['expires']! as String).toUtc(),
+        used: j['used'] as String?,
+      );
+}
+
+/// What a server's key file holds (protocol.md 6.10), or **[D]** a server
+/// group's (protocol.md 6.28): then [host] is the group's grant host
+/// `group:<group>` and [group], [members], [tokens], [pins], [versionsSeen],
+/// [policy] and [releaseKeys] are its own.
 final class TomSecretsHostKeys {
   /// The key file of [host] at [version], written by [writer] at [written].
   TomSecretsHostKeys({
@@ -444,9 +588,61 @@ final class TomSecretsHostKeys {
     this.configYaml,
     this.server,
     this.moved,
+    List<TomSecretsGroupMember> members = const [],
+    List<TomSecretsEnrollTokenRecord> tokens = const [],
+    List<Map<String, Object?>> pins = const [],
+    Map<String, int> versionsSeen = const {},
+    this.policy,
+    List<Map<String, Object?>> releaseKeys = const [],
   }) : vaults = List.unmodifiable(vaults),
        grants = List.unmodifiable(grants),
-       approvers = List.unmodifiable(approvers);
+       approvers = List.unmodifiable(approvers),
+       members = List.unmodifiable(members),
+       tokens = List.unmodifiable(tokens),
+       pins = List.unmodifiable(pins),
+       versionsSeen = Map.unmodifiable(versionsSeen),
+       releaseKeys = List.unmodifiable(releaseKeys);
+
+  /// **[D]** An empty key file of the server group [group].
+  factory TomSecretsHostKeys.group(String group) =>
+      TomSecretsHostKeys(host: tomSecretsGroupHost(group));
+
+  /// **[D]** The group's members, every state (a removed one stays listed,
+  /// so a merge does not bring it back).
+  final List<TomSecretsGroupMember> members;
+
+  /// **[D]** The group's enrollment tokens.
+  final List<TomSecretsEnrollTokenRecord> tokens;
+
+  /// **[D]** The group's program pins and signers (protocol.md 6.31).
+  final List<Map<String, Object?>> pins;
+
+  /// **[D]** The highest version seen of each vault (6.8): what a fresh
+  /// member takes, never its first use.
+  final Map<String, int> versionsSeen;
+
+  /// **[D]** The group's enrollment policy (`tsm-enroll-policy-v1`), or
+  /// null.
+  final Map<String, Object?>? policy;
+
+  /// **[D]** The group's release keys (protocol.md 6.31).
+  final List<Map<String, Object?>> releaseKeys;
+
+  /// **[D]** The group, when this is a group's key file, else null.
+  String? get group => tomSecretsGroupOfHost(host);
+
+  /// **[D]** Whether this is a group's key file.
+  bool get isGroup => group != null;
+
+  /// **[D]** The members the file is sealed to.
+  List<TomSecretsGroupMember> get activeMembers => [
+    for (final m in members)
+      if (m.active) m,
+  ];
+
+  /// **[D]** The member [device], or null.
+  TomSecretsGroupMember? member(String device) =>
+      members.where((m) => m.device == device).firstOrNull;
 
   /// The server it is for (a grant's host, a device record's name).
   final String host;
@@ -501,6 +697,10 @@ final class TomSecretsHostKeys {
     int? version,
     Object? server = _keepMember,
     Object? moved = _keepMember,
+    List<TomSecretsGroupMember>? members,
+    List<TomSecretsEnrollTokenRecord>? tokens,
+    Map<String, int>? versionsSeen,
+    Object? policy = _keepMember,
   }) => TomSecretsHostKeys(
     host: host,
     version: version ?? this.version,
@@ -514,7 +714,61 @@ final class TomSecretsHostKeys {
         ? this.server
         : server as TomSecretsHostKeysServer?,
     moved: identical(moved, _keepMember) ? this.moved : moved as String?,
+    members: members ?? this.members,
+    tokens: tokens ?? this.tokens,
+    pins: pins,
+    versionsSeen: versionsSeen ?? this.versionsSeen,
+    policy: identical(policy, _keepMember)
+        ? this.policy
+        : policy as Map<String, Object?>?,
+    releaseKeys: releaseKeys,
   );
+
+  /// **[D]** This group's content with [member] added (or replaced).
+  TomSecretsHostKeys withMember(TomSecretsGroupMember member) => _copy(
+    members: [
+      for (final m in members)
+        if (m.device != member.device) m,
+      member,
+    ],
+  );
+
+  /// **[D]** This group's content with the member [device] in [state]
+  /// (`removed`, `compromised`): the next write seals it without its slot.
+  TomSecretsHostKeys withMemberState(String device, String state) => _copy(
+    members: [
+      for (final m in members) m.device == device ? m.withState(state) : m,
+    ],
+  );
+
+  /// **[D]** This group's content with the token [record] (replacing one of
+  /// its id).
+  TomSecretsHostKeys withToken(TomSecretsEnrollTokenRecord record) => _copy(
+    tokens: [
+      for (final t in tokens)
+        if (t.id != record.id) t,
+      record,
+    ],
+  );
+
+  /// **[D]** This group's content with the vaults' highest versions seen
+  /// raised to [seen] (never lowered).
+  TomSecretsHostKeys withVersionsSeen(Map<String, int> seen) {
+    final next = {...versionsSeen};
+    var changed = false;
+    for (final MapEntry(:key, :value) in seen.entries) {
+      if ((next[key] ?? 0) < value) {
+        next[key] = value;
+        changed = true;
+      }
+    }
+    return changed ? _copy(versionsSeen: next) : this;
+  }
+
+  /// **[D]** This group's content with the enrollment [policy] (null:
+  /// none).
+  TomSecretsHostKeys withPolicy(Map<String, Object?>? policy) =>
+      _copy(policy: policy);
 
   /// This content with the server section [server].
   TomSecretsHostKeys withServer(TomSecretsHostKeysServer? server) =>
@@ -592,6 +846,27 @@ final class TomSecretsHostKeys {
   TomSecretsHostKeys withConfig(String? yaml) =>
       _copy(configYaml: yaml, clearConfig: yaml == null);
 
+  /// This content as written at [version] by [writer] at [written].
+  TomSecretsHostKeys _written(int version, String writer, DateTime written) =>
+      TomSecretsHostKeys(
+        host: host,
+        version: version,
+        writer: writer,
+        written: written.toUtc(),
+        vaults: vaults,
+        grants: grants,
+        approvers: approvers,
+        configYaml: configYaml,
+        server: server,
+        moved: moved,
+        members: members,
+        tokens: tokens,
+        pins: pins,
+        versionsSeen: versionsSeen,
+        policy: policy,
+        releaseKeys: releaseKeys,
+      );
+
   /// Checks the limits; throws [TomSecretsHostKeysException] (`too_large`).
   void _checkLimits() {
     void refuse(String what) =>
@@ -660,9 +935,14 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
     );
   }
 
+  /// The hosts whose objects the store keeps: the file's own, and for a
+  /// group's file each member's (a grant for one member).
+  bool _ours(String host) =>
+      host == _content.host || _content.member(host) != null;
+
   @override
   List<Map<String, Object?>> read(String host, TomSecretsSignedKind kind) => [
-    if (host == _content.host)
+    if (_ours(host))
       for (final o in _objects)
         if (tomSecretsSignedKindOf(o) == kind) Map.of(o),
   ];
@@ -673,7 +953,7 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
     TomSecretsSignedKind kind,
     Map<String, Object?> object,
   ) {
-    if (host != _content.host) {
+    if (!_ours(host)) {
       throw ArgumentError.value(host, 'host', 'not ${_content.host}');
     }
     if (tomSecretsSignedKindOf(object) != kind) {
@@ -690,7 +970,7 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
 
   @override
   bool remove(String host, TomSecretsSignedKind kind, Map<String, Object?> o) {
-    if (host != _content.host) return false;
+    if (!_ours(host)) return false;
     final at = _indexOf(kind, o);
     if (at < 0) return false;
     _objects.removeAt(at);
@@ -711,6 +991,13 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
   required TomSecretsSlotPublicKey serverSlot,
   required DateTime written,
 }) async {
+  if (content.isGroup) {
+    throw ArgumentError.value(
+      content.host,
+      'content',
+      'a group\'s key file is sealed with tomSecretsSealGroupKeys',
+    );
+  }
   content._checkLimits();
   final version = content.version + 1;
   final object = {
@@ -742,21 +1029,224 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
     recovery: serverSlot,
     devices: [for (final a in content.approvers) a.slotKey],
   );
-  return (
-    file: file,
-    keys: TomSecretsHostKeys(
-      host: content.host,
+  return (file: file, keys: content._written(version, writer, written));
+}
+
+/// **[D]** The key file of a server group (protocol.md 6.28) of [content]
+/// sealed by the approver [writer] with its approver key [signer]: the
+/// version raised by one, the signed object `tsm-groupkeys-v1`, sealed to
+/// every active member's slot key and every approver's, the path
+/// `hosts/groups/<group>.tsmx` bound in, [written] then. Throws
+/// [TomSecretsHostKeysException] (`too_large`), [ArgumentError] for a file
+/// with no slot to seal to.
+Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
+  TomSecretsHostKeys content, {
+  required String writer,
+  required TomSecretsApproverKey signer,
+  required DateTime written,
+}) async {
+  final group = content.group;
+  if (group == null) {
+    throw ArgumentError.value(content.host, 'content', 'no group');
+  }
+  content._checkLimits();
+  if (content.members.length > tomSecretsHostKeysMaxApprovers * 4) {
+    throw const TomSecretsHostKeysException('too_large', 'too many members');
+  }
+  final version = content.version + 1;
+  final object = <String, Object?>{
+    'group': group,
+    'version': version,
+    'writer': writer,
+    'written': written.toUtc().toIso8601String(),
+    'members': [for (final m in content.members) m.toJson()],
+    'vaults': [for (final v in content.vaults) v._toJson()],
+    'grants': content.grants,
+    'pins': content.pins,
+    'versionsSeen': content.versionsSeen,
+    'policy': ?content.policy,
+    'releaseKeys': content.releaseKeys,
+    'tokens': [for (final t in content.tokens) t.toJson()],
+    'approvers': [for (final a in content.approvers) a._toJson()],
+    'server': ?content.server?.toJson(),
+    'config': content.configYaml ?? '',
+  };
+  final signed = await tomSecretsSignWorkload(
+    signer,
+    TomSecretsWorkloadLabels.groupKeys,
+    object,
+  );
+  final bytes = Uint8List.fromList(utf8.encode(jsonEncode(signed)));
+  if (bytes.length > tomSecretsHostKeysMaxBytes) {
+    throw const TomSecretsHostKeysException(
+      'too_large',
+      'more than $tomSecretsHostKeysMaxBytes bytes',
+    );
+  }
+  final slots = <String, TomSecretsSlotPublicKey>{
+    for (final m in content.activeMembers) m.slotKey.keyIdHex: m.slotKey,
+    for (final a in content.approvers) a.slotKey.keyIdHex: a.slotKey,
+  }.values.toList();
+  if (slots.isEmpty) {
+    throw ArgumentError.value(content, 'content', 'no slot to seal to');
+  }
+  final file = await tomSecretsOuterEncryptDevices(
+    bytes,
+    path: tomSecretsGroupKeysPath(group),
+    recovery: slots.first,
+    devices: slots.sublist(1),
+  );
+  return (file: file, keys: content._written(version, writer, written));
+}
+
+/// **[D]** The key file of the server group [group] from its [file], opened
+/// with this device's slot [secret] (a member's, or an approver's), taken
+/// only when one of [trusted] (the approver keys the reader recorded: a
+/// member its enrollment's or pairing's, never the file's own list) signed
+/// it, and not older than [versionSeen]. Throws
+/// [TomSecretsHostKeysException].
+Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
+  Uint8List file, {
+  required String group,
+  required TomSecretsSlotKeyPair secret,
+  required Iterable<TomSecretsApproverPublicKey> trusted,
+  int versionSeen = 0,
+}) async {
+  final object = await _openObject(
+    file,
+    path: tomSecretsGroupKeysPath(group),
+    what: 'group $group',
+    secret: secret,
+  );
+  if (object['group'] != group) {
+    throw TomSecretsHostKeysException(
+      'wrong_host',
+      'the key file names ${object['group']}, not the group $group',
+    );
+  }
+  if (await tomSecretsWorkloadSignedBy(
+        TomSecretsWorkloadLabels.groupKeys,
+        object,
+        trusted,
+      ) ==
+      null) {
+    throw TomSecretsHostKeysException(
+      'unsigned',
+      'the key file of the group $group is not signed by an approver it '
+          'trusts',
+    );
+  }
+  final version = object['version'];
+  final written = DateTime.tryParse('${object['written']}');
+  final writer = object['writer'];
+  if (version is! int || version < 1 || written == null || writer is! String) {
+    throw const TomSecretsHostKeysException(
+      'malformed',
+      'no version, time or writer',
+    );
+  }
+  if (version < versionSeen) {
+    throw TomSecretsHostKeysException(
+      'rolled_back',
+      'the key file of the group $group is at version $version, below the '
+          '$versionSeen seen',
+    );
+  }
+  try {
+    List<Map<String, Object?>> maps(String name) => [
+      for (final x in object[name] as List? ?? const [])
+        (x as Map).cast<String, Object?>(),
+    ];
+    final keys = TomSecretsHostKeys(
+      host: tomSecretsGroupHost(group),
       version: version,
       writer: writer,
       written: written.toUtc(),
-      vaults: content.vaults,
-      grants: content.grants,
-      approvers: content.approvers,
-      configYaml: content.configYaml,
-      server: content.server,
-      moved: content.moved,
-    ),
-  );
+      vaults: [
+        for (final v in maps('vaults')) TomSecretsHostVault._fromJson(v),
+      ],
+      grants: maps('grants'),
+      approvers: [
+        for (final a in maps('approvers')) TomSecretsHostApprover._fromJson(a),
+      ],
+      configYaml: switch (object['config']) {
+        final String c when c.isNotEmpty => c,
+        _ => null,
+      },
+      server: switch (object['server']) {
+        final Map m => TomSecretsHostKeysServer.fromJson(
+          m.cast<String, Object?>(),
+        ),
+        null => null,
+        _ => throw const FormatException('server is no object'),
+      },
+      members: [
+        for (final m in maps('members')) TomSecretsGroupMember.fromJson(m),
+      ],
+      tokens: [
+        for (final t in maps('tokens')) TomSecretsEnrollTokenRecord.fromJson(t),
+      ],
+      pins: maps('pins'),
+      versionsSeen: {
+        for (final MapEntry(:key, :value)
+            in (object['versionsSeen'] as Map? ?? const {}).entries)
+          '$key': value as int,
+      },
+      policy: (object['policy'] as Map?)?.cast<String, Object?>(),
+      releaseKeys: maps('releaseKeys'),
+    );
+    keys._checkLimits();
+    if ({for (final v in keys.vaults) v.name}.length != keys.vaults.length) {
+      throw const FormatException('a vault twice');
+    }
+    if ({for (final m in keys.members) m.device}.length !=
+        keys.members.length) {
+      throw const FormatException('a member twice');
+    }
+    return keys;
+  } on TomSecretsHostKeysException {
+    rethrow;
+  } on Object catch (e) {
+    throw TomSecretsHostKeysException('malformed', 'the content: $e');
+  }
+}
+
+/// The signed object of a key file [file] sealed for [path], opened with
+/// [secret]. Throws [TomSecretsHostKeysException].
+Future<Map<String, Object?>> _openObject(
+  Uint8List file, {
+  required String path,
+  required String what,
+  required TomSecretsSlotKeyPair secret,
+}) async {
+  if (file.length > tomSecretsHostKeysMaxBytes + 64 * 1024) {
+    throw const TomSecretsHostKeysException(
+      'too_large',
+      'the file is too large',
+    );
+  }
+  final Uint8List content;
+  try {
+    content = await tomSecretsOuterDecrypt(
+      file,
+      path: path,
+      keys: const [],
+      slotSecrets: [secret],
+    );
+  } on FormatException catch (e) {
+    throw TomSecretsHostKeysException('malformed', e.message);
+  } on Object {
+    throw TomSecretsHostKeysException(
+      'no_slot',
+      'this device has no slot in the key file of $what, or it was sealed '
+          'for another path',
+    );
+  }
+  try {
+    return (jsonDecode(utf8.decode(content)) as Map).cast<String, Object?>();
+  } on Object {
+    throw const TomSecretsHostKeysException('malformed', 'no JSON object');
+  }
 }
 
 /// The key file of [host] from its [file], opened with this device's slot
@@ -771,6 +1261,16 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
   required Iterable<TomSecretsApproverPublicKey> trusted,
   int versionSeen = 0,
 }) async {
+  // A group's grant host (`group:<g>`): its key file is the group's.
+  if (tomSecretsGroupOfHost(host) case final group?) {
+    return tomSecretsOpenGroupKeys(
+      file,
+      group: group,
+      secret: secret,
+      trusted: trusted,
+      versionSeen: versionSeen,
+    );
+  }
   if (file.length > tomSecretsHostKeysMaxBytes + 64 * 1024) {
     throw const TomSecretsHostKeysException(
       'too_large',
@@ -903,9 +1403,13 @@ Future<List<Map<String, Object?>>> tomSecretsHostKeysKeyChanges(
     );
     final object = (jsonDecode(utf8.decode(content)) as Map)
         .cast<String, Object?>();
-    if (object['host'] != host) return const [];
+    final group = tomSecretsGroupOfHost(host);
+    if (group == null ? object['host'] != host : object['group'] != group) {
+      return const [];
+    }
+    final grants = object['grants'];
     return [
-      for (final g in jsonDecode('${object['grants']}') as List)
+      for (final g in (grants is String ? jsonDecode(grants) : grants) as List)
         if (g is Map &&
             tomSecretsSignedKindOf(g.cast<String, Object?>()) ==
                 TomSecretsSignedKind.keyChange)
@@ -957,11 +1461,38 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
   for (final x in [...newer.approvers, ...older.approvers]) {
     approvers.putIfAbsent(x.device, () => x);
   }
+  // A group's members: a removal or compromise stays (it is never undone
+  // but by a new enrollment under another name); else the newer file's.
+  final members = <String, TomSecretsGroupMember>{};
+  for (final m in [...older.members, ...newer.members]) {
+    final had = members[m.device];
+    if (had == null || had.active || !m.active) members[m.device] = m;
+  }
+  final tokens = <String, TomSecretsEnrollTokenRecord>{};
+  for (final t in [...older.tokens, ...newer.tokens]) {
+    final had = tokens[t.id];
+    tokens[t.id] = had != null && had.used != null ? had : t;
+  }
+  final seen = {...older.versionsSeen};
+  for (final MapEntry(:key, :value) in newer.versionsSeen.entries) {
+    if ((seen[key] ?? 0) < value) seen[key] = value;
+  }
+  final pins = <String, Map<String, Object?>>{
+    for (final p in [...older.pins, ...newer.pins]) jsonEncode(p): p,
+  };
   return TomSecretsHostKeys(
     host: a.host,
     version: newer.version,
     writer: newer.writer,
     written: newer.written,
+    members: [...members.values],
+    tokens: [...tokens.values],
+    versionsSeen: seen,
+    pins: [...pins.values],
+    policy: newer.policy ?? older.policy,
+    releaseKeys: newer.releaseKeys.isNotEmpty
+        ? newer.releaseKeys
+        : older.releaseKeys,
     vaults: [...vaults.values]..sort((x, y) => x.name.compareTo(y.name)),
     grants: [
       for (final value in objects.values)

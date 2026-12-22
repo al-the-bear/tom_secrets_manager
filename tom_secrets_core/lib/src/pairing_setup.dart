@@ -16,6 +16,7 @@ import 'dart:io';
 import 'package:tom_secrets_client/admin.dart'
     show tomSecretsApprovalLinkProblem;
 
+import 'enrollment.dart' show tomSecretsGroupOfKeyFile;
 import 'host_keys.dart' show tomSecretsHostKeysPath;
 import 'locator.dart';
 import 'pairing.dart';
@@ -133,9 +134,12 @@ String? tomSecretsServerPairingProblem(
   } on TomSecretsLocatorException catch (e) {
     return 'the key file\'s location cannot be read: ${e.message}';
   }
-  if (!hostKeys.endsWith('/${tomSecretsHostKeysPath(device)}')) {
-    return 'the key file is not ${tomSecretsHostKeysPath(device)} beside the '
-        'primary vault';
+  // A server paired into a server group (E1, protocol.md 6.27) reads the
+  // group's key file.
+  if (!hostKeys.endsWith('/${tomSecretsHostKeysPath(device)}') &&
+      tomSecretsGroupOfKeyFile(hostKeys) == null) {
+    return 'the key file is not ${tomSecretsHostKeysPath(device)} or a '
+        'server group\'s hosts/groups/<group>.tsmx in its control location';
   }
   if (locator case TomSecretsGitHubLocator(:final repositorySlug)
       when !bundle.tokens.any((t) => t.repository == repositorySlug) &&

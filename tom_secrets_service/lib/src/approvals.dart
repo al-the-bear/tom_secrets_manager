@@ -61,6 +61,14 @@ TomSecretsGrantReader tomSecretsHostKeysGrantReader(
   ];
 }
 
+/// **[D]** A service that is a member of a server group (protocol.md
+/// 6.28): the group's grants (host `group:<group>`) hold on it beside its
+/// own.
+abstract interface class TomSecretsGroupMemberHost {
+  /// The group it is a member of, or null.
+  String? get memberGroup;
+}
+
 /// What the approvals need from the service.
 abstract interface class TomSecretsApprovalHost {
   /// This host's name.
@@ -203,7 +211,13 @@ final class TomSecretsApprovalAnswer {
     this.pick,
     this.unit = false,
     this.store,
+    this.grantHost,
   });
+
+  /// **[D]** The host a lasting decision's grants name instead of the
+  /// asking host: a group's `group:<group>`, so they hold on every member
+  /// (protocol.md 6.28; pinned by hash).
+  final String? grantHost;
 
   /// **[C]** For a new passkey's prompt without a home (protocol.md 5.8):
   /// the vault the approver picked, one of the prompt's `vaults`.
@@ -620,6 +634,16 @@ final class TomSecretsApprovals
 
   // ── The allow list ──────────────────────────────────────────────────────
 
+  /// Whether a signed object naming [host] is this host's: its own, or
+  /// (a member of a server group) the group's `group:<group>`.
+  bool _ours(Object? host) {
+    if (host == service.host) return true;
+    final s = service;
+    if (s is! TomSecretsGroupMemberHost) return false;
+    final group = (s as TomSecretsGroupMemberHost).memberGroup;
+    return group != null && host == tomSecretsGroupHost(group);
+  }
+
   /// Reads this host's grants and revocations from the primary vault (in
   /// server mode its key file): only those signed by a recorded approver
   /// key (or this device's own). An unsigned or wrongly signed object is
@@ -637,7 +661,7 @@ final class TomSecretsApprovals
       ..addAll(service.rememberedRevocations);
     final seen = <String>[];
     for (final r in read(service.host, TomSecretsSignedKind.revocation)) {
-      if (r['host'] == service.host &&
+      if (_ours(r['host']) &&
           await tomSecretsAcceptedBy(TomSecretsSignedLabels.revoke, r, keys) !=
               null) {
         final id = r['grantId']! as String;
@@ -651,7 +675,7 @@ final class TomSecretsApprovals
     final now = service.now;
     _grants.clear();
     for (final g in read(service.host, TomSecretsSignedKind.grant)) {
-      final key = g['host'] == service.host
+      final key = _ours(g['host'])
           ? await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, g, keys)
           : null;
       if (key == null) {
@@ -721,7 +745,7 @@ final class TomSecretsApprovals
       final waiting = _waiting.values
           .where((w) => w.code != null && w.code == record['code'])
           .firstOrNull;
-      if (waiting == null || record['host'] != service.host) continue;
+      if (waiting == null || !_ours(record['host'])) continue;
       if (await tomSecretsAcceptedBy(
             TomSecretsSignedLabels.approval,
             record,
@@ -1954,10 +1978,14 @@ final class TomSecretsApprovals
         ssh: ssh is Map ? ssh.cast<String, Object?>() : null,
       );
       final subject = tomSecretsGrantSubject(identity, a);
-      final pin = a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+      // A group's grant holds on every member: only for the program by its
+      // hash (protocol.md 6.28).
+      final pin = a.grantHost != null
+          ? 'hash'
+          : a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
       for (final secret in secrets) {
         await addGrant({
-          'host': host,
+          'host': a.grantHost ?? host,
           'subject': subject,
           'secret': secret,
           'decision': switch (a.decision) {

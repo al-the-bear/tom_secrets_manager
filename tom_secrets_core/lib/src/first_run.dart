@@ -28,6 +28,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -40,6 +41,7 @@ import 'package:tom_secrets_client/admin.dart'
     show TomSecretsDataDirectoryException, tomSecretsPrepareDataDirectory;
 
 import 'device_settings.dart';
+import 'enrollment.dart' show TomSecretsEnrollmentBundle;
 import 'github_primary_location.dart';
 import 'github_token.dart';
 import 'locator.dart';
@@ -494,6 +496,69 @@ final class TomSecretsFirstRun {
       created: false,
       deviceKey: TomSecretsDeviceKeyMode.auto,
     );
+  }
+
+  /// **[D]** Sets a machine up to join the server group of [bundle] by
+  /// enrollment (protocol.md 6.27, E2 and E3), in server mode without a
+  /// master password: fresh trust material for [device] (its own approver
+  /// and slot keys), the bundle's approvers recorded as the only approvers
+  /// it trusts, the bundle's read token for the control location as a
+  /// server token, [settings] in the device settings container opened with
+  /// [containerKey] (the identity key's derived key), then `bootstrap.yaml`
+  /// naming the group key file. The machine serves once an approver added it
+  /// to the group key file. Answers the trust material written (its keys
+  /// make the enrollment request). Throws [TomSecretsFirstRunException].
+  Future<TomSecretsTrust> runEnrolled(
+    TomSecretsEnrollmentBundle bundle, {
+    required String device,
+    required String containerKey,
+    TomSecretsDeviceSettings settings = const TomSecretsDeviceSettings(),
+  }) async {
+    if (File(bootstrapPath).existsSync()) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.alreadySetUp,
+        'This machine is set up already: $bootstrapPath is there.',
+      );
+    }
+    if (bundle.approvers.any((a) => a.device == device)) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.inconsistent,
+        '$device is an approver of the group, not a machine to enroll',
+      );
+    }
+    await _privateDataDirectory();
+    final now = _clock();
+    final trust = TomSecretsTrust.create(device, now: now);
+    for (final a in bundle.approvers) {
+      trust.recordPeer(
+        device: a.device,
+        // No pairing agreed an approval-token key: the approvers answer
+        // through the key file, the watch and the approval link only.
+        tokenKey: Uint8List.fromList([
+          for (var i = 0; i < 32; i++) Random.secure().nextInt(256),
+        ]),
+        at: now,
+        approverKey: a.approverKey,
+      );
+    }
+    final container = await TomSecretsDeviceContainer.open(
+      deviceContainerPath,
+      containerKey,
+    );
+    await container.write(settings);
+    await container.writeTrust(trust);
+    final keyFile = TomSecretsVaultLocator.parse(bundle.keyFile);
+    if (bundle.readToken case final token?
+        when keyFile is TomSecretsGitHubLocator) {
+      await container.writeServerTokens({
+        keyFile.repositorySlug: (token: token, expires: null),
+      });
+    }
+    await _writeBootstrap(
+      hostKeys: bundle.keyFile,
+      host: device == tomSecretsDefaultHost() ? null : device,
+    );
+    return trust;
   }
 
   Future<TomSecretsFirstRunResult> _run(

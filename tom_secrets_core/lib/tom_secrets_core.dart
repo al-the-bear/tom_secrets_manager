@@ -30,6 +30,7 @@ export 'src/github_token.dart';
 export 'src/health.dart';
 export 'src/grants.dart';
 export 'src/history.dart';
+export 'src/enrollment.dart';
 export 'src/host_keys.dart';
 export 'src/import.dart';
 export 'src/import_1password.dart';
@@ -60,6 +61,7 @@ export 'src/relay.dart';
 // The age format and the member keys (no vault format), re-exported.
 export 'package:tom_secrets_age/tom_secrets_age.dart';
 export 'src/github_relay.dart';
+export 'src/server_groups.dart';
 export 'src/server_mail.dart';
 export 'src/server_relay.dart';
 export 'src/wormhole_relay.dart';

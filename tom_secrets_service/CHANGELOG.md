@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.82.0
+
+- **[D]** Server groups (protocol.md 6.28): `groups.list`, `group.create`
+  (control location, vaults, read-only, relays), `group.vaults.set`,
+  `group.members`, `group.member.remove` (a device change), `group.bundle`;
+  the group key file `hosts/groups/<group>.tsmx` written by the approvers,
+  kept current with the primary's vault list like a server's key file; a
+  member in server mode opens it as its key file and takes the vault
+  versions seen from it; a grant `forGroup` from the approval watch holds
+  for every member (pinned by hash); removing a member, or declaring it
+  compromised, writes the file again without its slot. Only an approver
+  that is no server and no group member is trusted as a key file's
+  signer.
+- **[D]** Enrollment (protocol.md 6.27): E1 (`pair.record` with
+  `record.group`), E2 (a request file answered with
+  `group.enroll.answer`), E3 (`group.token.create`: a token whose proof
+  key stays in the primary; requests read from the relay mailboxes,
+  refused and audited when the token is used, expired or unknown,
+  `enrollment_refused`; waiting ones listed by `group.enrollments` and
+  announced by `enrollment_needed`). The executable's enrollment mode
+  sets a machine up from a bundle, keeps `enrollment.json` and sends the
+  request; the service sends it again every hour until it is a member.
+- A `tsm:` vault's session made before its realm moved to another storage
+  (a migration, protocol.md 6.20) is opened again once instead of the
+  vault being taken for gone (`no such realm`).
+
 ## 0.81.0
 
 - **[D]** A mirrored server vault survives the loss of its server and its
