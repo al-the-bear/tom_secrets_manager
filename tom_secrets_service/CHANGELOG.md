@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.85.0
+
+- **[D]** `groups.list` names a group's tsm server (`store {server,
+  client, realm}`, protocol.md 6.27), which the app shows on the group's
+  line.
+
 ## 0.84.0
 
 - **[D]** A group member's own token (protocol.md 6.28):

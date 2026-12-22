@@ -214,6 +214,15 @@ void main() {
           'serverIdentity': base64.encode(identity),
         },
       });
+      // The group's line names its tsm server (never its key).
+      expect(
+        ((await adminA.request('groups.list'))['groups']! as List).single,
+        containsPair('store', {
+          'server': relay.address,
+          'client': client,
+          'realm': 'main',
+        }),
+      );
       final bundle = TomSecretsEnrollmentBundle.fromJson(
         ((await adminA.request('group.bundle', {'group': _group}))['bundle']!
                 as Map)

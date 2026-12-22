@@ -298,6 +298,13 @@ extension TomSecretsServiceGroups on TomSecretsService {
         'policy': ?keys?.policy?['id'],
         'layout': ?g.layout?.wireName,
         'readOnly': g.readOnly,
+        // The tsm server machines post their requests to (6.27).
+        if (g.store case final store?)
+          'store': {
+            'server': '${store.server}',
+            'client': store.client,
+            'realm': store.realm,
+          },
         // What a member's own token must reach (protocol.md 6.28).
         'tokenRepositories': TomSecretsService._serverTokenRepositories(
           keys ?? TomSecretsHostKeys.group(g.group),
