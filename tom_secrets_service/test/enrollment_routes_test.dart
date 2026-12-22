@@ -268,7 +268,7 @@ void main() {
               as List;
       expect((members.single as Map)['device'], 'web-api-k1');
       expect(mbp.isLocked, isFalse);
-    });
+    }, skip: tsmRelayDir == null ? 'TSM_RELAY_DIR is not set' : false);
 
     test('the enrollment mode posts the request to the group\'s tsm server; '
         'the client admin approves it there; the machine takes its key file '

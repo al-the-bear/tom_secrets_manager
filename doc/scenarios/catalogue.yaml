@@ -546,20 +546,18 @@ scenarios:
       - title: Create the group and its policy
         text: A Kubernetes rule naming the cluster's issuer and the DaemonSet's service account.
       - title: Deploy the DaemonSet
-        text: The service in server mode with the hostPath socket.
+        text: The chart's node service (nodeService.enabled) in a privileged namespace, the group's bundle as a Secret.
+      - title: Pre-approve the workloads
+        text: A grant per service account for every member (tsm allow group:<group> "k8s <cluster>/<namespace>/<serviceAccount> image <digest>" <ref>); a pod no grant names is refused.
     templates:
-      - file: daemonset.yaml
+      - file: values-node-service.yaml
         text: |
-          apiVersion: apps/v1
-          kind: DaemonSet
-          metadata: {name: tsm-node, namespace: tsm}
-          spec:
-            template:
-              spec:
-                serviceAccountName: tsm-node
-                containers:
-                  - name: tsm
-                    image: ghcr.io/al-the-bear/tom-secrets-server:<version>
+          server: {enabled: false}
+          nodeService:
+            enabled: true
+            cluster: prod-eu
+            group: k8s-prod-nodes
+            bundle: {existingSecret: tsm-node-bundle}
     specification: ['6.29']
 
   - id: kubernetes-csi

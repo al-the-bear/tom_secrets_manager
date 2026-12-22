@@ -307,6 +307,11 @@ Future<void> main() async {
         groupClientSocket: tomSecretsAppGroupClientSocketFor(
           Platform.resolvedExecutable,
         ),
+        // A node service (K-A, Linux): the pods' client endpoint, their
+        // peers named through the node's kubelet.
+        kubernetes: Platform.isLinux
+            ? TomSecretsKubernetesNode.fromEnvironment(Platform.environment)
+            : null,
         // The identity key's secret: a system install's, read before the
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).

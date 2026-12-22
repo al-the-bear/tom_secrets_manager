@@ -31,6 +31,7 @@ import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 import 'access.dart';
 import 'audit.dart';
 import 'identity.dart';
+import 'kubernetes.dart';
 import 'log.dart';
 import 'peer_identity.dart' show tomSecretsUserCanWrite;
 import 'settings_change.dart';
@@ -212,7 +213,17 @@ final class TomSecretsApprovalAnswer {
     this.unit = false,
     this.store,
     this.grantHost,
+    this.podImage = true,
+    this.podProgram = false,
   });
+
+  /// **[D]** For a client in a pod (K-A): the lasting grant holds only for
+  /// the image digest it runs (`k8s ... image <digest>`, the default).
+  final bool podImage;
+
+  /// **[D]** For a client in a pod: the lasting grant holds only for the
+  /// program measured (`k8s ... exe <path>`).
+  final bool podProgram;
 
   /// **[D]** The host a lasting decision's grants name instead of the
   /// asking host: a group's `group:<group>`, so they hold on every member
@@ -397,6 +408,17 @@ String tomSecretsGrantSubject(
   TomSecretsApprovalAnswer a, {
   bool browser = false,
 }) {
+  // A client in a pod is named by its pod (K-A, protocol.md 7.3), never by
+  // a path, which is its container's.
+  if (i.pod case final pod?) {
+    return TomSecretsPodSubject(
+      cluster: pod.cluster,
+      namespace: pod.namespace,
+      serviceAccount: pod.serviceAccount,
+      imageDigest: a.podImage ? pod.imageDigest : null,
+      exe: a.podProgram ? i.exe : null,
+    ).text;
+  }
   if (a.decision == 'folder') {
     return i.interpreter == null
         ? 'folder ${a.folder}'
@@ -766,6 +788,8 @@ final class TomSecretsApprovals
   }
 
   static int _subjectRank(String subject) => switch (subject.split(' ').first) {
+    'k8s' when subject.contains(' image ') || subject.contains(' exe ') => 4,
+    'k8s' => 3,
     'exe-from-extension' || 'exe-from-chain' => 5,
     'exe-from' => 4,
     'tsm-run' || 'tsm-get' => 5,
@@ -812,6 +836,14 @@ final class TomSecretsApprovals
     if (space < 0) return false;
     final kind = subject.substring(0, space);
     final rest = subject.substring(space + 1);
+    // A client in a pod: only a `k8s` grant names it, and a `k8s` grant
+    // names nothing else (K-A, protocol.md 7.3).
+    if (identity.pod case final pod?) {
+      return kind == 'k8s' &&
+          (TomSecretsPodSubject.parse(subject)?.matches(pod, identity.exe) ??
+              false);
+    }
+    if (kind == 'k8s') return false;
     if (tomSecretsIsBrowserHostIdentity(identity) &&
         kind != 'exe-from-extension') {
       return false;
@@ -1089,6 +1121,8 @@ final class TomSecretsApprovals
   ]) async {
     final pin = g.pin;
     if (pin is TomSecretsPinOff) return true;
+    // A pod's grant pins its image digest, not a file on this node.
+    if (g.subject.startsWith('k8s ')) return true;
     if (relaxations.contains(TomSecretsDevelopmentRelaxation.tsmRunCommand) &&
         g.subject.startsWith('tsm-run ')) {
       return true;
@@ -1140,10 +1174,54 @@ final class TomSecretsApprovals
 
   String _keyOf(TomSecretsIdentity i) => '${i.kind}|${i.exe}|${i.script}';
 
+  /// **[D]** For a client in a pod that no grant names: an allowing grant
+  /// of its service account covering [item] that is pinned to another image
+  /// digest, or null.
+  TomSecretsGrant? _imageChanged(
+    TomSecretsIdentity identity,
+    TomSecretsAccessRequest item,
+  ) {
+    final pod = identity.pod;
+    if (pod == null) return null;
+    for (final g in grants) {
+      final subject = TomSecretsPodSubject.parse(g.subject);
+      if (g.allows &&
+          subject != null &&
+          subject.imageDigest != null &&
+          subject.imageDigest != pod.imageDigest &&
+          subject.namesAccountOf(pod) &&
+          (subject.exe == null || subject.exe == identity.exe) &&
+          _secretRank(g.secret, item) > 0) {
+        return g;
+      }
+    }
+    return null;
+  }
+
+  /// **[D]** Whether a client in a pod may use the node service (K-A,
+  /// protocol.md 6.29): a grant of any decision names its service account.
+  /// True for a client in no pod.
+  bool podAdmitted(TomSecretsIdentity identity) {
+    final pod = identity.pod;
+    if (pod == null) return true;
+    return grants.any(
+      (g) =>
+          TomSecretsPodSubject.parse(g.subject)?.namesAccountOf(pod) ?? false,
+    );
+  }
+
   @override
   Future<List<TomSecretsAccess>> check(TomSecretsAccessBatch batch) async {
     if (batch.ssh != null) return [await _checkSsh(batch)];
     final identity = batch.identity;
+    if (!podAdmitted(identity)) {
+      // No grant names its service account: refused without a prompt.
+      final refused = [
+        for (final _ in batch.items) const TomSecretsAccessDenied('pod'),
+      ];
+      _auditBatch(batch, refused);
+      return refused;
+    }
     final clientTokenId = await _clientTokenOf(batch);
     final decisions = List<TomSecretsAccess?>.filled(batch.items.length, null);
     final open = <int>[];
@@ -1157,6 +1235,12 @@ final class TomSecretsApprovals
         relaxations: batch.relaxations,
       );
       if (grant == null) {
+        if (_imageChanged(identity, batch.items[i]) case final pinned?) {
+          // A grant of its service account pinned to another image: the
+          // pod's image changed (K-A, protocol.md 7.3); refused, no prompt.
+          decisions[i] = TomSecretsAccessDenied('image', grantId: pinned.id);
+          continue;
+        }
         open.add(i);
       } else if (grant.allows && !grant.unitHolds(identity)) {
         // Pinned to a systemd unit the program does not run in now: the
@@ -1770,14 +1854,16 @@ final class TomSecretsApprovals
     );
     // Scripts are pinned by default, executables by path only (DP-18);
     // development secrets relaxing `pins` are not pinned unless asked.
-    final pin =
-        a.pin ??
-        (identity.kind == 'script' &&
-                !w.batch.relaxations.contains(
-                  TomSecretsDevelopmentRelaxation.pins,
-                )
-            ? 'hash'
-            : 'off');
+    // A pod's grant pins its image digest, never a file (K-A).
+    final pin = identity.pod != null
+        ? 'off'
+        : a.pin ??
+              (identity.kind == 'script' &&
+                      !w.batch.relaxations.contains(
+                        TomSecretsDevelopmentRelaxation.pins,
+                      )
+                  ? 'hash'
+                  : 'off');
     for (final secret in secrets) {
       final grant = await addGrant({
         'host': service.host,
@@ -1979,8 +2065,11 @@ final class TomSecretsApprovals
       );
       final subject = tomSecretsGrantSubject(identity, a);
       // A group's grant holds on every member: only for the program by its
-      // hash (protocol.md 6.28).
-      final pin = a.grantHost != null
+      // hash (protocol.md 6.28); a pod's by its image digest, never a file
+      // (K-A).
+      final pin = identity.pod != null
+          ? 'off'
+          : a.grantHost != null
           ? 'hash'
           : a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
       for (final secret in secrets) {

@@ -1512,6 +1512,49 @@ cgroup v2 asks for write access to the common ancestor's `cgroup.procs`,
 which is root's. (`service/identity.dart` `tomSecretsSystemdUnitOf`,
 `service/approvals.dart`.)
 
+### The node service on Kubernetes
+
+A Kubernetes node runs one service for its pods (K-A, protocol.md 6.29;
+the [Kubernetes guide](kubernetes.md)). A pod is no OS user and its
+programs' paths are its container's, so the service names a caller by its
+pod: the peer's cgroup gives the pod's UID and the container (the first
+path segment naming a pod, so a container's own sub-cgroups cannot name
+another), and the node's own kubelet (`GET /pods`, read-only) gives the
+namespace, the service account and the container's image digest. A
+`k8s <cluster>/<namespace>/<serviceAccount>` grant names them, optionally
+pinned to the image digest (the app's default) and to the program; a pod
+is named by such a grant alone, and such a grant names nothing else. A pod
+whose service account no grant names is refused when it connects and at
+every request (`pod`), without a prompt, so a new workload is served only
+after an approver pre-approved it; a pod whose image a grant of its
+account does not pin is refused (`image`); a pod the kubelet does not know
+is refused (`unidentifiable`). The pods reach a second client socket in a
+folder of root's (`/run/tsm`); the clients check it is root's and that
+root answers, so a pod cannot put its own service in the node service's
+place.
+
+What it does not stop:
+
+- **Root on the node** can pose as any pod on it: move a process into a
+  pod's cgroup, read a pod's memory, or answer for the kubelet. The node
+  service separates pods from each other, never from the node; keep
+  secrets of different sensitivity on different node pools
+  (`nodeSelector`, taints), so a node never runs pods of both.
+- **The kubelet is trusted** for who a pod is. The node service reads it on
+  the node's own address with the service account's token; a kubelet
+  serving a self-signed certificate is checked only when its CA is given
+  (`TSM_KUBELET_CA`), else reached with `TSM_KUBELET_INSECURE_TLS` on the
+  node's own address.
+- **Whoever may create a pod** with an allowed service account and image
+  gets its secrets: pin images by digest, and give the service accounts
+  that hold grants to the workloads that need them alone.
+- **`nodes/proxy` `get`**, which the kubelet asks for `/pods`, also reaches
+  the kubelet's other read endpoints on every node; the chart gives it to
+  the node service's account alone.
+
+(`service/kubernetes.dart`, `service/approvals.dart`
+`TomSecretsApprovals.podAdmitted`.)
+
 ### The maximum age of system secrets
 
 The secrets programs use (API keys, tokens, database passwords) tend to

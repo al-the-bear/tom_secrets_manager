@@ -25,6 +25,7 @@ export 'src/hardening.dart';
 export 'src/identity.dart';
 export 'src/identity_store.dart';
 export 'src/key_expiry.dart';
+export 'src/kubernetes.dart';
 export 'src/link_client.dart';
 export 'src/link_server.dart';
 export 'src/lock_policy.dart';

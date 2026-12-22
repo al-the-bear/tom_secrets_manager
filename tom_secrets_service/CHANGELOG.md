@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.87.0
+
+- **[D]** The node service (K-A, protocol.md 6.29, Linux): with
+  `TSM_KUBERNETES_CLUSTER` (and `TSM_NODE_IP` or `TSM_KUBELET_URL`,
+  `TSM_KUBELET_TOKEN_PATH`, `TSM_KUBELET_CA`, `TSM_KUBELET_INSECURE_TLS`,
+  `TSM_NODE_SOCKET`) the service binds a second client socket for the
+  node's pods (`/run/tsm/client.sock`, folder 0755, socket 0666) and names
+  each caller by its pod: the pod UID and container from its cgroup
+  (`tomSecretsPodOfCgroup`), namespace, service account, name and image
+  digest from the node's kubelet (`TomSecretsPodResolver`,
+  `TomSecretsKubeletClient`), as `identity.pod`. Grants name pods as
+  `k8s <cluster>/<namespace>/<serviceAccount>[ image <digest>][ exe
+  <path>]` (`TomSecretsPodSubject`); a pod is named by such a grant alone
+  and such a grant names nothing else. A pod whose service account no
+  grant names is refused when it connects and at every request (`denied`,
+  `pod`); a pod whose image only a grant pinned to another digest covers
+  is refused (`image`); a pod the kubelet does not know is
+  `unidentifiable`. `approve` / `approvals.watch.answer` take `image`
+  (default true) and `program`; `grants.add` takes `k8s` subjects. A
+  pod's paths are its container's: it is never the browser host, a
+  helper, the passkey plugin or the service's own `tsm`, and its grants
+  are never pinned to a file.
+- `grants.add` for a server group's grant host (`group:<group>`) writes
+  the pre-approval into the group key file, where every member reads it.
+
 ## 0.86.0
 
 - **[D]** Enrollment by platform identity (E4, protocol.md 6.27):

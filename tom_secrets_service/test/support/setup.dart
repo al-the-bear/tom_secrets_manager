@@ -386,6 +386,9 @@ final class Demo {
     // The process hardening measured (tsm_vuln28): fakes; null: none run.
     Map<String, bool> Function()? harden,
     TomSecretsServerHardening Function()? serverHardening,
+    // A node service (K-A): the pods' endpoint and its measurer.
+    TomSecretsKubernetesNode? kubernetes,
+    TomSecretsPeerMeasurer? podMeasurer,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -444,6 +447,8 @@ final class Demo {
         serverModeIdentityFile: serverModeIdentityFile,
         harden: harden,
         serverHardening: serverHardening,
+        kubernetes: kubernetes,
+        podMeasurer: podMeasurer,
       ),
     );
     addTearDown(service.stop);

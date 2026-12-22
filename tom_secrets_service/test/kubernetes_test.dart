@@ -1,0 +1,503 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// **[D]** The node service (K-A, protocol.md 6.29, 7.1, 7.3): the pod a
+/// process runs in from its cgroup, named through a recorded kubelet
+/// answer (`test/fixtures/kubelet/pods.json`); `k8s` grant subjects; a pod
+/// whose service account no grant names refused (`pod`), a changed image
+/// refused (`image`), another service account refused, the prompt naming
+/// the pod; the pods' own endpoint. Demo data only.
+@TestOn('vm')
+@Timeout(Duration(minutes: 2))
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:tom_secrets_client/tom_secrets_client.dart';
+import 'package:tom_secrets_service/tom_secrets_service.dart';
+
+import 'support/setup.dart';
+
+const _podUid = '6f2a1c1e-4b0a-4f3e-9f0e-0e7d1d2b3c4d';
+final _api = '0f' * 32;
+final _proxy = '1e' * 32;
+final _digestA = 'sha256:${'a1' * 32}';
+final _digestB = 'sha256:${'b2' * 32}';
+
+/// The recorded `/pods` answer, counting its reads.
+final class _RecordedKubelet implements TomSecretsKubeletSource {
+  int reads = 0;
+  bool fail = false;
+
+  @override
+  Future<Map<String, Object?>> pods() async {
+    reads++;
+    if (fail) throw const SocketException('kubelet down');
+    return (jsonDecode(
+              File('test/fixtures/kubelet/pods.json').readAsStringSync(),
+            )
+            as Map)
+        .cast<String, Object?>();
+  }
+}
+
+/// This process measured as running in the pod [pod] (null: in none).
+final class _InPod implements TomSecretsPeerMeasurer {
+  _InPod(this.pod);
+
+  Map<String, Object?>? pod;
+  final TomSecretsPeerMeasurer inner = TomSecretsSystemPeerMeasurer();
+
+  @override
+  Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
+    final m = await inner.measure(socket);
+    if (m is! TomSecretsPeerMeasured) return m;
+    return TomSecretsPeerMeasured(
+      TomSecretsIdentity.fromJson({...m.identity.toJson(), 'pod': ?pod}),
+      binding: m.binding,
+    );
+  }
+}
+
+Map<String, Object?> _pod({
+  String namespace = 'web',
+  String account = 'web-api',
+  String? digest,
+}) => {
+  'cluster': 'demo',
+  'namespace': namespace,
+  'serviceAccount': account,
+  'pod': 'web-api-7f3k',
+  'podUid': _podUid,
+  'container': 'api',
+  'image': 'registry.example/web-api:1.4',
+  'imageDigest': digest ?? _digestA,
+};
+
+/// What a node's root-owned endpoint looks like to a client.
+final class _RootEndpoint implements TomSecretsClientInspector {
+  @override
+  bool exists(String path) => File(path).parent.existsSync();
+
+  @override
+  TomSecretsFileFacts? lstat(String path) => (
+    owner: 0,
+    mode: path.endsWith('.sock') ? 0x1B6 : 0x1ED,
+    type: path.endsWith('.sock') ? 'socket' : 'directory',
+  );
+
+  @override
+  Object? ownUser() => 1000;
+
+  @override
+  Object? peerUser(Socket socket) => 0;
+}
+
+void main() {
+  group('the pod from the cgroup', () {
+    test('the systemd driver: pod slice and containerd scope', () {
+      expect(
+        tomSecretsPodOfCgroup(
+          '0::/kubepods.slice/kubepods-burstable.slice/'
+          'kubepods-burstable-pod${_podUid.replaceAll('-', '_')}.slice/'
+          'cri-containerd-$_api.scope\n',
+        ),
+        (podUid: _podUid, containerId: _api),
+      );
+      expect(
+        tomSecretsPodOfCgroup(
+          '0::/kubepods.slice/kubepods-pod${_podUid.replaceAll('-', '_')}'
+          '.slice/crio-$_proxy.scope\n',
+        ),
+        (podUid: _podUid, containerId: _proxy),
+      );
+    });
+
+    test('cgroupfs, cgroup v1 and a hybrid host', () {
+      expect(
+        tomSecretsPodOfCgroup('0::/kubepods/besteffort/pod$_podUid/$_api\n'),
+        (podUid: _podUid, containerId: _api),
+      );
+      expect(
+        tomSecretsPodOfCgroup(
+          '12:pids:/kubepods/burstable/pod$_podUid/docker-$_api.scope\n'
+          '1:name=systemd:/kubepods/burstable/pod$_podUid/$_api\n'
+          '0::/\n',
+        ),
+        (podUid: _podUid, containerId: _api),
+      );
+    });
+
+    test('a kind node: nested under the node\'s own slice', () {
+      expect(
+        tomSecretsPodOfCgroup(
+          '0::/kubelet.slice/kubelet-kubepods.slice/'
+          'kubelet-kubepods-besteffort.slice/kubelet-kubepods-besteffort-'
+          'pod${_podUid.replaceAll('-', '_')}.slice/cri-containerd-$_api'
+          '.scope\n',
+        ),
+        (podUid: _podUid, containerId: _api),
+      );
+    });
+
+    test('a pod-level process names no container; a host process no pod', () {
+      expect(tomSecretsPodOfCgroup('0::/kubepods/burstable/pod$_podUid\n'), (
+        podUid: _podUid,
+        containerId: null,
+      ));
+      expect(tomSecretsPodOfCgroup('0::/system.slice/sshd.service\n'), isNull);
+      expect(tomSecretsPodOfCgroup('0::/\n'), isNull);
+      expect(tomSecretsPodOfCgroup(''), isNull);
+    });
+  });
+
+  group('the pod from the kubelet', () {
+    late _RecordedKubelet kubelet;
+    late DateTime now;
+    late TomSecretsPodResolver resolver;
+
+    setUp(() {
+      kubelet = _RecordedKubelet();
+      now = DateTime.utc(2026, 12, 22, 10);
+      resolver = TomSecretsPodResolver(
+        cluster: 'demo',
+        source: kubelet,
+        clock: () => now,
+      );
+    });
+
+    test(
+      'namespace, service account, pod and the container\'s digest',
+      () async {
+        final pod = (await resolver.resolve((
+          podUid: _podUid,
+          containerId: _api,
+        )))!;
+        expect(pod.toJson(), {
+          'cluster': 'demo',
+          'namespace': 'web',
+          'serviceAccount': 'web-api',
+          'pod': 'web-api-7f3k',
+          'podUid': _podUid,
+          'container': 'api',
+          'image': 'registry.example/web-api:1.4',
+          'imageDigest': _digestA,
+        });
+        expect(pod.accountSubject, 'k8s demo/web/web-api');
+        final proxy = (await resolver.resolve((
+          podUid: _podUid,
+          containerId: _proxy,
+        )))!;
+        expect(proxy.container, 'proxy');
+        expect(proxy.imageDigest, _digestB);
+        expect(kubelet.reads, 1);
+      },
+    );
+
+    test('a pod without a service account runs as default; a pod-level '
+        'process only in a pod of one container', () async {
+      final job = (await resolver.resolve((
+        podUid: '0a1b2c3d-0000-4000-8000-000000000001',
+        containerId: null,
+      )))!;
+      expect(job.serviceAccount, 'default');
+      expect(
+        await resolver.resolve((podUid: _podUid, containerId: null)),
+        isNull,
+      );
+    });
+
+    test('an unknown pod or container is none; the list is read again at '
+        'most every two seconds; a kubelet that fails is none', () async {
+      expect(
+        await resolver.resolve((
+          podUid: '00000000-0000-4000-8000-000000000000',
+          containerId: null,
+        )),
+        isNull,
+      );
+      expect(
+        await resolver.resolve((podUid: _podUid, containerId: '3c' * 32)),
+        isNull,
+      );
+      expect(kubelet.reads, 1);
+      now = now.add(const Duration(seconds: 3));
+      kubelet.fail = true;
+      expect(
+        await resolver.resolve((podUid: _podUid, containerId: '3c' * 32)),
+        isNull,
+      );
+      expect(kubelet.reads, 2);
+    });
+
+    test('the settings from the environment', () {
+      expect(TomSecretsKubernetesNode.fromEnvironment({}), isNull);
+      final node = TomSecretsKubernetesNode.fromEnvironment({
+        'TSM_KUBERNETES_CLUSTER': 'prod-eu',
+        'TSM_NODE_IP': '10.0.3.7',
+      })!;
+      expect(node.cluster, 'prod-eu');
+      expect(node.socket, '/run/tsm/client.sock');
+      expect(
+        (node.kubelet as TomSecretsKubeletClient).url,
+        Uri.parse('https://10.0.3.7:10250'),
+      );
+      expect(
+        () => TomSecretsKubernetesNode.fromEnvironment({
+          'TSM_KUBERNETES_CLUSTER': 'prod-eu',
+        }),
+        throwsFormatException,
+      );
+      expect(
+        () => TomSecretsKubernetesNode.fromEnvironment({
+          'TSM_KUBERNETES_CLUSTER': 'Prod EU',
+          'TSM_NODE_IP': '10.0.3.7',
+        }),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('k8s subjects', () {
+    final pod = TomSecretsPodIdentity.fromJson(_pod());
+    TomSecretsIdentity identity({String exe = '/app/api', bool inPod = true}) =>
+        TomSecretsIdentity(
+          kind: 'exe',
+          exe: exe,
+          args: const [],
+          cwd: '/',
+          uid: 1000,
+          pod: inPod ? pod : null,
+        );
+
+    test('parsed and written back', () {
+      for (final text in [
+        'k8s demo/web/web-api',
+        'k8s demo/web/web-api image $_digestA',
+        'k8s demo/web/web-api image $_digestA exe /app/api',
+        'k8s demo/web/web-api exe /app/api',
+      ]) {
+        expect(TomSecretsPodSubject.parse(text)?.text, text);
+      }
+      for (final bad in [
+        'k8s demo/web',
+        'k8s demo/Web/web-api',
+        'k8s demo/web/web-api image sha256:12',
+        'k8s demo/web/web-api exe app',
+        'exe /app/api',
+      ]) {
+        expect(TomSecretsPodSubject.parse(bad), isNull, reason: bad);
+      }
+    });
+
+    test('only a k8s grant names a client in a pod, and only one', () {
+      bool m(String subject, TomSecretsIdentity i) =>
+          TomSecretsApprovals.subjectMatches(subject, i);
+      expect(m('k8s demo/web/web-api', identity()), isTrue);
+      expect(m('k8s demo/web/web-api image $_digestA', identity()), isTrue);
+      expect(m('k8s demo/web/web-api image $_digestB', identity()), isFalse);
+      expect(m('k8s demo/web/web-api exe /app/api', identity()), isTrue);
+      expect(m('k8s demo/web/web-api exe /bin/sh', identity()), isFalse);
+      expect(m('k8s demo/web/other', identity()), isFalse);
+      expect(m('k8s other/web/web-api', identity()), isFalse);
+      // A path is the container's: never a host grant of the same path.
+      expect(m('exe /app/api', identity()), isFalse);
+      expect(m('k8s demo/web/web-api', identity(inPod: false)), isFalse);
+    });
+
+    test('a lasting answer names the pod, its image unless untick, and the '
+        'program when asked', () {
+      TomSecretsApprovalAnswer answer({
+        bool image = true,
+        bool program = false,
+      }) => TomSecretsApprovalAnswer(
+        decision: 'always',
+        secret: 'ref',
+        approver: 'mbp',
+        podImage: image,
+        podProgram: program,
+      );
+      expect(
+        tomSecretsGrantSubject(identity(), answer()),
+        'k8s demo/web/web-api image $_digestA',
+      );
+      expect(
+        tomSecretsGrantSubject(identity(), answer(image: false)),
+        'k8s demo/web/web-api',
+      );
+      expect(
+        tomSecretsGrantSubject(identity(), answer(program: true)),
+        'k8s demo/web/web-api image $_digestA exe /app/api',
+      );
+    });
+  });
+
+  group('the service', () {
+    late Demo demo;
+    late _InPod peer;
+    late TomSecretsAdminClient admin;
+
+    Future<void> start({TomSecretsKubernetesNode? node}) async {
+      demo = await Demo.create();
+      peer = _InPod(_pod());
+      await demo.start(
+        policy: null,
+        peerMeasurer: peer,
+        kubernetes: node,
+        podMeasurer: node == null ? null : peer,
+      );
+      admin = await TomSecretsAdminClient.connect(
+        demo.runtime(),
+        demo.adminKey,
+      );
+      addTearDown(admin.close);
+      await admin.unlock(primaryPassword);
+      await admin.request('subscribe');
+    }
+
+    Future<TomSecretsClient> client() async {
+      final c = await TomSecretsClient.connect(
+        clientName: 'demo-pod',
+        environment: demo.clientEnvironment(),
+      );
+      addTearDown(c.close);
+      return c;
+    }
+
+    Future<void> allow(String subject, {String secret = 'all'}) =>
+        admin.request('grants.add', {
+          'grant': {
+            'host': 'demo-host',
+            'subject': subject,
+            'secret': secret,
+            'decision': 'allow',
+          },
+        });
+
+    Matcher deniedFor(String reason) => throwsA(
+      isA<TomSecretsClientException>()
+          .having((e) => e.kind, 'kind', TomSecretsErrorKind.denied)
+          .having((e) => e.reason, 'reason', reason),
+    );
+
+    test('a pod whose service account no grant names is refused without a '
+        'prompt; a grant of it serves it', () async {
+      await start();
+      var prompted = false;
+      admin.events
+          .where((e) => e['op'] == 'approval_needed')
+          .listen((_) => prompted = true);
+      // Refused when it connects: its hello is answered `denied`.
+      await expectLater(
+        () async => (await client()).get('team/Api/Token'),
+        deniedFor('pod'),
+      );
+      await allow('k8s demo/web/web-api image $_digestA');
+      expect(
+        (await (await client()).get('team/Api/Token')).text,
+        'demo-api-token',
+      );
+      // Another service account of the same namespace: refused.
+      peer.pod = _pod(account: 'batch');
+      // Refused when it connects: its hello is answered `denied`.
+      await expectLater(
+        () async => (await client()).get('team/Api/Token'),
+        deniedFor('pod'),
+      );
+      expect(prompted, isFalse);
+    });
+
+    test('an image digest pin refuses a changed image without a prompt; '
+        'audited', () async {
+      await start();
+      await allow('k8s demo/web/web-api image $_digestA');
+      peer.pod = _pod(digest: _digestB);
+      var prompted = false;
+      admin.events
+          .where((e) => e['op'] == 'approval_needed')
+          .listen((_) => prompted = true);
+      await expectLater(
+        (await client()).get('team/Api/Token'),
+        deniedFor('image'),
+      );
+      expect(prompted, isFalse);
+      final records =
+          (await admin.request('audit.query', {
+                'from': DateTime.utc(2000).toIso8601String(),
+                'to': DateTime.utc(2100).toIso8601String(),
+              }))['records']!
+              as List;
+      expect(
+        records.cast<Map>().where((r) => r['outcome'] == 'denied:image'),
+        hasLength(1),
+      );
+    });
+
+    test('a secret its grant does not cover prompts, naming the pod; the '
+        'answer pins the image', () async {
+      await start();
+      await allow('k8s demo/web/web-api', secret: 'store other');
+      final needed = admin.events.firstWhere(
+        (e) => e['op'] == 'approval_needed',
+      );
+      final value = (await client()).get('team/Api/Token');
+      final event = await needed;
+      final identity = event['identity'] as Map;
+      expect(identity['pod'], _pod());
+      await admin.request('approve', {
+        'approvalId': event['approvalId'],
+        'decision': 'always',
+        'secret': 'ref',
+      });
+      expect((await value).text, 'demo-api-token');
+      final grants = (await admin.request('grants.list'))['grants']! as List;
+      expect(
+        grants.cast<Map>().map((g) => g['subject']),
+        contains('k8s demo/web/web-api image $_digestA'),
+      );
+    });
+
+    test('a malformed k8s subject is refused by grants.add', () async {
+      await start();
+      await expectLater(
+        allow('k8s demo/web'),
+        throwsA(isA<TomSecretsAdminException>()),
+      );
+    });
+
+    test('the pods\' endpoint: root\'s folder, a socket every user may '
+        'reach, served to a granted pod', () async {
+      final dir = await Directory.systemTemp.createTemp('tsmk8s');
+      addTearDown(() => dir.delete(recursive: true));
+      final socket = '${dir.path}/n/client.sock';
+      await start(
+        node: TomSecretsKubernetesNode(
+          cluster: 'demo',
+          kubelet: _RecordedKubelet(),
+          socket: socket,
+        ),
+      );
+      if (!Platform.isWindows) {
+        expect(
+          File(socket).statSync().modeString(),
+          'rw-rw-rw-',
+          reason: 'every user may connect',
+        );
+        expect(Directory('${dir.path}/n').statSync().modeString(), 'rwxr-xr-x');
+      }
+      await allow('k8s demo/web/web-api');
+      final c = await TomSecretsClient.connect(
+        clientName: 'demo-pod',
+        environment: {
+          'TSM_RUNTIME_DIR': '${dir.path}/n',
+          'TSM_NODE_SERVICE': '1',
+        },
+        inspector: _RootEndpoint(),
+      );
+      addTearDown(c.close);
+      expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+    }, testOn: '!windows');
+  });
+}

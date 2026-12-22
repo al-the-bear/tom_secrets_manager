@@ -777,12 +777,17 @@ not dumpable on Linux, a process DACL on Windows).
 | admin | `admin.sock` | a localhost TCP port (`admin.port`) | the manager app and `tsm` |
 | ssh-agent | `agent.sock` | the named pipe `\\.\pipe\tsm-ssh-agent` | `ssh`, `git`, `scp`, `rsync` |
 | App Group client (macOS) | `~/Library/Group Containers/<group>/tsm/client.sock` | none | the sandboxed Safari extension |
+| pods' client (Linux, a node service) | `TSM_NODE_SOCKET`, by default `/run/tsm/client.sock` (folder 0755, socket 0666) | none | the programs in a Kubernetes node's pods, named by their pods |
 
 - **To point ssh at the agent:** `tsm integrations install ssh`, or by
   hand `export SSH_AUTH_SOCK=` and the path `tsm status` shows as `agent`.
 - **The App Group socket** is offered only when the service runs from the
   team-signed manager app that names its App Group, or is installed on its
   own for that app; it is removed at the stop.
+- **The pods' socket** is bound only by a node service
+  (`TSM_KUBERNETES_CLUSTER` set): its callers are named by their pods
+  through the node's kubelet, and a pod is served only once a grant names
+  its service account (the secrets manager's Kubernetes guide).
 - Nothing listens on the network except the approval link, and that only
   on the address set in `approvalLink`.
 

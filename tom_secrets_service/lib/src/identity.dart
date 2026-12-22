@@ -12,6 +12,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'kubernetes.dart';
+
 /// What a process is, measured by the service (never what it says).
 final class TomSecretsProcessInfo {
   /// Process [pid] running [exe] (its real path) with [args] (`argv[1..]`),
@@ -28,7 +30,12 @@ final class TomSecretsProcessInfo {
     required this.uid,
     this.injection,
     this.unit,
+    this.podRef,
   });
+
+  /// **[D]** The pod its cgroup names (Linux, K-A): its UID and container,
+  /// or null when it runs in no pod.
+  final TomSecretsPodRef? podRef;
 
   /// The systemd system unit the process runs in (Linux, read from
   /// `/proc/<pid>/cgroup`: the `.service` its cgroup belongs to, outside
@@ -85,7 +92,16 @@ final class TomSecretsIdentity {
     this.command,
     this.injection,
     this.unit,
+    this.pod,
   });
+
+  /// **[D]** The pod the client runs in, as the node's kubelet names it
+  /// (K-A, protocol.md 6.29), or null. Only a `k8s` grant names a client in
+  /// a pod (protocol.md 7.3); its [exe] is a path inside its container.
+  final TomSecretsPodIdentity? pod;
+
+  /// The same identity in [pod].
+  TomSecretsIdentity withPod(TomSecretsPodIdentity pod) => _copy(pod: pod);
 
   /// The systemd system unit the client runs in (Linux, protocol.md 7.1),
   /// or null. A grant pinned to a unit (`unit`, protocol.md 7.3) serves the
@@ -143,6 +159,7 @@ final class TomSecretsIdentity {
     String? browserExtension,
     bool? productTsm,
     String? command,
+    TomSecretsPodIdentity? pod,
   }) => TomSecretsIdentity(
     kind: kind,
     exe: exe,
@@ -162,6 +179,7 @@ final class TomSecretsIdentity {
     command: productTsm == null ? this.command : command,
     injection: injection,
     unit: unit,
+    pod: pod ?? this.pod,
   );
 
   /// Whether the arguments and the working directory could be read (an
@@ -247,6 +265,10 @@ final class TomSecretsIdentity {
       command: json['command'] as String?,
       injection: (json['injection'] as List?)?.map((n) => '$n').toList(),
       unit: json['unit'] as String?,
+      pod: switch (json['pod']) {
+        final Map p => TomSecretsPodIdentity.fromJson(p.cast()),
+        _ => null,
+      },
     );
   }
 
@@ -268,6 +290,7 @@ final class TomSecretsIdentity {
     'command': ?command,
     'injection': ?injection,
     'unit': ?unit,
+    'pod': ?pod?.toJson(),
   };
 
   @override

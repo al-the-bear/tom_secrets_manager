@@ -318,7 +318,9 @@ final class TomSecretsApproverLinks {
       ],
       ssh: (event['ssh'] as Map?)?.cast<String, Object?>(),
     );
-    final pin = answer.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+    final pin = identity.pod != null
+        ? 'off'
+        : answer.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
     // Signed, sent over the link, then kept: the host has the answer before
     // a server's key file is written (seconds), so its request does not
     // time out while the approver writes.

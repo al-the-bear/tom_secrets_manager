@@ -1,0 +1,75 @@
+{
+  "kind": "PodList",
+  "apiVersion": "v1",
+  "metadata": {},
+  "items": [
+    {
+      "metadata": {
+        "name": "web-api-7f3k",
+        "namespace": "web",
+        "uid": "6f2a1c1e-4b0a-4f3e-9f0e-0e7d1d2b3c4d"
+      },
+      "spec": {
+        "serviceAccountName": "web-api",
+        "nodeName": "node-1",
+        "containers": [
+          {
+            "name": "api",
+            "image": "registry.example/web-api:1.4"
+          },
+          {
+            "name": "proxy",
+            "image": "registry.example/proxy:2"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "api",
+            "containerID": "containerd://0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+            "image": "registry.example/web-api:1.4",
+            "imageID": "registry.example/web-api@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "ready": true
+          },
+          {
+            "name": "proxy",
+            "containerID": "containerd://1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+            "image": "registry.example/proxy:2",
+            "imageID": "registry.example/proxy@sha256:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "ready": true
+          }
+        ]
+      }
+    },
+    {
+      "metadata": {
+        "name": "batch-9x",
+        "namespace": "jobs",
+        "uid": "0a1b2c3d-0000-4000-8000-000000000001"
+      },
+      "spec": {
+        "nodeName": "node-1",
+        "containers": [
+          {
+            "name": "job",
+            "image": "registry.example/job:1"
+          }
+        ]
+      },
+      "status": {
+        "phase": "Running",
+        "containerStatuses": [
+          {
+            "name": "job",
+            "containerID": "containerd://2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d",
+            "image": "registry.example/job:1",
+            "imageID": "registry.example/job@sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "ready": true
+          }
+        ]
+      }
+    }
+  ]
+}

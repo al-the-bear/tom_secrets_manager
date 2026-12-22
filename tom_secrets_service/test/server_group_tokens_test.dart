@@ -217,6 +217,24 @@ void main() {
         trusted: [(await mbp.trust.approverKey()).publicKey],
       );
 
+  test('a pre-approval for every member (`group:<group>`) is written into '
+      'the group key file, a pod\'s service account included', () async {
+    await startApprover();
+    await adminA.request('grants.add', {
+      'grant': {
+        'host': tomSecretsGroupHost(_group),
+        'subject': 'k8s demo/web/web-api',
+        'secret': 'all',
+        'decision': 'allow',
+      },
+    });
+    final keys = await openAsApprover(keyFileAt(null));
+    final grants = TomSecretsHostKeysGrants(
+      keys,
+    ).read(tomSecretsGroupHost(_group), TomSecretsSignedKind.grant);
+    expect(grants.map((g) => g['subject']), contains('k8s demo/web/web-api'));
+  });
+
   test('each member reads with its own checked token, sealed to it alone; '
       'the primary\'s token leaves the file once every member has one; '
       'reminders and the compromise report name the member\'s token', () async {

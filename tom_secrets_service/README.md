@@ -380,6 +380,14 @@ own, `TomSecretsApprovals` (protocol.md 7, 9), is the default;
   store beats `all`; `never` beats `allow` at equal rank. A pinned grant
   (`TomSecretsPin`: `hash`, `off`, or relaxed until a date, recording the new
   hash meanwhile) holds only while its file's hash is the one recorded.
+- **[D]** **Pods of a Kubernetes node** (K-A, protocol.md 6.29,
+  `TomSecretsKubernetesNode`, `TomSecretsPodResolver`): a node service
+  (`TSM_KUBERNETES_CLUSTER` set, Linux) binds a second client socket for
+  the node's pods and names each caller by its pod (its cgroup, then the
+  node's kubelet): `identity.pod`, matched only by
+  `k8s <cluster>/<namespace>/<serviceAccount>[ image <digest>][ exe
+  <path>]` grants; a pod whose service account no grant names is refused
+  (`pod`). The secrets manager's `doc/kubernetes.md`.
 - **Prompts.** A request no grant answers goes to the approvers:
   `approval_needed` to the attached app and over the approval link,
   `progress {pending: approval}` to the client. `once`, `always` and `folder`

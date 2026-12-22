@@ -49,6 +49,7 @@ import 'package:tom_secrets_client/admin.dart'
     show tomSecretsInjectionVariablesIn;
 
 import 'identity.dart';
+import 'kubernetes.dart';
 
 /// The outcome of measuring a peer.
 sealed class TomSecretsPeerMeasurement {
@@ -103,13 +104,25 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
   TomSecretsSystemPeerMeasurer({
     this.interpreters = const TomSecretsInterpreters(),
     TomSecretsFileHashes? hashes,
+    this.pods,
   }) : hashes = hashes ?? TomSecretsFileHashes();
+
+  /// **[D]** The node service's pod resolver (K-A, Linux): with it, a peer
+  /// in a pod is measured whatever OS user it runs as and named by its pod
+  /// ([TomSecretsIdentity.pod]); a pod the kubelet does not know is
+  /// `unidentifiable`. Null (every other measurer): a peer of another user
+  /// is `other_user`, in a pod or not.
+  final TomSecretsPodResolver? pods;
 
   /// The interpreter table.
   final TomSecretsInterpreters interpreters;
 
   /// The hash cache.
   final TomSecretsFileHashes hashes;
+
+  // The pod each measured process runs in, from [measureProcess] to
+  // [measure]'s kubelet lookup.
+  final Map<int, TomSecretsPodRef> _podRefs = {};
 
   @override
   Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
@@ -131,8 +144,18 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
       }
       pidVersion = token.pidVersion;
     }
-    final measured = measureProcess(peer.pid, uid: peer.uid);
+    var measured = measureProcess(peer.pid, uid: peer.uid);
     if (measured is! TomSecretsPeerMeasured) return measured;
+    if (_podRefs.remove(peer.pid) case final ref?) {
+      final pod = await pods!.resolve(ref);
+      if (pod == null) {
+        return const TomSecretsPeerRefused(
+          'unidentifiable',
+          'pod unknown to the kubelet',
+        );
+      }
+      measured = TomSecretsPeerMeasured(measured.identity.withPod(pod));
+    }
     final TomSecretsPeerBinding? binding;
     try {
       binding = _bindingFor(socket, peer.pid, measured.identity, pidVersion);
@@ -195,7 +218,9 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
   /// transport told it.
   TomSecretsPeerMeasurement measureProcess(int pid, {Object? uid}) {
     final own = tomSecretsOwnUid();
-    if (uid != null && own != null && uid != own) {
+    // A node service measures pods whatever user they run as (K-A); the
+    // user is checked below once the process is known not to run in one.
+    if (pods == null && uid != null && own != null && uid != own) {
       return const TomSecretsPeerRefused('other_user');
     }
     final before = tomSecretsStartTimeOf(pid);
@@ -207,9 +232,13 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
     if (process.startTime != before) {
       return const TomSecretsPeerRefused('unidentifiable', 'pid reused');
     }
-    if (own != null && process.uid != own) {
+    final podRef = pods == null ? null : process.podRef;
+    if (podRef == null &&
+        ((uid != null && own != null && uid != own) ||
+            (own != null && process.uid != own))) {
       return const TomSecretsPeerRefused('other_user');
     }
+    if (podRef != null) _podRefs[pid] = podRef;
     final parent = tomSecretsLauncherOf(
       process,
       process.parentPid == null || process.parentPid == 0
@@ -388,10 +417,12 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
   // The systemd system unit it runs in (a grant pinned to a unit,
   // protocol.md 7.3); unreadable reads as none, which no pinned grant takes.
   String? unit;
+  TomSecretsPodRef? podRef;
   try {
-    unit = tomSecretsSystemdUnitOf(
-      File('/proc/$pid/cgroup').readAsStringSync(),
-    );
+    final cgroup = File('/proc/$pid/cgroup').readAsStringSync();
+    unit = tomSecretsSystemdUnitOf(cgroup);
+    // The pod it runs in (K-A): only a node service's measurer serves it.
+    podRef = tomSecretsPodOfCgroup(cgroup);
   } on FileSystemException {
     unit = null;
   }
@@ -405,6 +436,7 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
     uid: int.parse(uidLine.split(RegExp(r'\s+'))[1]),
     injection: injection,
     unit: unit,
+    podRef: podRef,
   );
 }
 

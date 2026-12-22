@@ -43,6 +43,7 @@ import 'github_opener.dart';
 import 'hardening.dart';
 import 'identity.dart';
 import 'key_expiry.dart';
+import 'kubernetes.dart';
 import 'link_client.dart';
 import 'link_server.dart';
 import 'lock_policy.dart';
@@ -66,7 +67,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.86.0';
+const String tomSecretsServiceVersion = '0.87.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -129,6 +130,8 @@ final class TomSecretsServiceConfig {
     this.helperExecutables,
     this.passkeyPluginExecutables,
     this.groupClientSocket,
+    this.kubernetes,
+    TomSecretsPeerMeasurer? podMeasurer,
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
     this.approverLinkRetry = const Duration(seconds: 5),
@@ -148,6 +151,7 @@ final class TomSecretsServiceConfig {
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
+       _podMeasurer = podMeasurer,
        idleSource = idleSource ?? tomSecretsSystemIdleSource(),
        localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
@@ -311,6 +315,25 @@ final class TomSecretsServiceConfig {
   /// the app's App Group container the sandboxed Safari extension
   /// reaches (`tomSecretsAppGroupClientSocketFor`); null: none.
   final String? groupClientSocket;
+
+  /// **[D]** The node service's Kubernetes settings (K-A, protocol.md
+  /// 6.29, Linux): a second client endpoint for the node's pods
+  /// ([TomSecretsKubernetesNode.socket], every user may connect, the
+  /// folder root's), its peers measured with their pods; null: none.
+  final TomSecretsKubernetesNode? kubernetes;
+
+  final TomSecretsPeerMeasurer? _podMeasurer;
+
+  /// The measurer of the pods' endpoint: the system's, naming the pod a
+  /// peer runs in through [kubernetes]' kubelet (a test's own when given).
+  late final TomSecretsPeerMeasurer podMeasurer =
+      _podMeasurer ??
+      switch (kubernetes) {
+        final k? => TomSecretsSystemPeerMeasurer(
+          pods: TomSecretsPodResolver(cluster: k.cluster, source: k.kubelet),
+        ),
+        null => peerMeasurer,
+      };
 
   /// The real paths of the developer-tool helpers (`tsm`, which
   /// `git-credential-tsm` and `docker-credential-tsm` resolve to, or copies
@@ -1379,6 +1402,7 @@ final class TomSecretsService
   Timer? _lastUsedTimer;
   ServerSocket? _clientServer;
   ServerSocket? _groupClientServer;
+  ServerSocket? _nodeClientServer;
   ServerSocket? _adminServer;
   String _clientToken = '';
   final Set<_ClientSession> _clients = {};
@@ -1652,6 +1676,15 @@ final class TomSecretsService
     }
     _clientServer!.listen((socket) => _ClientSession(this, socket));
     _adminServer!.listen((socket) => _AdminSession(this, socket));
+    if (config.kubernetes case final node?
+        when runtime.transport == TomSecretsTransport.unix) {
+      // The node's pods (K-A): a start without it refuses, the node's
+      // whole purpose.
+      _nodeClientServer = await _bindNodeClient(node.socket);
+      _nodeClientServer!.listen(
+        (socket) => _ClientSession(this, socket, measurer: config.podMeasurer),
+      );
+    }
     if (config.groupClientSocket case final path?
         when runtime.transport == TomSecretsTransport.unix) {
       // An extra like the agent: a start goes on without it.
@@ -1706,6 +1739,27 @@ final class TomSecretsService
     return server;
   }
 
+  /// **[D]** Binds the pods' client endpoint at [path] (K-A): its folder
+  /// the service user's, read and searched by all; the socket open to every
+  /// user (a pod's program runs as any user); a socket a dead service left
+  /// replaced. A client checks the folder and the socket are root's
+  /// (protocol.md 3.3, the node service).
+  static Future<ServerSocket> _bindNodeClient(String path) async {
+    final dir = Directory(File(path).parent.path);
+    await dir.create(recursive: true);
+    await Process.run('chmod', ['755', dir.path]);
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      await File(path).delete();
+    }
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    await Process.run('chmod', ['666', path]);
+    return server;
+  }
+
   /// Gives the runtime directory up: the endpoint files and the service
   /// lock, or an in-app service's lock.
   Future<void> _releaseRuntime() async {
@@ -1736,6 +1790,15 @@ final class TomSecretsService
 
   Future<void> _closeServers() async {
     await _clientServer?.close();
+    if (_nodeClientServer != null) {
+      await _nodeClientServer!.close();
+      _nodeClientServer = null;
+      try {
+        await File(config.kubernetes!.socket).delete();
+      } on FileSystemException {
+        // Gone already.
+      }
+    }
     if (_groupClientServer != null) {
       await _groupClientServer!.close();
       _groupClientServer = null;
@@ -4507,6 +4570,12 @@ final class TomSecretsService
     if (serverMode || host == config.host) return false;
     final primary = _vaults.primary;
     if (primary == null) return false;
+    // A server group's grant host (`group:<g>`, protocol.md 6.28): its
+    // grants live in the group key file, so a pre-approval for every member
+    // is written there.
+    if (tomSecretsGroupOfHost(host) case final group?) {
+      return TomSecretsServerGroups(primary.file).of(group) != null;
+    }
     final record = TomSecretsDeviceRecords(primary.file).byDevice(host);
     return record != null && record.serverMode && !record.isRevoked;
   }
@@ -9796,10 +9865,14 @@ bool _validId(Object? id) => id is int && id >= 1 && id <= _maxId;
 
 /// One client connection.
 final class _ClientSession {
-  _ClientSession(this.service, Socket socket) {
+  _ClientSession(
+    this.service,
+    Socket socket, {
+    TomSecretsPeerMeasurer? measurer,
+  }) {
     // Measured once, when accepted (part-protocol); messages wait for it,
     // in the order they came.
-    final measured = _measure(socket);
+    final measured = _measure(socket, measurer ?? service.config.peerMeasurer);
     connection = TomSecretsConnection(
       socket,
       onMessage: (m) => measured.then((ok) {
@@ -9835,8 +9908,15 @@ final class _ClientSession {
   String? _clientTokenHash;
   bool _greeted = false;
 
-  Future<bool> _measure(Socket socket) async {
-    final measurement = await service.config.peerMeasurer.measure(socket);
+  Future<bool> _measure(Socket socket, TomSecretsPeerMeasurer measurer) async {
+    var measurement = await measurer.measure(socket);
+    // A pod whose service account no grant names (K-A): refused at once
+    // while the grants are known (unlocked); `check` refuses it otherwise.
+    if (measurement case TomSecretsPeerMeasured(:final identity)
+        when identity.pod != null &&
+            !(service._approvals?.podAdmitted(identity) ?? true)) {
+      measurement = const TomSecretsPeerRefused('pod');
+    }
     switch (measurement) {
       case TomSecretsPeerMeasured(:final identity):
         final key = _keyOf(identity);
@@ -9865,6 +9945,7 @@ final class _ClientSession {
           'exe': identity.exe,
           'script': identity.script,
           'pid': identity.pid,
+          'pod': ?identity.pod?.accountSubject,
         });
         return true;
       case TomSecretsPeerRefused(:final reason, :final detail):
@@ -9899,7 +9980,13 @@ final class _ClientSession {
   }
 
   /// Whether the client is the browser host (protocol.md 5.5).
+  /// **[D]** Whether the client runs in a pod (K-A): its path is its
+  /// container's, so no check by path admits it as one of the product's
+  /// programs.
+  bool get _inPod => _identity?.pod != null;
+
   bool get _isBrowserHost {
+    if (_inPod) return false;
     final allowed = service.config.browserHostExecutables;
     return allowed == null
         ? _exeName == tomSecretsBrowserHostName
@@ -9909,6 +9996,7 @@ final class _ClientSession {
   /// **[C]** Whether the client is the Windows passkey plugin (protocol.md
   /// 5.8): it may send the passkey requests and nothing that reads a value.
   bool get _isPasskeyPlugin {
+    if (_inPod) return false;
     final allowed = service.config.passkeyPluginExecutables;
     return allowed == null
         ? _exeName == tomSecretsPasskeyPluginName
@@ -9919,7 +10007,7 @@ final class _ClientSession {
   /// an executable check configured, one of the admitted admin executables
   /// (protocol.md 6.1). Another program named `tsm` is not.
   bool get _isOwnTsm {
-    if (_exeName != 'tsm') return false;
+    if (_inPod || _exeName != 'tsm') return false;
     final allowed = service.config.adminExecutables;
     return allowed == null || _admitsLookup(allowed, _identity?.exe);
   }
@@ -9942,6 +10030,7 @@ final class _ClientSession {
 
   /// Whether the client is a developer-tool helper (protocol.md 5.5).
   bool get _isHelper {
+    if (_inPod) return false;
     final allowed = service.config.helperExecutables;
     return allowed == null
         ? tomSecretsHelperNames.contains(_exeName)
@@ -12254,6 +12343,8 @@ final class _AdminSession {
               folder: m['folder'] as String?,
               pin: m['pin'],
               unit: m['unit'] == true,
+              podImage: m['image'] != false,
+              podProgram: m['program'] == true,
               // "For every member of <group>" (protocol.md 6.28).
               grantHost: m['forGroup'] == true
                   ? switch (service._groupOfServer(host)) {
@@ -12276,13 +12367,17 @@ final class _AdminSession {
         final sshHost = m['sshHost'] ?? false;
         final withParent = m['withParent'] ?? false;
         final unit = m['unit'] ?? false;
+        final podImage = m['image'] ?? true;
+        final podProgram = m['program'] ?? false;
         if (approvalId is! String ||
             decision is! String ||
             secret is! String ||
             (clientToken != null && clientToken is! String) ||
             sshHost is! bool ||
             withParent is! bool ||
-            unit is! bool) {
+            unit is! bool ||
+            podImage is! bool ||
+            podProgram is! bool) {
           return malformed('approve');
         }
         final answer = TomSecretsApprovalAnswer(
@@ -12298,6 +12393,8 @@ final class _AdminSession {
           pick: m['pick'] is String ? m['pick'] as String : null,
           unit: unit,
           store: m['store'] is String ? m['store'] as String : null,
+          podImage: podImage,
+          podProgram: podProgram,
         );
         try {
           // A paired host's prompt goes back over its approval link.
@@ -12519,6 +12616,8 @@ final class _AdminSession {
                 !RegExp(
                   r'^exe-from-chain \S.* => \S.* => \S',
                 ).hasMatch(subject) &&
+                // A pod's service account (K-A, protocol.md 7.3).
+                TomSecretsPodSubject.parse(subject) == null &&
                 !_extensionSubject(subject)) ||
             secret is! String ||
             (secret.startsWith(TomSecretsSshGrantSecret.prefix)

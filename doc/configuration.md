@@ -685,6 +685,14 @@ for `tsm uninstall`).
 | `TSM_ENROLL_TOKEN_PATH` | the enrollment mode, the service (`kubernetes`) | the projected service-account token with the audience `tsm` | `/var/run/secrets/tokens/tsm` |
 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` | the enrollment mode, the service (`aws-iid`) | another instance metadata service than `http://169.254.169.254` | `http://169.254.169.254` |
 | `AZURE_CLIENT_ID` | the enrollment mode, the service (`azure`) | the user-assigned managed identity a machine with several proves itself as | the system-assigned one |
+| `TSM_KUBERNETES_CLUSTER` | the service | **[D]** a node service (K-A, protocol.md 6.29, Linux): the cluster's name in its pods' grants (`k8s <cluster>/…`); set, the service binds the pods' socket and names its callers by their pods ([Kubernetes guide](kubernetes.md)) | — (no node service) |
+| `TSM_NODE_IP` | the service | **[D]** the node's address, the kubelet's host | — |
+| `TSM_KUBELET_URL` | the service | **[D]** the kubelet's address | `https://$TSM_NODE_IP:10250` |
+| `TSM_KUBELET_TOKEN_PATH` | the service | **[D]** the token the kubelet is asked with (`nodes/proxy` `get`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
+| `TSM_KUBELET_CA` | the service | **[D]** the CA (PEM) the kubelet's certificate is checked against | the system's roots |
+| `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
+| `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
+| `TSM_NODE_SERVICE` | the Dart client library, `tsm` | **[D]** `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
 
