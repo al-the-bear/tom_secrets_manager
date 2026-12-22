@@ -389,6 +389,21 @@ typedef TomSecretsEnrollApprover = ({
   TomSecretsSlotPublicKey slotKey,
 });
 
+/// **[D]** The tsm server an enrollment request may be posted to
+/// (`POST /v1/enroll`, protocol.md 6.27): its address, pinned identity
+/// key, and the client and realm whose admins answer it.
+typedef TomSecretsEnrollStore = ({
+  Uri server,
+  Uint8List identity,
+  String client,
+  String realm,
+});
+
+/// The path of [device]'s request in a group's control location (a
+/// writable group, protocol.md 6.27): `enroll/<group>/<device>.json`.
+String tomSecretsEnrollFilePath(String group, String device) =>
+    'enroll/$group/$device.json';
+
 /// What a machine needs to join a group by E2 or E3 (protocol.md 6.27):
 /// the group, where its key file is read (the control location's locator of
 /// `hosts/groups/<group>.tsmx`), its approvers' public keys (the only keys
@@ -404,6 +419,8 @@ final class TomSecretsEnrollmentBundle {
     required this.approvers,
     this.relays = const [],
     this.readToken,
+    this.store,
+    this.writable = false,
   });
 
   /// The group.
@@ -422,6 +439,13 @@ final class TomSecretsEnrollmentBundle {
   /// A read-only GitHub token for the control location, or null (a `file:`
   /// location, or a token the machine gets otherwise).
   final String? readToken;
+
+  /// **[D]** The tsm server a request may be posted to, or null.
+  final TomSecretsEnrollStore? store;
+
+  /// **[D]** Whether the group's members may write its control location:
+  /// then a request may be written there (`enroll/<group>/<device>.json`).
+  final bool writable;
 
   /// The bundle as its file holds it.
   Map<String, Object?> toJson() => {
@@ -442,6 +466,14 @@ final class TomSecretsEnrollmentBundle {
         for (final r in relays) {'relay': r.relay, 'token': r.token},
       ],
     'readToken': ?readToken,
+    if (store case final s?)
+      'store': {
+        'server': '${s.server}',
+        'identity': base64.encode(s.identity),
+        'client': s.client,
+        'realm': s.realm,
+      },
+    if (writable) 'writable': true,
   };
 
   /// The bundle of [json]. Throws [TomSecretsEnrollmentException]
@@ -485,6 +517,23 @@ final class TomSecretsEnrollmentBundle {
               (relay: relay, token: t),
         ],
         readToken: json['readToken'] as String?,
+        store: switch (json['store']) {
+          null => null,
+          {
+            'server': final String server,
+            'identity': final String identity,
+            'client': final String client,
+            'realm': final String realm,
+          } =>
+            (
+              server: Uri.parse(server),
+              identity: base64.decode(identity),
+              client: client,
+              realm: realm,
+            ),
+          _ => bad('store names server, identity, client and realm'),
+        },
+        writable: json['writable'] == true,
       );
     } on TomSecretsEnrollmentException {
       rethrow;

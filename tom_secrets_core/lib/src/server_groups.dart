@@ -19,7 +19,7 @@ import 'dart:typed_data';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
 import 'control_location.dart' show TomSecretsServerLayout;
-import 'enrollment.dart' show tomSecretsGroupIdPattern;
+import 'enrollment.dart' show TomSecretsEnrollStore, tomSecretsGroupIdPattern;
 import 'primary.dart' show tomSecretsProductGroup;
 
 /// The group below the product group the server groups go to.
@@ -59,6 +59,7 @@ final class TomSecretsServerGroup {
     this.control,
     this.layout,
     this.readOnly = true,
+    this.store,
   });
 
   /// Its id.
@@ -73,6 +74,10 @@ final class TomSecretsServerGroup {
   /// Whether its members write to no repository.
   final bool readOnly;
 
+  /// **[D]** The tsm server whose client admins take its machines'
+  /// enrollment requests (`POST /v1/enroll`, protocol.md 6.27), or null.
+  final TomSecretsEnrollStore? store;
+
   /// When it was created.
   final DateTime created;
 
@@ -83,6 +88,13 @@ final class TomSecretsServerGroup {
     'control': ?control,
     'layout': ?layout?.wireName,
     'readOnly': readOnly,
+    if (store case final s?)
+      'store': {
+        'server': '${s.server}',
+        'identity': base64.encode(s.identity),
+        'client': s.client,
+        'realm': s.realm,
+      },
     'created': created.toUtc().toIso8601String(),
     'createdBy': createdBy,
   };
@@ -96,6 +108,21 @@ final class TomSecretsServerGroup {
         control: j['control'] as String?,
         layout: TomSecretsServerLayout.of(j['layout'] as String?),
         readOnly: j['readOnly'] != false,
+        store: switch (j['store']) {
+          {
+            'server': final String server,
+            'identity': final String identity,
+            'client': final String client,
+            'realm': final String realm,
+          } =>
+            (
+              server: Uri.parse(server),
+              identity: base64.decode(identity),
+              client: client,
+              realm: realm,
+            ),
+          _ => null,
+        },
         created: DateTime.parse(j['created']! as String).toUtc(),
         createdBy: j['createdBy']! as String,
       );

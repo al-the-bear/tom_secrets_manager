@@ -180,6 +180,41 @@ void main() {
         expect(back.approvers.single.approverKey.keyId, k.keyId);
         expect(back.relays.single.token, 't');
         expect('$back', isNot(contains('github_pat_demo')));
+        expect(back.store, isNull);
+        expect(back.writable, isFalse);
+        // [D] A tsm server to post to, and a writable control location.
+        final withStore = TomSecretsEnrollmentBundle.parse(
+          jsonEncode(
+            TomSecretsEnrollmentBundle(
+              group: 'web-api',
+              keyFile: bundle.keyFile,
+              approvers: bundle.approvers,
+              store: (
+                server: Uri.parse('https://tsm.example'),
+                identity: Uint8List.fromList(List.filled(64, 7)),
+                client: 'acme',
+                realm: 'main',
+              ),
+              writable: true,
+            ).toJson(),
+          ),
+        );
+        expect(withStore.store?.server, Uri.parse('https://tsm.example'));
+        expect(withStore.store?.identity, List.filled(64, 7));
+        expect(withStore.store?.client, 'acme');
+        expect(withStore.store?.realm, 'main');
+        expect(withStore.writable, isTrue);
+        expect(
+          tomSecretsEnrollFilePath('web-api', 'web-api-1'),
+          'enroll/web-api/web-api-1.json',
+        );
+        expect(
+          () => TomSecretsEnrollmentBundle.fromJson({
+            ...bundle.toJson(),
+            'store': {'server': 'https://tsm.example'},
+          }),
+          throwsA(isA<TomSecretsEnrollmentException>()),
+        );
         expect(
           () => TomSecretsEnrollmentBundle.fromJson({
             ...bundle.toJson(),
@@ -518,6 +553,28 @@ void main() {
     );
     expect(groups.of('web-api')!.control, 'github:demo/ctl');
     expect(groups.list(), hasLength(1));
+    expect(groups.of('web-api')!.store, isNull);
+    // [D] The tsm server whose client admins take its requests.
+    groups.put(
+      TomSecretsServerGroup(
+        group: 'batch',
+        readOnly: false,
+        store: (
+          server: Uri.parse('https://tsm.example'),
+          identity: Uint8List.fromList(List.filled(64, 5)),
+          client: 'acme',
+          realm: 'main',
+        ),
+        created: DateTime.utc(2026, 12, 22),
+        createdBy: 'mbp',
+      ),
+    );
+    final batch = groups.of('batch')!;
+    expect(batch.readOnly, isFalse);
+    expect(batch.store?.server, Uri.parse('https://tsm.example'));
+    expect(batch.store?.identity, List.filled(64, 5));
+    expect(batch.store?.realm, 'main');
+    expect(groups.remove('batch'), isTrue);
     final tokens = TomSecretsEnrollTokenKeys(file);
     tokens.put(
       'y77tjflv753tzhze',

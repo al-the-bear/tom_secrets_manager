@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+- **[D]** Enrollment through the tsm server and the control location
+  (protocol.md 6.27): an enrollment bundle may name the group's tsm
+  server (`store`, `TomSecretsEnrollStore`) and whether its control
+  location is writable (`writable`); a server group keeps its tsm server
+  (`TomSecretsServerGroup.store`); `TomSecretsStoreClient.enroll`,
+  `enrollStatus`, `enrollments` and `enrollAnswer`;
+  `tomSecretsEnrollFilePath`.
+
 ## 0.6.0
 
 - A `serverMail` has the kind `enroll` (`TomSecretsServerMailKind.enroll`): a

@@ -1765,6 +1765,15 @@ approver key, so it proves it holds the key it names.
   ignored. Whoever reads the deployment's secrets before the machine used
   the token can enroll one machine in its place; the approver then sees
   two requests and approves one.
+- **The ways a request travels** (the group's tsm server, the relay
+  mailboxes, a writable group's control location) are carriers only: the
+  approver checks the request's signatures, group and token whichever way
+  it came. The tsm server keeps a request sealed for the client's admins
+  and checks only its signatures, client and realm; it never decides. A
+  server could withhold a request (the machine then waits) or tell the
+  machine `approved` with a false locator: the machine reads a key file
+  there only when it is the same group's, and takes it only when the
+  approvers it trusts signed it and it holds a slot for the machine.
 - **The enrollment bundle** a machine is set up from names the group key
   file, the approvers' public keys and the relays (with their instance
   tokens) and optionally a read token for the control location. The

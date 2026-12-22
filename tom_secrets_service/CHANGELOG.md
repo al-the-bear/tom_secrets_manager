@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.83.0
+
+- **[D]** An enrollment request goes by the first way the bundle gives
+  (protocol.md 6.27): the group's tsm server (`POST /v1/enroll`), the
+  approvers' relay mailboxes, or a writable group's control location
+  (`enroll/<group>/<device>.json`). A member asks the server after its
+  request and reads the key file where an approval names it; the approver
+  reads the server (as the client's admin) and the control location at
+  every sync, answers the server and deletes the file. `group.create`
+  takes `store`; `group.bundle` names it and `writable`.
+
 ## 0.82.0
 
 - On `tom_secrets_core` 0.6.0.

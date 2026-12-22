@@ -27,12 +27,14 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'service.dart'
     show
         tomSecretsServerContainerLabel,
+        TomSecretsEnrollmentSent,
         tomSecretsServiceVersion,
         tomSecretsSendEnrollment;
 
 /// Runs the enrollment mode for [handover]: the token line read from
 /// [lines], answered through [answer]. [relayFor] builds the relay a
-/// bundle names (default a relay server with the bundle's instance token).
+/// bundle names (default a relay server with the bundle's instance token),
+/// [storeFor] the client of the tsm server it names.
 /// Answers the exit code: 0 set up, 2 the handover or bundle cannot be
 /// used, 7 the setup failed.
 Future<int> tomSecretsRunEnrollMode(
@@ -43,6 +45,7 @@ Future<int> tomSecretsRunEnrollMode(
   TomSecretsServiceIdentityKey? systemIdentityKey,
   bool serverIdentityFile = false,
   TomSecretsRelay Function(String relay, String token)? relayFor,
+  TomSecretsStoreClient Function(TomSecretsEnrollStore store)? storeFor,
   DateTime Function()? clock,
 }) async {
   void error(String code, String message) =>
@@ -95,11 +98,14 @@ Future<int> tomSecretsRunEnrollMode(
     error('token', 'a request sent into the mailboxes needs a token');
     return 2;
   }
-  if (handover.send && bundle.relays.isEmpty) {
+  if (handover.send &&
+      bundle.relays.isEmpty &&
+      bundle.store == null &&
+      !bundle.writable) {
     error(
       'bundle',
-      'the bundle names no relay: a request goes as a file '
-          '(tsm enroll --request)',
+      'the bundle names no tsm server, no relay and no writable control '
+          'location: a request goes as a file (tsm enroll --request)',
     );
     return 2;
   }
@@ -169,19 +175,26 @@ Future<int> tomSecretsRunEnrollMode(
     keyFile: bundle.keyFile,
     approvers: bundle.approvers,
     relays: bundle.relays,
+    store: bundle.store,
+    writable: bundle.writable,
   );
   final file = File(
     '${firstRun.dataDirectory}${Platform.pathSeparator}'
     '$tomSecretsEnrollmentFile',
   );
-  await file.writeAsString(
+  Future<void> record({String? storeId}) => file.writeAsString(
     jsonEncode({
       'bundle': public.toJson(),
       if (handover.send) 'request': request.json,
+      'storeId': ?storeId,
     }),
     flush: true,
   );
-  var sent = 0;
+  await record();
+  // The control location is written by the service once it runs (its
+  // repositories' tokens are its own); this mode tries the tsm server and
+  // the mailboxes.
+  TomSecretsEnrollmentSent sent = (via: 'none', sent: 0, storeId: null);
   if (handover.send) {
     sent = await tomSecretsSendEnrollment(
       request,
@@ -192,15 +205,18 @@ Future<int> tomSecretsRunEnrollMode(
             TomSecretsRelayId.parse(relay),
             token: token,
           ),
+      storeFor: storeFor ?? (s) => TomSecretsStoreClient(s.server, s.identity),
       now: now,
     );
+    if (sent.storeId != null) await record(storeId: sent.storeId);
   }
   answer({
     'status': 'enrolled',
     'request': request.json,
     'identity': base64.encode(identityKey.publicKey),
     'words': identityKey.words,
-    'sent': sent,
+    'sent': sent.sent,
+    'via': sent.via,
   });
   return 0;
 }

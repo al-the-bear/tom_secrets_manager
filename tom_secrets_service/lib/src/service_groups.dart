@@ -3,14 +3,30 @@
 
 part of 'service.dart';
 
+/// **[D]** Where an enrollment request is answered besides the group key
+/// file (protocol.md 6.27): its id on the group's tsm server, or its file
+/// in the group's control location.
+typedef TomSecretsEnrollSource = ({
+  String group,
+  String? storeId,
+  String? path,
+});
+
 /// **[D]** An enrollment request waiting for an approver's answer
-/// (protocol.md 6.27): how it came (`mailbox`, `file`) and when.
+/// (protocol.md 6.27): how it came (`mailbox`, `file`, `store`,
+/// `control`), when, and where it is answered.
 final class _PendingEnrollment {
-  _PendingEnrollment(this.request, {required this.via, required this.at});
+  _PendingEnrollment(
+    this.request, {
+    required this.via,
+    required this.at,
+    this.source,
+  });
 
   final TomSecretsEnrollRequest request;
   final String via;
   final DateTime at;
+  final TomSecretsEnrollSource? source;
 }
 
 /// **[D]** Server groups and enrollment (protocol.md 6.27, 6.28), the
@@ -270,6 +286,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
     List<String> vaults = const [],
     bool readOnly = true,
     List<String> relays = const [],
+    TomSecretsEnrollStore? store,
   }) async {
     if (!tomSecretsGroupIdPattern.hasMatch(group)) {
       throw TomSecretsSaveException(
@@ -306,6 +323,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
         control: control,
         layout: layout,
         readOnly: readOnly,
+        store: store,
         created: now,
         createdBy: trust.device,
       ),
@@ -427,7 +445,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
     String group, {
     String? readToken,
   }) async {
-    _groupRecord(group);
+    final record = _groupRecord(group);
     final keys = (await _readGroupKeysOf(group))?.keys;
     final approvers = await _withSelfApprover(
       keys?.approvers ?? const <TomSecretsHostApprover>[],
@@ -444,6 +462,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
           (relay: r.relay, token: r.token),
       ],
       readToken: readToken,
+      store: record.store,
+      writable: !record.readOnly,
     );
   }
 
@@ -475,6 +495,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
   Future<TomSecretsEnrollRequest> noteEnrollment(
     TomSecretsEnrollRequest request, {
     required String via,
+    TomSecretsEnrollSource? source,
   }) async {
     try {
       if (!await request.selfSigned()) {
@@ -506,6 +527,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
       request,
       via: via,
       at: known?.at ?? now,
+      source: source ?? known?.source,
     );
     if (known == null) {
       _emit({
@@ -641,6 +663,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
     }
     if (!approve) {
       _enrollments.remove(r.id);
+      await _answerSource(waiting?.source, approve: false);
       log.info('enrollment_answered', {'group': group, 'refused': r.device});
       return 0;
     }
@@ -726,6 +749,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
     await savePrimary();
     await _recordGroupKeys(group, written);
     _enrollments.remove(r.id);
+    // The tsm server tells the machine where its key file is; a request
+    // file in the control location is answered by its deletion.
+    await _answerSource(waiting?.source, approve: true);
     auditAdd(
       TomSecretsAuditRecord(
         time: now,
@@ -741,6 +767,157 @@ extension TomSecretsServiceGroups on TomSecretsService {
       'version': written.version,
     });
     return written.version;
+  }
+
+  /// [body] with a session of [store]'s realm as this device, a client
+  /// admin of its client.
+  Future<T> _asStoreAdmin<T>(
+    TomSecretsEnrollStore store,
+    Future<T> Function(
+      TomSecretsStoreClient client,
+      TomSecretsStoreClientSession session,
+    )
+    body,
+  ) => _tsmOpener.asClientAdmin(
+    TomSecretsService._realmBase('${store.server}', store.client, store.realm),
+    store.identity,
+    (c, device, key) async => body(
+      c,
+      await c.open(
+        client: store.client,
+        realm: store.realm,
+        device: device,
+        key: key,
+      ),
+    ),
+  );
+
+  /// Answers [source] (protocol.md 6.27): the request on the group's tsm
+  /// server approved with the group key file's locator, or refused; a
+  /// request file in the control location deleted. A failure is logged:
+  /// the machine asks again, the file is read again.
+  Future<void> _answerSource(
+    TomSecretsEnrollSource? source, {
+    required bool approve,
+  }) async {
+    if (source == null) return;
+    try {
+      final record = _groupRecord(source.group);
+      if (source.storeId case final id?) {
+        final store = record.store;
+        if (store == null) return;
+        await _asStoreAdmin(
+          store,
+          (c, session) => c.enrollAnswer(
+            session,
+            id,
+            approve: approve,
+            groupKeys: approve ? _groupKeyFileLocator(source.group) : null,
+          ),
+        );
+      }
+      if (source.path case final path?) {
+        await _vaults.opener.deleteBeside(
+          _controlAnchor(_groupKeyFileLocator(source.group)),
+          [path],
+        );
+      }
+    } on Object catch (e) {
+      log.info('enrollment_source_answer_failed', {
+        'group': source.group,
+        'error': e.runtimeType.toString(),
+      });
+    }
+  }
+
+  /// The requests posted to the tsm server of each group that names one
+  /// (`store.enrollments`, as a client admin): each taken waiting, or
+  /// refused there (alerted). A request for another group of the same
+  /// client is left to that group.
+  Future<void> _readStoreEnrollments() async {
+    for (final g in _groups().list()) {
+      final store = g.store;
+      if (store == null) continue;
+      try {
+        final listed = await _asStoreAdmin(
+          store,
+          (c, session) => c.enrollments(session),
+        );
+        for (final item in listed) {
+          final id = '${item['id']}';
+          final TomSecretsEnrollRequest r;
+          try {
+            r = TomSecretsEnrollRequest.fromJson(
+              (item['request']! as Map).cast<String, Object?>(),
+            );
+          } on Object {
+            await _answerSource((
+              group: g.group,
+              storeId: id,
+              path: null,
+            ), approve: false);
+            continue;
+          }
+          if (r.group != g.group || _enrollments.containsKey(r.id)) continue;
+          final source = (group: g.group, storeId: id, path: null);
+          try {
+            await noteEnrollment(r, via: 'store', source: source);
+          } on TomSecretsEnrollmentException {
+            await _answerSource(source, approve: false);
+          }
+        }
+      } on Object catch (e) {
+        log.info('store_enrollments_unreadable', {
+          'group': g.group,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
+  }
+
+  /// The request files machines wrote into each writable group's control
+  /// location (`enroll/<group>/<device>.json`): each taken waiting, or
+  /// refused (alerted) and deleted. A file whose request names another
+  /// group or device than its path is deleted unread.
+  Future<void> _readControlEnrollments() async {
+    for (final g in _groups().list()) {
+      if (g.readOnly) continue;
+      final anchor = _controlAnchor(_groupKeyFileLocator(g.group));
+      try {
+        final files = await _vaults.opener.listBeside(
+          anchor,
+          'enroll/${g.group}',
+        );
+        for (final path in files.keys) {
+          final got = await _vaults.opener.readBeside(anchor, path);
+          if (got == null) continue;
+          final source = (group: g.group, storeId: null, path: path);
+          TomSecretsEnrollRequest r;
+          try {
+            r = TomSecretsEnrollRequest.parse(utf8.decode(got.bytes));
+          } on Object {
+            await _answerSource(source, approve: false);
+            continue;
+          }
+          if (r.group != g.group ||
+              path != tomSecretsEnrollFilePath(g.group, r.device)) {
+            await _answerSource(source, approve: false);
+            continue;
+          }
+          if (_enrollments.containsKey(r.id)) continue;
+          try {
+            await noteEnrollment(r, via: 'control', source: source);
+          } on TomSecretsEnrollmentException {
+            await _answerSource(source, approve: false);
+          }
+        }
+      } on Object catch (e) {
+        log.info('control_enrollments_unreadable', {
+          'group': g.group,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
   }
 
   /// A mailbox item of kind `enroll`: its request taken waiting, or refused
@@ -903,48 +1080,160 @@ extension TomSecretsServiceGroups on TomSecretsService {
     }
   }
 
+  /// The control location's root of this member's group key file as a
+  /// locator a file beside it is written by (`<control>/enroll.tsmx`).
+  String _controlAnchor(String keyFile) =>
+      '${tomSecretsControlOfKeyFile(keyFile)}/enroll.tsmx';
+
   /// A machine set up by enrollment that is no member yet (its key file has
-  /// no slot for it): its request goes again into its approvers' mailboxes,
-  /// at most once an hour, so an approver whose mailbox missed it sees it.
+  /// no slot for it). A request posted to the tsm server is asked after
+  /// (at most once a minute): approved, the key file the server names is
+  /// read; refused, nothing is sent again; expired, it is posted again.
+  /// Otherwise the request goes again by the first way the bundle gives
+  /// (the tsm server, the mailboxes, a writable group's control location),
+  /// at most once an hour, so an approver who missed it sees it.
   Future<void> _resendEnrollment() async {
     final file = _enrollmentFile;
     if (!file.existsSync()) return;
-    final at = _enrollmentResent;
-    if (at != null && now.difference(at) < const Duration(hours: 1)) return;
-    _enrollmentResent = now;
     try {
       final json = (jsonDecode(await file.readAsString()) as Map)
           .cast<String, Object?>();
       // E2: the request went as a file; nothing to send.
-      if (json['request'] == null) return;
+      if (json['request'] == null || json['refused'] == true) return;
       final bundle = TomSecretsEnrollmentBundle.fromJson(
         (json['bundle']! as Map).cast<String, Object?>(),
       );
       final request = TomSecretsEnrollRequest.fromJson(
         (json['request']! as Map).cast<String, Object?>(),
       );
+      Future<void> record(Map<String, Object?> changes) => file.writeAsString(
+        jsonEncode({...json, ...changes}..removeWhere((_, v) => v == null)),
+        flush: true,
+      );
+      final storeId = json['storeId'] as String?;
+      if (bundle.store case final store? when storeId != null) {
+        final polled = _enrollmentPolled;
+        if (polled != null &&
+            now.difference(polled) < const Duration(minutes: 1)) {
+          return;
+        }
+        _enrollmentPolled = now;
+        final status = await TomSecretsStoreClient(
+          store.server,
+          store.identity,
+        ).enrollStatus(storeId);
+        switch (status.state) {
+          case 'waiting':
+            return;
+          case 'approved':
+            await _takeEnrolledKeyFile(status.groupKeys, bundle.group);
+            return;
+          case 'refused':
+            await record({'refused': true});
+            log.info('enrollment_refused', {'group': bundle.group});
+            return;
+          default:
+            // Expired: posted again below.
+            await record({'storeId': null});
+            json.remove('storeId');
+            _enrollmentResent = null;
+        }
+      }
+      final at = _enrollmentResent;
+      if (at != null && now.difference(at) < const Duration(hours: 1)) return;
+      _enrollmentResent = now;
       final sent = await tomSecretsSendEnrollment(
         request,
         bundle,
         relayFor: (relay, token) => _mailRelay((relay: relay, token: token)),
+        storeFor: (s) => TomSecretsStoreClient(s.server, s.identity),
+        controlWrite: (path, bytes) async {
+          final anchor = _controlAnchor(bundle.keyFile);
+          final there = await _vaults.opener.readBeside(anchor, path);
+          await _vaults.opener.writeBeside(
+            anchor,
+            path,
+            bytes,
+            baseRevision: there?.revision,
+          );
+        },
         now: now,
       );
-      log.info('enrollment_resent', {'group': bundle.group, 'sent': sent});
+      if (sent.storeId != null) await record({'storeId': sent.storeId});
+      log.info('enrollment_resent', {
+        'group': bundle.group,
+        'via': sent.via,
+        'sent': sent.sent,
+      });
     } on Object catch (e) {
       log.error('enrollment_resend_failed', e);
     }
   }
+
+  /// The tsm server approved this machine's request and names [groupKeys],
+  /// the group key file: read from there (the bootstrap rewritten when it
+  /// names another place of [group]'s file) at the next fetch, which is
+  /// now.
+  Future<void> _takeEnrolledKeyFile(String? groupKeys, String group) async {
+    log.info('enrollment_approved', {'group': group});
+    if (groupKeys != null &&
+        groupKeys != hostKeysLocator &&
+        tomSecretsGroupOfKeyFile(groupKeys) == group) {
+      _movedHostKeys = groupKeys;
+      if (_vaults.serverMode) _vaults.moveServerRoot(groupKeys);
+      final bootstrap = File(
+        '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+        'bootstrap.yaml',
+      );
+      if (bootstrap.existsSync()) {
+        await bootstrap.writeAsString(
+          tomSecretsBootstrapWithHostKeys(
+            await bootstrap.readAsString(),
+            groupKeys,
+          ),
+          flush: true,
+        );
+      }
+    }
+    _hostKeysNext = now;
+  }
 }
 
-/// **[D]** Puts the enrollment [request] into the mailbox of every approver
-/// of [bundle] on every relay it names (protocol.md 6.27, a `serverMail` of
-/// kind `enroll`); how many puts went through.
-Future<int> tomSecretsSendEnrollment(
+/// **[D]** How an enrollment request went (protocol.md 6.27): `via` the
+/// way that took it (`store`, `mailbox`, `control`, or `none`), `sent` how
+/// many puts or posts went through, `storeId` its id on the tsm server.
+typedef TomSecretsEnrollmentSent = ({String via, int sent, String? storeId});
+
+/// **[D]** Sends the enrollment [request] by the first way [bundle] gives
+/// that takes it, in the order of protocol.md 6.27:
+///
+/// 1. the tsm server it names (`POST /v1/enroll`, through [storeFor], its
+///    pinned identity key proven first);
+/// 2. the mailbox of every approver on every relay it names (a
+///    `serverMail` of kind `enroll`, through [relayFor]);
+/// 3. a writable group's control location (`enroll/<group>/<device>.json`,
+///    through [controlWrite]).
+///
+/// A way that fails, or that this caller cannot use (a null function),
+/// passes to the next.
+Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
   TomSecretsEnrollRequest request,
   TomSecretsEnrollmentBundle bundle, {
   required TomSecretsRelay Function(String relay, String token) relayFor,
   required DateTime now,
+  TomSecretsStoreClient Function(TomSecretsEnrollStore store)? storeFor,
+  Future<void> Function(String path, Uint8List bytes)? controlWrite,
 }) async {
+  if (bundle.store case final store? when storeFor != null) {
+    try {
+      final posted = await storeFor(
+        store,
+      ).enroll(request.json, client: store.client, realm: store.realm);
+      return (via: 'store', sent: 1, storeId: posted.id);
+    } on Object {
+      // The mailboxes or the control location may take it.
+    }
+  }
   final mail = TomSecretsServerMail.enroll(
     request.device,
     request.json,
@@ -969,7 +1258,19 @@ Future<int> tomSecretsSendEnrollment(
       }
     }
   }
-  return sent;
+  if (sent > 0) return (via: 'mailbox', sent: sent, storeId: null);
+  if (bundle.writable && controlWrite != null) {
+    try {
+      await controlWrite(
+        tomSecretsEnrollFilePath(bundle.group, request.device),
+        Uint8List.fromList(utf8.encode(request.toText())),
+      );
+      return (via: 'control', sent: 1, storeId: null);
+    } on Object {
+      // Nothing took it; sent again later.
+    }
+  }
+  return (via: 'none', sent: 0, storeId: null);
 }
 
 /// **[D]** The group requests of an admin session (protocol.md 6.27,
@@ -1048,8 +1349,40 @@ extension _AdminSessionGroups on _AdminSession {
           } on TomSecretsLocatorException catch (e) {
             return malformed(e.message, 'control');
           }
+          TomSecretsEnrollStore? store;
+          if (m['store'] case final Object given) {
+            if (given is! Map ||
+                given['server'] is! String ||
+                given['client'] is! String ||
+                given['realm'] is! String ||
+                given['serverIdentity'] is! String) {
+              return malformed(
+                'store names server, client, realm and serverIdentity',
+                'store',
+              );
+            }
+            try {
+              // Checked as a realm's address is (tsm: locator rules).
+              TomSecretsService._realmBase(
+                given['server']! as String,
+                given['client']! as String,
+                given['realm']! as String,
+              );
+              store = (
+                server: Uri.parse(given['server']! as String),
+                identity: base64.decode(given['serverIdentity']! as String),
+                client: given['client']! as String,
+                realm: given['realm']! as String,
+              );
+            } on TomSecretsSaveException catch (e) {
+              return malformed(e.message, 'store');
+            } on FormatException {
+              return malformed('serverIdentity is base64', 'store');
+            }
+          }
           final version = await service.createGroup(
             group! as String,
+            store: store,
             control: checked,
             layout: m['layout'] == null
                 ? null

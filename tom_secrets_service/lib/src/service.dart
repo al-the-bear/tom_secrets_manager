@@ -66,7 +66,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.82.0';
+const String tomSecretsServiceVersion = '0.83.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2373,6 +2373,10 @@ final class TomSecretsService
   /// **[D]** When this member last sent its enrollment request again.
   DateTime? _enrollmentResent;
 
+  /// When this machine last asked the tsm server after its enrollment
+  /// request (protocol.md 6.27).
+  DateTime? _enrollmentPolled;
+
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
   String? _hostKeysRevision;
@@ -2599,6 +2603,10 @@ final class TomSecretsService
         'version': ?_hostKeys?.version,
       };
       log.info('host_keys_unavailable', {'reason': reason});
+      // A machine still enrolling (protocol.md 6.27) whose key file is not
+      // there yet, or not where the tsm server will name it: it asks after
+      // its request.
+      if (_hostKeys == null) await _resendEnrollment();
       return false;
     }
   }
@@ -8718,6 +8726,10 @@ final class TomSecretsService
         });
       }
     }
+    // Enrollment requests posted to a tsm server or written into a
+    // writable group's control location (protocol.md 6.27).
+    await _readStoreEnrollments();
+    await _readControlEnrollments();
     final relays = {
       for (final h in servers) ...?_hostMailRelays[h],
       // The groups' relays: their members' mail and enrollment requests.

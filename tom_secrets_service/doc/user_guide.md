@@ -544,12 +544,18 @@ records, its approvers' public keys and the configuration of its vaults
   bundle (`TSM_ENROLL_BUNDLE_FILE`) runs the service executable's
   enrollment mode first (E3). The mode makes the machine's keys, writes
   `bootstrap.yaml` naming the group key file and `enrollment.json` (the
-  bundle's public part and the request), and puts the request into the
-  group's approvers' mailboxes; the token reaches it on standard input
-  only and the service is started without it in its environment. While
-  the group key file has no slot for it, the service sends the request
-  again every hour; once the file opens, `enrollment.json` is deleted. On
-  Linux the enrollment needs the system install, as server mode does.
+  bundle's public part and the request), and sends the request by the
+  first way the bundle gives: the group's tsm server (`POST /v1/enroll`,
+  its id kept in `enrollment.json`), else the approvers' relay
+  mailboxes; the token reaches it on standard input only and the service
+  is started without it in its environment. While the group key file has
+  no slot for it, or cannot be read yet, the service asks the tsm server
+  after the request (at most once a minute: approved, it reads the key
+  file where the server names it; refused, it stops; expired, it posts
+  again) or sends the request again every hour, for a writable group also
+  into its control location (`enroll/<group>/<device>.json`); once the
+  file opens, `enrollment.json` is deleted. On Linux the enrollment needs
+  the system install, as server mode does.
 
 ### Process hardening a server needs
 

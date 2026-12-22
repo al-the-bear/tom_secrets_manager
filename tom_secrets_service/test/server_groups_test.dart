@@ -335,7 +335,8 @@ void main() {
         relayFor: (relay, t) => mailbox.client(relay, t),
         now: DateTime.now().toUtc(),
       );
-      expect(sent, 1);
+      expect(sent.sent, 1);
+      expect(sent.via, 'mailbox');
       final events = <Map<String, Object?>>[];
       final sub = adminA.events.listen(events.add);
       addTearDown(sub.cancel);

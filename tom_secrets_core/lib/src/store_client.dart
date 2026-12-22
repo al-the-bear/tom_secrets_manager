@@ -418,6 +418,91 @@ final class TomSecretsStoreClient {
     http: _http,
   );
 
+  /// **[D]** Posts the enrollment request [request] (its JSON) for
+  /// [client]/[realm] (`POST /v1/enroll`, protocol.md 6.27), after the
+  /// server proved its pinned identity key: answers `{id, state}`.
+  Future<({String id, String state})> enroll(
+    Map<String, Object?> request, {
+    required String client,
+    required String realm,
+  }) async {
+    await _proveIdentity();
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/enroll'),
+      body: {
+        'op': 'enroll.request',
+        'request': request,
+        'client': client,
+        'realm': realm,
+      },
+      http: _http,
+    );
+    return (id: '${answer['id']}', state: '${answer['state']}');
+  }
+
+  /// **[D]** Where the enrollment request [id] stands (`POST
+  /// /v1/enroll/status`): `waiting`, `approved` (with the group key file's
+  /// locator), `refused` or `expired`.
+  Future<({String state, String? groupKeys})> enrollStatus(String id) async {
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/enroll/status'),
+      body: {'op': 'enroll.status', 'id': id},
+      http: _http,
+    );
+    return (
+      state: '${answer['state']}',
+      groupKeys: answer['groupKeys'] as String?,
+    );
+  }
+
+  /// **[D]** The enrollment requests waiting for the client of a client
+  /// admin's [session] (`store.enrollments`): each `{id, realm, request,
+  /// received}`.
+  Future<List<Map<String, Object?>>> enrollments(
+    TomSecretsStoreClientSession session,
+  ) async {
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {
+        'op': 'store.enrollments',
+        'client': session.client,
+        'realm': session.realm,
+      },
+      token: session.token,
+      http: _http,
+    );
+    return [
+      for (final r in (answer['requests'] as List? ?? const []))
+        if (r is Map) r.cast<String, Object?>(),
+    ];
+  }
+
+  /// **[D]** Answers the enrollment request [id] as a client admin
+  /// (`store.enroll.answer`): approved with the group key file's locator
+  /// [groupKeys], or refused.
+  Future<void> enrollAnswer(
+    TomSecretsStoreClientSession session,
+    String id, {
+    required bool approve,
+    String? groupKeys,
+  }) => _request(
+    'POST',
+    address.replace(path: '/v1/store/ops'),
+    body: {
+      'op': 'store.enroll.answer',
+      'client': session.client,
+      'realm': session.realm,
+      'id': id,
+      'decision': approve ? 'approve' : 'refuse',
+      'groupKeys': ?groupKeys,
+    },
+    token: session.token,
+    http: _http,
+  );
+
   /// **[D]** Tells the server this client admin's device holds the
   /// realm's audit up to [upTo].
   Future<void> auditAck(TomSecretsStoreClientSession session, int upTo) =>
