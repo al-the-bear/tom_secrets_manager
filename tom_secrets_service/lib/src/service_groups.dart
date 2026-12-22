@@ -153,16 +153,21 @@ extension TomSecretsServiceGroups on TomSecretsService {
   /// revision read; another writer's file is read again and [change] runs
   /// again. The members' device records follow (the vaults they hold, their
   /// slots in the per-device vaults).
+  ///
+  /// [seed] stands in for the file read (a move writes the file at its new
+  /// place from the old one's content).
   Future<TomSecretsHostKeys> updateGroupKeys(
     String group,
     Future<TomSecretsHostKeys> Function(TomSecretsHostKeys keys) change, {
     bool create = true,
+    TomSecretsHostKeys? seed,
   }) async {
     final record = _groupRecord(group);
     for (var attempt = 0; ; attempt++) {
       final held = await _readGroupKeysOf(group);
       if (held == null && !create) return TomSecretsHostKeys.group(group);
       final base =
+          seed ??
           held?.keys ??
           TomSecretsHostKeys.group(group).withServer(
             TomSecretsHostKeysServer(
@@ -171,8 +176,11 @@ extension TomSecretsServiceGroups on TomSecretsService {
               readOnly: record.readOnly,
             ),
           );
-      final changed = await change(base);
-      if (held != null && identical(changed, base)) return base;
+      var changed = await change(base);
+      if (seed == null && held != null && identical(changed, base)) {
+        return base;
+      }
+      changed = _withGroupVaultTokens(changed);
       final next = changed.withApprovers(
         await _withSelfApprover(changed.approvers),
       );
@@ -208,6 +216,26 @@ extension TomSecretsServiceGroups on TomSecretsService {
       });
       return sealed.keys;
     }
+  }
+
+  /// [keys] with each vault's GitHub token as the primary lists it, or
+  /// without it once every active member reads with its own token
+  /// (protocol.md 6.28): a member added without one brings them back.
+  TomSecretsHostKeys _withGroupVaultTokens(TomSecretsHostKeys keys) {
+    final primary = _vaults.primary;
+    if (primary == null) return keys;
+    final listed = {
+      for (final k in TomSecretsPrimaryVaults(primary.file).list()) k.name: k,
+    };
+    var next = keys;
+    for (final v in keys.vaults) {
+      final had = v.keys;
+      final entry = listed[v.name];
+      if (v.removed || had == null || entry == null) continue;
+      final want = TomSecretsService._servedFor(next, entry);
+      if (had.githubToken != want.githubToken) next = next.withVault(want);
+    }
+    return next;
   }
 
   /// The members' device records after [written]: each active member holds
@@ -268,6 +296,16 @@ extension TomSecretsServiceGroups on TomSecretsService {
           for (final v in keys?.served ?? const <TomSecretsVaultKeys>[]) v.name,
         ],
         'policy': ?keys?.policy?['id'],
+        'layout': ?g.layout?.wireName,
+        'readOnly': g.readOnly,
+        // What a member's own token must reach (protocol.md 6.28).
+        'tokenRepositories': TomSecretsService._serverTokenRepositories(
+          keys ?? TomSecretsHostKeys.group(g.group),
+          g.control,
+        ),
+        // A move of its key file in progress (protocol.md 6.28).
+        if (g.movedFrom case final from?)
+          'move': {'from': from, 'followed': g.followed},
       });
     }
     return out;
@@ -392,8 +430,278 @@ extension TomSecretsServiceGroups on TomSecretsService {
           'addedBy': m.addedBy,
           'state': m.state,
           'versions': m.versions,
+          // Its own token's reach, never the token (protocol.md 6.28).
+          'token': ?m.token?.reach(),
         },
     ];
+  }
+
+  /// `group.member.token.set` (protocol.md 6.28): checks the member
+  /// [device]'s own fine-grained [token] (`tsm-<device>`) against the
+  /// repositories of [group]'s vaults and control location, as
+  /// `host.token.set` checks a server's, then writes it into the group key
+  /// file sealed to that member's slot alone (`members[].token`); once every
+  /// active member has one, the vault entries carry no token of the
+  /// primary's list. A null [token] removes it. With [check] nothing is
+  /// written. Answers `{version?, repositories, readOnly, expires?,
+  /// beyond?}`. Throws as [TomSecretsService.setServerToken] does;
+  /// `not_found` / `device` for no active member, `malformed` / `control`
+  /// for a group whose key file is beside the primary.
+  Future<Map<String, Object?>> setGroupMemberToken(
+    String group,
+    String device,
+    String? token, {
+    bool allowWrite = false,
+    bool check = false,
+  }) async {
+    final record = _groupRecord(group);
+    if (record.control == null) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'the group $group keeps its key file beside the primary vault: move '
+            'it first, a member\'s own token never reaches the primary',
+        reason: 'control',
+      );
+    }
+    final held = await _readGroupKeysOf(group);
+    final member = held?.keys.member(device);
+    if (held == null || member == null || !member.active) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$device is no active member of $group',
+        reason: 'device',
+      );
+    }
+    if (token == null) {
+      final written = await updateGroupKeys(
+        group,
+        (k) async => k.member(device)?.token == null
+            ? k
+            : k.withMemberToken(device, null),
+        create: false,
+      );
+      log.info('member_token_removed', {'group': group, 'device': device});
+      return {'version': written.version};
+    }
+    final checked = await _checkOwnToken(
+      token,
+      expected: TomSecretsService._serverTokenRepositories(
+        held.keys,
+        record.control,
+      ),
+      readOnlyServer: record.readOnly,
+      allowWrite: allowWrite,
+    );
+    if (check) return checked.answer;
+    final sealed = await TomSecretsGroupMemberToken.seal(
+      checked.token,
+      slotKey: member.slotKey,
+      set: now,
+    );
+    final written = await updateGroupKeys(group, (k) async {
+      final m = k.member(device);
+      if (m == null || !m.active) {
+        throw TomSecretsSaveException(
+          'not_found',
+          '$device is no active member of $group',
+          reason: 'device',
+        );
+      }
+      return k.withMemberToken(device, sealed);
+    }, create: false);
+    log.info('member_token_set', {
+      'group': group,
+      'device': device,
+      'repositories': checked.token.repositories.length,
+      'readOnly': checked.token.readOnly,
+    });
+    return {'version': written.version, ...checked.answer};
+  }
+
+  /// `group.control.move` (protocol.md 6.28): [group]'s key file moves to
+  /// [control] laid out as [layout], as a server's does
+  /// ([TomSecretsService.moveControl]): the file is written at the new
+  /// place first (one version above the pointer), the group's record names
+  /// the new place and the old file (`movedFrom`), and the old file
+  /// becomes the pointer `moved`, sealed to every active member, which
+  /// each follows at its next fetch. The pointer is deleted once every
+  /// active member reported the new place ([memberFollowedGroupControl]).
+  /// Refused while a member's own token does not reach the new control
+  /// repository (`token_missing_repository`, the members named). Answers
+  /// the new file's version.
+  Future<int> moveGroupControl(
+    String group,
+    String control,
+    TomSecretsServerLayout layout,
+  ) async {
+    final record = _groupRecord(group);
+    final String target;
+    try {
+      target = tomSecretsCheckControlLocation(control);
+      tomSecretsControlKeyFileLocator(target, tomSecretsGroupHost(group));
+    } on Object catch (e) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'no control location: $e',
+        reason: 'control',
+      );
+    }
+    if (layout == TomSecretsServerLayout.besidePrimary ||
+        _inPrimaryRepository(target)) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'a control location is never in the primary vault\'s repository',
+        reason: 'control',
+      );
+    }
+    final held = await _readGroupKeysOf(group);
+    if (record.control == target && record.layout == layout) {
+      return held?.keys.version ?? 0;
+    }
+    TomSecretsHostKeys withSection(TomSecretsHostKeys k) => k.withServer(
+      (k.server ??
+              TomSecretsHostKeysServer(
+                control: record.control,
+                layout: record.layout,
+                readOnly: record.readOnly,
+              ))
+          .copyWith(control: target, layout: layout),
+    );
+    final groups = _groups();
+    if (held == null || record.control == target) {
+      // No file yet, or the same place in another layout: the record and
+      // the file's section only.
+      groups.put(record.copyWith(control: target, layout: layout));
+      await savePrimary();
+      if (held == null) return 0;
+      return (await updateGroupKeys(
+        group,
+        (k) async => withSection(k),
+      )).version;
+    }
+    // Every member's own token reaches the new control repository.
+    final repository = tomSecretsControlRepository(target);
+    if (repository != null) {
+      final short = [
+        for (final m in held.keys.activeMembers)
+          if (m.token case final t? when !t.repositories.contains(repository))
+            m.device,
+      ];
+      if (short.isNotEmpty) {
+        throw TomSecretsServerTokenException(
+          'token_missing_repository',
+          'the own tokens of ${short.join(', ')} do not reach $repository: '
+              'set them again with that repository first',
+          repositories: [repository],
+          members: short,
+        );
+      }
+    }
+    final oldLocator = _groupKeyFileLocator(group);
+    final oldRoot = _groupControlRoot(group);
+    groups.put(
+      record.copyWith(
+        control: target,
+        layout: layout,
+        // A move begun before and not finished keeps its first old place.
+        movedFrom: record.movedFrom ?? oldLocator,
+        followed: const [],
+      ),
+    );
+    await savePrimary();
+    final newLocator = _groupKeyFileLocator(group);
+    // 1. The file at the new place, one version above the pointer.
+    final written = await updateGroupKeys(
+      group,
+      (k) async => withSection(k),
+      seed: held.keys.withoutPointer().atVersion(held.keys.version + 1),
+    );
+    // 2. The pointer at the old place, sealed to the members.
+    final pointer = await tomSecretsSealGroupKeys(
+      held.keys
+          .pointerTo(newLocator)
+          .withApprovers(await _withSelfApprover(held.keys.approvers)),
+      writer: trust.device,
+      signer: await trust.approverKey(),
+      written: now,
+    );
+    try {
+      await _serial(
+        () => _vaults.writeBesidePrimary(
+          tomSecretsGroupKeysPath(group),
+          pointer.file,
+          root: oldRoot,
+        ),
+      );
+    } on TomSecretsSaveException catch (e) {
+      throw TomSecretsSaveException(
+        'unavailable',
+        'the key file is written at $newLocator, the pointer at the old '
+            'place not: ${e.message}',
+        reason: 'control',
+      );
+    }
+    log.info('group_control_moved', {
+      'group': group,
+      'layout': layout.wireName,
+      'version': written.version,
+    });
+    return written.version;
+  }
+
+  /// The member [device] reported that it reads its group's key file at the
+  /// control location [location] (its audit's `control_followed`, or
+  /// `hostState.control` over the approval link; protocol.md 6.28). When
+  /// that is where a move of its group went, the member is noted; once
+  /// every active member has, the pointer at the old place is deleted and
+  /// the move is finished.
+  Future<void> memberFollowedGroupControl(
+    String device,
+    String location,
+  ) async {
+    final primary = _vaults.primary;
+    if (primary == null || serverMode) return;
+    final group = TomSecretsDeviceRecords(primary.file).byDevice(device)?.group;
+    if (group == null) return;
+    final record = _groups().of(group);
+    final from = record?.movedFrom;
+    if (record == null || from == null) return;
+    if (tomSecretsControlOfKeyFile(_groupKeyFileLocator(group)) != location) {
+      return;
+    }
+    final followed = {...record.followed, device}.toList()..sort();
+    final keys = (await _readGroupKeysOf(group))?.keys;
+    final waiting = [
+      for (final m in keys?.activeMembers ?? const <TomSecretsGroupMember>[])
+        if (!followed.contains(m.device)) m.device,
+    ];
+    if (waiting.isNotEmpty) {
+      if (followed.length != record.followed.length) {
+        _groups().put(record.copyWith(followed: followed));
+        await savePrimary();
+      }
+      return;
+    }
+    try {
+      await _serial(
+        () => _vaults.writeBesidePrimary(
+          tomSecretsGroupKeysPath(group),
+          null,
+          root: tomSecretsServerRootLocator(from),
+        ),
+      );
+    } on TomSecretsSaveException catch (e) {
+      log.info('control_old_place_unreachable', {
+        'group': group,
+        'kind': e.kind,
+      });
+      _groups().put(record.copyWith(followed: followed));
+      await savePrimary();
+      return;
+    }
+    _groups().put(record.copyWith(movedFrom: null, followed: const []));
+    await savePrimary();
+    log.info('group_control_move_finished', {'group': group});
   }
 
   /// `group.token.create` (protocol.md 6.27): a token for [group] that
@@ -1276,7 +1584,8 @@ Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
 /// **[D]** The group requests of an admin session (protocol.md 6.27,
 /// 6.28): `groups.list`, `group.create`, `group.vaults.set`,
 /// `group.members`, `group.member.remove`, `group.token.create`,
-/// `group.bundle`, `group.enrollments`, `group.enroll.answer`.
+/// `group.bundle`, `group.enrollments`, `group.enroll.answer`,
+/// `group.member.token.set`, `group.control.move`.
 extension _AdminSessionGroups on _AdminSession {
   Future<void> _groupRequest(int id, String op, Map<String, Object?> m) async {
     final service = this.service;
@@ -1307,6 +1616,7 @@ extension _AdminSessionGroups on _AdminSession {
           'group.vaults.set',
           'group.token.create',
           'group.member.remove',
+          'group.control.move',
         }.contains(op) &&
         !await _passwordProven(id, op, m, typed: op == 'group.member.remove')) {
       return;
@@ -1478,6 +1788,70 @@ extension _AdminSessionGroups on _AdminSession {
             'id': id,
             'requests': service.pendingEnrollments(group as String?),
           });
+        // [D] A member's own token (protocol.md 6.28), sealed under the
+        // bundle key; a check alone answers what it found.
+        case 'group.member.token.set':
+          final device = m['device'];
+          if (device is! String ||
+              (m['allowWrite'] != null && m['allowWrite'] is! bool) ||
+              (m['check'] != null && m['check'] is! bool) ||
+              (m['clear'] != null && m['clear'] is! bool)) {
+            return malformed(
+              'group.member.token.set names a device and a token',
+              'device',
+            );
+          }
+          final clear = m['clear'] == true;
+          String? token;
+          if (!clear) {
+            final key = _bundleKey;
+            if (key == null) {
+              connection.sendError(id, 'denied', 'the token is sealed', {
+                'reason': 'not_sealed',
+              });
+              return;
+            }
+            final sealed = await _sealedField(id, key, op, 'token', m);
+            if (sealed == null) return;
+            token = utf8.decode(sealed).trim();
+            sealed.fillRange(0, sealed.length, 0);
+          }
+          final check = m['check'] == true && !clear;
+          if (!check && !isApp && !await _passwordProven(id, op, m)) return;
+          try {
+            final answer = await service.setGroupMemberToken(
+              group! as String,
+              device,
+              token,
+              allowWrite: m['allowWrite'] == true,
+              check: check,
+            );
+            connection.send({'op': 'ok', 'id': id, ...answer});
+          } on TomSecretsTokenCheckException catch (e) {
+            if (e.problem == TomSecretsTokenProblem.unreachable) {
+              connection.sendError(id, 'offline', e.message);
+            } else {
+              connection.sendError(id, 'denied', e.message, {
+                'reason': e.reason,
+              });
+            }
+          }
+        // [D] The group's key file moved (protocol.md 6.28).
+        case 'group.control.move':
+          final control = m['control'];
+          final layout = TomSecretsServerLayout.of(m['layout'] as String?);
+          if (control is! String || layout == null) {
+            return malformed(
+              'group.control.move names a control location and a layout',
+              'control',
+            );
+          }
+          final version = await service.moveGroupControl(
+            group! as String,
+            control,
+            layout,
+          );
+          connection.send({'op': 'ok', 'id': id, 'version': version});
         case 'group.enroll.answer':
           final request = m['request'];
           final decision = m['decision'];
@@ -1497,6 +1871,13 @@ extension _AdminSessionGroups on _AdminSession {
       }
     } on TomSecretsSaveException catch (e) {
       connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
+    } on TomSecretsServerTokenException catch (e) {
+      connection.sendError(id, 'malformed', e.message, {
+        'reason': 'token',
+        'problem': e.problem,
+        if (e.repositories.isNotEmpty) 'repositories': e.repositories,
+        if (e.members.isNotEmpty) 'members': e.members,
+      });
     } on TomSecretsHostKeysException catch (e) {
       connection.sendError(id, 'denied', e.message, {
         'reason': 'host_keys',

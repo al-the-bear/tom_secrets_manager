@@ -264,6 +264,7 @@ final class TomSecretsServerTokenException implements Exception {
     this.problem,
     this.message, {
     this.repositories = const [],
+    this.members = const [],
   });
 
   /// The problem, `details.problem`.
@@ -274,6 +275,10 @@ final class TomSecretsServerTokenException implements Exception {
 
   /// The repositories it is about, `details.repositories`.
   final List<String> repositories;
+
+  /// **[D]** The group members whose own tokens it is about,
+  /// `details.members` (protocol.md 6.28).
+  final List<String> members;
 
   @override
   String toString() => 'TomSecretsServerTokenException($problem): $message';

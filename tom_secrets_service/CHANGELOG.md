@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.84.0
+
+- **[D]** A group member's own token (protocol.md 6.28):
+  `group.member.token.set` checks it as `host.token.set` checks a
+  server's and seals it to that member in the group key file; the member
+  reads with it first and shows its reach in `status.control`; the vault
+  entries carry no token of the primary's list once every active member
+  has one. `group.members` names each member's token reach; the
+  reminders (`server_token`) and the compromise report name the member's
+  token.
+- **[D]** `group.control.move` moves a group's key file to another control
+  location: the file at the new place, a pointer at the old one sealed to
+  the members, who follow it at their next fetch and report the new place
+  in their audit (`control_followed`) or over the link; the pointer is
+  deleted once every active member did. Refused while a member's own
+  token does not reach the new control repository. `groups.list` names
+  the layout, `readOnly`, `tokenRepositories` and a move in progress.
+- A server that follows its moved key file records `control_followed` in
+  its audit.
+
 ## 0.83.0
 
 - **[D]** An enrollment request goes by the first way the bundle gives

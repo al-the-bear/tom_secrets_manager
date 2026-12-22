@@ -1738,6 +1738,23 @@ records). What it protects and what it does not:
 - **Grants for the group.** A lasting answer "for every member of
   `<group>`" holds on every member and is always pinned by the program's
   hash; without it, a grant holds for the member that asked.
+- **A member's own token** is sealed to that member's slot alone (an
+  `age` package inside the signed file), so the other members and the
+  approvers read only its reach. It is checked as a server's is: it reaches
+  the group's repositories and never the primary's, and for a read-only
+  group it cannot write unless taken anyway. Once every member has one, the
+  file carries none of the primary list's tokens, so a member taken over
+  holds only its own token, which its report names for deletion.
+- **A moved key file** leaves at the old place a pointer: the new locator,
+  signed with the file, sealed to the members and the approvers, holding
+  no vault and no member token. A member follows it only to a file of its
+  own group that opens with its slot under the approvers it trusts, one
+  step only; a forged pointer cannot be signed, and a pointer to another
+  place gives a member nothing it would accept.
+- **Older key files.** A key file signed before a field was added to its
+  signed fields is accepted in that older form only while it holds none of
+  the added fields, so an added field (a pointer, a server section) cannot
+  be slipped under an older signature.
 
 **Enrollment** (protocol.md 6.27) is how a machine joins. It makes its own
 identity, approver and slot keys; its request is signed with its new

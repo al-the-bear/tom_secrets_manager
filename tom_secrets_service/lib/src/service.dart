@@ -66,7 +66,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.83.0';
+const String tomSecretsServiceVersion = '0.84.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2615,6 +2615,14 @@ final class TomSecretsService
   /// before its `bootstrap.yaml` is read again; null when it never moved.
   String? _movedHostKeys;
 
+  /// A group member's own token, opened from its member entry.
+  TomSecretsServerToken? _memberToken;
+
+  /// The token this server reads with (protocol.md 6.14, 6.28): a group
+  /// member's own, else its key file's.
+  TomSecretsServerToken? get _ownServerToken =>
+      (_hostKeys?.isGroup ?? false) ? _memberToken : _hostKeys?.server?.token;
+
   /// Server mode: the locator of this server's key file, where its control
   /// files are (`bootstrap.yaml`'s `host_keys:`, or the place a pointer
   /// moved it to); null outside server mode.
@@ -2639,7 +2647,7 @@ final class TomSecretsService
         if (!_unreachableRelays.contains(r.relay)) 'relay',
       if (!readOnly) 'control',
     }.toList();
-    final token = server?.token;
+    final token = _ownServerToken;
     final warnings = [
       if (layout == TomSecretsServerLayout.besidePrimary)
         'control_beside_primary',
@@ -2828,7 +2836,8 @@ final class TomSecretsService
   }
 
   /// The key file held is the pointer its approver left at the old place
-  /// (protocol.md 6.14): the file at the new place is read and checked with
+  /// (protocol.md 6.14; a group's, 6.28): the file at the new place is read
+  /// and checked with
   /// this server's slot key under the approvers it recorded, `bootstrap.yaml`
   /// names it from now on, the control files are read and written there,
   /// and the approvers are told (`hostState.control`). A new place that
@@ -2837,8 +2846,11 @@ final class TomSecretsService
   Future<void> _followMovedHostKeys() async {
     final target = _hostKeys?.moved;
     if (target == null) return;
-    if (memberGroup != null ||
-        !target.endsWith('/${tomSecretsHostKeysPath(config.host)}')) {
+    final group = memberGroup;
+    final own = group == null
+        ? tomSecretsHostKeysPath(config.host)
+        : tomSecretsGroupKeysPath(group);
+    if (!target.endsWith('/$own')) {
       throw TomSecretsHostKeysException(
         'malformed',
         'the pointer names $target, not this host\'s key file',
@@ -2879,6 +2891,17 @@ final class TomSecretsService
       }
     }
     log.info('control_followed', {'version': _hostKeys!.version});
+    // Its approvers learn the new place from its audit too (a member of a
+    // group reaches them by relay; protocol.md 6.28).
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'service'},
+        refs: [tomSecretsControlOfKeyFile(target)],
+        outcome: 'control_followed',
+      ),
+    );
   }
 
   /// Opens the key file [bytes] read at [revision] and takes it
@@ -2913,6 +2936,16 @@ final class TomSecretsService
           rethrow;
         }
         keys = await open();
+      }
+      // A group member's own token (protocol.md 6.28), sealed to its slot.
+      _memberToken = null;
+      final sealedToken = keys.member(config.host)?.token;
+      if (keys.isGroup && sealedToken != null) {
+        try {
+          _memberToken = await sealedToken.open(slot);
+        } on TomSecretsHostKeysException catch (e) {
+          log.info('member_token_unreadable', {'reason': e.reason});
+        }
       }
     } finally {
       slot.dispose();
@@ -3515,7 +3548,7 @@ final class TomSecretsService
       // The key file's first: its approvers keep it current (a renewed
       // token, protocol.md 6.10); the pairing's token until it names one.
       // Its own token first (protocol.md 6.14): one per server machine.
-      final own = _hostKeys?.server?.token;
+      final own = _ownServerToken;
       if (own != null) return own.token;
       for (final keys in _hostKeys?.served ?? const <TomSecretsVaultKeys>[]) {
         final at = TomSecretsVaultLocator.parse(keys.locator);
@@ -3711,8 +3744,8 @@ final class TomSecretsService
       // server; on the server itself, its own.
       for (final MapEntry(key: server, value: token) in {
         ..._hostServerTokens,
-        if (serverMode && _hostKeys?.server?.token != null)
-          config.host: _hostKeys!.server!.token!,
+        if (serverMode && _ownServerToken != null)
+          config.host: _ownServerToken!,
       }.entries)
         if (token.expires != null)
           TomSecretsKeyDate(
@@ -5180,6 +5213,10 @@ final class TomSecretsService
     if (primary == null || serverMode) return;
     final records = TomSecretsDeviceRecords(primary.file);
     final record = records.byDevice(host);
+    // A group member: its group's move (protocol.md 6.28).
+    if (record?.group != null) {
+      return memberFollowedGroupControl(host, location);
+    }
     final from = record?.controlMovedFrom;
     if (record == null || from == null || record.control != location) return;
     final oldRoot = tomSecretsServerRootLocator(from);
@@ -5662,6 +5699,48 @@ final class TomSecretsService
       expected = _serverTokenRepositories(keys, record.control);
       readOnlyServer = readOnly ?? _serverSectionOf(keys).readOnly;
     }
+    final checked = await _checkOwnToken(
+      token,
+      expected: expected,
+      readOnlyServer: readOnlyServer,
+      allowWrite: allowWrite,
+    );
+    final answer = checked.answer;
+    if (check) return answer;
+    final written = await updateServerKeys(host, (keys) async {
+      var next = keys.withServer(
+        _serverSectionOf(keys).copyWith(token: checked.token),
+      );
+      // The primary's tokens leave its vault entries.
+      for (final v in next.vaults) {
+        final k = v.keys;
+        if (k != null && k.githubToken != null) {
+          next = next.withVault(_servedFor(next, k));
+        }
+      }
+      return next;
+    });
+    log.info('server_token_set', {
+      'host': host,
+      'repositories': checked.token.repositories.length,
+      'readOnly': checked.token.readOnly,
+    });
+    return {'version': written.version, ...answer};
+  }
+
+  /// Checks a server's or a group member's own [token] (protocol.md 6.14,
+  /// 6.28): it reaches every one of [expected], never the primary's
+  /// repository, and writes only when the server may ([readOnlyServer],
+  /// [allowWrite]). Answers the token with its reach and the answer's
+  /// fields. Throws [TomSecretsServerTokenException] and
+  /// [TomSecretsTokenCheckException].
+  Future<({TomSecretsServerToken token, Map<String, Object?> answer})>
+  _checkOwnToken(
+    String token, {
+    required List<String> expected,
+    required bool readOnlyServer,
+    required bool allowWrite,
+  }) async {
     final own = TomSecretsVaultLocator.parse(_primaryLocator);
     final primaryRepository = own is TomSecretsGitHubLocator
         ? own.repositorySlug
@@ -5710,45 +5789,32 @@ final class TomSecretsService
       'expires': ?reach.expires?.toUtc().toIso8601String(),
       if (reach.beyond.isNotEmpty) 'beyond': reach.beyond,
     };
-    if (check) return answer;
-    final written = await updateServerKeys(host, (keys) async {
-      var next = keys.withServer(
-        _serverSectionOf(keys).copyWith(
-          token: TomSecretsServerToken(
-            token: token,
-            expires: reach.expires,
-            readOnly: !reach.writes,
-            writes: reach.writes && readOnlyServer,
-            repositories: reach.reached,
-          ),
-        ),
-      );
-      // The primary's tokens leave its vault entries.
-      for (final v in next.vaults) {
-        final k = v.keys;
-        if (k != null && k.githubToken != null) {
-          next = next.withVault(_servedFor(next, k));
-        }
-      }
-      return next;
-    });
-    log.info('server_token_set', {
-      'host': host,
-      'repositories': reach.reached.length,
-      'readOnly': !reach.writes,
-    });
-    return {'version': written.version, ...answer};
+    return (
+      token: TomSecretsServerToken(
+        token: token,
+        expires: reach.expires,
+        readOnly: !reach.writes,
+        writes: reach.writes && readOnlyServer,
+        repositories: reach.reached,
+      ),
+      answer: answer,
+    );
   }
 
   /// [keys] as the key file [file] serves them: without the GitHub token
-  /// of the primary's list when the server has a token of its own
-  /// (protocol.md 6.14: an approver's token, which reaches the primary, is
-  /// never given to a server).
+  /// of the primary's list when the server has a token of its own, or
+  /// every active member of a group has one (protocol.md 6.14, 6.28: an
+  /// approver's token, which reaches the primary, is never given to a
+  /// server).
   static TomSecretsVaultKeys _servedFor(
     TomSecretsHostKeys file,
     TomSecretsVaultKeys keys,
   ) {
-    if (file.server?.token == null || keys.githubToken == null) return keys;
+    final members = file.activeMembers;
+    final ownTokens =
+        file.server?.token != null ||
+        (members.isNotEmpty && members.every((m) => m.token != null));
+    if (!ownTokens || keys.githubToken == null) return keys;
     return TomSecretsVaultKeys(
       name: keys.name,
       locator: keys.locator,
@@ -8678,6 +8744,15 @@ final class TomSecretsService
     } else {
       _hostServerTokens[host] = token;
     }
+    // A group's members, each with its own token (protocol.md 6.28).
+    for (final m in keys.members) {
+      final own = m.token;
+      if (own == null || !m.active) {
+        _hostServerTokens.remove(m.device);
+      } else {
+        _hostServerTokens[m.device] = own.reachToken();
+      }
+    }
     _hostMailRelays[host] = {
       for (final r
           in keys.server?.relays ?? const <TomSecretsServerRelayGrant>[])
@@ -9241,6 +9316,17 @@ final class TomSecretsService
       _hostHardening.remove(host);
     }
     if (taken.brokeNow) await _auditAlerts();
+    // A group member reports the new place of a moved key file (6.28).
+    if (!taken.brokeNow && _groupOfServer(host) != null) {
+      for (final e in entries) {
+        if (e.record case {
+          'outcome': 'control_followed',
+          'refs': [final String location, ...],
+        }) {
+          await memberFollowedGroupControl(host, location);
+        }
+      }
+    }
     return taken;
   }
 
@@ -15659,7 +15745,9 @@ final class _AdminSession {
           'group.token.create' ||
           'group.bundle' ||
           'group.enrollments' ||
-          'group.enroll.answer':
+          'group.enroll.answer' ||
+          'group.member.token.set' ||
+          'group.control.move':
         await _groupRequest(id, op, m);
       case 'host.keys.get' || 'host.keys.set':
         final host = m['host'];

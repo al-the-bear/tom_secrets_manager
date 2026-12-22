@@ -537,6 +537,15 @@ records, its approvers' public keys and the configuration of its vaults
   file; until an approver added the member, it is `refused` with
   `no_slot` and the service serves nothing. A member removed from the
   group, or declared compromised, gets `no_slot` from then on.
+  A member may read with a token of its own (`tsm-<device>`, set with
+  `group.member.token.set` on an approver and checked like a server's):
+  sealed to its slot alone in its member entry, used before any other
+  token, its reach in `status.control.token`. When the group key file
+  moves (`group.control.move`), the old file is a pointer: the member
+  follows it at its next fetch as a server does (its `bootstrap.yaml`
+  names the new place) and records `control_followed` in its audit,
+  which tells its approvers it has moved; the pointer is deleted once
+  every member has.
 - **Enrollment** (protocol.md 6.27) sets a machine up as a group member
   without a person logging in to pair it: `tsm enroll --request` writes a
   request an approver admits (E2), or `tsm start` with an enrollment
