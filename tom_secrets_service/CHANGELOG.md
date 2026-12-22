@@ -2,6 +2,8 @@
 
 ## 0.82.0
 
+- On `tom_secrets_core` 0.6.0.
+
 - **[D]** Server groups (protocol.md 6.28): `groups.list`, `group.create`
   (control location, vaults, read-only, relays), `group.vaults.set`,
   `group.members`, `group.member.remove` (a device change), `group.bundle`;

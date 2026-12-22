@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.5.7
+## 0.6.0
+
+- A `serverMail` has the kind `enroll` (`TomSecretsServerMailKind.enroll`): a
+  switch over the kinds needs a case for it.
 
 - **[D]** Server groups and enrollment (protocol.md 6.27, 6.28):
   - the enrollment token (`TomSecretsEnrollToken`: generated, parsed, its
