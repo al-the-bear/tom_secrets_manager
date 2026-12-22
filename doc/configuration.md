@@ -670,6 +670,9 @@ for `tsm uninstall`).
 | `TSM_SERVICE` | `tsm`, the app | the service executable to start, and one an admin expects to answer on the admin endpoint (protocol.md 6.0) | `tom_secrets_service` beside `tsm` or in the app's `tsm/bin` |
 | `TSM_LOGIN_ITEM` | the desktop app | `off`: a development run; no login item is registered, an old one is removed | on |
 | `TSM_RELAY_CONFIG` | the relay server | its configuration file | `config=` argument, else `./relay.yaml` |
+| `TSM_OBJECT_ACCESS_KEY_ID`, `TSM_OBJECT_SECRET_ACCESS_KEY` | `tom_secrets_relay storage object-keys` | the realms' bucket's access keys it seals into the secret store (`--access-key-id-env`, `--secret-env` name others) | — |
+| `TSM_BACKUP_ACCESS_KEY_ID`, `TSM_BACKUP_SECRET_ACCESS_KEY` | `tom_secrets_relay storage backup-keys`, `restore object:…` | the backup bucket's access keys: sealed into the secret store, or read by a restore on a new host | — |
+| `TSM_BACKUP_GIT_TOKEN` | `tom_secrets_relay storage backup-git-token`, `restore git:https://…` | the token of a `git:` backup target's remote | — |
 | `TSM_NOW` | the compaction script in each vault repository | the clock in epoch seconds, for tests | the current time |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
@@ -706,6 +709,8 @@ those.
 | --- | --- | --- |
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
+| `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`ci.sh :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
+| `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release`, `ci.ps1 :signing` | the Windows signing properties (below) |
 | `TSM_DEMO_VAULT_TOKEN` | `tom_secrets_desktop/tool/demo_vault.dart` | the GitHub token the public demo vault carries, written into it when it is created or reset: a fine-grained token for `al-the-bear/tom_tsm_demo_vault` alone (contents read and write), kept outside every repository |
 | `TSM_DEB_REVISION` | `ci.sh :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
@@ -861,8 +866,10 @@ top-level sections.
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
 | `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
 | `store.watchSeconds` | int | 60 | **[D]** how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
-| `store.backupDirectory` | path | `backups` beside the store's folder | **[D]** where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group |
+| `store.backupDirectory` | path | `backups` beside the store's folder | **[D]** where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): a folder the server makes gets mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group; a folder that exists (a volume's root) keeps its mode |
 | `store.backupKeep` | int | 7 | **[D]** how many exports the backup folder keeps; the oldest go after each backup |
+| `store.backupRecipients` | list of `age1pq1…` | none | **[D]** the owner's backup recipients a sealed backup (B3, `backup --sealed`) is sealed to: hybrid recipients only (`tom_secrets_relay backup keygen` makes an identity and prints its recipient) |
+| `store.backupObject` | map | none | **[D]** the bucket service `backup --to object:<bucket>/<prefix>` writes to and `restore object:…` reads from: `endpoint`, `region`, `pathStyle`, `credentials` (`keys`: sealed with `tom_secrets_relay storage backup-keys`, or `TSM_BACKUP_ACCESS_KEY_ID` / `TSM_BACKUP_SECRET_ACCESS_KEY` for a restore; `role`; `gcp`); the bucket comes from the target |
 | `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
 | `tunnel.token` | text | none | **[D]** an instance token of that relay, which the tunnel registers with |
 | `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
@@ -874,7 +881,8 @@ top-level sections.
 | `keys.kmsRegion` | text | the ARN's, else `AWS_REGION` | **[D]** AWS: the region of the KMS key |
 | `keys.kmsEndpoint` | URL | the provider's | **[D]** AWS and Google: a private endpoint or an emulator in place of the public one |
 | `keys.kmsAlgorithm` | `RSA-OAEP-256`, `RSA-OAEP`, `A256KW` | `RSA-OAEP-256` | **[D]** Azure: the wrapping algorithm (`A256KW` on a Managed HSM) |
-| `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`), its default database (`store.sqlite`, also the audit trail and the block list) with its migration tree (`migrations/`), the audit's anchors (`audit-anchors/`), realms (`clients/<client>/realms/<realm>/`) and uploads |
+| `storage.keysDirectory` | path | `<storage.directory>/keys` | **[D]** the server's key files (identity, owner, link key): several instances of one store take the same set read-only from here (a Kubernetes Secret), made beforehand by `tom_secrets_relay owner show` |
+| `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`, unless `storage.keysDirectory`), its default database (`store.sqlite`, also the audit trail and the block list) with its migration tree (`migrations/`), the audit's anchors (`audit-anchors/`), realms (`clients/<client>/realms/<realm>/`) and uploads |
 | `database.type` | `sqlite`, `mariadb`, `postgresql` | `sqlite` | **[D]** the store's database (protocol.md 6.24): the clients as tenants, the realms, device lists, invitations, used nonces and the secret store; `sqlite` for one instance, `mariadb` or `postgresql` shared by several |
 | `database.databaseName` | text | `store.sqlite` | **[D]** SQLite: the file (relative: in `storage.directory`; `:memory:` for none); MariaDB, PostgreSQL: the database |
 | `database.host`, `database.port`, `database.username`, `database.password` | text, int | none, the engine's port | **[D]** MariaDB, PostgreSQL: where the database is and who the server is there |
@@ -884,7 +892,7 @@ top-level sections.
 | `storage.object.bucket` | text | none | **[D]** the server's own bucket; each realm under `clients/<client>/realms/<realm>/` |
 | `storage.object.region` | text | `us-east-1` | **[D]** the region the signatures name (`auto` for Google Cloud Storage's XML API); not used with `gcp` |
 | `storage.object.pathStyle` | bool | `true` | **[D]** `<endpoint>/<bucket>/<key>` (MinIO); `false`: `<bucket>.<host>/<key>`; not used with `gcp` |
-| `storage.object.credentials` | `keys`, `role` or `gcp` | `keys` | **[D]** `keys`: the access keys kept in the secret store (`tom_secrets_relay storage object-keys`, from `TSM_OBJECT_ACCESS_KEY_ID` and `TSM_OBJECT_SECRET_ACCESS_KEY`); `role`: the AWS role the server runs under (ECS task or EC2 instance); `gcp`: the Google Cloud service account the server runs as (Compute Engine, GKE workload identity, Cloud Run), its OAuth token from the metadata server (`GCE_METADATA_HOST` names another), no key kept |
+| `storage.object.credentials` | `keys`, `role` or `gcp` | `keys` | **[D]** `keys`: the access keys kept in the secret store (`tom_secrets_relay storage object-keys`, from `TSM_OBJECT_ACCESS_KEY_ID` and `TSM_OBJECT_SECRET_ACCESS_KEY`); `role`: the AWS role the server runs under (an ECS task, EKS Pod Identity or an EC2 instance; not IRSA's web identity token); `gcp`: the Google Cloud service account the server runs as (Compute Engine, GKE workload identity, Cloud Run), its OAuth token from the metadata server (`GCE_METADATA_HOST` names another), no key kept |
 
 ```yaml
 port: 47910
