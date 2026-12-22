@@ -35,6 +35,7 @@ import 'enrollment.dart'
 import 'grants.dart';
 import 'outer.dart';
 import 'primary.dart';
+import 'server_mail.dart' show tomSecretsSlotMemberKey, tomSecretsSlotRecipient;
 import 'security_profile.dart';
 import 'waiting_requests.dart' show tomSecretsWaitingPath;
 
@@ -452,6 +453,7 @@ final class TomSecretsGroupMember {
     required this.addedBy,
     this.state = 'active',
     this.versions = const {},
+    this.token,
   });
 
   /// Its name.
@@ -478,11 +480,26 @@ final class TomSecretsGroupMember {
   /// The versions it runs (service, protocol, state).
   final Map<String, Object?> versions;
 
+  /// **[D]** Its own GitHub token (`tsm-<device>`, protocol.md 6.28),
+  /// sealed to its slot key alone, with its reach; null when it reads with
+  /// the token its pairing or bundle gave.
+  final TomSecretsGroupMemberToken? token;
+
   /// Whether the file is sealed to it.
   bool get active => state == 'active';
 
   /// This member in [state].
-  TomSecretsGroupMember withState(String state) => TomSecretsGroupMember(
+  TomSecretsGroupMember withState(String state) =>
+      _copy(state: state, token: token);
+
+  /// **[D]** This member with its own [token] (null: none).
+  TomSecretsGroupMember withToken(TomSecretsGroupMemberToken? token) =>
+      _copy(state: state, token: token);
+
+  TomSecretsGroupMember _copy({
+    required String state,
+    required TomSecretsGroupMemberToken? token,
+  }) => TomSecretsGroupMember(
     device: device,
     identity: identity,
     approverKey: approverKey,
@@ -491,6 +508,7 @@ final class TomSecretsGroupMember {
     addedBy: addedBy,
     state: state,
     versions: versions,
+    token: token,
   );
 
   /// The member as the file (and `groupMembers`) holds it.
@@ -505,6 +523,7 @@ final class TomSecretsGroupMember {
     'addedBy': addedBy,
     'state': state,
     'versions': versions,
+    'token': ?token?.toJson(),
   };
 
   /// The member of [j].
@@ -525,11 +544,136 @@ final class TomSecretsGroupMember {
       addedBy: j['addedBy']! as String,
       state: state,
       versions: (j['versions'] as Map? ?? const {}).cast<String, Object?>(),
+      token: TomSecretsGroupMemberToken.fromJson(j['token']),
     );
   }
 
   @override
   String toString() => 'TomSecretsGroupMember($device, $state)';
+}
+
+/// **[D]** A group member's own GitHub token as the group key file keeps it
+/// (protocol.md 6.28): the token itself in [sealed], an `age` package to
+/// the member's slot key alone (the other members and the approvers cannot
+/// read it), and its reach in the clear for the reminders, the approvers'
+/// screens and the compromise report.
+final class TomSecretsGroupMemberToken {
+  /// The token sealed in [sealed], expiring at [expires], that reached
+  /// [repositories] when it was checked at [set].
+  const TomSecretsGroupMemberToken({
+    required this.sealed,
+    required this.set,
+    this.expires,
+    this.readOnly = true,
+    this.writes = false,
+    this.repositories = const [],
+  });
+
+  /// The token, sealed to the member's slot key.
+  final Uint8List sealed;
+
+  /// When it was set.
+  final DateTime set;
+
+  /// When it expires, or null.
+  final DateTime? expires;
+
+  /// Whether it could not write when it was checked.
+  final bool readOnly;
+
+  /// Whether it can write and was taken anyway for a read-only group.
+  final bool writes;
+
+  /// The repositories it reached when it was checked.
+  final List<String> repositories;
+
+  /// Its reach without the token, as [TomSecretsServerToken.reach] says it.
+  Map<String, Object?> reach() => {
+    'repositories': repositories,
+    'readOnly': readOnly,
+    'expires': ?expires?.toUtc().toIso8601String(),
+  };
+
+  /// Its reach as a [TomSecretsServerToken] whose token is empty (for the
+  /// approvers' reminders and compromise report).
+  TomSecretsServerToken reachToken() => TomSecretsServerToken(
+    token: '',
+    expires: expires,
+    readOnly: readOnly,
+    writes: writes,
+    repositories: repositories,
+  );
+
+  /// The token as the member's record holds it.
+  Map<String, Object?> toJson() => {
+    'sealed': base64.encode(sealed),
+    'set': set.toUtc().toIso8601String(),
+    'expires': ?expires?.toUtc().toIso8601String(),
+    'readOnly': readOnly,
+    if (writes) 'writes': true,
+    if (repositories.isNotEmpty) 'repositories': repositories,
+  };
+
+  /// The token of [json], or null when it is none.
+  static TomSecretsGroupMemberToken? fromJson(Object? json) {
+    if (json is! Map || json['sealed'] is! String || json['set'] is! String) {
+      return null;
+    }
+    return TomSecretsGroupMemberToken(
+      sealed: base64.decode(json['sealed']! as String),
+      set: DateTime.parse(json['set']! as String).toUtc(),
+      expires: json['expires'] is String
+          ? DateTime.tryParse(json['expires']! as String)?.toUtc()
+          : null,
+      readOnly: json['readOnly'] != false,
+      writes: json['writes'] == true,
+      repositories: [
+        for (final r in (json['repositories'] as List? ?? const [])) '$r',
+      ],
+    );
+  }
+
+  /// [token] sealed to the member whose slot key is [slotKey].
+  static Future<TomSecretsGroupMemberToken> seal(
+    TomSecretsServerToken token, {
+    required TomSecretsSlotPublicKey slotKey,
+    required DateTime set,
+  }) async => TomSecretsGroupMemberToken(
+    sealed: await tomSecretsAgeEncrypt(utf8.encode(token.token), [
+      tomSecretsSlotRecipient(slotKey),
+    ]),
+    set: set,
+    expires: token.expires,
+    readOnly: token.readOnly,
+    writes: token.writes,
+    repositories: token.repositories,
+  );
+
+  /// The token, opened with the member's slot key pair [pair]. Throws
+  /// [TomSecretsHostKeysException] (`no_slot`) when it is not this
+  /// member's.
+  Future<TomSecretsServerToken> open(TomSecretsSlotKeyPair pair) async {
+    final me = await tomSecretsSlotMemberKey(pair);
+    try {
+      final plain = await tomSecretsAgeDecrypt(sealed, [
+        TomSecretsAgeHybridIdentity(me),
+      ]);
+      return TomSecretsServerToken(
+        token: utf8.decode(plain),
+        expires: expires,
+        readOnly: readOnly,
+        writes: writes,
+        repositories: repositories,
+      );
+    } on Object {
+      throw const TomSecretsHostKeysException(
+        'no_slot',
+        'the member token is sealed to another device',
+      );
+    } finally {
+      me.dispose();
+    }
+  }
 }
 
 /// **[D]** An enrollment token as a group key file records it (protocol.md
@@ -741,6 +885,17 @@ final class TomSecretsHostKeys {
     ],
   );
 
+  /// **[D]** This group's content with the member [device]'s own [token]
+  /// (null: none).
+  TomSecretsHostKeys withMemberToken(
+    String device,
+    TomSecretsGroupMemberToken? token,
+  ) => _copy(
+    members: [
+      for (final m in members) m.device == device ? m.withToken(token) : m,
+    ],
+  );
+
   /// **[D]** This group's content with the token [record] (replacing one of
   /// its id).
   TomSecretsHostKeys withToken(TomSecretsEnrollTokenRecord record) => _copy(
@@ -786,6 +941,9 @@ final class TomSecretsHostKeys {
     approvers: approvers,
     server: server,
     moved: locator,
+    // A group's pointer is sealed to its active members too, without their
+    // own tokens (protocol.md 6.28).
+    members: [for (final m in members) m.withToken(null)],
   );
 
   /// This content at [version] (a move writes the file at its new place
@@ -1070,6 +1228,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
     'approvers': [for (final a in content.approvers) a._toJson()],
     'server': ?content.server?.toJson(),
     'config': content.configYaml ?? '',
+    'moved': ?content.moved,
   };
   final signed = await tomSecretsSignWorkload(
     signer,
@@ -1194,6 +1353,11 @@ Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
       },
       policy: (object['policy'] as Map?)?.cast<String, Object?>(),
       releaseKeys: maps('releaseKeys'),
+      moved: switch (object['moved']) {
+        final String locator => locator,
+        null => null,
+        _ => throw const FormatException('moved is no locator'),
+      },
     );
     keys._checkLimits();
     if ({for (final v in keys.vaults) v.name}.length != keys.vaults.length) {

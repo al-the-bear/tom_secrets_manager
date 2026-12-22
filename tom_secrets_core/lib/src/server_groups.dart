@@ -46,10 +46,13 @@ KdbxGroup? _productChild(KdbxFile file, String name, {bool create = false}) {
   return file.createGroup(parent: product, name: name);
 }
 
+// The default of copyWith's members that may be set to null.
+const Object _keep = Object();
+
 /// **[D]** A server group as the approvers record it: its [control]
 /// location (a folder locator; null beside the primary), [layout],
 /// whether its members are [readOnly] servers, when and by whom it was
-/// created.
+/// created, and a move of its control location in progress.
 final class TomSecretsServerGroup {
   /// The group [group].
   const TomSecretsServerGroup({
@@ -60,6 +63,8 @@ final class TomSecretsServerGroup {
     this.layout,
     this.readOnly = true,
     this.store,
+    this.movedFrom,
+    this.followed = const [],
   });
 
   /// Its id.
@@ -77,6 +82,35 @@ final class TomSecretsServerGroup {
   /// **[D]** The tsm server whose client admins take its machines'
   /// enrollment requests (`POST /v1/enroll`, protocol.md 6.27), or null.
   final TomSecretsEnrollStore? store;
+
+  /// **[D]** While its control location moves (protocol.md 6.28): the
+  /// group key file's old locator, where a pointer to the new one waits
+  /// until every active member reported the new place; else null.
+  final String? movedFrom;
+
+  /// **[D]** The members that reported the new place of a move in
+  /// progress.
+  final List<String> followed;
+
+  /// This record with [control], [layout], [movedFrom] and [followed].
+  TomSecretsServerGroup copyWith({
+    String? control,
+    TomSecretsServerLayout? layout,
+    Object? movedFrom = _keep,
+    List<String>? followed,
+  }) => TomSecretsServerGroup(
+    group: group,
+    created: created,
+    createdBy: createdBy,
+    control: control ?? this.control,
+    layout: layout ?? this.layout,
+    readOnly: readOnly,
+    store: store,
+    movedFrom: identical(movedFrom, _keep)
+        ? this.movedFrom
+        : movedFrom as String?,
+    followed: followed ?? this.followed,
+  );
 
   /// When it was created.
   final DateTime created;
@@ -97,6 +131,8 @@ final class TomSecretsServerGroup {
       },
     'created': created.toUtc().toIso8601String(),
     'createdBy': createdBy,
+    'movedFrom': ?movedFrom,
+    if (followed.isNotEmpty) 'followed': followed,
   };
 
   static TomSecretsServerGroup? _fromJson(String group, String? text) {
@@ -125,6 +161,8 @@ final class TomSecretsServerGroup {
         },
         created: DateTime.parse(j['created']! as String).toUtc(),
         createdBy: j['createdBy']! as String,
+        movedFrom: j['movedFrom'] as String?,
+        followed: [for (final f in (j['followed'] as List? ?? const [])) '$f'],
       );
     } on Object {
       return null;

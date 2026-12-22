@@ -513,6 +513,121 @@ void main() {
       },
     );
 
+    test('a member\'s own token is sealed to its slot alone, its reach in '
+        'the clear, signed with the file', () async {
+      final token = await TomSecretsGroupMemberToken.seal(
+        TomSecretsServerToken(
+          token: 'demo-member-token',
+          expires: DateTime.utc(2027, 6),
+          repositories: const ['demo/vaults'],
+        ),
+        slotKey: slots[1].publicKey,
+        set: DateTime.utc(2026, 12, 22),
+      );
+      final sealed = await tomSecretsSealGroupKeys(
+        three.withMemberToken('web-api-1', token),
+        writer: 'mbp',
+        signer: approver,
+        written: DateTime.utc(2026, 12, 22, 10),
+      );
+      final own = (await open(sealed.file, slots[1])).member('web-api-1')!;
+      expect((await own.token!.open(slots[1])).token, 'demo-member-token');
+      expect(own.token!.reach(), {
+        'repositories': ['demo/vaults'],
+        'readOnly': true,
+        'expires': '2027-06-01T00:00:00.000Z',
+      });
+      // Another member and the approver read its reach, never the token.
+      for (final slot in [slots[0], approverSlot]) {
+        final seen = (await open(sealed.file, slot)).member('web-api-1')!;
+        expect(seen.token!.repositories, ['demo/vaults']);
+        await expectLater(
+          seen.token!.open(slot),
+          throwsA(
+            isA<TomSecretsHostKeysException>().having(
+              (e) => e.reason,
+              'reason',
+              'no_slot',
+            ),
+          ),
+        );
+      }
+      expect(
+        utf8.decode(sealed.file, allowMalformed: true),
+        isNot(contains('demo-member-token')),
+      );
+      // Removing it leaves the member as it was.
+      expect(
+        sealed.keys
+            .withMemberToken('web-api-1', null)
+            .member('web-api-1')!
+            .token,
+        isNull,
+      );
+    });
+
+    test('a pointer to the new place is sealed to the members and the '
+        'approvers, holds no vault and no member token, and is signed with '
+        'its target', () async {
+      final token = await TomSecretsGroupMemberToken.seal(
+        const TomSecretsServerToken(token: 'demo-member-token'),
+        slotKey: slots[0].publicKey,
+        set: DateTime.utc(2026, 12, 22),
+      );
+      final first = await tomSecretsSealGroupKeys(
+        three.withMemberToken('web-api-0', token),
+        writer: 'mbp',
+        signer: approver,
+        written: DateTime.utc(2026, 12, 22, 10),
+      );
+      const target = 'file:/demo/new/hosts/groups/web-api.tsmx';
+      final pointer = await tomSecretsSealGroupKeys(
+        first.keys.pointerTo(target),
+        writer: 'mbp',
+        signer: approver,
+        written: DateTime.utc(2026, 12, 22, 11),
+      );
+      for (final slot in [...slots, approverSlot]) {
+        final keys = await open(pointer.file, slot);
+        expect(keys.moved, target);
+        expect(keys.vaults, isEmpty);
+        expect(keys.activeMembers, hasLength(3));
+        expect(keys.member('web-api-0')!.token, isNull);
+      }
+      // The target is signed: changing it breaks the signature.
+      final plain =
+          jsonDecode(
+                utf8.decode(
+                  await tomSecretsOuterDecrypt(
+                    pointer.file,
+                    path: tomSecretsGroupKeysPath('web-api'),
+                    keys: const [],
+                    slotSecrets: [slots[0]],
+                  ),
+                ),
+              )
+              as Map<String, Object?>;
+      expect(plain['moved'], target);
+      final forged = await tomSecretsOuterEncryptDevices(
+        Uint8List.fromList(
+          utf8.encode(jsonEncode({...plain, 'moved': 'file:/elsewhere'})),
+        ),
+        path: tomSecretsGroupKeysPath('web-api'),
+        recovery: slots[0].publicKey,
+        devices: const [],
+      );
+      await expectLater(
+        open(forged, slots[0]),
+        throwsA(
+          isA<TomSecretsHostKeysException>().having(
+            (e) => e.reason,
+            'reason',
+            'unsigned',
+          ),
+        ),
+      );
+    });
+
     test('the grants store takes the group\'s grants and a member\'s', () {
       final store = TomSecretsHostKeysGrants(three);
       final grant = {
@@ -575,6 +690,24 @@ void main() {
     expect(batch.store?.identity, List.filled(64, 5));
     expect(batch.store?.realm, 'main');
     expect(groups.remove('batch'), isTrue);
+    // [D] A move of its control location in progress.
+    groups.put(
+      groups
+          .of('web-api')!
+          .copyWith(
+            control: 'github:demo/ctl2',
+            movedFrom: 'github:demo/ctl/hosts/groups/web-api.tsmx',
+            followed: ['web-api-0'],
+          ),
+    );
+    final moving = groups.of('web-api')!;
+    expect(moving.control, 'github:demo/ctl2');
+    expect(moving.movedFrom, 'github:demo/ctl/hosts/groups/web-api.tsmx');
+    expect(moving.followed, ['web-api-0']);
+    expect(moving.layout, TomSecretsServerLayout.perType);
+    groups.put(moving.copyWith(movedFrom: null, followed: const []));
+    expect(groups.of('web-api')!.movedFrom, isNull);
+    expect(groups.of('web-api')!.followed, isEmpty);
     final tokens = TomSecretsEnrollTokenKeys(file);
     tokens.put(
       'y77tjflv753tzhze',

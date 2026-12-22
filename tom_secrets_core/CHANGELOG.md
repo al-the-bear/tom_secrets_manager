@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+- **[D]** A group member's own GitHub token (protocol.md 6.28):
+  `TomSecretsGroupMemberToken` (sealed to the member's slot key alone,
+  its reach in the clear; `seal`, `open`, `reach`, `reachToken`),
+  `TomSecretsGroupMember.token` and `withToken`,
+  `TomSecretsHostKeys.withMemberToken`.
+- **[D]** A group's key file moves (protocol.md 6.28): the group key file
+  seals and reads `moved`; a group's pointer is sealed to its active
+  members without their tokens; `TomSecretsServerGroup.movedFrom`,
+  `followed` and `copyWith`.
+
 ## 0.6.1
 
 - **[D]** Enrollment through the tsm server and the control location
