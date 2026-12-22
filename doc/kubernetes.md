@@ -131,6 +131,7 @@ spec:
   containers:
     - name: api
       image: registry.example/web-api@sha256:<digest>
+      securityContext: {readOnlyRootFilesystem: true}
       env:
         - {name: TSM_RUNTIME_DIR, value: /run/tsm}
         - {name: TSM_NODE_SERVICE, value: "1"}
@@ -152,6 +153,10 @@ libraries do not yet.
   sensitivity on different node pools, so one node never runs pods of
   both.
 - **The kubelet** is trusted for who a pod is.
+- **A program is named by its path in the container**, and the image digest
+  pins the image's files. A container whose root file system is writable
+  can replace a program in its own layer: give the pods that read secrets
+  `readOnlyRootFilesystem: true`.
 - **Whoever may create a pod** with a granted service account and image
   gets its secrets: pin images by digest, and keep the service accounts
   that hold grants to their workloads.
