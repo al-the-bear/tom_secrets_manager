@@ -3,8 +3,10 @@
 
 /// **[D]** The service executable's enrollment mode (protocol.md 6.27): a
 /// workload machine set up to join a server group by E2 (the request
-/// answered for tsm to write as a file) or E3 (the request, with the
-/// enrollment token's proof, put into the group's approvers' mailboxes).
+/// answered for tsm to write as a file), E3 (the request, with the
+/// enrollment token's proof, put into the group's approvers' mailboxes) or
+/// E4 (with a platform proof made from what the machine's platform gives
+/// it, `{"proof": "<kind>"}`).
 /// The lines are `package:tom_secrets_client/admin.dart`'s
 /// `tomSecretsRunEnrollment`: the handover, then `{"token"}` (or `{}`),
 /// then one answer.
@@ -20,6 +22,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
 import 'package:tom_core_storage/settings.dart' show TomSecretStore;
 import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -47,6 +50,8 @@ Future<int> tomSecretsRunEnrollMode(
   TomSecretsRelay Function(String relay, String token)? relayFor,
   TomSecretsStoreClient Function(TomSecretsEnrollStore store)? storeFor,
   DateTime Function()? clock,
+  Map<String, String>? environment,
+  http.Client? platformClient,
 }) async {
   void error(String code, String message) =>
       answer({'status': 'error', 'code': code, 'message': message});
@@ -68,6 +73,7 @@ Future<int> tomSecretsRunEnrollMode(
   }
   final TomSecretsEnrollmentBundle bundle;
   TomSecretsEnrollToken? token;
+  String? proof;
   try {
     bundle = TomSecretsEnrollmentBundle.fromJson(handover.bundle);
     if (!await lines.moveNext()) {
@@ -87,6 +93,17 @@ Future<int> tomSecretsRunEnrollMode(
         return 2;
       }
     }
+    if (line['proof'] case final String kind) {
+      if (TomSecretsPlatformProofKind.platformOf(kind) == null) {
+        error(
+          'proof',
+          'no platform proof $kind '
+              '(${TomSecretsPlatformProofKind.all.join(', ')})',
+        );
+        return 2;
+      }
+      proof = kind;
+    }
   } on TomSecretsEnrollmentException catch (e) {
     error(e.reason == 'format' ? 'bundle' : e.reason, e.message);
     return 2;
@@ -94,8 +111,11 @@ Future<int> tomSecretsRunEnrollMode(
     error('handover', e.message);
     return 2;
   }
-  if (handover.send && token == null) {
-    error('token', 'a request sent into the mailboxes needs a token');
+  if (handover.send && token == null && proof == null) {
+    error(
+      'token',
+      'a request sent into the mailboxes needs a token or a platform proof',
+    );
     return 2;
   }
   if (handover.send &&
@@ -164,7 +184,19 @@ Future<int> tomSecretsRunEnrollMode(
       },
       created: now,
       token: token,
+      platformProof: proof == null
+          ? null
+          : (binding) => tomSecretsMakePlatformProof(
+              proof!,
+              binding,
+              environment: environment ?? Platform.environment,
+              httpClient: platformClient,
+              clock: clock,
+            ),
     );
+  } on TomSecretsEnrollmentException catch (e) {
+    error(e.reason, e.message);
+    return 7;
   } finally {
     slot.dispose();
   }
@@ -186,6 +218,7 @@ Future<int> tomSecretsRunEnrollMode(
     jsonEncode({
       'bundle': public.toJson(),
       if (handover.send) 'request': request.json,
+      'proof': ?proof,
       'storeId': ?storeId,
     }),
     flush: true,

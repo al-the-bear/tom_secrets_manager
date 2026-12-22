@@ -66,7 +66,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.85.0';
+const String tomSecretsServiceVersion = '0.86.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -102,6 +102,8 @@ final class TomSecretsServiceConfig {
     this.githubClient,
     this.stsEndpoint,
     this.deriveClient,
+    this.workloadClient,
+    this.workloadEnvironment,
     this.auditTick = const Duration(minutes: 1),
     this.auditPushDelay = const Duration(seconds: 3),
     this.auditRepoInterval = const Duration(minutes: 5),
@@ -197,6 +199,16 @@ final class TomSecretsServiceConfig {
   /// [githubClient], else its own); the GitHub App's token is asked from
   /// [githubBaseUrl].
   final http.Client? deriveClient;
+
+  /// **[D]** The HTTP client enrollment proofs are checked through (STS,
+  /// the identity providers' key sets, a cluster's issuer; protocol.md
+  /// 6.27), null: its own; tests point it at fakes.
+  final http.Client? workloadClient;
+
+  /// **[D]** The environment a machine enrolling by platform identity makes
+  /// its proofs from (the platform's endpoints and files; null: this
+  /// process's).
+  final Map<String, String>? workloadEnvironment;
 
   /// The git remote a compaction pushes to (null: GitHub's smart HTTP).
   final TomSecretsGitRemoteFor? githubRemoteFor;
@@ -2370,6 +2382,11 @@ final class TomSecretsService
   /// by request id (protocol.md 6.27).
   final Map<String, _PendingEnrollment> _enrollments = {};
 
+  /// **[D]** The verifier of enrollment requests' platform proofs (E4,
+  /// protocol.md 6.27), made at first use; its replay guard remembers the
+  /// proofs taken while the service runs.
+  TomSecretsPlatformProofs? _platformProofs;
+
   /// **[D]** When this member last sent its enrollment request again.
   DateTime? _enrollmentResent;
 
@@ -2960,7 +2977,7 @@ final class TomSecretsService
       if (keys.versionsSeen.isNotEmpty) {
         await _device?.seeVersions(keys.versionsSeen);
       }
-      await _enrollmentDone();
+      await _enrollmentDone(keys);
     }
     // Read-only (protocol.md 6.14): every write refused from now on.
     _vaults.readOnlyServer = keys.server?.readOnly ?? false;
@@ -8805,6 +8822,8 @@ final class TomSecretsService
     // writable group's control location (protocol.md 6.27).
     await _readStoreEnrollments();
     await _readControlEnrollments();
+    // Members a policy admitted that left (protocol.md 6.27).
+    await cleanStaleMembers();
     final relays = {
       for (final h in servers) ...?_hostMailRelays[h],
       // The groups' relays: their members' mail and enrollment requests.
@@ -15746,6 +15765,7 @@ final class _AdminSession {
           'group.bundle' ||
           'group.enrollments' ||
           'group.enroll.answer' ||
+          'group.policy.set' ||
           'group.member.token.set' ||
           'group.control.move':
         await _groupRequest(id, op, m);

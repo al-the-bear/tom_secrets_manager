@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.86.0
+
+- **[D]** Enrollment by platform identity (E4, protocol.md 6.27):
+  `group.policy.set` signs the group's enrollment policy into its key
+  file; a request with an AWS, GCP, Azure or Kubernetes proof is verified
+  against it (member limit, expiry, once), admitted by an enrollment agent
+  without a person unless the policy says `confirm` (`enrolled:policy`,
+  `enrollment_admitted`), else listed as covered with what the proof
+  showed; the member records `byPolicy`, and `enrolled:policy` in its own
+  audit; members a policy admitted and unseen for `staleAfter` are removed
+  and revoked at every refresh (`group_member_stale`). The enrollment
+  mode makes the proof from the platform (`{"proof": "<kind>"}`), and the
+  service a fresh one for every sending. `workloadClient` and
+  `workloadEnvironment` in the configuration.
+
 ## 0.85.0
 
 - **[D]** `groups.list` names a group's tsm server (`store {server,

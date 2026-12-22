@@ -347,6 +347,8 @@ final class Demo {
     http.Client? githubClient,
     // Derived credentials (protocol.md 5.2): the fake STS and GitHub.
     http.Client? deriveClient,
+    http.Client? workloadClient,
+    Map<String, String>? workloadEnvironment,
     Uri? stsEndpoint,
     // The audit's minute and its repository interval (protocol.md 7.7).
     Duration auditTick = const Duration(minutes: 1),
@@ -419,6 +421,8 @@ final class Demo {
         githubBaseUrl: FakeGitHubServer.baseUrl,
         githubClient: githubClient,
         deriveClient: deriveClient,
+        workloadClient: workloadClient,
+        workloadEnvironment: workloadEnvironment,
         stsEndpoint: stsEndpoint,
         auditTick: auditTick,
         auditRepoInterval: auditRepoInterval,

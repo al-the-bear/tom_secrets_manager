@@ -39,6 +39,7 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
 import 'support/tsm_relay.dart';
+import 'support/workload_fakes.dart';
 
 const _group = 'web-api';
 const _repo = 'al-the-bear/demo-tsm-web-api';
@@ -166,6 +167,107 @@ void main() {
     });
     tearDownAll(() async {
       if (tsmRelayDir != null) await relay.stop();
+    });
+
+    test('[E4] a pod\'s request with its platform proof, posted to the '
+        'group\'s tsm server, is admitted by the policy\'s agent without a '
+        'person; the server answers it approved', () async {
+      final identity = await relay.identity();
+      final signer = DemoTokenSigner();
+      final demoA = await Demo.create();
+      final mbp = await demoA.start(
+        transport: transport,
+        host: 'mbp',
+        keychain: TomInMemorySecretStore(),
+      );
+      final adminA = await TomSecretsAdminClient.connect(
+        demoA.runtime(transport),
+        demoA.adminKey,
+      );
+      addTearDown(adminA.close);
+      await adminA.unlock(primaryPassword);
+      final me = await adminA.request('pair.identity');
+      final client =
+          'demo-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
+      await relay.owner({
+        'op': 'owner.client.create',
+        'client': client,
+        'name': 'Demo',
+        'policy': {
+          'maxRealms': 2,
+          'storageKinds': ['local'],
+        },
+        'admin': {'device': me['device'], 'approverKey': me['approverKey']},
+      });
+      await adminA.request('serverRealm.create', {
+        'server': relay.address,
+        'client': client,
+        'realm': 'main',
+        'serverIdentity': base64.encode(identity),
+      });
+      await adminA.request('group.create', {
+        'group': _group,
+        'vaults': ['team'],
+        'store': {
+          'server': relay.address,
+          'client': client,
+          'realm': 'main',
+          'serverIdentity': base64.encode(identity),
+        },
+      });
+      await adminA.request('group.policy.set', {
+        'group': _group,
+        'policy': {
+          'rules': [
+            {
+              'platform': 'kubernetes',
+              'match': {'issuer': demoClusterIssuer, 'namespace': 'web'},
+              'jwks': signer.keySet,
+            },
+          ],
+          'maxMembers': 4,
+        },
+      });
+      final bundle = TomSecretsEnrollmentBundle.fromJson(
+        ((await adminA.request('group.bundle', {'group': _group}))['bundle']!
+                as Map)
+            .cast<String, Object?>(),
+      );
+      final trust = TomSecretsTrust.create('web-api-k1');
+      final slot = await trust.slotKey();
+      final request = await TomSecretsEnrollRequest.make(
+        group: _group,
+        device: 'web-api-k1',
+        identity: Uint8List.fromList(List.generate(64, (i) => i)),
+        approver: await trust.approverKey(),
+        slotKey: slot.publicKey,
+        platform: 'linux',
+        versions: const {'service': 'test', 'protocol': 1, 'state': 1},
+        created: DateTime.now().toUtc(),
+        platformProof: (_) async => {
+          'kind': 'kubernetes',
+          'jwt': signer.kubernetesToken(now: DateTime.now().toUtc()),
+        },
+      );
+      slot.dispose();
+      final sent = await tomSecretsSendEnrollment(
+        request,
+        bundle,
+        relayFor: (relay, token) => throw StateError('no relay'),
+        storeFor: (s) => TomSecretsStoreClient(s.server, s.identity),
+        now: DateTime.now().toUtc(),
+      );
+      expect(sent.via, 'store');
+      final server = TomSecretsStoreClient(Uri.parse(relay.address), identity);
+      await _until(() async {
+        await adminA.request('group.enrollments', {'group': _group});
+        return (await server.enrollStatus(sent.storeId!)).state == 'approved';
+      }, 'admitted by the policy and answered on the server');
+      final members =
+          (await adminA.request('group.members', {'group': _group}))['members']!
+              as List;
+      expect((members.single as Map)['device'], 'web-api-k1');
+      expect(mbp.isLocked, isFalse);
     });
 
     test('the enrollment mode posts the request to the group\'s tsm server; '

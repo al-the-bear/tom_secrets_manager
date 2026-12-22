@@ -21,12 +21,24 @@ final class _PendingEnrollment {
     required this.via,
     required this.at,
     this.source,
+    this.admission,
+    this.policy,
   });
 
   final TomSecretsEnrollRequest request;
   final String via;
   final DateTime at;
   final TomSecretsEnrollSource? source;
+
+  /// **[D]** The platform proof verified and matched (E4), or null.
+  final TomSecretsPlatformAdmission? admission;
+
+  /// **[D]** The policy that covers it (E4, or a token under `tokens:
+  /// auto`), or null.
+  final TomSecretsEnrollPolicy? policy;
+
+  /// Whether a policy covers it.
+  bool get covered => policy != null;
 }
 
 /// **[D]** Server groups and enrollment (protocol.md 6.27, 6.28), the
@@ -439,6 +451,13 @@ extension TomSecretsServiceGroups on TomSecretsService {
           'versions': m.versions,
           // Its own token's reach, never the token (protocol.md 6.28).
           'token': ?m.token?.reach(),
+          // The policy that admitted it (protocol.md 6.27), or none.
+          if (m.byPolicy case final p?)
+            'byPolicy': {
+              'policy': p.policy,
+              'proof': p.proof,
+              'principal': p.principal,
+            },
         },
     ];
   }
@@ -792,7 +811,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
           'group': p.request.group,
           'device': p.request.device,
           'proof': p.request.proofKind,
-          'covered': false,
+          'covered': p.covered,
+          'identity': ?p.admission?.shows,
+          'policy': ?p.policy?.id,
           'platform': p.request.platform,
           'created': p.request.created.toIso8601String(),
           'received': p.at.toIso8601String(),
@@ -812,6 +833,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
     required String via,
     TomSecretsEnrollSource? source,
   }) async {
+    final known = _enrollments[request.id];
+    var admission = known?.admission;
+    TomSecretsEnrollPolicy? policy;
     try {
       if (!await request.selfSigned()) {
         throw const TomSecretsEnrollmentException(
@@ -825,25 +849,78 @@ extension TomSecretsServiceGroups on TomSecretsService {
           'the primary keeps no server group ${request.group}',
         );
       }
-      if (request.proofKind == 'token') {
+      final keys = await _groupKeysForEnrollment(request.group);
+      // A machine that is a member already (a request sent again before it
+      // read its key file): nothing to do.
+      if (keys?.member(request.device) case final m? when m.active) {
+        return request;
+      }
+      final kind = request.proofKind;
+      if (kind == 'token') {
         await _checkTokenProof(request);
-      } else if (request.proofKind != 'none') {
+        final p = await _groupPolicy(request.group, keys);
+        if (p != null && p.tokens == 'auto' && !p.expiredAt(now)) policy = p;
+      } else if (TomSecretsPlatformProofKind.platformOf(kind) != null) {
+        // E4 (protocol.md 6.27): the group's signed policy decides. A
+        // request sent again while it waits is not verified again (its
+        // proof was spent).
+        policy = known?.policy ?? await _groupPolicy(request.group, keys);
+        if (policy == null) {
+          throw TomSecretsEnrollmentException(
+            'enroll_policy',
+            'the group ${request.group} has no enrollment policy: a proof of '
+                'kind $kind needs one',
+          );
+        }
+        _checkRoom(keys, policy);
+        admission ??= await _proofs.verify(request, policy);
+        final principal = admission.identity.principal;
+        if (kind == TomSecretsPlatformProofKind.awsIid &&
+            (keys?.activeMembers.any(
+                  (m) => m.byPolicy?.principal == principal,
+                ) ??
+                false)) {
+          throw const TomSecretsEnrollmentException(
+            'enroll_policy',
+            'the instance is a member already',
+          );
+        }
+      } else if (kind != 'none') {
         throw TomSecretsEnrollmentException(
           'enroll_policy',
-          'a proof of kind ${request.proofKind} needs the group\'s policy',
+          'no proof of kind $kind',
         );
       }
     } on TomSecretsEnrollmentException catch (e) {
       _refuseEnrollment(request, e, via: via);
       rethrow;
     }
-    final known = _enrollments[request.id];
     _enrollments[request.id] = _PendingEnrollment(
       request,
       via: via,
       at: known?.at ?? now,
       source: source ?? known?.source,
+      admission: admission,
+      policy: policy,
     );
+    // An enrollment agent of the policy admits it without a person, unless
+    // the policy asks for one (`confirm`).
+    if (policy != null &&
+        !policy.confirm &&
+        via != 'file' &&
+        await _isAgentOf(policy)) {
+      try {
+        await answerEnrollment(request.group, request.id, approve: true);
+        return request;
+      } on TomSecretsSaveException catch (e) {
+        log.info('enrollment_policy_admit_failed', {
+          'group': request.group,
+          'device': request.device,
+          'kind': e.kind,
+          'reason': ?e.reason,
+        });
+      }
+    }
     if (known == null) {
       _emit({
         'op': 'enrollment_needed',
@@ -851,16 +928,203 @@ extension TomSecretsServiceGroups on TomSecretsService {
         'request': request.id,
         'device': request.device,
         'proof': request.proofKind,
-        'covered': false,
+        'covered': policy != null,
+        'identity': ?admission?.shows,
       });
       log.info('enrollment_waiting', {
         'group': request.group,
         'device': request.device,
         'proof': request.proofKind,
         'via': via,
+        'covered': policy != null,
       });
     }
     return request;
+  }
+
+  /// The verifier of platform proofs.
+  TomSecretsPlatformProofs get _proofs =>
+      _platformProofs ??= TomSecretsPlatformProofs(
+        httpClient: config.workloadClient,
+        clock: () => now,
+      );
+
+  /// [group]'s key file for an enrollment check, or null; one this device
+  /// cannot open refuses the request (`group`).
+  Future<TomSecretsHostKeys?> _groupKeysForEnrollment(String group) async {
+    try {
+      return (await _readGroupKeysOf(group))?.keys;
+    } on TomSecretsHostKeysException catch (e) {
+      throw TomSecretsEnrollmentException(
+        'group',
+        'the group key file of $group cannot be read: ${e.message}',
+      );
+    }
+  }
+
+  /// [group]'s enrollment policy as its key file [keys] (default: read)
+  /// holds it, verified under the realm's approvers; null without one.
+  /// Throws [TomSecretsEnrollmentException] (`enroll_policy`) for a policy
+  /// no approver of the realm signed.
+  Future<TomSecretsEnrollPolicy?> _groupPolicy(
+    String group, [
+    TomSecretsHostKeys? keys,
+  ]) async {
+    final json = (keys ?? await _groupKeysForEnrollment(group))?.policy;
+    if (json == null) return null;
+    return TomSecretsEnrollPolicy.verify(
+      json,
+      trusted: await _keyFileSigners(),
+    );
+  }
+
+  /// Whether this device's approver key is one of [policy]'s agents.
+  Future<bool> _isAgentOf(TomSecretsEnrollPolicy policy) async =>
+      policy.agents.contains((await trust.approverKey()).publicKey.keyId);
+
+  /// Refuses (`enroll_policy`) when [policy]'s group has all its members.
+  void _checkRoom(TomSecretsHostKeys? keys, TomSecretsEnrollPolicy policy) {
+    final active = keys?.activeMembers.length ?? 0;
+    if (active >= policy.maxMembers) {
+      throw TomSecretsEnrollmentException(
+        'enroll_policy',
+        'the group ${policy.group} has its ${policy.maxMembers} members',
+      );
+    }
+  }
+
+  /// `group.policy.set` (protocol.md 6.27): [group]'s enrollment policy
+  /// signed by this device from [spec] (`rules`, `maxMembers`, `expires?`,
+  /// `tokens?`, `agents?`, `confirm?`, `autoscaling?`, `staleAfter?`
+  /// seconds) and written into its key file; null removes it. Answers the
+  /// key file's version. Throws [TomSecretsEnrollmentException]
+  /// (`enroll_policy`) for a policy that cannot be.
+  Future<({int version, String? id})> setGroupPolicy(
+    String group,
+    Map<String, Object?>? spec,
+  ) async {
+    _groupRecord(group);
+    TomSecretsEnrollPolicy? policy;
+    if (spec != null) {
+      final maxMembers = spec['maxMembers'];
+      final staleAfter = spec['staleAfter'];
+      final expires = spec['expires'];
+      if (maxMembers is! int ||
+          (staleAfter != null && staleAfter is! int) ||
+          (expires != null && DateTime.tryParse('$expires') == null)) {
+        throw const TomSecretsEnrollmentException(
+          'enroll_policy',
+          'a policy names its rules and member limit (staleAfter in '
+              'seconds, expires a time)',
+        );
+      }
+      policy = await TomSecretsEnrollPolicy.sign(
+        group: group,
+        issuer: trust.device,
+        signer: await trust.approverKey(),
+        rules: [
+          for (final r in spec['rules'] as List? ?? const [])
+            if (r is Map) TomSecretsEnrollRule.fromJson(r.cast()),
+        ],
+        maxMembers: maxMembers,
+        created: now,
+        expires: expires == null ? null : DateTime.parse('$expires').toUtc(),
+        tokens: '${spec['tokens'] ?? 'approve'}',
+        agents: switch (spec['agents']) {
+          final List agents => [for (final a in agents) '$a'],
+          _ => null,
+        },
+        confirm: spec['confirm'] as bool?,
+        autoscaling: spec['autoscaling'] == true,
+        staleAfter: staleAfter is int
+            ? Duration(seconds: staleAfter)
+            : TomSecretsEnrollPolicy.defaultStaleAfter,
+      );
+    }
+    final written = await updateGroupKeys(
+      group,
+      (k) async => k.withPolicy(policy?.json),
+    );
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: ['group: $group', 'policy: ${policy?.id ?? 'removed'}'],
+        outcome: 'group_policy',
+      ),
+    );
+    log.info('group_policy_set', {
+      'group': group,
+      'policy': policy?.id,
+      'rules': policy?.rules.length ?? 0,
+    });
+    return (version: written.version, id: policy?.id);
+  }
+
+  /// **[D]** Removes the members a policy admitted that have gone unseen
+  /// (protocol.md 6.27): on an enrollment agent of each group's policy, an
+  /// active member with `byPolicy` whose audit has not reached this device
+  /// for the policy's `staleAfter` (counted from its admission while none
+  /// came) is removed from the group key file and revoked (a terminated
+  /// instance, a deleted pod). Run at every refresh.
+  Future<void> cleanStaleMembers() async {
+    final primary = _vaults.primary;
+    final inbox = _auditInbox;
+    if (primary == null || serverMode || inbox == null) return;
+    for (final g in _groups().list()) {
+      try {
+        final keys = (await _readGroupKeysOf(g.group))?.keys;
+        final policy = await _groupPolicy(g.group, keys);
+        if (keys == null || policy == null || !await _isAgentOf(policy)) {
+          continue;
+        }
+        final stale = <String>[];
+        for (final m in keys.activeMembers) {
+          if (m.byPolicy == null) continue;
+          final received = (await inbox.state(m.device, since: now)).received;
+          final seen = received != null && received.isAfter(m.added)
+              ? received
+              : m.added;
+          if (now.difference(seen) > policy.staleAfter) stale.add(m.device);
+        }
+        for (final device in stale) {
+          await _removeGroupMember(g.group, device, compromised: false);
+          try {
+            await changeDevice(
+              action: TomSecretsDeviceChangeAction.revoke,
+              device: device,
+              passwordProven: true,
+            );
+          } on Object catch (e) {
+            log.info('stale_member_revoke_failed', {
+              'device': device,
+              'error': e.runtimeType.toString(),
+            });
+          }
+          auditAdd(
+            TomSecretsAuditRecord(
+              time: now,
+              host: config.host,
+              identity: const {'kind': 'enrollment'},
+              refs: ['group: ${g.group}/$device', 'policy: ${policy.id}'],
+              outcome: 'member_stale',
+            ),
+          );
+          _emit({
+            'op': 'group_member_stale',
+            'group': g.group,
+            'device': device,
+          });
+          log.info('group_member_stale', {'group': g.group, 'device': device});
+        }
+      } on Object catch (e) {
+        log.info('stale_cleanup_failed', {
+          'group': g.group,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
   }
 
   /// The token proof of [request] checked: its token known (its proof key
@@ -939,6 +1203,12 @@ extension TomSecretsServiceGroups on TomSecretsService {
   /// to the group key file as an active member with its slot and recorded
   /// as a device of the group; a refused one is dropped. Answers the group
   /// key file's version (0 when refused).
+  ///
+  /// The approval of an enrollment agent under the group's policy (E4, or
+  /// a token under `tokens: auto`) is audited as `enrolled:policy` and told
+  /// (`enrollment_admitted`); a member a platform proof admitted records
+  /// the policy and the principal (`byPolicy`), and the policy's member
+  /// limit is checked as the file is written.
   Future<int> answerEnrollment(
     String group,
     String request, {
@@ -1002,7 +1272,20 @@ extension TomSecretsServiceGroups on TomSecretsService {
       throw TomSecretsSaveException('denied', e.message, reason: e.reason);
     }
     final added = now;
+    final admission = waiting?.admission;
+    final policy = waiting?.policy;
+    final byAgent =
+        policy != null && !policy.confirm && await _isAgentOf(policy);
     final written = await updateGroupKeys(group, (keys) async {
+      if (admission != null &&
+          policy != null &&
+          keys.activeMembers.length >= policy.maxMembers) {
+        throw TomSecretsSaveException(
+          'denied',
+          'the group $group has its ${policy.maxMembers} members',
+          reason: 'enroll_policy',
+        );
+      }
       final had = keys.member(r.device);
       if (had != null && !had.active) {
         throw TomSecretsSaveException(
@@ -1020,6 +1303,13 @@ extension TomSecretsServiceGroups on TomSecretsService {
           added: added,
           addedBy: trust.device,
           versions: r.versions,
+          byPolicy: admission == null || policy == null
+              ? null
+              : (
+                  policy: policy.id,
+                  proof: r.proofKind,
+                  principal: admission.identity.principal,
+                ),
         ),
       );
       if (r.tokenId case final id?) {
@@ -1072,10 +1362,24 @@ extension TomSecretsServiceGroups on TomSecretsService {
         time: now,
         host: config.host,
         identity: const {'kind': 'enrollment'},
-        refs: ['enroll: $group/${r.device}'],
-        outcome: 'enrollment_approved',
+        refs: [
+          'enroll: $group/${r.device}',
+          if (policy != null) 'policy: ${policy.id}',
+          if (admission != null) 'identity: ${admission.identity.key}',
+        ],
+        outcome: byAgent ? 'enrolled:policy' : 'enrollment_approved',
       ),
     );
+    if (byAgent) {
+      _emit({
+        'op': 'enrollment_admitted',
+        'group': group,
+        'device': r.device,
+        'policy': policy.id,
+        'proof': r.proofKind,
+        'identity': ?admission?.shows,
+      });
+    }
     log.info('enrollment_answered', {
       'group': group,
       'added': r.device,
@@ -1384,7 +1688,12 @@ extension TomSecretsServiceGroups on TomSecretsService {
   );
 
   /// This machine is a member now: the waiting enrollment is done.
-  Future<void> _enrollmentDone() async {
+  ///
+  /// A member a policy admitted records it in its audit (`enrolled:policy`,
+  /// the group, the policy, the proof and the principal), which reaches
+  /// its approvers and raises a first-use alert there (protocol.md 6.27,
+  /// 7.8).
+  Future<void> _enrollmentDone(TomSecretsHostKeys keys) async {
     final file = _enrollmentFile;
     if (!file.existsSync()) return;
     try {
@@ -1392,6 +1701,22 @@ extension TomSecretsServiceGroups on TomSecretsService {
       log.info('enrollment_done', {'group': memberGroup});
     } on FileSystemException catch (e) {
       log.error('enrollment_file_delete_failed', e);
+    }
+    if (keys.member(config.host)?.byPolicy case final p?) {
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: [
+            'group:${keys.group}',
+            'policy:${p.policy}',
+            p.proof,
+            p.principal,
+          ],
+          outcome: 'enrolled:policy',
+        ),
+      );
     }
   }
 
@@ -1457,8 +1782,24 @@ extension TomSecretsServiceGroups on TomSecretsService {
       final at = _enrollmentResent;
       if (at != null && now.difference(at) < const Duration(hours: 1)) return;
       _enrollmentResent = now;
+      // E4: a fresh platform proof for every sending (the last one was
+      // spent, or has ended) of the same request (protocol.md 6.27).
+      var sending = request;
+      final proof = json['proof'];
+      if (proof is String &&
+          TomSecretsPlatformProofKind.platformOf(proof) != null) {
+        sending = TomSecretsEnrollRequest.fromJson({
+          ...request.json,
+          'proof': await tomSecretsMakePlatformProof(
+            proof,
+            request.binding,
+            environment: config.workloadEnvironment ?? Platform.environment,
+            httpClient: config.workloadClient,
+          ),
+        });
+      }
       final sent = await tomSecretsSendEnrollment(
-        request,
+        sending,
         bundle,
         relayFor: (relay, token) => _mailRelay((relay: relay, token: token)),
         storeFor: (s) => TomSecretsStoreClient(s.server, s.identity),
@@ -1592,7 +1933,7 @@ Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
 /// 6.28): `groups.list`, `group.create`, `group.vaults.set`,
 /// `group.members`, `group.member.remove`, `group.token.create`,
 /// `group.bundle`, `group.enrollments`, `group.enroll.answer`,
-/// `group.member.token.set`, `group.control.move`.
+/// `group.member.token.set`, `group.control.move`, `group.policy.set`.
 extension _AdminSessionGroups on _AdminSession {
   Future<void> _groupRequest(int id, String op, Map<String, Object?> m) async {
     final service = this.service;
@@ -1624,6 +1965,7 @@ extension _AdminSessionGroups on _AdminSession {
           'group.token.create',
           'group.member.remove',
           'group.control.move',
+          'group.policy.set',
         }.contains(op) &&
         !await _passwordProven(id, op, m, typed: op == 'group.member.remove')) {
       return;
@@ -1842,6 +2184,27 @@ extension _AdminSessionGroups on _AdminSession {
                 'reason': e.reason,
               });
             }
+          }
+        // [D] The group's enrollment policy (protocol.md 6.27), signed by
+        // this device; absent: removed.
+        case 'group.policy.set':
+          final spec = m['policy'];
+          if (spec != null && spec is! Map) {
+            return malformed('the policy is an object', 'enroll_policy');
+          }
+          try {
+            final set = await service.setGroupPolicy(
+              group! as String,
+              (spec as Map?)?.cast<String, Object?>(),
+            );
+            connection.send({
+              'op': 'ok',
+              'id': id,
+              'version': set.version,
+              'policy': ?set.id,
+            });
+          } on TomSecretsEnrollmentException catch (e) {
+            malformed(e.message, 'enroll_policy');
           }
         // [D] The group's key file moved (protocol.md 6.28).
         case 'group.control.move':

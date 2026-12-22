@@ -565,6 +565,21 @@ records, its approvers' public keys and the configuration of its vaults
   into its control location (`enroll/<group>/<device>.json`); once the
   file opens, `enrollment.json` is deleted. On Linux the enrollment needs
   the system install, as server mode does.
+- **Enrollment by platform identity** (E4, protocol.md 6.27): with the
+  line `{"proof": "<kind>"}` (`tsm start` with `TSM_ENROLL_PROOF`) the
+  enrollment mode makes the request's proof from the platform (a signed
+  STS request, the instance identity document, a GCP or Azure identity
+  token, a projected Kubernetes token); `enrollment.json` keeps the kind
+  and the service makes a fresh proof every time it sends the request
+  again. On the approvers the group's signed enrollment policy
+  (`group.policy.set`) decides: the proof is checked (bound to the
+  request, taken once, within the member limit and the policy's life),
+  and an agent of the policy admits the machine without a person unless
+  the policy says `confirm`. A member admitted so records `enrolled:policy`
+  in its audit when it first opens the group key file, and the agents
+  remove it when its audit stops coming for the policy's `staleAfter`.
+  `workloadClient` and `workloadEnvironment` in the configuration let
+  tests point the checks and the proofs at fakes.
 
 ### Process hardening a server needs
 

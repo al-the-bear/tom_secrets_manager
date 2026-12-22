@@ -1791,6 +1791,41 @@ approver key, so it proves it holds the key it names.
   machine `approved` with a false locator: the machine reads a key file
   there only when it is the same group's, and takes it only when the
   approvers it trusts signed it and it holds a slot for the machine.
+- **E4 uses the machine's platform identity** under an **enrollment
+  policy** the approvers sign into the group key file: no token or key is
+  in the deployment at all. The proof (a signed STS request, an instance
+  identity document, a Google, Azure or Kubernetes token) is checked with
+  tom_core's verifiers against AWS, Google's and Entra ID's keys or the
+  cluster's issuer; it is bound to the request (the STS request signs the
+  request's binding, the Google token carries it as its audience) or
+  taken only once and only while it lives (an instance within 10 minutes
+  of its launch and never while it is a member; the Azure and Kubernetes
+  tokens once, a Kubernetes token living at most 10 minutes). A policy
+  rule must name its boundary (the AWS account, the Google project, the
+  Azure tenant, the cluster's issuer and namespace), so no rule admits a
+  whole cloud. The policy limits the members (`maxMembers`), may end
+  (`expires`), and names the agents (approver devices) that admit under
+  it; with `confirm` a person still confirms each machine.
+
+  **What an account or cluster admin can do under a policy.** Whoever
+  controls what the rule names can make a machine the rule accepts: an AWS
+  account's admin can start an instance under the role, or assume the role
+  elsewhere (an `aws-sts` proof comes from any process holding the role's
+  credentials, not only an instance); a Google project's admin can mint a
+  token for the service account; an Azure subscription's owner can attach
+  the managed identity to another resource; a cluster admin can create a
+  pod under the service account in the namespace, or mint a token for it.
+  Such a machine joins the group, up to `maxMembers`, and is served the
+  group's vaults. So a policy trusts these admins with the group's vaults:
+  name the narrowest identity (a role, a service account, the namespace
+  and service account), keep `maxMembers` near the group's real size, set
+  `confirm` where machines do not come and go by themselves, and keep the
+  group's vaults to what its program needs. Every admission is audited on
+  the agent (`enrolled:policy`) and in the new member's own audit, which
+  raises a first-use alert on every approver; a member a policy admitted
+  that sends no audit for `staleAfter` (default a day) is removed and
+  revoked. The policy cannot be changed by a platform admin: it is signed
+  by the realm's approvers and checked under their keys before it is used.
 - **The enrollment bundle** a machine is set up from names the group key
   file, the approvers' public keys and the relays (with their instance
   tokens) and optionally a read token for the control location. The
