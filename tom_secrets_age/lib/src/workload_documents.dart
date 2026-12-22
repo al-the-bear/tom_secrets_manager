@@ -60,6 +60,8 @@ const Map<String, List<String>> tomSecretsWorkloadFields = {
     'tokens',
     'agents',
     'maxMembers',
+    'confirm',
+    'staleAfter',
   ],
   TomSecretsWorkloadLabels.groupMembers: [
     'group',

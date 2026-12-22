@@ -178,8 +178,10 @@ final class TomSecretsEnrollRequest {
 
   /// A request of [device] for [group]: [identity] its service identity
   /// public key, [approver] its new approver key (which signs it),
-  /// [slotKey] its slot public key; with [token] the token's proof, else a
-  /// proof of kind `none` (an approver checks the machine by its words).
+  /// [slotKey] its slot public key; with [token] the token's proof, with
+  /// [platformProof] the platform proof it makes for the request's binding
+  /// (E4, `tomSecretsMakePlatformProof`), else a proof of kind `none` (an
+  /// approver checks the machine by its words).
   static Future<TomSecretsEnrollRequest> make({
     required String group,
     required String device,
@@ -190,6 +192,7 @@ final class TomSecretsEnrollRequest {
     required Map<String, Object?> versions,
     required DateTime created,
     TomSecretsEnrollToken? token,
+    Future<Map<String, Object?>> Function(String binding)? platformProof,
     Random? random,
   }) async {
     if (!tomSecretsGroupIdPattern.hasMatch(group)) {
@@ -219,9 +222,12 @@ final class TomSecretsEnrollRequest {
       TomSecretsWorkloadLabels.enrollRequest,
       object,
     );
+    final binding = crypto.sha256.convert(bytes).toString();
     return TomSecretsEnrollRequest._({
       ...object,
-      'proof': token == null
+      'proof': platformProof != null
+          ? await platformProof(binding)
+          : token == null
           ? {'kind': 'none'}
           : {
               'kind': 'token',

@@ -454,6 +454,7 @@ final class TomSecretsGroupMember {
     this.state = 'active',
     this.versions = const {},
     this.token,
+    this.byPolicy,
   });
 
   /// Its name.
@@ -485,6 +486,11 @@ final class TomSecretsGroupMember {
   /// the token its pairing or bundle gave.
   final TomSecretsGroupMemberToken? token;
 
+  /// **[D]** How a policy admitted it (protocol.md 6.27), or null when a
+  /// person did: the policy's id, the proof's kind and the platform
+  /// principal it showed. Only such a member is removed when it goes unseen.
+  final ({String policy, String proof, String principal})? byPolicy;
+
   /// Whether the file is sealed to it.
   bool get active => state == 'active';
 
@@ -509,6 +515,7 @@ final class TomSecretsGroupMember {
     state: state,
     versions: versions,
     token: token,
+    byPolicy: byPolicy,
   );
 
   /// The member as the file (and `groupMembers`) holds it.
@@ -524,6 +531,12 @@ final class TomSecretsGroupMember {
     'state': state,
     'versions': versions,
     'token': ?token?.toJson(),
+    if (byPolicy case final p?)
+      'byPolicy': {
+        'policy': p.policy,
+        'proof': p.proof,
+        'principal': p.principal,
+      },
   };
 
   /// The member of [j].
@@ -545,6 +558,15 @@ final class TomSecretsGroupMember {
       state: state,
       versions: (j['versions'] as Map? ?? const {}).cast<String, Object?>(),
       token: TomSecretsGroupMemberToken.fromJson(j['token']),
+      byPolicy: switch (j['byPolicy']) {
+        {
+          'policy': final String policy,
+          'proof': final String proof,
+          'principal': final String principal,
+        } =>
+          (policy: policy, proof: proof, principal: principal),
+        _ => null,
+      },
     );
   }
 

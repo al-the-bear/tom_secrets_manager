@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.3
+
+- **[D]** The enrollment policy (`tsm-enroll-policy-v1`, protocol.md 9.4)
+  signs `confirm` and `staleAfter` after `maxMembers`.
+
 ## 0.5.2
 
 - The group key file (`tsm-groupkeys-v1`) signs `moved` (protocol.md

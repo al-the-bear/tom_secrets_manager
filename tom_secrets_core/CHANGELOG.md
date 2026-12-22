@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.3
+
+- **[D]** Enrollment by platform identity (E4, protocol.md 6.27):
+  `TomSecretsEnrollPolicy` (signed and verified, `confirm`, `staleAfter`,
+  agents), `TomSecretsEnrollRule` (per platform: required and known
+  values, AWS proofs, STS regions and certificates, a cluster's key set;
+  the command-line form), `TomSecretsPlatformProofs` (a request's proof
+  verified with tom_core's workload identity verifiers, bound to the
+  request, taken once, matched against the rules),
+  `tomSecretsEnrollShows`, `tomSecretsMakePlatformProof` (the machine's
+  side: STS, IMDSv2, the GCP metadata server, Azure's managed identity, a
+  projected token file); `TomSecretsEnrollRequest.make(platformProof:)`;
+  a group member's `byPolicy`.
+
 ## 0.6.2
 
 - **[D]** A group member's own GitHub token (protocol.md 6.28):
