@@ -2306,7 +2306,10 @@ A vault on a server may be mirrored to a GitHub repository (protocol.md
   give.
 - **A restore** writes the mirror's version to the server as a new
   version and begins the head log again: the history the old log proved
-  is not carried over.
+  is not carried over. A restore onto another server (the old one and
+  its keys lost) trusts the new server only by the words the user
+  compared, as for any new server vault, and never takes a mirror older
+  than the version the device has seen.
 
 ### Realms on a device
 

@@ -11,7 +11,10 @@
 /// with the server down the device reads a newer mirror read-only and
 /// refuses saves; a mirror older than this device has seen is refused; with
 /// the server back the device returns to it; the server is restored from
-/// the mirror, emptied, with the head log begun again. Demo data only.
+/// the mirror, emptied, with the head log begun again; the server lost for
+/// good with its keys, the vault is restored onto a fresh server under a
+/// new key, and every device of the user takes the new entry at its next
+/// sync. Demo data only.
 @TestOn('vm')
 @Timeout(Duration(minutes: 4))
 library;
@@ -359,5 +362,138 @@ void main() {
       admin.request('vault.restoreFromMirror', {'store': 'tsmteam'}),
     );
     expect(again['reason'], 'not_newer');
+  });
+
+  test('the server and its keys lost for good: the vault is restored onto a '
+      'fresh server under a new key, and every device takes the new entry '
+      'at its next sync', () async {
+    if (tsmRelayDir == null) return markTestSkipped('TSM_RELAY_DIR unset');
+    await admin.request('vault.mirror', {
+      'store': 'tsmteam',
+      'mirror': mirrorAt(),
+    });
+    expect((await save('v2'))['op'], isNot('error'));
+    expect((await save('kept'))['op'], isNot('error'));
+
+    // A second device of the user, on the same primary.
+    final laptop = await Demo.create();
+    laptop.bootstrap = TomSecretsBootstrap(
+      primary: primaryAt(),
+      dataDirectory: '${laptop.dir}/data',
+      deviceKey: TomSecretsDeviceKeyMode.keyfile,
+    );
+    final laptopKeychain = TomInMemorySecretStore();
+    final [owner, name] = repo.split('/');
+    await laptopKeychain.write(
+      tomSecretsGitHubTokenHandle(owner, name),
+      'demo-pat',
+    );
+    final laptopService = await laptop.start(
+      transport: transport,
+      policy: const AllowAllPolicy(),
+      keychain: laptopKeychain,
+      githubClient: github.client,
+    );
+    final laptopAdmin = await TomSecretsAdminClient.connect(
+      laptop.runtime(transport),
+      laptop.adminKey,
+    );
+    addTearDown(laptopAdmin.close);
+    await laptopAdmin.unlock(primaryPassword);
+    Future<String?> laptopGet(String ref) async {
+      final c = await TomSecretsClient.connect(
+        clientName: 'demo-client',
+        environment: laptop.clientEnvironment(),
+      );
+      try {
+        return (await c.get(ref)).text;
+      } finally {
+        await c.close();
+      }
+    }
+
+    expect(await laptopGet('tsmteam/Svc/Token'), 'kept');
+
+    // The server gone for good: stopped, its storage and keys deleted.
+    final oldLocator = locator();
+    await relay.stop();
+    await service.refresh(force: true);
+    // The copy held is served (the mirror holds no newer version).
+    expect(team()['state'], 'offline');
+    expect(await get('tsmteam/Svc/Token'), 'kept');
+
+    // A fresh server under a new identity key; its owner admits the
+    // client with this device as its admin.
+    relay = await TsmRelay.start();
+    final newIdentity = await relay.identity();
+    expect(newIdentity, isNot(identity));
+    final me = await admin.request('pair.identity');
+    expect(
+      (await relay.owner({
+        'op': 'owner.client.create',
+        'client': client,
+        'name': 'Mirror demo',
+        'policy': {
+          'maxRealms': 2,
+          'storageKinds': ['local'],
+        },
+        'admin': {'device': me['device'], 'approverKey': me['approverKey']},
+      }))['op'],
+      'owner.clientInfo',
+    );
+    final newLocator = 'tsm:${relay.address}/$client/main/team.kdbx';
+    expect(newLocator, isNot(oldLocator));
+
+    // Without the new server's key: refused, nothing changed.
+    final bare = await refusal(
+      admin.request('vault.restoreFromMirror', {
+        'store': 'tsmteam',
+        'location': newLocator,
+      }),
+    );
+    expect(bare['reason'], 'location', reason: '$bare');
+
+    // An older file on the mirror is refused (6.8); the real one put back.
+    final kept = mirrorBytes()!;
+    await mirrorWrites('old', 1);
+    final older = await refusal(
+      admin.request('vault.restoreFromMirror', {
+        'store': 'tsmteam',
+        'location': newLocator,
+        'serverIdentity': base64.encode(newIdentity),
+      }),
+    );
+    expect(older['kind'], 'denied', reason: '$older');
+    expect(older['reason'], 'rolled_back');
+    github.commitBytes(repo, {'mirror/team.kdbx': kept}, message: 'back');
+
+    final restored = await admin.request('vault.restoreFromMirror', {
+      'store': 'tsmteam',
+      'location': newLocator,
+      'serverIdentity': base64.encode(newIdentity),
+    });
+    expect(restored['op'], 'vaultRestored', reason: '$restored');
+    expect(restored['location'], newLocator);
+    expect(team()['source'], 'tsm');
+    expect(team()['state'], 'current');
+    expect(await get('tsmteam/Svc/Token'), 'kept');
+    // The entry names the new server, its key and the mirror still.
+    final status = await admin.request('status');
+    expect(status.containsKey('splitViews'), isFalse);
+    final saved = await save('on-the-new-server');
+    expect(saved['op'], isNot('error'), reason: '$saved');
+    final held = await admin.request('vaultFile', {'store': 'tsmteam'});
+    expect(mirrorBytes(), base64.decode(held['bytes']! as String));
+    expect((team()['mirror']! as Map)['state'], 'current');
+
+    // The laptop takes the new entry at its next sync and reads the vault
+    // from the new server.
+    await laptopService.refresh(force: true);
+    final laptopTeam = [
+      for (final s in laptopService.statusReport()['stores']! as List)
+        if ((s as Map)['name'] == 'tsmteam') s,
+    ].single;
+    expect(laptopTeam['source'], 'tsm', reason: '$laptopTeam');
+    expect(await laptopGet('tsmteam/Svc/Token'), 'on-the-new-server');
   });
 }

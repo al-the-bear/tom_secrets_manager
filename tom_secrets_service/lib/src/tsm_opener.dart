@@ -1183,6 +1183,45 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       },
   };
 
+  /// **[D]** The newest file of [locator]'s mirror and the vault it
+  /// decodes to with [credentials] (protocol.md 6.17), for a restore.
+  /// Refused (`not_found`, `mirror`) for a vault without a mirror.
+  Future<({String mirror, Uint8List bytes, KdbxFile file})> readFromMirror(
+    String locator, {
+    required Credentials credentials,
+    String? outerKey,
+  }) async {
+    final mirror = (await _access(_parse(locator))).mirror;
+    final read = readMirror;
+    if (mirror == null || read == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        '$locator has no mirror',
+        reason: 'mirror',
+      );
+    }
+    final bytes = await read(mirror);
+    final file = await decode(locator, bytes, credentials, outerKey: outerKey);
+    return (mirror: mirror, bytes: bytes, file: file);
+  }
+
+  /// **[D]** Forgets what this device holds of [locator]'s server under
+  /// the identity key [identity] (a restore from the mirror, protocol.md
+  /// 6.17): the realm's head-log book (its old tree heads would read as a
+  /// log that shrank, or belong to a server that is gone), the head held,
+  /// the mirror's serving state.
+  Future<void> forgetServerOf(String locator, Uint8List identity) async {
+    final key = _realmKeyOf(_parse(locator), identity);
+    book.restart(key);
+    _verified.clear();
+    _realmVaults.remove(key);
+    await _saveBook();
+    _held.remove(locator);
+    _onMirror.remove(locator);
+    _mirrorPassed.remove(locator);
+    _mirrors.remove(locator);
+  }
+
   /// **[D]** Restores [locator]'s server from its mirror (protocol.md
   /// 6.17): the mirror's newest file written to the server as a new
   /// version (on a new or emptied server the realm and the vault made
@@ -1196,25 +1235,14 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   }) async {
     final vault = _parse(locator);
     final a = await _access(vault);
-    final mirror = a.mirror;
-    final read = readMirror;
-    if (mirror == null || read == null) {
-      throw TomSecretsSaveException(
-        'not_found',
-        '$locator has no mirror',
-        reason: 'mirror',
-      );
-    }
-    final bytes = await read(mirror);
-    final file = await decode(locator, bytes, credentials, outerKey: outerKey);
+    final (:mirror, :bytes, :file) = await readFromMirror(
+      locator,
+      credentials: credentials,
+      outerKey: outerKey,
+    );
     final version = tomSecretsVaultVersionOf(file);
     // The old log's tree heads would read as a log that shrank.
-    book.restart(_realmKeyOf(vault, a.identity));
-    _verified.clear();
-    await _saveBook();
-    _held.remove(locator);
-    _onMirror.remove(locator);
-    _mirrorPassed.remove(locator);
+    await forgetServerOf(locator, a.identity);
     Map<String, Object?>? head;
     try {
       head = await _head(vault);

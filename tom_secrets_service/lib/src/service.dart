@@ -64,7 +64,7 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.80.0';
+const String tomSecretsServiceVersion = '0.81.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -6449,6 +6449,73 @@ final class TomSecretsService
     return (revision: revision, previous: from);
   }
 
+  Future<Map<String, Object?>> _restoreOntoNewServer(
+    String store,
+    String location,
+    String? serverIdentity,
+  ) async {
+    final primary = _vaults.primary;
+    final tsm = _tsm;
+    if (primary == null || tsm == null) {
+      throw TomSecretsSaveException('locked', 'unlock the service first');
+    }
+    final keys = TomSecretsPrimaryVaults(primary.file).byName(store);
+    final from = keys == null ? null : _tsmLocatorOf(keys.locator);
+    final oldIdentity = keys?.serverIdentity;
+    if (keys == null || from == null || oldIdentity == null) {
+      throw TomSecretsSaveException(
+        'not_found',
+        'the primary lists no vault $store on a tsm server',
+        reason: 'store',
+      );
+    }
+    if (serverIdentity == null) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'a restore onto another server names its identity key',
+        reason: 'serverIdentity',
+      );
+    }
+    final mirrored = await tsm.readFromMirror(
+      from,
+      credentials: keys.credentials,
+      outerKey: keys.outerKey,
+    );
+    final revision = await _serial(
+      () => _vaults.restoreOnto(
+        store,
+        location,
+        serverIdentity: serverIdentity,
+        file: mirrored.file,
+        stored: mirrored.bytes,
+      ),
+    );
+    await tsm.forgetServerOf(from, base64.decode(oldIdentity));
+    final version = tomSecretsVaultVersionOf(mirrored.file);
+    log.info('vault_restored_from_mirror', {
+      'store': store,
+      'version': version,
+      'to': 'another server',
+    });
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'mirror-restore'},
+        refs: ['store: $store', 'version: $version', 'to: $location'],
+        outcome: 'restored',
+      ),
+    );
+    _emit({'op': 'store_changed', 'store': store, 'revision': revision});
+    return {
+      'store': store,
+      'version': version,
+      'revision': revision,
+      'location': location,
+      'logRestarted': true,
+    };
+  }
+
   /// **[D]** Sets the mirror of the `tsm:` store [store] to the `github:`
   /// locator [mirror], or removes it (null), in the primary's vault list
   /// (`vault.mirror`, protocol.md 6.17); a new mirror gets the version held
@@ -6513,9 +6580,22 @@ final class TomSecretsService
   /// **[D]** "Restore the server from the mirror" (`vault.restoreFromMirror`,
   /// protocol.md 6.17): the mirror's newest file of the `tsm:` store
   /// [store] written to its server, new or emptied, as a new version; the
-  /// realm's head log begins again in this device's book. Answers the
-  /// version restored and the server's revision.
-  Future<Map<String, Object?>> restoreVaultFromMirror(String store) async {
+  /// realm's head log begins again in this device's book. With [location]
+  /// and [serverIdentity] (the new server's identity key the user compared,
+  /// base64) the vault is restored onto that realm of another server
+  /// instead, its old server and keys gone: created there as the client's
+  /// admin, its entry's locator, server key and realm key replaced in the
+  /// same save of the primary, the old realm's book dropped; every other
+  /// device takes the new entry at its next sync. Answers the version
+  /// restored, the server's revision and, moved, the new location.
+  Future<Map<String, Object?>> restoreVaultFromMirror(
+    String store, {
+    String? location,
+    String? serverIdentity,
+  }) async {
+    if (location != null) {
+      return _restoreOntoNewServer(store, location, serverIdentity);
+    }
     final primary = _vaults.primary;
     final tsm = _tsm;
     if (primary == null || tsm == null) {
@@ -14313,7 +14393,25 @@ final class _AdminSession {
           return;
         }
         try {
-          final restored = await service.restoreVaultFromMirror(store);
+          final location = m['location'];
+          final serverIdentity = m['serverIdentity'];
+          if ((location != null && location is! String) ||
+              (serverIdentity != null && serverIdentity is! String) ||
+              (location == null) != (serverIdentity == null)) {
+            connection.sendError(
+              id,
+              'malformed',
+              'vault.restoreFromMirror onto another server names both its '
+                  'location and its serverIdentity',
+              {'reason': 'location'},
+            );
+            return;
+          }
+          final restored = await service.restoreVaultFromMirror(
+            store,
+            location: location as String?,
+            serverIdentity: serverIdentity as String?,
+          );
           connection.send({'op': 'vaultRestored', 'id': id, ...restored});
         } on TomSecretsSaveException catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});

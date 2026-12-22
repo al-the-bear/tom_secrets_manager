@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.81.0
+
+- **[D]** A mirrored server vault survives the loss of its server and its
+  keys (protocol.md 6.17): `vault.restoreFromMirror {store, location,
+  serverIdentity}` restores the mirror's newest file onto a realm of
+  another server, its key compared by the user, created there as the
+  client's admin; the entry's locator, server key and realm key are
+  replaced, the mirror kept, in the same save of the primary; the old
+  realm's head-log book is dropped. Refused: a mirror older than the
+  version seen (`denied`, `rolled_back`), a shared vault, a location that
+  is no `tsm:` realm or holds a vault. Every other device takes the new
+  entry at its next sync.
+- `relocate` and the restore share the write at the new place and the
+  settling of the store.
+
 ## 0.80.0
 
 - **[D]** A server vault's mirror on GitHub (protocol.md 6.17, the vault

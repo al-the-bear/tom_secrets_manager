@@ -3776,20 +3776,150 @@ final class TomSecretsVaultSet {
     );
     // The copy left behind keeps its access while it is there.
     _movedCopies[from] = old;
-    list.put(moved);
-    final TomSecretsOpenedVault created;
+    final created = await _createAt(
+      list,
+      old,
+      moved,
+      opened.file,
+      opened.stored,
+      credentials: held.credentials,
+      outerKey: held.outerKeyText,
+      undo: () {
+        _movedCopies.remove(from);
+        _movedBeside.remove(from);
+      },
+    );
+    for (final MapEntry(:key, :value) in beside.entries) {
+      await _beside(
+        () => opener.writeBeside(location, key, value, baseRevision: null),
+      );
+    }
+    final revision = await _settleAt(name, list, created, machine);
+    if (!keepSource) await dropCopy(from);
+    return revision;
+  }
+
+  /// **[D]** Restores the further vault [name] onto [location], a realm of
+  /// another tsm server under [serverIdentity] (the new server's identity
+  /// key the user compared, base64), from [stored], its mirror's newest
+  /// file, decoded as [file] (`vault.restoreFromMirror` with a location,
+  /// protocol.md 6.17). Its old server and keys are gone: nothing is read
+  /// there and no copy is kept. The entry's locator, server key and realm
+  /// key are replaced, its mirror kept, in the same save of the primary;
+  /// the realm and the vault are created on the new server as the
+  /// client's admin, as [create] does. Refused: the primary, a shared
+  /// vault (its members' key travels in its recipients file, which the
+  /// mirror does not hold), a vault not on a tsm server, a location that
+  /// is no tsm: realm or holds a vault, a file older than this device has
+  /// seen (6.8: `denied`, `rolled_back`). Answers the new revision.
+  Future<String> restoreOnto(
+    String name,
+    String location, {
+    required String serverIdentity,
+    required KdbxFile file,
+    required Uint8List stored,
+  }) async {
+    _refuseIfReadOnly();
+    final machine = _machine;
+    Never refuse(String kind, String message, [String? reason]) =>
+        throw TomSecretsSaveException(kind, message, reason: reason);
+    final primary = _primary;
+    if (primary == null || machine == null) {
+      refuse('locked', 'unlock the service first');
+    }
+    if (name == _primaryName) {
+      refuse('malformed', 'the primary has no mirror', 'store');
+    }
+    final list = TomSecretsPrimaryVaults(primary.file);
+    final old = list.byName(name);
+    if (old == null || !old.locator.startsWith('tsm:')) {
+      refuse('not_found', 'the primary lists no vault $name on a tsm server');
+    }
+    if (TomSecretsMetadata.read(file).kind == TomSecretsVaultKind.shared) {
+      refuse(
+        'malformed',
+        'a shared vault is not restored onto a new server: its members\' '
+            'key travels in its recipients file, which the mirror does not '
+            'hold',
+        'shared',
+      );
+    }
+    final TomSecretsVaultLocator to;
     try {
-      created = await opener.create(
-        location,
-        opened.file,
-        stored: opened.stored,
-        credentials: held.credentials,
-        outerKey: held.outerKeyText,
+      to = TomSecretsVaultLocator.parse(location);
+    } on Object {
+      refuse('malformed', '$location is not a vault locator', 'location');
+    }
+    if (to is! TomSecretsTsmLocator) {
+      refuse('malformed', 'a mirror is restored onto a tsm: realm', 'location');
+    }
+    if (location == old.locator ||
+        list.list().any((k) => k.locator == location)) {
+      refuse('malformed', 'another vault is at $location already', 'location');
+    }
+    if (location.endsWith(tomSecretsOuterSuffix) !=
+        old.locator.endsWith(tomSecretsOuterSuffix)) {
+      refuse(
+        'malformed',
+        'the restored file keeps its outer encryption: the new location '
+            'ends as the old one does',
+        'location',
+      );
+    }
+    final version = tomSecretsVaultVersionOf(file);
+    final known = knownVersions.of(old.locator);
+    if (version < known) {
+      refuse(
+        'denied',
+        'the mirror holds version $version, this device has seen $known',
+        'rolled_back',
+      );
+    }
+    final tsm = _tsmFieldsFor(to, serverIdentity, refuse)!;
+    final restored = old.copyWith(
+      locator: location,
+      serverIdentity: tsm.identity,
+      realmDevice: tsm.device,
+      realmKey: tsm.seeds,
+    );
+    final created = await _createAt(
+      list,
+      old,
+      restored,
+      file,
+      stored,
+      credentials: old.credentials,
+      outerKey: old.outerKey,
+    );
+    knownVersions.see(location, version);
+    return _settleAt(name, list, created, machine);
+  }
+
+  /// Puts [moved] in place of [old] in [list] and writes [file] ([stored])
+  /// at [moved]'s locator; on a failure [old] is back, [undo] runs, and a
+  /// place that cannot be reached is `offline` / `token_expired`.
+  Future<TomSecretsOpenedVault> _createAt(
+    TomSecretsPrimaryVaults list,
+    TomSecretsVaultKeys old,
+    TomSecretsVaultKeys moved,
+    KdbxFile file,
+    Uint8List stored, {
+    required Credentials credentials,
+    required String? outerKey,
+    void Function()? undo,
+  }) async {
+    list.put(moved);
+    try {
+      return await opener.create(
+        moved.locator,
+        file,
+        stored: stored,
+        credentials: credentials,
+        outerKey: outerKey,
       );
     } on Object catch (e) {
       list.put(old);
-      _movedCopies.remove(from);
-      _movedBeside.remove(from);
+      undo?.call();
       if (e is TomSecretsSaveException) rethrow;
       final failure = tomSecretsFetchFailureOf(e);
       if (failure == null) rethrow;
@@ -3801,13 +3931,19 @@ final class TomSecretsVaultSet {
             : 'the new place refused the token',
       );
     }
+  }
+
+  /// Takes [created] as the store [name] (its entry in [list]), writes the
+  /// primary (or leaves the entry waiting for the next refresh when it
+  /// cannot be reached) and answers the store's revision.
+  Future<String> _settleAt(
+    String name,
+    TomSecretsPrimaryVaults list,
+    TomSecretsOpenedVault created,
+    TomSecretsMachine machine,
+  ) async {
     _opened[name] = created;
     _keys[name] = list.byName(name)!;
-    for (final MapEntry(:key, :value) in beside.entries) {
-      await _beside(
-        () => opener.writeBeside(location, key, value, baseRevision: null),
-      );
-    }
     try {
       await writePrimary();
     } on Object catch (e) {
@@ -3816,9 +3952,13 @@ final class TomSecretsVaultSet {
       if (tomSecretsFetchFailureOf(e) == null) rethrow;
     }
     _fetched(name, null);
-    _setStatus(name, location, TomSecretsStoreState.current, from: created);
+    _setStatus(
+      name,
+      created.locator,
+      TomSecretsStoreState.current,
+      from: created,
+    );
     _rebuildOpened(machine);
-    if (!keepSource) await dropCopy(from);
     return _revisionOf(created);
   }
 
