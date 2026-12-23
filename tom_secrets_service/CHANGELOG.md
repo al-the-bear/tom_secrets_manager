@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.88.0
+
+- **[D]** `serverRealm.keys {server, client, serverIdentity, request}`
+  (protocol.md 6.33): a client-admin request of a tsm server's tenant key
+  service (`key.list`, `key.create`, `key.disable`, `key.enable`,
+  `key.delete`, `key.rotate`, `key.trust.set`, `key.trust.remove`,
+  `key.grant.set`, `key.grant.revoke`), signed as this device;
+  answered `ok {keyService}`. What `tsm tenant-keys` sends.
+
 ## 0.87.0
 
 - **[D]** The node service (K-A, protocol.md 6.29, Linux): with

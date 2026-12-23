@@ -226,6 +226,60 @@ void main() {
     );
   }
 
+  test('the tenant key service through serverRealm.keys: a key created, a '
+      'trust and a grant set, listed, disabled (protocol.md 6.33)', () async {
+    if (tsmRelayDir == null) markTestSkipped('TSM_RELAY_DIR is not set');
+    if (tsmRelayDir == null) return;
+    final server = {
+      'server': relay.address,
+      'client': client,
+      'serverIdentity': base64.encode(identity),
+    };
+    await admin.request('serverRealm.create', {...server, 'realm': 'main'});
+    Future<Map<String, Object?>> keys(Map<String, Object?> request) async =>
+        ((await admin.request('serverRealm.keys', {
+                  ...server,
+                  'request': request,
+                }))['keyService']!
+                as Map)
+            .cast<String, Object?>();
+    const key = 'main/uam/tenant-key';
+    expect((await keys({'op': 'key.create', 'key': key}))['state'], 'enabled');
+    await keys({
+      'op': 'key.trust.set',
+      'trust': {
+        'id': 'uam',
+        'kind': 'oidc',
+        'issuer': 'https://uam.example.org',
+        'subject': 'tom-uam',
+        'audience': 'tsm-key-service',
+      },
+    });
+    await keys({
+      'op': 'key.grant.set',
+      'key': key,
+      'principal': 'uam',
+      'ops': ['encrypt', 'decrypt', 'read'],
+    });
+    final listed = await keys({'op': 'key.list'});
+    expect(listed['op'], 'key.listed');
+    final entry = (listed['keys']! as List).single as Map;
+    expect(entry['key'], key);
+    expect((entry['grants'] as Map)['uam'], ['decrypt', 'encrypt', 'read']);
+    expect(
+      (await keys({'op': 'key.disable', 'key': key}))['state'],
+      'disabled',
+    );
+    // Only key service requests pass through.
+    await expectLater(
+      admin.request('serverRealm.keys', {
+        ...server,
+        'request': {'op': 'store.realm.remove', 'realm': 'main'},
+      }),
+      throwsA(isA<TomSecretsAdminException>()),
+    );
+  });
+
   test('a vault is created on the server, opened, served and saved', () async {
     if (tsmRelayDir == null) markTestSkipped('TSM_RELAY_DIR is not set');
     if (tsmRelayDir == null) return;

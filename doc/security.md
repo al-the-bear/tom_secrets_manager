@@ -2457,6 +2457,45 @@ change at once (protocol.md 6.17):
   alerts; the device fetches as before, with every check. Losing it costs
   only time: the device refreshes as before.
 
+### The tenant key service
+
+A tsm server also keeps a client's own key-encryption keys for programs of
+other products (protocol.md 6.33): Tom UAM wraps a tenant's token-signing
+keys a second time with a key the tenant holds there.
+
+- **Held by the server, not end to end.** Unlike a realm's vaults, which
+  the server cannot open, these keys are held by the server as a key
+  service holds keys: sealed in its secret store under a key derived from
+  its identity key (with K4, wrapped by a KMS), used in its memory for each
+  request. Whoever controls the running server can use them; a copy of its
+  database without the identity key opens none. A tenant that runs its own
+  server (setups S3, S4) holds them itself.
+- **Who may use a key:** a principal proving a workload identity the tenant
+  trusts, an OIDC identity token checked against the issuer's discovery
+  document and key set (issuer, subject and audience as the tenant
+  configured them) or an AWS identity proof naming the server; no stored
+  credential. Then only the operations a grant on that key names
+  (`encrypt`, `decrypt`, `read`, `rotate`, `import`); never deletion, the
+  key material or a list of keys. Trusts and grants are changed only by
+  the tenant's admin devices as signed requests; a revoked grant or a
+  disabled key holds from the next request.
+- **A key cannot be lost, only revoked:** disabling is the tenant's undo;
+  deletion needs the path named again and leaves a tombstone, so a caller
+  is told `key_deleted` rather than "not found".
+- **Import without the key in clear:** a key a program brings travels
+  wrapped for the vault's RSA-3072 import key (CKM_RSA_AES_KEY_WRAP); it
+  is pending until its importer confirms it, and gone after an hour
+  without.
+- **Every use is told:** each request and refusal is in the realm's audit
+  with the principal, the key, the version and the caller's request id, so
+  the tenant matches it to the caller's own log; never key material.
+- **What it does not stop:** an issuer the tenant trusts can mint tokens
+  for its subject; the trust names the subject and audience exactly. A
+  compromised server (or its operator, in S1 and S2) can use the keys it
+  serves.
+
+(`relay/store/key_service.dart`.)
+
 ### What a server vault's mirror exposes
 
 A vault on a server may be mirrored to a GitHub repository (protocol.md

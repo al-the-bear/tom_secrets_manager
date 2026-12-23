@@ -67,7 +67,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.87.0';
+const String tomSecretsServiceVersion = '0.88.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -6973,6 +6973,47 @@ final class TomSecretsService
     (c, device, key) => c.realmList(client: client, device: device, key: key),
   );
 
+  /// **[D]** A client-admin request of the tenant key service on the
+  /// server at [address] (`serverRealm.keys`, protocol.md 6.33): [request]
+  /// `{op: key.*, ...}` signed as this device, a client admin of [client].
+  /// Answers the server's `key.done` or `key.listed`.
+  Future<Map<String, Object?>> serverKeyRequest({
+    required String address,
+    required String client,
+    required String serverIdentity,
+    required Map<String, Object?> request,
+  }) {
+    const ops = {
+      'key.list',
+      'key.create',
+      'key.disable',
+      'key.enable',
+      'key.delete',
+      'key.rotate',
+      'key.trust.set',
+      'key.trust.remove',
+      'key.grant.set',
+      'key.grant.revoke',
+    };
+    if (!ops.contains(request['op'])) {
+      throw TomSecretsSaveException(
+        'malformed',
+        'request is a key service request: ${ops.join(', ')}',
+        reason: 'request',
+      );
+    }
+    return _tsmOpener.asClientAdmin(
+      _realmBase(address, client, 'realms'),
+      _serverKeyOf(serverIdentity),
+      (c, device, key) => c.adminRequest(
+        client: client,
+        device: device,
+        key: key,
+        body: {...request, 'client': client},
+      ),
+    );
+  }
+
   /// **[D]** Creates [client]'s realm [realm] on the server at [address]
   /// (`serverRealm.create`): in `local` storage, or `github` in [repository]
   /// with [token], which the server checks with a short-lived branch and
@@ -13617,6 +13658,21 @@ final class _AdminSession {
             serverIdentity: need('serverIdentity'),
           ),
         },
+        'serverRealm.keys' => {
+          'keyService': await service.serverKeyRequest(
+            address: need('server'),
+            client: need('client'),
+            serverIdentity: need('serverIdentity'),
+            request: switch (m['request']) {
+              final Map r => r.cast<String, Object?>(),
+              _ => throw TomSecretsSaveException(
+                'malformed',
+                '$op names request',
+                reason: 'request',
+              ),
+            },
+          ),
+        },
         'serverRealm.create' => {
           'realms': await service.createServerRealm(
             address: need('server'),
@@ -14653,6 +14709,7 @@ final class _AdminSession {
           });
         }
       case 'serverRealm.list' ||
+          'serverRealm.keys' ||
           'serverRealm.create' ||
           'serverRealm.adopt' ||
           'serverRealm.useServer' ||
