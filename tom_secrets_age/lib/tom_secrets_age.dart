@@ -15,6 +15,7 @@ library;
 
 export 'src/admission.dart';
 export 'src/age.dart';
+export 'src/gateway.dart';
 export 'src/workload_documents.dart';
 export 'src/head_log.dart';
 export 'src/invitation.dart';

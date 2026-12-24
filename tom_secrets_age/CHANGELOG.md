@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.4
+
+- **[D]** The network gateway's session (protocol.md 6.30):
+  `tomSecretsGatewayBinding` (the binding a function's platform proof
+  carries), `tomSecretsGatewaySessionBytes` (what the member signs, the
+  served TLS certificate's hash included) and
+  `tomSecretsCheckGatewaySession` (a function's check against the group's
+  approver keys: the member statement, the member's signature, the
+  certificate, the expiry; `TomSecretsGatewaySessionException`).
+
 ## 0.5.3
 
 - **[D]** The enrollment policy (`tsm-enroll-policy-v1`, protocol.md 9.4)
