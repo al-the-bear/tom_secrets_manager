@@ -120,6 +120,23 @@ guessed `TSM_GATEWAY_PROOF` (`aws-sts`, `gcp`, `azure`, `kubernetes`). Values
 are kept in the process with their versions, so a warm function asks once;
 `refresh: true` asks again.
 
+In Go, with the module
+`github.com/al-the-bear/tom_secrets_clients/clients/go/serverless` (the same
+configuration):
+
+```go
+import "github.com/al-the-bear/tom_secrets_clients/clients/go/serverless"
+
+gateway, err := serverless.GatewayClientFromEnvironment(nil)
+v, err := gateway.Get(ctx, "team/Api/Token", serverless.GetOptions{})
+token := v.Text()
+```
+
+The session's check needs ML-DSA-65, which Go's standard library does not
+have, so this module takes `github.com/cloudflare/circl` (BSD-3); the base Go
+client (`clients/go`, package `tsm`) stays on the standard library alone.
+Clients for TypeScript, Python and Java follow the Go module's API.
+
 ## A sealed bundle (L-C)
 
 At deploy time, `tsm bundle` reads the values the function needs from the
@@ -175,8 +192,92 @@ final password = bundle.value('team/Db/Main').text;
 
 A Tom server reads `secret:bundle:team/Db/Main#UserName` from it once
 `TomBundleSecretsProvider.file()` is registered (`TSM_BUNDLE` names the
-file). The other client libraries open bundles too once they carry it; the
-format is protocol.md 6.30.
+file).
+
+In Go, with the serverless module:
+
+```go
+bundle, err := serverless.OpenBundleFile(ctx, "secrets.tsmb", serverless.OpenOptions{})
+v, err := bundle.Value("team/Db/Main")
+password := v.Text()
+```
+
+It unwraps the data key with the process's cloud identity: AWS the
+function's credentials (Lambda's `AWS_ACCESS_KEY_ID` and so on, else a web
+identity, the container's or the instance's role), Google Cloud the metadata
+server's token, Azure workload identity or the managed identity. The format
+is protocol.md 6.30; `protocol/vectors/serverless.json` holds bundles of each
+KMS with the fake KMS's answers, which every library opens in its tests.
+
+## The Lambda extension
+
+`tsm-lambda-extension` (in the Go serverless module,
+`cmd/tsm-lambda-extension`) is an AWS Lambda external extension for
+functions in any language. At INIT it reads the function's secrets once,
+from the gateway or a bundle, and serves them on `127.0.0.1` until the
+function shuts down. The function asks the extension instead of linking a
+client:
+
+```text
+GET http://127.0.0.1:2774/v1/value?ref=team/Api/Token
+X-Tsm-Token: <AWS_SESSION_TOKEN>
+```
+
+The answer is `{ref, value, encoding, version}` (`encoding` `utf8` or
+`base64`); `/v1/values` answers all of them, `refresh=1` reads one again
+through the gateway (a bundle's values are fixed), `/health` says whether
+it is ready. Only the references in `TSM_LAMBDA_REFERENCES` are served, and
+only to a request carrying the token: `TSM_LAMBDA_TOKEN`, by default
+`AWS_SESSION_TOKEN`, which Lambda gives the function and its extensions
+alike.
+
+### Packaging it
+
+Build it static for the function's architecture into a layer's
+`extensions/` folder; the file name is the extension's name:
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags=-s \
+  -o layer/extensions/tsm-lambda-extension ./cmd/tsm-lambda-extension
+(cd layer && zip -r ../tsm-lambda-extension.zip extensions)
+aws lambda publish-layer-version --layer-name tsm-lambda-extension \
+  --zip-file fileb://tsm-lambda-extension.zip \
+  --compatible-architectures arm64
+```
+
+The function then names the layer and sets:
+
+| Variable | What |
+| --- | --- |
+| `TSM_LAMBDA_REFERENCES` | the references it reads, `<ref>[#<field>]`, comma-separated or a JSON array |
+| `TSM_BUNDLE` | a bundle packaged with the function (relative to its code); unset: the gateway |
+| `TSM_GATEWAY`, `TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` | the gateway, as above; the proof is `aws-sts` |
+| `TSM_LAMBDA_PORT` | the port, default `2774` |
+
+A fetch that fails (a refused grant, an unreachable gateway, a key the role
+may not use) fails the function's INIT with the error type
+`Extension.TsmUnavailable`; Lambda then retries at the next invocation.
+The extension's log line names how long it took, never a value.
+
+### The cold start
+
+Measured in the AWS Lambda Runtime Interface Emulator
+(`public.ecr.aws/lambda/provided:al2023`, arm64, on an M-series Mac), ten
+cold starts per source, with a fake gateway and a fake AWS KMS on the same
+machine, reached through Docker Desktop's network (`tom_secrets_build`'s
+`:lambda`):
+
+| Source | Ready after the extension's start (median, range) | Of which reading the values | The function's first read, round trip |
+| --- | --- | --- | --- |
+| the gateway | 17.5 ms (15.7–22.5) | 11.4 ms (9.8–16.8) | 27.4 ms (24.5–34.8) |
+| a bundle | 12.0 ms (10.3–179.8) | 5.8 ms (4.7–67.7) | 21.4 ms (19.0–193.3) |
+
+The gateway's reading is one TLS handshake, the session (the function's
+proof, the member's composite signature and the approvers' statement
+checked) and one `getMany` on the same connection; the bundle's one KMS call
+and AES-GCM. Both stay under 30 ms; the single slow bundle start was the
+emulator's host, not the extension. In a VPC the network adds its round
+trips; the extension binary is 6.7 MB, static.
 
 ### The KMS key's policy
 
@@ -293,7 +394,22 @@ Its identity needs write access to the names it keeps, and no more:
 
 With the gateway: the function runs in the VPC's subnets, its execution role
 is the subject (`gateway aws:<account>:<role>`), and it opens one session in
-its initialisation; the gateway listens behind an internal NLB.
+its initialisation; the gateway listens behind an internal NLB. A function
+in any language takes the Lambda extension's layer and reads
+`http://127.0.0.1:2774/v1/value?ref=…`; a Go function can link the client
+instead, in its initialisation:
+
+```go
+var gateway *serverless.GatewayClient
+
+func init() {
+	var err error
+	gateway, err = serverless.GatewayClientFromEnvironment(nil)
+	if err != nil {
+		panic(err)
+	}
+}
+```
 
 With a bundle: package `secrets.tsmb` with the function and open it in the
 handler's initialisation (outside the handler, so a warm container does not
@@ -309,7 +425,20 @@ through the AWS Parameters and Secrets Lambda Extension.
 
 With a bundle: the service's service account holds
 `roles/cloudkms.cryptoKeyDecrypter` on the key; the bundle takes its token
-from the metadata server. With a synced store: mount the secret as a volume
+from the metadata server. With the gateway: the service's service account is
+the subject (`gateway gcp:<project>:<email>`), its proof the metadata
+server's identity token (`TSM_GATEWAY_PROOF=gcp`), and Cloud Run reaches the
+gateway through a Serverless VPC Access connector or Direct VPC egress:
+
+```go
+gateway, _ := serverless.GatewayClientFromEnvironment(nil) // in main, once
+http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	v, err := gateway.Get(r.Context(), "team/Api/Token", serverless.GetOptions{})
+	// v is kept: the next request does not ask again.
+})
+```
+
+With a synced store: mount the secret as a volume
 or an environment variable (`--set-secrets
 DB_PASSWORD=prod-web-db-password:latest`); the service account needs
 `roles/secretmanager.secretAccessor` on it.
@@ -318,7 +447,12 @@ DB_PASSWORD=prod-web-db-password:latest`); the service account needs
 
 With a bundle: the function app's managed identity may `unwrapKey` with the
 Key Vault key; the bundle takes its token from the App Service identity
-endpoint (`IDENTITY_ENDPOINT`). With a synced store: a Key Vault reference
+endpoint (`IDENTITY_ENDPOINT`). With the gateway: the managed identity is the
+subject (`gateway azure:<tenant>:<object id>`), its proof the identity's
+token for `api://tsm-enroll` (`TSM_GATEWAY_PROOF=azure`), with VNet
+integration to reach the gateway; a Go custom handler opens it as on Cloud
+Run, and a bundle with `serverless.OpenBundleFile`. With a synced store: a
+Key Vault reference
 in the app settings, with the managed identity's `get` permission on
 secrets:
 
