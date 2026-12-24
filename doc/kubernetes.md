@@ -11,11 +11,12 @@ Kubernetes", "Workload machines compared").
 | --- | --- | --- | --- | --- |
 | K-A node service | the secrets service on every node (a DaemonSet), a member of a server group | through a socket on the node, as its service account's grants allow | one member per node; root on a node can pose as any pod on it | yes |
 | K-B CSI provider | the node service serving the Secrets Store CSI driver | as files in a tmpfs mount, refreshed at a rotation | the values are files in the pod | yes |
-| K-C sidecar per pod | the secrets service beside the application in each pod | through a socket in an `emptyDir` | one member and one enrollment per pod | no |
+| K-C sidecar per pod | the secrets service beside the application in each pod | through a socket in an `emptyDir` | one member and one enrollment per pod | yes |
 | K-D sync into Secrets | a controller writing Kubernetes `Secret` objects | as ordinary Secrets | every reader of the Secrets and etcd reads them; tsm's audit ends at the write | no |
 
-K-C and K-D are specified and not built. The rest of this guide is K-A,
-and K-B, which the same node service serves ("The CSI provider (K-B)").
+K-D is specified and not built. The rest of this guide is K-A, K-B,
+which the same node service serves ("The CSI provider (K-B)"), and K-C
+("The sidecar per pod (K-C)").
 
 ## How the node service works
 
@@ -105,8 +106,10 @@ SIGTERM stops the service; the service ending by itself ends the
 container. The service's identity key is a file of root's in the node's
 `dataDir`: a service running as root keeps it there (root on the node
 reads anything the service holds), so server mode needs no system
-install in the container. The readiness probe is `tsm status --json`
-answering `"locked": false`.
+install in the container. The readiness probe is `tsm status --ready`:
+ready once the service is unlocked and its key file current, so a node
+still enrolling is not ready. A machine holding no key file yet fetches it
+again every 5 seconds, so it serves within seconds of its admission.
 
 The image is built and checked by `tom_secrets_build`'s `./ci.sh
 :node-image`, tried end to end in a kind cluster by `./ci.sh :node-kind`
@@ -293,12 +296,126 @@ container's user limits that only as far as the pod's users differ
 - Hostpath volumes and the host's PID namespace need a privileged
   namespace for the DaemonSet.
 
+## The sidecar per pod (K-C)
+
+Each pod runs its own secrets service beside the application, a member of
+a server group of its own. Use it where pods of different trust share
+nodes and a node service is not wanted, or where the cluster does not
+allow a privileged DaemonSet: the sidecar needs no host access, no
+capability and no Kubernetes permission.
+
+How it works:
+
+- the sidecar is a **native sidecar** (an init container with
+  `restartPolicy: Always`): it starts first, and the application starts
+  only once its startup probe sees the service unlocked;
+- on its first start it **enrolls the pod** into the group by the pod's own
+  service-account token (E4, the projected token with the audience `tsm`):
+  one member per pod, its state in the pod's memory (`emptyDir`), so a pod
+  that restarts a container keeps it and a new pod enrolls again;
+- it serves the pod through a socket in an `emptyDir` both containers
+  mount; every caller is the pod itself (named from the downward API), and
+  the same `k8s <cluster>/<namespace>/<serviceAccount>` grants decide;
+- it runs as **root with every capability dropped**, the application as
+  another user, which checks the socket with `TSM_NODE_SERVICE=1`;
+- when the pod is gone its audit stops; an enrollment agent removes and
+  revokes the member once that has lasted the policy's `staleAfter` (at
+  least an hour, a day by default).
+
+Setting it up:
+
+1. **The group and its policy**, on an approver, naming the application's
+   namespace and service account:
+
+   ```sh
+   tsm groups create web-api-pods --vault team
+   tsm groups policy web-api-pods \
+     --rule kubernetes:issuer=<the cluster's OIDC issuer>,namespace=web,serviceAccount=web-api \
+     --max 20
+   tsm groups bundle web-api-pods > bundle.json
+   kubectl -n web create secret generic tsm-sidecar-bundle --from-file=bundle.json
+   tsm allow group:web-api-pods "k8s prod-eu/web/web-api" team/Api/Token
+   ```
+
+2. **The sidecar in the pod template.** No mutating webhook: the pod
+   template names the sidecar itself, through the tsm chart's named
+   templates in a chart that depends on it (values under `tsm`, the
+   `sidecar` values of the chart):
+
+   ```yaml
+   spec:
+     serviceAccountName: web-api
+     initContainers:
+       {{- include "tsm.sidecar.initContainer" .Values.tsm.sidecar | nindent 4 }}
+     containers:
+       - name: api
+         image: registry.example/web-api@sha256:<digest>
+         securityContext: {runAsUser: 1000, runAsNonRoot: true}
+         env:
+           {{- include "tsm.sidecar.clientEnv" .Values.tsm.sidecar | nindent 8 }}
+         volumeMounts:
+           {{- include "tsm.sidecar.clientMount" .Values.tsm.sidecar | nindent 8 }}
+     volumes:
+       {{- include "tsm.sidecar.volumes" .Values.tsm.sidecar | nindent 4 }}
+   ```
+
+   with `tsm.sidecar.cluster`, `.group`, `.bundle.existingSecret` and
+   `.image.tag` set. `helm template` with `sidecar.example.enabled=true`
+   renders a complete Deployment built the same way, to copy from.
+
+The chart does not offer a mutating webhook that injects the sidecar: such
+a webhook can change every pod the cluster admits, needs a TLS certificate
+the API server trusts and RBAC of its own, and a failure of it blocks or
+alters pod creation cluster-wide. A pod template that names its sidecar
+keeps what runs in the pod visible in the workload's own manifest.
+
+### Its start time
+
+Measured in kind on mbp (`ci.sh :node-kind`, the sidecar test), from the
+Deployment applied to the application's first value:
+
+| Step | Time |
+| --- | --- |
+| Deployment applied → sidecar container started | 0.6 s |
+| sidecar started → enrolled, unlocked, its key file current (the startup probe passes, the application starts) | 6.0 s |
+| application started → its first value (`tsm get`) | 0.6 s |
+| **Deployment applied → first value** | **7.2 s** |
+
+Container start times have a resolution of one second. Most of the six
+seconds is the enrollment: the sidecar's request reaches the group's
+control location, an approver's enrollment agent admits it (the test's
+approver looked every second), and the sidecar fetches its key file again
+every 5 seconds until it holds one. In a real deployment the agent reads
+the requests at its refresh, so a pod waits up to that refresh longer;
+unlocking itself and the first value take well under a second. A container
+restarted inside the pod keeps the member and its state.
+
+### Its cost per pod
+
+- one group member per pod (its own slot in the group key file, its own
+  audit), each counted against the policy's `maxMembers`, and one
+  enrollment at every pod start;
+- the sidecar's memory: requests 96 MiB, limit 384 MiB (`sidecar.resources`);
+- the start time above, once per pod;
+- members of pods that are gone stay in the group key file until
+  `staleAfter` has passed.
+
+### Its limits
+
+- **Separation per pod, not per program:** a grant limited to a program
+  (`exe <path>`) or pinned to an image never names a sidecar's caller.
+- **The policy admits without a person**: whoever can create a pod with the
+  trusted service account in the namespace gets a member.
+- **An application running as root** reaches everything the sidecar holds.
+
 ## Configuration
 
 The node service reads these from its environment (the chart sets them;
 [configuration reference](configuration.md#environment-variables)):
 `TSM_KUBERNETES_CLUSTER`, `TSM_NODE_IP` or `TSM_KUBELET_URL`,
 `TSM_KUBELET_TOKEN_PATH`, `TSM_KUBELET_CA`, `TSM_KUBELET_INSECURE_TLS`,
-`TSM_NODE_SOCKET`; for the CSI provider `TSM_CSI_SOCKET`,
+`TSM_NODE_SOCKET`; for a sidecar `TSM_KUBERNETES_SIDECAR`, `TSM_POD_NAME`,
+`TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT`; for the CSI
+provider `TSM_CSI_SOCKET`,
 `TSM_CSI_AUDIENCE`, `TSM_CSI_ISSUER`, `TSM_CSI_API_URL`,
 `TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`.

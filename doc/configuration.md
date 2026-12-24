@@ -692,6 +692,8 @@ for `tsm uninstall`).
 | `TSM_KUBELET_CA` | the service | **[D]** the CA (PEM) the kubelet's certificate is checked against | the system's roots |
 | `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
 | `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
+| `TSM_KUBERNETES_SIDECAR` | the service | **[D]** `1`: with `TSM_KUBERNETES_CLUSTER`, a sidecar beside one pod's application (K-C, protocol.md 6.29): no kubelet, every peer of `TSM_NODE_SOCKET` is its own pod | — (a node service) |
+| `TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT` | the service | **[D]** a sidecar's pod, from the downward API (`metadata.name`, `metadata.namespace`, `metadata.uid`, `spec.serviceAccountName`); required with `TSM_KUBERNETES_SIDECAR` | — |
 | `TSM_CSI_SOCKET` | the service | **[D]** with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
 | `TSM_CSI_AUDIENCE` | the service | **[D]** the audience of the pods' tokens the CSI driver passes (its `tokenRequests`) | `tsm-csi` |
 | `TSM_CSI_ISSUER` | the service | **[D]** the cluster's service-account issuer: the pods' tokens are checked against its key set, without API access | — (TokenReview) |

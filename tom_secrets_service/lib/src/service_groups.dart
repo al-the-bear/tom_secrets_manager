@@ -1752,12 +1752,15 @@ extension TomSecretsServiceGroups on TomSecretsService {
       );
       final storeId = json['storeId'] as String?;
       if (bundle.store case final store? when storeId != null) {
+        // Soon after the request, then less often while it waits.
         final polled = _enrollmentPolled;
-        if (polled != null &&
-            now.difference(polled) < const Duration(minutes: 1)) {
-          return;
-        }
+        final wait = _enrollmentPollWait ?? config.enrollmentRetry;
+        if (polled != null && now.difference(polled) < wait) return;
         _enrollmentPolled = now;
+        final doubled = wait * 2;
+        _enrollmentPollWait = doubled > const Duration(minutes: 1)
+            ? const Duration(minutes: 1)
+            : doubled;
         final status = await TomSecretsStoreClient(
           store.server,
           store.identity,

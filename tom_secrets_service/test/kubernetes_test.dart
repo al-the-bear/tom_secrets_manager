@@ -301,6 +301,36 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test('a sidecar (K-C): its pod from the downward API, no kubelet', () {
+      final env = {
+        'TSM_KUBERNETES_CLUSTER': 'prod-eu',
+        'TSM_KUBERNETES_SIDECAR': '1',
+        'TSM_POD_NAME': 'web-api-7f3k',
+        'TSM_POD_NAMESPACE': 'web',
+        'TSM_POD_UID': _podUid,
+        'TSM_POD_SERVICE_ACCOUNT': 'web-api',
+      };
+      final sidecar = TomSecretsKubernetesNode.fromEnvironment(env)!;
+      expect(sidecar.kubelet, isNull);
+      expect(sidecar.socket, '/run/tsm/client.sock');
+      expect(sidecar.sidecar!.accountSubject, 'k8s prod-eu/web/web-api');
+      expect(sidecar.sidecar!.container, '(pod)');
+      for (final missing in [
+        'TSM_POD_NAME',
+        'TSM_POD_NAMESPACE',
+        'TSM_POD_UID',
+        'TSM_POD_SERVICE_ACCOUNT',
+      ]) {
+        expect(
+          () => TomSecretsKubernetesNode.fromEnvironment(
+            {...env}..remove(missing),
+          ),
+          throwsFormatException,
+          reason: missing,
+        );
+      }
+    });
   });
 
   group('k8s subjects', () {
@@ -580,5 +610,104 @@ void main() {
       addTearDown(c.close);
       expect((await c.get('team/Api/Token')).text, 'demo-api-token');
     }, testOn: '!windows');
+
+    group('a sidecar (K-C)', () {
+      late String dir;
+
+      Future<TomSecretsClient> podClient() async {
+        final c = await TomSecretsClient.connect(
+          clientName: 'demo-app',
+          environment: {'TSM_RUNTIME_DIR': '$dir/n', 'TSM_NODE_SERVICE': '1'},
+          inspector: _RootEndpoint(),
+        );
+        addTearDown(c.close);
+        return c;
+      }
+
+      Future<void> startSidecar() async {
+        final tmp = await Directory.systemTemp.createTemp('tsmk8s');
+        addTearDown(() => tmp.delete(recursive: true));
+        dir = tmp.path;
+        demo = await Demo.create();
+        await demo.start(
+          policy: null,
+          kubernetes: TomSecretsKubernetesNode(
+            cluster: 'demo',
+            kubelet: null,
+            socket: '$dir/n/client.sock',
+            sidecar: const TomSecretsPodIdentity(
+              cluster: 'demo',
+              namespace: 'web',
+              serviceAccount: 'web-api',
+              pod: 'web-api-7f3k',
+              podUid: _podUid,
+              container: TomSecretsSidecarPeerMeasurer.anyContainer,
+            ),
+          ),
+        );
+        admin = await TomSecretsAdminClient.connect(
+          demo.runtime(),
+          demo.adminKey,
+        );
+        addTearDown(admin.close);
+        await admin.unlock(primaryPassword);
+        await admin.request('subscribe');
+      }
+
+      test('every peer is the pod, whatever user it runs as: refused (pod) '
+          'until a grant names its account, then served; an image pin or a '
+          'program never names it', () async {
+        await startSidecar();
+        await expectLater(
+          () async => (await podClient()).get('team/Api/Token'),
+          deniedFor('pod'),
+        );
+        await allow('k8s demo/web/web-api image $_digestA');
+        await expectLater(
+          (await podClient()).get('team/Api/Token'),
+          deniedFor('image'),
+        );
+        await allow('k8s demo/web/web-api');
+        expect(
+          (await (await podClient()).get('team/Api/Token')).text,
+          'demo-api-token',
+        );
+        final records =
+            (await admin.request('audit.query', {
+                  'from': DateTime.utc(2000).toIso8601String(),
+                  'to': DateTime.utc(2100).toIso8601String(),
+                }))['records']!
+                as List;
+        final served = records.cast<Map>().lastWhere(
+          (r) => r['outcome'] == 'allowed',
+        );
+        final identity = served['identity'] as Map;
+        expect(identity['kind'], 'pod');
+        expect((identity['pod'] as Map)['container'], '(pod)');
+      }, testOn: '!windows');
+
+      test('a lasting answer names the account, never a program', () async {
+        await startSidecar();
+        // A grant of the account for another secret admits the pod.
+        await allow('k8s demo/web/web-api', secret: 'store other');
+        final needed = admin.events.firstWhere(
+          (e) => e['op'] == 'approval_needed',
+        );
+        final value = (await podClient()).get('team/Api/Token');
+        final event = await needed;
+        await admin.request('approve', {
+          'approvalId': event['approvalId'],
+          'decision': 'always',
+          'secret': 'ref',
+          'program': true,
+        });
+        expect((await value).text, 'demo-api-token');
+        final grants = (await admin.request('grants.list'))['grants']! as List;
+        expect(
+          grants.cast<Map>().map((g) => g['subject']),
+          contains('k8s demo/web/web-api'),
+        );
+      }, testOn: '!windows');
+    });
   });
 }

@@ -396,6 +396,8 @@ final class Demo {
     TomSecretsPeerMeasurer? podMeasurer,
     // Its CSI provider (K-B).
     TomSecretsCsiConfig? csi,
+    // How soon a member still enrolling fetches its key file again.
+    Duration enrollmentRetry = const Duration(milliseconds: 200),
   }) async {
     final measurer =
         peerMeasurer ??
@@ -438,6 +440,7 @@ final class Demo {
         auditRepoInterval: auditRepoInterval,
         clock: clock,
         refreshTick: refreshTick,
+        enrollmentRetry: enrollmentRetry,
         githubRemoteFor: githubRemoteFor,
         githubReaderFor: githubReaderFor,
         approverLinkRetry: approverLinkRetry,

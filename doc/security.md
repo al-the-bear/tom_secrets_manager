@@ -1593,6 +1593,34 @@ and reads the values as that pod through the same grants. What changes:
   token check keeps a driver from naming a pod whose token it does not
   hold. Each mount is audited with the pod, never a value.
 
+A pod can also run its own service as a sidecar (K-C): a native sidecar
+container beside the application, a member of a server group of its own
+enrolled by the pod's service-account token (E4), its state in the pod's
+memory. It serves its pod through a socket in an `emptyDir` only that
+pod's containers mount, so it names every peer as its own pod, from the
+downward API, without a kubelet; the same `k8s` grants of the pod's
+service account decide. What differs from the node service:
+
+- **The sidecar runs as root, the application as another user.** Root in
+  the container keeps the identity key, the device settings and the admin
+  endpoint out of the application's reach (a process of the same user
+  could open the sidecar container's files through its `tsm` processes),
+  and every capability is dropped. The application checks that the folder
+  and socket are root's and that root answers (`TSM_NODE_SERVICE=1`). An
+  application that runs as root too reaches everything the sidecar holds.
+- **Separation per pod, not per program.** Every process of the pod is the
+  pod: the pod's containers need not share a PID namespace, so no program
+  is named, and a grant limited to a program or pinned to an image never
+  names a sidecar's peer.
+- **Who joins is the policy's decision.** Whoever can create a pod with the
+  service account the group's policy trusts gets a member and its secrets,
+  without a person; narrow the rule to the namespace and service account
+  and keep `maxMembers` near the replicas. A pod that is gone stays a
+  member until its audit has stopped for the policy's `staleAfter` (at
+  least an hour), then an enrollment agent removes and revokes it.
+- **No node-wide service to trust**: root on the node still reads any
+  pod's memory, the sidecar's included.
+
 ### The maximum age of system secrets
 
 The secrets programs use (API keys, tokens, database passwords) tend to
@@ -2925,7 +2953,7 @@ secrets.
 | --- | --- | --- | --- | --- |
 | K-A node service | the secrets of every pod scheduled on that node, as they are asked for | can schedule a pod with an allowed service account and image, so pin images by digest or signer | nothing | the kubelet is trusted for pod identity |
 | K-B CSI provider | the files mounted into the node's pods | as K-A | nothing | values sit as files in the pod |
-| K-C sidecar per pod | that node's pods' secrets | as K-A | nothing | separation per pod, one member per pod |
+| K-C sidecar per pod | that node's pods' secrets | can create a pod with the service account the group's policy trusts, which then enrolls and is served | nothing | separation per pod, one member per pod; no image pin, the policy decides who joins |
 | K-D Kubernetes Secrets | every synced Secret on the node's pods, and etcd's copy | every synced Secret, cluster-wide, and its backups | nothing directly; anyone with `get secrets` reads them | tsm's audit ends at the sync |
 
 **Serverless:**

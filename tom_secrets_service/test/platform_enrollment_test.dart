@@ -452,11 +452,14 @@ void main() {
       ),
       'the member admitted',
     );
-    await admin.request('reload');
-    expect(
-      ((await admin.request('status'))['hostKeys']! as Map)['state'],
-      'current',
-    );
+    // No reload: a member still enrolling fetches its key file again soon
+    // (enrollmentRetry) and serves once admitted.
+    final waited = DateTime.now().add(const Duration(seconds: 20));
+    while (((await admin.request('status'))['hostKeys']! as Map)['state'] !=
+        'current') {
+      if (DateTime.now().isAfter(waited)) fail('the key file not taken');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
     final own = await member.audit!.query(
       from: DateTime.now().subtract(const Duration(hours: 1)),
       to: DateTime.now().add(const Duration(hours: 1)),

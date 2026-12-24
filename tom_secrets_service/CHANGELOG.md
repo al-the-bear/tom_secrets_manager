@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.91.0
+
+- **[D]** The sidecar per pod (K-C, protocol.md 6.29): with
+  `TSM_KUBERNETES_SIDECAR=1` (and `TSM_KUBERNETES_CLUSTER`) the service
+  runs beside an application in its pod, its pod named from the downward
+  API (`TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`,
+  `TSM_POD_SERVICE_ACCOUNT`), no kubelet. Its pods' endpoint
+  (`TSM_NODE_SOCKET`, a folder of root's in an `emptyDir`) names every peer
+  as that pod, whatever user it runs as (`TomSecretsSidecarPeerMeasurer`,
+  identity kind `pod`, no program): the `k8s` grants of its service account
+  decide, a grant pinned to an image or limited to a program never names
+  it. A lasting answer for such a peer names the account alone. The
+  sidecar enrolls per pod by E4 with the pod's own token; `TSM_CSI_SOCKET`
+  is refused beside it.
+- **[D]** A machine in server mode that holds no key file yet (still
+  enrolling) fetches it again every `enrollmentRetry` (5 s) and refreshes,
+  so it serves within seconds of its admission, not at the next refresh;
+  it asks the group's tsm server after its request from that interval on,
+  doubling up to a minute, and at once on `reload`.
+
 ## 0.90.0
 
 - **[D]** The Secrets Store CSI provider (K-B, protocol.md 6.29): with

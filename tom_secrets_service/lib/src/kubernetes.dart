@@ -12,6 +12,10 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'identity.dart';
+import 'peer_identity.dart';
 
 /// The pod a process's cgroup names: its UID and, when the path names one,
 /// its container's id.
@@ -340,21 +344,28 @@ final class TomSecretsKubeletClient implements TomSecretsKubeletSource {
   void close() => _client?.close(force: true);
 }
 
-/// The node service's Kubernetes settings, from its environment.
+/// The node service's Kubernetes settings, from its environment: a node
+/// service (K-A, a [kubelet]) or a sidecar (K-C, its own [sidecar] pod).
 final class TomSecretsKubernetesNode {
-  /// A node of [cluster] whose kubelet [kubelet] names its pods; the
-  /// client endpoint for pods at [socket].
+  /// A node of [cluster] whose kubelet [kubelet] names its pods, or a
+  /// sidecar serving the one pod [sidecar] (K-C, no kubelet); the client
+  /// endpoint for pods at [socket].
   const TomSecretsKubernetesNode({
     required this.cluster,
     required this.kubelet,
     required this.socket,
-  });
+    this.sidecar,
+  }) : assert((kubelet == null) != (sidecar == null));
 
   /// The cluster's name (a grant's `k8s <cluster>/...`).
   final String cluster;
 
-  /// The kubelet.
-  final TomSecretsKubeletSource kubelet;
+  /// The kubelet (a node service); null for a sidecar.
+  final TomSecretsKubeletSource? kubelet;
+
+  /// **[D]** The pod a sidecar runs in (K-C, protocol.md 6.29): every peer
+  /// of the pods' endpoint is this pod; null for a node service.
+  final TomSecretsPodIdentity? sidecar;
 
   /// The client socket the pods reach (`/run/tsm/client.sock`).
   final String socket;
@@ -370,8 +381,11 @@ final class TomSecretsKubernetesNode {
   /// (`TSM_KUBERNETES_CLUSTER`): `TSM_KUBELET_URL` (default
   /// `https://$TSM_NODE_IP:10250`), `TSM_KUBELET_TOKEN_PATH`,
   /// `TSM_KUBELET_CA`, `TSM_KUBELET_INSECURE_TLS` (`true`),
-  /// `TSM_NODE_SOCKET`. Throws [FormatException] when a cluster is named
-  /// without a way to the kubelet.
+  /// `TSM_NODE_SOCKET`. With `TSM_KUBERNETES_SIDECAR=1` a sidecar (K-C)
+  /// instead: its pod from `TSM_POD_NAME`, `TSM_POD_NAMESPACE`,
+  /// `TSM_POD_UID` and `TSM_POD_SERVICE_ACCOUNT` (the downward API), no
+  /// kubelet. Throws [FormatException] when a cluster is named without a
+  /// way to the kubelet, or a sidecar without its pod.
   static TomSecretsKubernetesNode? fromEnvironment(
     Map<String, String> environment,
   ) {
@@ -379,6 +393,33 @@ final class TomSecretsKubernetesNode {
     if (cluster == null || cluster.isEmpty) return null;
     if (TomSecretsPodSubject.parse('k8s $cluster/a/b') == null) {
       throw FormatException('TSM_KUBERNETES_CLUSTER is no name: $cluster');
+    }
+    if (environment['TSM_KUBERNETES_SIDECAR'] == '1') {
+      String required(String name) => switch (environment[name]) {
+        final String v when v.isNotEmpty => v,
+        _ => throw FormatException(
+          'a sidecar (TSM_KUBERNETES_SIDECAR) needs $name',
+        ),
+      };
+      final namespace = required('TSM_POD_NAMESPACE');
+      final account = required('TSM_POD_SERVICE_ACCOUNT');
+      if (TomSecretsPodSubject.parse('k8s $cluster/$namespace/$account') ==
+          null) {
+        throw FormatException('no pod subject: $namespace/$account');
+      }
+      return TomSecretsKubernetesNode(
+        cluster: cluster,
+        kubelet: null,
+        socket: environment['TSM_NODE_SOCKET'] ?? defaultSocket,
+        sidecar: TomSecretsPodIdentity(
+          cluster: cluster,
+          namespace: namespace,
+          serviceAccount: account,
+          pod: required('TSM_POD_NAME'),
+          podUid: required('TSM_POD_UID'),
+          container: TomSecretsSidecarPeerMeasurer.anyContainer,
+        ),
+      );
     }
     final nodeIp = environment['TSM_NODE_IP'];
     final url =
@@ -538,6 +579,61 @@ final class TomSecretsPodResolver {
       imageDigest: imageId is String
           ? _digest.firstMatch(imageId)?.group(0)
           : null,
+    );
+  }
+}
+
+/// **[D]** The peers of a sidecar's endpoint (K-C, protocol.md 6.29): its
+/// socket lies in an `emptyDir` only the containers of its own pod mount, so
+/// every peer is that pod ([pod]), whatever OS user it runs as. Neither the
+/// program nor its container is named (the pod's containers need not share
+/// a PID namespace, so the peer's process may not be visible): a `k8s`
+/// grant of the pod's service account names it, one limited to a program
+/// (`exe`) or pinned to an image never does.
+final class TomSecretsSidecarPeerMeasurer implements TomSecretsPeerMeasurer {
+  /// The measurer of a sidecar in [pod].
+  const TomSecretsSidecarPeerMeasurer(this.pod);
+
+  /// The container a sidecar's peer is named with: any container of the
+  /// pod (no container name, which has no parentheses).
+  static const String anyContainer = '(pod)';
+
+  /// The sidecar's pod.
+  final TomSecretsPodIdentity pod;
+
+  @override
+  Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
+    int pid;
+    Object? uid;
+    try {
+      if (Platform.isLinux) {
+        // SO_PEERCRED: the peer's pid in this PID namespace (0 when the
+        // peer's container has its own) and its uid.
+        final raw = socket.getRawOption(RawSocketOption(1, 17, Uint8List(12)));
+        final data = ByteData.sublistView(raw);
+        pid = data.getInt32(0, Endian.host);
+        uid = data.getUint32(4, Endian.host);
+      } else {
+        // Elsewhere (a test's service): the OS's peer credentials.
+        final peer = tomSecretsPeerOf(socket);
+        if (peer == null) {
+          return const TomSecretsPeerRefused('unidentifiable', 'no peer');
+        }
+        (pid, uid) = (peer.pid, peer.uid);
+      }
+    } on Object catch (e) {
+      return TomSecretsPeerRefused('unidentifiable', 'peer: ${e.runtimeType}');
+    }
+    return TomSecretsPeerMeasured(
+      TomSecretsIdentity(
+        kind: 'pod',
+        exe: '',
+        args: const [],
+        cwd: '/',
+        uid: uid ?? -1,
+        pid: pid > 0 ? pid : null,
+        pod: pod,
+      ),
     );
   }
 }

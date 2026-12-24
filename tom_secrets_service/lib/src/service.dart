@@ -68,7 +68,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.90.0';
+const String tomSecretsServiceVersion = '0.91.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -112,6 +112,7 @@ final class TomSecretsServiceConfig {
     this.githubRemoteFor,
     this.githubReaderFor,
     this.refreshTick = const Duration(minutes: 1),
+    this.enrollmentRetry = const Duration(seconds: 5),
     DateTime Function()? clock,
     TomSecretsIdleSource? idleSource,
     Future<List<String>> Function()? localAddresses,
@@ -227,6 +228,11 @@ final class TomSecretsServiceConfig {
   /// backoff.
   final Duration refreshTick;
 
+  /// **[D]** How soon a machine in server mode that holds no key file yet
+  /// (still enrolling, protocol.md 6.27) fetches it again: it starts serving
+  /// within this of its admission, not at the next refresh.
+  final Duration enrollmentRetry;
+
   /// The time of the refresh and the key-expiry reminders.
   final DateTime Function() clock;
 
@@ -332,14 +338,18 @@ final class TomSecretsServiceConfig {
   final TomSecretsPeerMeasurer? _podMeasurer;
 
   /// The measurer of the pods' endpoint: the system's, naming the pod a
-  /// peer runs in through [kubernetes]' kubelet (a test's own when given).
+  /// peer runs in through [kubernetes]' kubelet (K-A); a sidecar's, naming
+  /// every peer as its own pod (K-C); a test's own when given.
   late final TomSecretsPeerMeasurer podMeasurer =
       _podMeasurer ??
       switch (kubernetes) {
-        final k? => TomSecretsSystemPeerMeasurer(
-          pods: TomSecretsPodResolver(cluster: k.cluster, source: k.kubelet),
-        ),
-        null => peerMeasurer,
+        TomSecretsKubernetesNode(:final sidecar?) =>
+          TomSecretsSidecarPeerMeasurer(sidecar),
+        TomSecretsKubernetesNode(:final cluster, :final kubelet?) =>
+          TomSecretsSystemPeerMeasurer(
+            pods: TomSecretsPodResolver(cluster: cluster, source: kubelet),
+          ),
+        _ => peerMeasurer,
       };
 
   /// The real paths of the developer-tool helpers (`tsm`, which
@@ -1694,12 +1704,19 @@ final class TomSecretsService
       );
       if (config.csi case final csi?) {
         // The CSI driver's provider (K-B): a start without it refuses,
-        // as it was asked for.
+        // as it was asked for; a sidecar (no kubelet) serves none.
+        final kubelet = node.kubelet;
+        if (kubelet == null) {
+          throw StateError(
+            'TSM_CSI_SOCKET is for a node service, not a sidecar '
+            '(TSM_KUBERNETES_SIDECAR)',
+          );
+        }
         _csiServer = await TomSecretsCsiServer.bind(
           csi.socket,
           TomSecretsCsiProvider(
             cluster: node.cluster,
-            kubelet: node.kubelet,
+            kubelet: kubelet,
             verifier: csi.verifier,
             audience: csi.audience,
             values: _csiValues,
@@ -2585,6 +2602,17 @@ final class TomSecretsService
   /// request (protocol.md 6.27).
   DateTime? _enrollmentPolled;
 
+  /// How long the next poll of the enrollment's status on the group's tsm
+  /// server waits after the last ([TomSecretsServiceConfig.enrollmentRetry],
+  /// doubling while it waits, at most a minute); null: the first.
+  Duration? _enrollmentPollWait;
+
+  /// The next poll of the enrollment's status goes at once (a `reload`).
+  void _pollEnrollmentNow() {
+    _enrollmentPolled = null;
+    _enrollmentPollWait = null;
+  }
+
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
   String? _hostKeysRevision;
@@ -2781,8 +2809,12 @@ final class TomSecretsService
         'version': ?_hostKeys?.version,
       };
       log.info('host_keys_refused', {'reason': e.reason});
-      // Not a member yet (protocol.md 6.27): the request goes again.
-      if (e.reason == 'no_slot') await _resendEnrollment();
+      // Not a member yet (protocol.md 6.27): the request goes again, and
+      // the key file is fetched again soon.
+      if (e.reason == 'no_slot') {
+        await _resendEnrollment();
+        _retryKeyFileSoon();
+      }
       return false;
     } on Object catch (e) {
       final reason = tomSecretsIsFetchFailure(e)
@@ -2815,10 +2847,29 @@ final class TomSecretsService
       log.info('host_keys_unavailable', {'reason': reason});
       // A machine still enrolling (protocol.md 6.27) whose key file is not
       // there yet, or not where the tsm server will name it: it asks after
-      // its request.
-      if (_hostKeys == null) await _resendEnrollment();
+      // its request, and fetches the key file again soon.
+      if (_hostKeys == null) {
+        await _resendEnrollment();
+        _retryKeyFileSoon();
+      }
       return false;
     }
+  }
+
+  Timer? _keyFileRetry;
+
+  /// **[D]** A machine holding no key file yet (still enrolling): the key
+  /// file is due again after [TomSecretsServiceConfig.enrollmentRetry], and
+  /// a refresh then runs, so it serves within that of its admission.
+  void _retryKeyFileSoon() {
+    if (_hostKeys != null) return;
+    final wait = config.enrollmentRetry;
+    _hostKeysNext = now.add(wait);
+    _keyFileRetry?.cancel();
+    _keyFileRetry = Timer(wait, () {
+      _keyFileRetry = null;
+      if (!isLocked) unawaited(refresh().then((_) {}, onError: (_) {}));
+    });
   }
 
   /// The key file a moved server reads from now on (protocol.md 6.14),
@@ -4115,6 +4166,8 @@ final class TomSecretsService
     _hostKeysBytes = null;
     _hostKeysRevision = null;
     _hostKeysNext = null;
+    _keyFileRetry?.cancel();
+    _keyFileRetry = null;
     _hostKeysState = const {'state': 'unavailable'};
     _unlocked = Completer<void>();
     log.info('lock', {'reason': reason});
@@ -14564,6 +14617,8 @@ final class _AdminSession {
           connection.sendError(id, 'locked', 'unlock the service first');
           return;
         }
+        // Asked now: a machine still enrolling asks its tsm server now too.
+        service._pollEnrollmentNow();
         await service.refresh(force: true);
         List<String> named(TomSecretsStoreState state) => [
           for (final s in service.vaults.status)

@@ -416,9 +416,10 @@ String tomSecretsGrantSubject(
       namespace: pod.namespace,
       serviceAccount: pod.serviceAccount,
       imageDigest: a.podImage ? pod.imageDigest : null,
-      exe: a.podProgram ? i.exe : null,
+      // A sidecar's peer (K-C) names no program: the pod alone.
+      exe: a.podProgram && i.exe.startsWith('/') ? i.exe : null,
       // "Only for this program" pins its file too.
-      exeHash: a.podProgram ? pod.exeHash : null,
+      exeHash: a.podProgram && i.exe.startsWith('/') ? pod.exeHash : null,
     ).text;
   }
   if (a.decision == 'folder') {

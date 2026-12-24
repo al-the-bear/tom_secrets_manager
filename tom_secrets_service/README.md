@@ -391,7 +391,10 @@ own, `TomSecretsApprovals` (protocol.md 7, 9), is the default;
   provider `tsm` (K-B, `TomSecretsCsiServer`, `TomSecretsCsiProvider`):
   gRPC on a Unix socket, the pod's token checked, the values read as the
   pod through the same grants and written by the driver as files into the
-  pod's mount. The secrets manager's `doc/kubernetes.md`.
+  pod's mount. With `TSM_KUBERNETES_SIDECAR=1` it is a sidecar beside one
+  pod's application instead (K-C, `TomSecretsSidecarPeerMeasurer`): every
+  peer of its endpoint is that pod, named from the downward API. The
+  secrets manager's `doc/kubernetes.md`.
 - **Prompts.** A request no grant answers goes to the approvers:
   `approval_needed` to the attached app and over the approval link,
   `progress {pending: approval}` to the client. `once`, `always` and `folder`

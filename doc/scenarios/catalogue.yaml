@@ -601,7 +601,7 @@ scenarios:
 
   - id: kubernetes-sidecar
     name: Kubernetes with a sidecar per pod
-    status: specified
+    status: built
     summary: Each pod runs its own service beside the application.
     answers: {purpose: machines, workload: kubernetes, kubernetes: sidecar}
     setup: none
@@ -619,15 +619,27 @@ scenarios:
     recommendations:
       - Use it where pods of different trust share nodes.
     steps:
+      - title: Create the group and its policy
+        text: A Kubernetes rule naming the cluster's issuer, the application's namespace and service account; each pod joins as a member, one removed once its audit stops for staleAfter.
       - title: Add the sidecar
-        text: The service container and an emptyDir socket in the pod template.
+        text: The chart's named templates in the pod template (a native sidecar running as root, an emptyDir socket, the group's bundle as a Secret); the application runs as another user with TSM_NODE_SERVICE=1.
+      - title: Pre-approve the workload
+        text: A grant of k8s <cluster>/<namespace>/<serviceAccount> for the group; a pod no grant names is refused.
     templates:
-      - file: sidecar.yaml
+      - file: pod-template.yaml
         text: |
-          containers:
-            - name: tsm
-              image: ghcr.io/al-the-bear/tom-secrets-server:<version>
-              volumeMounts: [{name: tsm, mountPath: /run/tsm}]
+          # In a chart depending on tom-secrets-server (values under tsm):
+          spec:
+            initContainers:
+              {{- include "tsm.sidecar.initContainer" .Values.tsm.sidecar | nindent 4 }}
+            containers:
+              - name: app
+                env:
+                  {{- include "tsm.sidecar.clientEnv" .Values.tsm.sidecar | nindent 8 }}
+                volumeMounts:
+                  {{- include "tsm.sidecar.clientMount" .Values.tsm.sidecar | nindent 8 }}
+            volumes:
+              {{- include "tsm.sidecar.volumes" .Values.tsm.sidecar | nindent 4 }}
     specification: ['6.29']
 
   - id: kubernetes-secrets
