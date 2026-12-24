@@ -73,7 +73,9 @@ TomSecretsPodRef? _podOfPath(String path) {
 final class TomSecretsPodIdentity {
   /// The pod [pod] (UID [podUid]) of [namespace] in [cluster], running as
   /// [serviceAccount]; the client's [container] runs [image], whose digest
-  /// is [imageDigest] (`sha256:<hex>`, null when the kubelet names none).
+  /// is [imageDigest] (`sha256:<hex>`, null when the kubelet names none);
+  /// the client's program file hashes to [exeHash] (SHA-256 hex, read
+  /// through `/proc/<pid>/root`; null when it could not be read).
   const TomSecretsPodIdentity({
     required this.cluster,
     required this.namespace,
@@ -83,6 +85,7 @@ final class TomSecretsPodIdentity {
     required this.container,
     this.image,
     this.imageDigest,
+    this.exeHash,
   });
 
   /// The cluster's name, as the node service is configured
@@ -110,6 +113,24 @@ final class TomSecretsPodIdentity {
   /// The digest of the image the container runs (`sha256:<hex>`).
   final String? imageDigest;
 
+  /// The SHA-256 (hex) of the client's program file as the node reads it in
+  /// the container's file system: a program replaced in a writable layer
+  /// has another.
+  final String? exeHash;
+
+  /// The same pod with the program's hash [hash].
+  TomSecretsPodIdentity withExeHash(String? hash) => TomSecretsPodIdentity(
+    cluster: cluster,
+    namespace: namespace,
+    serviceAccount: serviceAccount,
+    pod: pod,
+    podUid: podUid,
+    container: container,
+    image: image,
+    imageDigest: imageDigest,
+    exeHash: hash,
+  );
+
   /// `k8s <cluster>/<namespace>/<serviceAccount>`: the subject a grant of
   /// the pod's service account starts with.
   String get accountSubject => 'k8s $cluster/$namespace/$serviceAccount';
@@ -124,6 +145,7 @@ final class TomSecretsPodIdentity {
     'container': container,
     'image': ?image,
     'imageDigest': ?imageDigest,
+    'exeHash': ?exeHash,
   };
 
   /// From [toJson]; throws [FormatException] for a record that is no pod.
@@ -141,6 +163,7 @@ final class TomSecretsPodIdentity {
       container: text('container'),
       image: json['image'] as String?,
       imageDigest: json['imageDigest'] as String?,
+      exeHash: json['exeHash'] as String?,
     );
   }
 }
@@ -148,7 +171,9 @@ final class TomSecretsPodIdentity {
 /// A `k8s` grant subject (protocol.md 7.3):
 /// `k8s <cluster>/<namespace>/<serviceAccount>`, then optionally
 /// ` image <digest>` (only that image) and ` exe <path>` (only that
-/// program of the container, its path inside the container).
+/// program of the container, its path inside the container), the path
+/// optionally followed by ` sha256:<hex>` (only that file: a program
+/// replaced in the container's writable layer is refused).
 final class TomSecretsPodSubject {
   /// The subject of [serviceAccount] in [namespace] of [cluster].
   const TomSecretsPodSubject({
@@ -157,6 +182,7 @@ final class TomSecretsPodSubject {
     required this.serviceAccount,
     this.imageDigest,
     this.exe,
+    this.exeHash,
   });
 
   /// The cluster.
@@ -174,18 +200,27 @@ final class TomSecretsPodSubject {
   /// The program it is limited to, or null.
   final String? exe;
 
+  /// The SHA-256 (hex) the program file must have, or null.
+  final String? exeHash;
+
   static final RegExp _name = RegExp(r'^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$');
   static final RegExp _digest = RegExp(r'^sha256:[0-9a-f]{64}$');
+  static final RegExp _exeHash = RegExp(r' sha256:([0-9a-f]{64})$');
 
   /// The subject [text] names, or null when it is no `k8s` subject.
   static TomSecretsPodSubject? parse(String text) {
     if (!text.startsWith('k8s ')) return null;
     var rest = text.substring(4);
     String? exe;
+    String? exeHash;
     final exeAt = rest.indexOf(' exe ');
     if (exeAt >= 0) {
       exe = rest.substring(exeAt + 5);
       rest = rest.substring(0, exeAt);
+      if (_exeHash.firstMatch(exe) case final m?) {
+        exeHash = m.group(1);
+        exe = exe.substring(0, m.start);
+      }
       if (!exe.startsWith('/')) return null;
     }
     String? digest;
@@ -205,6 +240,7 @@ final class TomSecretsPodSubject {
       serviceAccount: parts[2],
       imageDigest: digest,
       exe: exe,
+      exeHash: exeHash,
     );
   }
 
@@ -212,16 +248,18 @@ final class TomSecretsPodSubject {
   String get text =>
       'k8s $cluster/$namespace/$serviceAccount'
       '${imageDigest == null ? '' : ' image $imageDigest'}'
-      '${exe == null ? '' : ' exe $exe'}';
+      '${exe == null ? '' : ' exe $exe'}'
+      '${exe == null || exeHash == null ? '' : ' sha256:$exeHash'}';
 
   /// Whether it names [pod] running [programExe] (a path inside the
-  /// container).
+  /// container), whose file has the hash it pins.
   bool matches(TomSecretsPodIdentity pod, String programExe) =>
       pod.cluster == cluster &&
       pod.namespace == namespace &&
       pod.serviceAccount == serviceAccount &&
       (imageDigest == null || pod.imageDigest == imageDigest) &&
-      (exe == null || programExe == exe);
+      (exe == null || programExe == exe) &&
+      (exeHash == null || pod.exeHash == exeHash);
 
   /// Whether it names [pod]'s service account, whatever the image and the
   /// program: such a grant admits the pod to the node socket.
@@ -364,13 +402,17 @@ final class TomSecretsKubernetesNode {
 }
 
 /// Resolves a [TomSecretsPodRef] to its pod through the kubelet's pod list,
-/// fetched again on a miss at most every [minRefresh].
+/// fetched again on a miss at most every [minRefresh]. A container that has
+/// just started may connect before the kubelet's list names it (its status
+/// is written a moment later): a miss is asked again, every [minRefresh],
+/// for up to [patience].
 final class TomSecretsPodResolver {
   /// A resolver for [cluster] reading [source].
   TomSecretsPodResolver({
     required this.cluster,
     required this.source,
-    this.minRefresh = const Duration(seconds: 2),
+    this.minRefresh = const Duration(milliseconds: 500),
+    this.patience = const Duration(seconds: 6),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -383,16 +425,23 @@ final class TomSecretsPodResolver {
   /// How soon a miss may fetch the list again.
   final Duration minRefresh;
 
+  /// How long a miss is asked again before the pod is unknown (real time).
+  final Duration patience;
+
   final DateTime Function() _clock;
   Map<String, Map<String, Object?>> _byUid = const {};
   DateTime? _fetched;
   Future<void>? _fetching;
 
   /// The pod of [ref], or null when the kubelet does not know it (or its
-  /// container), or cannot be read.
+  /// container) within [patience], or cannot be read.
   Future<TomSecretsPodIdentity?> resolve(TomSecretsPodRef ref) async {
-    var pod = _byUid[ref.podUid];
-    if (pod == null || !_hasContainer(pod, ref.containerId)) {
+    final waited = Stopwatch()..start();
+    while (true) {
+      final known = _byUid[ref.podUid];
+      if (known != null && _hasContainer(known, ref.containerId)) {
+        return _identityOf(known, ref.containerId);
+      }
       final last = _fetched;
       if (last == null || _clock().difference(last) >= minRefresh) {
         try {
@@ -400,10 +449,17 @@ final class TomSecretsPodResolver {
         } on Object {
           return null;
         }
+        final pod = _byUid[ref.podUid];
+        if (pod != null && _hasContainer(pod, ref.containerId)) {
+          return _identityOf(pod, ref.containerId);
+        }
       }
-      pod = _byUid[ref.podUid];
+      if (waited.elapsed + minRefresh > patience) {
+        final pod = _byUid[ref.podUid];
+        return pod == null ? null : _identityOf(pod, ref.containerId);
+      }
+      await Future<void>.delayed(minRefresh);
     }
-    return pod == null ? null : _identityOf(pod, ref.containerId);
   }
 
   Future<void> _fetch() async {

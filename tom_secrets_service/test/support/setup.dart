@@ -240,11 +240,16 @@ final TomSecretsTransport demoTransport = Platform.isWindows
     : TomSecretsTransport.unix;
 
 final class Demo {
-  Demo._(this.dir);
+  Demo._(this.dir, [this._teamDir]);
+
+  final String? _teamDir;
 
   /// Makes the vaults and the bootstrap.
   static Future<Demo> create({
     TomSecretsDeviceKeyMode deviceKey = TomSecretsDeviceKeyMode.keyfile,
+    // Where the team vault is written (a folder another machine shares, the
+    // kind check's); default beside the primary.
+    Directory? teamIn,
   }) async {
     trustTestServices();
     final dir = Directory.systemTemp.createTempSync('tsm');
@@ -255,7 +260,7 @@ final class Demo {
       tomSecretsDeleteDataDirectoryKeychainItems('${dir.path}/data');
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
-    final demo = Demo._(dir.path);
+    final demo = Demo._(dir.path, teamIn?.path);
     final team = tomSecretsNewVault(
       Credentials(ProtectedValue.fromString(teamPassword)),
       'team',
@@ -313,7 +318,7 @@ final class Demo {
   String get primaryPath => '$dir/primary.kdbx';
 
   /// The team vault's file.
-  String get teamPath => '$dir/team.kdbx';
+  String get teamPath => '${_teamDir ?? dir}/team.kdbx';
 
   /// The bootstrap.
   late TomSecretsBootstrap bootstrap;

@@ -67,7 +67,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.88.0';
+const String tomSecretsServiceVersion = '0.89.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -2479,7 +2479,9 @@ final class TomSecretsService
   /// password is needed. An identity key kept in a plain file (Linux without
   /// the system install) refuses server mode.
   String _serverContainerKey() {
-    if (_identityKey.keptIn == 'file' && !config.serverModeIdentityFile) {
+    if (_identityKey.keptIn == 'file' &&
+        !config.serverModeIdentityFile &&
+        !tomSecretsRootKeepsIdentityFile()) {
       throw const TomSecretsServerModeException(
         'identity_store',
         'server mode needs the identity key behind the platform\'s boundary '

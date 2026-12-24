@@ -25,21 +25,35 @@ final _api = '0f' * 32;
 final _proxy = '1e' * 32;
 final _digestA = 'sha256:${'a1' * 32}';
 final _digestB = 'sha256:${'b2' * 32}';
+const _hashA =
+    'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3';
+const _hashB =
+    'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4';
 
 /// The recorded `/pods` answer, counting its reads.
 final class _RecordedKubelet implements TomSecretsKubeletSource {
   int reads = 0;
   bool fail = false;
 
+  /// The reads that still answer before the containers' statuses are
+  /// written (a container that has just started).
+  int statusesLate = 0;
+
   @override
   Future<Map<String, Object?>> pods() async {
     reads++;
     if (fail) throw const SocketException('kubelet down');
-    return (jsonDecode(
-              File('test/fixtures/kubelet/pods.json').readAsStringSync(),
-            )
-            as Map)
-        .cast<String, Object?>();
+    final list =
+        (jsonDecode(File('test/fixtures/kubelet/pods.json').readAsStringSync())
+                as Map)
+            .cast<String, Object?>();
+    if (statusesLate > 0) {
+      statusesLate--;
+      for (final item in (list['items']! as List).cast<Map>()) {
+        (item['status'] as Map?)?.remove('containerStatuses');
+      }
+    }
+    return list;
   }
 }
 
@@ -164,8 +178,37 @@ void main() {
       resolver = TomSecretsPodResolver(
         cluster: 'demo',
         source: kubelet,
+        minRefresh: const Duration(seconds: 2),
+        patience: Duration.zero,
         clock: () => now,
       );
+    });
+
+    test('a container that has just started: asked again until the kubelet '
+        'names it, within the patience', () async {
+      kubelet.statusesLate = 2;
+      final patient = TomSecretsPodResolver(
+        cluster: 'demo',
+        source: kubelet,
+        minRefresh: const Duration(milliseconds: 20),
+        patience: const Duration(seconds: 2),
+      );
+      final pod = await patient.resolve((podUid: _podUid, containerId: _api));
+      expect(pod?.container, 'api');
+      expect(kubelet.reads, 3);
+      // A container the kubelet never names: none, after the patience.
+      final watch = Stopwatch()..start();
+      final stranger = TomSecretsPodResolver(
+        cluster: 'demo',
+        source: kubelet,
+        minRefresh: const Duration(milliseconds: 20),
+        patience: const Duration(milliseconds: 300),
+      );
+      expect(
+        await stranger.resolve((podUid: _podUid, containerId: '3c' * 32)),
+        isNull,
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
     });
 
     test(
@@ -210,7 +253,7 @@ void main() {
     });
 
     test('an unknown pod or container is none; the list is read again at '
-        'most every two seconds; a kubelet that fails is none', () async {
+        'most every minRefresh; a kubelet that fails is none', () async {
       expect(
         await resolver.resolve((
           podUid: '00000000-0000-4000-8000-000000000000',
@@ -262,15 +305,18 @@ void main() {
 
   group('k8s subjects', () {
     final pod = TomSecretsPodIdentity.fromJson(_pod());
-    TomSecretsIdentity identity({String exe = '/app/api', bool inPod = true}) =>
-        TomSecretsIdentity(
-          kind: 'exe',
-          exe: exe,
-          args: const [],
-          cwd: '/',
-          uid: 1000,
-          pod: inPod ? pod : null,
-        );
+    TomSecretsIdentity identity({
+      String exe = '/app/api',
+      bool inPod = true,
+      String? hash = _hashA,
+    }) => TomSecretsIdentity(
+      kind: 'exe',
+      exe: exe,
+      args: const [],
+      cwd: '/',
+      uid: 1000,
+      pod: inPod ? pod.withExeHash(hash) : null,
+    );
 
     test('parsed and written back', () {
       for (final text in [
@@ -278,9 +324,16 @@ void main() {
         'k8s demo/web/web-api image $_digestA',
         'k8s demo/web/web-api image $_digestA exe /app/api',
         'k8s demo/web/web-api exe /app/api',
+        'k8s demo/web/web-api image $_digestA exe /app/api sha256:$_hashA',
+        'k8s demo/web/web-api exe /app/my api sha256:$_hashA',
       ]) {
         expect(TomSecretsPodSubject.parse(text)?.text, text);
       }
+      final pinned = TomSecretsPodSubject.parse(
+        'k8s demo/web/web-api exe /app/my api sha256:$_hashA',
+      )!;
+      expect(pinned.exe, '/app/my api');
+      expect(pinned.exeHash, _hashA);
       for (final bad in [
         'k8s demo/web',
         'k8s demo/Web/web-api',
@@ -300,6 +353,23 @@ void main() {
       expect(m('k8s demo/web/web-api image $_digestB', identity()), isFalse);
       expect(m('k8s demo/web/web-api exe /app/api', identity()), isTrue);
       expect(m('k8s demo/web/web-api exe /bin/sh', identity()), isFalse);
+      // The program's file pinned: the same path with another file (a
+      // program replaced in a writable layer), or one not read, is not it.
+      expect(
+        m('k8s demo/web/web-api exe /app/api sha256:$_hashA', identity()),
+        isTrue,
+      );
+      expect(
+        m('k8s demo/web/web-api exe /app/api sha256:$_hashB', identity()),
+        isFalse,
+      );
+      expect(
+        m(
+          'k8s demo/web/web-api exe /app/api sha256:$_hashA',
+          identity(hash: null),
+        ),
+        isFalse,
+      );
       expect(m('k8s demo/web/other', identity()), isFalse);
       expect(m('k8s other/web/web-api', identity()), isFalse);
       // A path is the container's: never a host grant of the same path.
@@ -327,9 +397,20 @@ void main() {
         tomSecretsGrantSubject(identity(), answer(image: false)),
         'k8s demo/web/web-api',
       );
+      // "Only for this program" pins its file too.
       expect(
         tomSecretsGrantSubject(identity(), answer(program: true)),
+        'k8s demo/web/web-api image $_digestA exe /app/api sha256:$_hashA',
+      );
+      expect(
+        tomSecretsGrantSubject(identity(hash: null), answer(program: true)),
         'k8s demo/web/web-api image $_digestA exe /app/api',
+      );
+      expect(
+        TomSecretsPodIdentity.fromJson(
+          pod.withExeHash(_hashA).toJson(),
+        ).exeHash,
+        _hashA,
       );
     });
   });

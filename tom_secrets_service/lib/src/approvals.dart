@@ -417,6 +417,8 @@ String tomSecretsGrantSubject(
       serviceAccount: pod.serviceAccount,
       imageDigest: a.podImage ? pod.imageDigest : null,
       exe: a.podProgram ? i.exe : null,
+      // "Only for this program" pins its file too.
+      exeHash: a.podProgram ? pod.exeHash : null,
     ).text;
   }
   if (a.decision == 'folder') {

@@ -522,7 +522,7 @@ scenarios:
 
   - id: kubernetes-node-service
     name: Kubernetes with a node service
-    status: specified
+    status: built
     summary: >-
       A DaemonSet runs the service on each node; pods ask it through a
       socket and are identified by namespace, service account and image.

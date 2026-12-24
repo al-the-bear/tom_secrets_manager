@@ -26,6 +26,7 @@ import 'package:tom_core_storage/settings.dart' show TomSecretStore;
 import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+import 'peer_identity.dart' show tomSecretsRootKeepsIdentityFile;
 import 'relay_links.dart';
 import 'service.dart' show tomSecretsServerContainerLabel;
 
@@ -66,7 +67,8 @@ Future<int> tomSecretsRunPairingMode(
       systemIdentityKey == null &&
       !Platform.isMacOS &&
       !Platform.isWindows &&
-      !serverIdentityFile) {
+      !serverIdentityFile &&
+      !tomSecretsRootKeepsIdentityFile()) {
     error(
       'setup',
       'a server in server mode keeps its keys under its identity key, which '

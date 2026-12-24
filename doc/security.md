@@ -653,6 +653,7 @@ signature.
 | macOS (default) | a login-keychain item the service makes itself (`SecItemAdd`), so its access list trusts the service's code signature alone | other users; a copied disk; other programs of the user (they get the system's prompt) | a user who answers that prompt with "Allow"; the ad-hoc signature changes with every build, so each update prompts once; a team-signed build keeps it stable |
 | Windows (default) | DPAPI in the user's scope (`CryptProtectData`): the file holds the protected blob | other users; a copied disk | the user's own programs: DPAPI is per user, not per process |
 | Linux (default) | the file, mode 0600 in a 0700 folder | other users | the user's own programs |
+| Linux, a service running as root (a Kubernetes node service's DaemonSet) | the file, mode 0600 in root's 0700 folder (the node's `dataDir`) | every other user, and every process not running as root | root on the machine, which can also pose as any pod on it |
 | Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
 | Windows system install (`tsm install --system`) | `%ProgramData%\Tom Secrets Manager\<user SID>\service-identity.json`, in a folder that grants only the service's own account `NT SERVICE\TomSecrets-<user SID>` and SYSTEM; the service runs as a Windows service under that account. With a TPM 2.0 the file holds the secret only sealed to the TPM (a non-exportable key of that account wraps it), else the secret itself | other users; the user's own programs: they cannot read the folder (the identity key, the key store, the bootstrap), open the service's process for its memory, or replace its programs under `%ProgramFiles%`; with a TPM, a copy of the file taken to another machine | administrators on this machine (they can take the folder over, and use the account's TPM key there); SYSTEM; without a TPM, a copy of the file |
 
@@ -1112,6 +1113,15 @@ program it measured; otherwise the request is refused (`denied`, reason
   (`/proc/<pid>/fd`) must be the program measured: a connector that exec'd
   into another program, or a sibling of another program holding the socket,
   is refused. A fork of the same program passes.
+- **Linux, a program in a pod (a node service, K-A):** the kernel keeps the
+  service's end of the connection in the pod's network namespace, where
+  the node service's `sock_diag` cannot see it. The process that connected
+  is followed instead: it must still run, with the start time, program file
+  (`/proc/<pid>/exe`) and pod (its cgroup) it was measured with. Another
+  process of the same pod could keep the connection after the connector
+  exec'd; a grant of the pod (its service account and image) covers every
+  process of the pod anyway, but a grant of one program of the pod (`exe
+  <path>`) is the weaker for it: run such a program in a pod of its own.
 - **macOS:** the same rule over `proc_pidinfo` / `proc_pidfdinfo` (the
   service finds its own end of the connection by a send-buffer size it gives
   the socket), and the connector's pid version (`LOCAL_PEERTOKEN`, which
@@ -1522,8 +1532,10 @@ path segment naming a pod, so a container's own sub-cgroups cannot name
 another), and the node's own kubelet (`GET /pods`, read-only) gives the
 namespace, the service account and the container's image digest. A
 `k8s <cluster>/<namespace>/<serviceAccount>` grant names them, optionally
-pinned to the image digest (the app's default) and to the program; a pod
-is named by such a grant alone, and such a grant names nothing else. A pod
+pinned to the image digest (the app's default) and to the program, by its
+path in the container and its file's SHA-256 as the node reads it there
+(`exe <path> sha256:<hex>`), so a program replaced in a writable layer is
+not covered; a pod is named by such a grant alone, and such a grant names nothing else. A pod
 whose service account no grant names is refused when it connects and at
 every request (`pod`), without a prompt, so a new workload is served only
 after an approver pre-approved it; a pod whose image a grant of its
@@ -1548,6 +1560,10 @@ What it does not stop:
 - **Whoever may create a pod** with an allowed service account and image
   gets its secrets: pin images by digest, and give the service accounts
   that hold grants to the workloads that need them alone.
+- **The node service's identity key** is a file of root's on the node
+  (its `dataDir`): root on the node reads it, as it reads the service's
+  memory. Nothing in the image is secret: the bundle and the token come
+  from the pod, the state from the node.
 - **`nodes/proxy` `get`**, which the kubelet asks for `/pods`, also reaches
   the kubelet's other read endpoints on every node; the chart gives it to
   the node service's account alone.
@@ -1614,7 +1630,9 @@ opens or holds the primary, and unlocks without a master password:
   macOS keychain item that trusts the service alone, DPAPI or the TPM on
   Windows, the Linux system install's directory. An identity key in a
   plain file (Linux without the system install) refuses server mode, since
-  any process of the user could read it;
+  any process of the user could read it; a service running as root (a
+  Kubernetes node service) keeps it in a 0600 file of root's, since root
+  on the machine reads whatever the service holds anyway;
 - the slot key is not copied into the keychain;
 - the key file is taken only as above; a refused or missing one leaves the
   server serving what it took last;

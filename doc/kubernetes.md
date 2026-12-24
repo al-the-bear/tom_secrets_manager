@@ -37,7 +37,10 @@ When a program in a pod connects, the service:
    (`unidentifiable`);
 4. decides each request by the grants that name the pod:
    `k8s <cluster>/<namespace>/<serviceAccount>`, optionally followed by
-   `image <digest>` and `exe <path in the container>`. A request no
+   `image <digest>` and `exe <path in the container>`, the path optionally
+   pinned to its file (`exe <path> sha256:<hex>`: the SHA-256 of the
+   program as the node reads it in the container, which "Only for this
+   program" in the approval prompt writes). A request no
    grant covers is shown to the approvers with the pod, its service
    account and its image; a request whose only grant pins another image is
    refused (`image`).
@@ -90,6 +93,27 @@ carries the node service. Without the tsm server in the same cluster,
 
    The app's Pairing › Server groups and the approval prompt do the same.
 
+## The image
+
+`ghcr.io/al-the-bear/tom-secrets-node` carries the secrets service and
+`tsm`, compiled for linux/amd64 and linux/arm64, on Debian slim, versioned
+as the service. Its entrypoint runs `tsm start --unlock`: on the first
+start it enrolls the node into its group (`TSM_ENROLL_PROOF=kubernetes`,
+the projected token, `TSM_ENROLL_BUNDLE_FILE`), then starts the service in
+server mode and unlocks it without a password, and waits while it runs.
+SIGTERM stops the service; the service ending by itself ends the
+container. The service's identity key is a file of root's in the node's
+`dataDir`: a service running as root keeps it there (root on the node
+reads anything the service holds), so server mode needs no system
+install in the container. The readiness probe is `tsm status --json`
+answering `"locked": false`.
+
+The image is built and checked by `tom_secrets_build`'s `./ci.sh
+:node-image`, tried end to end in a kind cluster by `./ci.sh :node-kind`
+(enrolled by the policy, ready, a granted pod reads a secret, another
+service account and another image refused), and published, signed, by
+`tool/publish_node_image.sh` (a person's step).
+
 ## The chart's values
 
 | Value | Meaning | Default |
@@ -99,13 +123,14 @@ carries the node service. Without the tsm server in the same cluster,
 | `nodeService.cluster` | the cluster's name in grants (`k8s <cluster>/…`); required | — |
 | `nodeService.group` | the server group the nodes join (shown in the notes) | — |
 | `nodeService.bundle.existingSecret` | the Secret holding the group's `bundle.json`; required | — |
-| `nodeService.image.repository`, `.tag`, `.digest` | the node service's image | `ghcr.io/al-the-bear/tom-secrets-node`, the chart's appVersion |
+| `nodeService.image.repository`, `.tag`, `.digest` | the node service's image; its version is the secrets service's it carries, not the chart's appVersion (the tsm server's) | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
 | `nodeService.socketDir` | the pods' socket folder on the node | `/run/tsm` |
 | `nodeService.dataDir` | the service's state on the node (kept across restarts and updates) | `/var/lib/tsm` |
 | `nodeService.enrollAudience` | the enrollment token's audience | `tsm` |
 | `nodeService.kubelet.caFile`, `.caVolume` | the CA the kubelet's certificate is checked against, and the volume it is in | — |
 | `nodeService.kubelet.insecureTls` | a kubelet with a self-signed certificate, reached on the node's own address | `false` |
 | `nodeService.priorityClassName`, `.nodeSelector`, `.tolerations`, `.resources`, `.podLabels`, `.extraEgress` | scheduling and resources | — |
+| `nodeService.extraVolumes`, `.extraVolumeMounts` | more volumes for the service container, e.g. a `file:` vault or control location on the node, mounted at the path its locator names | — |
 
 The DaemonSet updates one node at a time (`maxUnavailable: 1`), is ready
 once the service is unlocked, and removes the pods' socket before it stops.
@@ -152,11 +177,19 @@ libraries do not yet.
 - **Root on a node** can pose as any pod on it. Keep secrets of different
   sensitivity on different node pools, so one node never runs pods of
   both.
+- **A grant of one program of a pod** (`exe <path>`) is weaker than a
+  desktop's: the node service follows the process that connected (its start
+  time, program file and pod), not every process that holds the connection,
+  so another process of the same pod could keep the connection open after
+  it. A grant of the pod (service account and image) covers every process
+  of the pod anyway; give a program that needs its own grant a pod of its
+  own.
 - **The kubelet** is trusted for who a pod is.
 - **A program is named by its path in the container**, and the image digest
   pins the image's files. A container whose root file system is writable
-  can replace a program in its own layer: give the pods that read secrets
-  `readOnlyRootFilesystem: true`.
+  can replace a program in its own layer; a grant naming the program with
+  its hash (`exe <path> sha256:<hex>`) is not covered then. Give the pods
+  that read secrets `readOnlyRootFilesystem: true` all the same.
 - **Whoever may create a pod** with a granted service account and image
   gets its secrets: pin images by digest, and keep the service accounts
   that hold grants to their workloads.

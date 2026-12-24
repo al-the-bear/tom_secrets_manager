@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.89.0
+
+- **[D]** The node service (K-A) in a cluster: a service running as root on
+  Linux keeps its identity key in root's 0600 file and takes server mode
+  with it (a Kubernetes DaemonSet has no system install); the kubelet's
+  pod list is asked again for up to 6 s for a container that has just
+  started; a pod's identity carries its program's SHA-256 (`exeHash`, read
+  through `/proc/<pid>/root`) and a `k8s ... exe <path> sha256:<hex>` grant
+  pins it ("Only for this program" writes it). Built and checked in kind
+  as the image `ghcr.io/al-the-bear/tom-secrets-node` (tom_secrets_build
+  `:node-image`, `:node-kind`).
+
 ## 0.88.0
 
 - **[D]** `serverRealm.keys {server, client, serverIdentity, request}`

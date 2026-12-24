@@ -154,7 +154,17 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
           'pod unknown to the kubelet',
         );
       }
-      measured = TomSecretsPeerMeasured(measured.identity.withPod(pod));
+      // The program's file as the node reads it in the container's file
+      // system (`/proc/<pid>/root`): a `k8s ... exe <path> sha256:<hex>`
+      // grant pins it, so a program replaced in a writable layer is no
+      // longer the one granted.
+      final exe = measured.identity.exe;
+      final exeHash = exe.startsWith('/')
+          ? hashes.hashOf('/proc/${peer.pid}/root$exe')
+          : null;
+      measured = TomSecretsPeerMeasured(
+        measured.identity.withPod(pod.withExeHash(exeHash)),
+      );
     }
     final TomSecretsPeerBinding? binding;
     try {
@@ -190,6 +200,15 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
         interpreters,
         hashes,
       );
+    }
+    // A program in a pod (K-A): the kernel puts the service's end of the
+    // connection into the pod's network namespace, where `sock_diag` from
+    // the node service's cannot find it. The pod is the identity a grant
+    // names, so the process that connected is followed instead (protocol.md
+    // 7.1).
+    final pod = identity.pod;
+    if (Platform.isLinux && pod != null) {
+      return _LinuxPodPeerBinding.of(pid, pod.podUid);
     }
     if (Platform.isLinux) {
       final raw = socket.getRawOption(
@@ -307,6 +326,23 @@ Object? tomSecretsOwnUid() {
         .lookupFunction<Uint32 Function(), int Function()>('getuid')();
   } on Object {
     return null;
+  }
+}
+
+/// **[D]** Whether an identity key kept in a plain file lies behind a
+/// boundary all the same, so server mode may derive its keys from it: a
+/// Linux service running as root (a Kubernetes node service's DaemonSet,
+/// protocol.md 6.29; a system unit run as root), whose identity file only
+/// root reads. Root on the machine reads anything the service holds, so the
+/// system install's group boundary would add nothing there.
+bool tomSecretsRootKeepsIdentityFile() {
+  if (!Platform.isLinux || tomSecretsServedUser != null) return false;
+  try {
+    return DynamicLibrary.process()
+            .lookupFunction<Uint32 Function(), int Function()>('geteuid')() ==
+        0;
+  } on Object {
+    return false;
   }
 }
 
@@ -1183,6 +1219,56 @@ final class _LinuxPeerBinding implements TomSecretsPeerBinding {
     interpreters,
     hashes,
   );
+}
+
+/// **[D]** A pod's client (K-A, protocol.md 7.1): before every request the
+/// process that connected (its host PID, the node service running in the
+/// host's PID namespace) still runs, with the start time, program file and
+/// pod it was measured with. Unlike [_LinuxPeerBinding] it does not see who
+/// else holds the connection: another process of the same pod could keep
+/// it, which a grant of the pod (its service account and image) allows
+/// anyway; a grant of one program of the pod is the weaker for it
+/// (security.md).
+final class _LinuxPodPeerBinding implements TomSecretsPeerBinding {
+  _LinuxPodPeerBinding(this.pid, this.start, this.exe, this.podUid);
+
+  /// The binding of [pid] in the pod [podUid], or null when it cannot be
+  /// read now.
+  static _LinuxPodPeerBinding? of(int pid, String podUid) {
+    final start = tomSecretsStartTimeOf(pid);
+    final exe = _exeLink(pid);
+    if (start == null || exe == null) return null;
+    return _LinuxPodPeerBinding(pid, start, exe, podUid);
+  }
+
+  final int pid;
+  final int start;
+  final String exe;
+  final String podUid;
+
+  static String? _exeLink(int pid) {
+    try {
+      return Link('/proc/$pid/exe').targetSync();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  @override
+  Future<String?> check() => _failClosed(_check);
+
+  Future<String?> _check() async {
+    if (tomSecretsStartTimeOf(pid) != start) return 'owner';
+    if (_exeLink(pid) != exe) return 'program';
+    try {
+      final ref = tomSecretsPodOfCgroup(
+        File('/proc/$pid/cgroup').readAsStringSync(),
+      );
+      return ref?.podUid == podUid ? null : 'pod';
+    } on FileSystemException {
+      return 'owner';
+    }
+  }
 }
 
 /// The children of process [pid] (`/proc/<pid>/task/<tid>/children`, every
