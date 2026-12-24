@@ -525,26 +525,26 @@ packages:
     dependency: "direct main"
     description:
       name: tom_core_cloud_credentials
-      sha256: "17d30ca62143129bd88cefe80199788bb7724ac0c7ea79531085e8e383a8d230"
+      sha256: fa1a56eaf310377d786fa5d815ea9f8d0810a52abe342b7820b7eff71caf3f9d
       url: "https://pub.dev"
     source: hosted
-    version: "1.5.0"
+    version: "1.6.0"
   tom_core_kernel:
     dependency: transitive
     description:
       name: tom_core_kernel
-      sha256: ff5fd93ba1f869e1d481afbaeb90e37917186444fbd174a9bce970247d71e7f7
+      sha256: "188160ac5257b4ccb950dff1d470639cf1626b390b22935e5c16db1852b33bfb"
       url: "https://pub.dev"
     source: hosted
-    version: "1.25.0"
+    version: "1.26.0"
   tom_core_kernel_base:
     dependency: transitive
     description:
       name: tom_core_kernel_base
-      sha256: "827d9242961eaa8a5ae97b8b420298c565aa6dc3a10192dfd51671abd62a0272"
+      sha256: abf9b27ada08502bcc2281b955e5cd0420cae36608828eaf40b5f6112aa3320e
       url: "https://pub.dev"
     source: hosted
-    version: "1.4.0"
+    version: "1.5.1"
   tom_core_pqc:
     dependency: transitive
     description:
@@ -581,10 +581,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_crypto
-      sha256: "42e19a75b4583e44ac055e37d5bc83280de6ce1f12d4e3d3e4d4f42f58e2303c"
+      sha256: beacae20f2d1e5b53ddd5b2b2ed9f3a949ab443fdb65ca06950217be2fafea4a
       url: "https://pub.dev"
     source: hosted
-    version: "1.14.1"
+    version: "1.15.0"
   tom_file_system:
     dependency: transitive
     description:
@@ -605,10 +605,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_github_api
-      sha256: "95550eaf3475a46c7291b084f3d3467e94154e118fe91c2ff7b586bcef192d6b"
+      sha256: "40d62eed8b63f9c66fcab5a6df549b3c9f00fc451265c4f4ba5b1c048721992e"
       url: "https://pub.dev"
     source: hosted
-    version: "1.7.0"
+    version: "1.8.0"
   tom_kdbx_store:
     dependency: "direct dev"
     description:
@@ -670,7 +670,7 @@ packages:
       path: "../tom_secrets_core"
       relative: true
     source: path
-    version: "0.6.3"
+    version: "0.6.4"
   tom_secure_link:
     dependency: "direct main"
     description:
