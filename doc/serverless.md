@@ -146,7 +146,17 @@ const gateway = GatewayClient.fromEnvironment();
 const token = (await gateway.get('team/Api/Token')).text();
 ```
 
-Clients for Python and Java follow the same API.
+In Python (3.11 or later), with `tom-secrets-serverless` (the same
+configuration; pyca `cryptography` for ML-DSA-65, Ed25519 and AES-GCM):
+
+```python
+import tsm_serverless
+
+gateway = tsm_serverless.GatewayClient.from_environment()
+token = gateway.get("team/Api/Token").text
+```
+
+A client for Java follows the same API.
 
 ## A sealed bundle (L-C)
 
@@ -222,7 +232,16 @@ const bundle = await TomSecretsBundle.openFile('secrets.tsmb');
 const password = bundle.value('team/Db/Main').text();
 ```
 
-Both unwrap the data key with the process's cloud identity: AWS the
+In Python:
+
+```python
+import tsm_serverless
+
+bundle = tsm_serverless.Bundle.open_file("secrets.tsmb")
+password = bundle.value("team/Db/Main").text
+```
+
+Each unwraps the data key with the process's cloud identity: AWS the
 function's credentials (Lambda's `AWS_ACCESS_KEY_ID` and so on, else a web
 identity, the container's or the instance's role), Google Cloud the metadata
 server's token, Azure workload identity or the managed identity. The format
@@ -471,6 +490,22 @@ http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 	v, err := gateway.Get(r.Context(), "team/Api/Token", serverless.GetOptions{})
 	// v is kept: the next request does not ask again.
 })
+```
+
+In Python, opened once at import:
+
+```python
+import tsm_serverless
+from flask import Flask
+
+gateway = tsm_serverless.GatewayClient.from_environment()
+app = Flask(__name__)
+
+
+@app.get("/")
+def index():
+    token = gateway.get("team/Api/Token").text  # kept after the first request
+    ...
 ```
 
 With a synced store: mount the secret as a volume
