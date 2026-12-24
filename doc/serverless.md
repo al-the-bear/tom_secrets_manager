@@ -156,7 +156,14 @@ gateway = tsm_serverless.GatewayClient.from_environment()
 token = gateway.get("team/Api/Token").text
 ```
 
-A client for Java follows the same API.
+In Java (17 or later), with `net.kyaw.tom:tom-secrets-serverless` (the same
+configuration; Bouncy Castle, MIT, for ML-DSA-65, whose JDK version takes no
+context):
+
+```java
+GatewayClient gateway = GatewayClient.fromEnvironment();
+String token = gateway.get("team/Api/Token").text();
+```
 
 ## A sealed bundle (L-C)
 
@@ -239,6 +246,13 @@ import tsm_serverless
 
 bundle = tsm_serverless.Bundle.open_file("secrets.tsmb")
 password = bundle.value("team/Db/Main").text
+```
+
+In Java:
+
+```java
+TomSecretsBundle bundle = TomSecretsBundle.openFile("secrets.tsmb");
+String password = bundle.value("team/Db/Main").text();
 ```
 
 Each unwraps the data key with the process's cloud identity: AWS the
@@ -460,6 +474,32 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
+}
+```
+
+On Java 21, the client in a static field, so a warm container reuses it:
+
+```java
+public final class Handler implements RequestHandler<Object, String> {
+    private static final GatewayClient GATEWAY = open();
+
+    private static GatewayClient open() {
+        try {
+            return GatewayClient.fromEnvironment();
+        } catch (ServerlessException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public String handleRequest(Object event, Context context) {
+        try {
+            String token = GATEWAY.get("team/Api/Token").text(); // kept
+            return "ok";
+        } catch (ServerlessException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }
 ```
 
