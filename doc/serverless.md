@@ -217,12 +217,17 @@ DB_PASSWORD=prod-web-db-password:latest`); the service account needs
 With a bundle: the function app's managed identity may `unwrapKey` with the
 Key Vault key; the bundle takes its token from the App Service identity
 endpoint (`IDENTITY_ENDPOINT`). With a synced store: a Key Vault reference
-in the app settings (`@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/prod-web-db-password/)`)
-with the managed identity's `get` permission on secrets.
+in the app settings, with the managed identity's `get` permission on
+secrets:
+
+```text
+@Microsoft.KeyVault(SecretUri=https://<vault>.vault.azure.net/secrets/prod-web-db-password/)
+```
 
 ## Configuration
 
 The entry fields and variables are in the
 [configuration reference](configuration.md) (`tsm.sync.<store>`,
 `TSM_BUNDLE`, the cloud identities' variables); `tsm bundle` and `tsm sync`
-in the [tsm guide](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md).
+in the tsm guide:
+[tsm_user_guide.md](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md).
