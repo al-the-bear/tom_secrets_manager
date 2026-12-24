@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.6
+
+- A Parameter Store sync target (`tsm.sync.aws-ssm`) is named from the
+  root: `prod/db` and `/prod/db` are the same parameter, `/prod/db`, as
+  the store lists it, so an unchanged parameter is not written again.
+
 ## 0.6.5
 
 - **[D]** Sync into a cloud's secret store (L-D, protocol.md 6.30):

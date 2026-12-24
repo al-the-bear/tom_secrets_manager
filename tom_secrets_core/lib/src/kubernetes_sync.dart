@@ -153,7 +153,14 @@ final class TomSecretsSyncTarget {
     if (destination == TomSecretsSyncDestination.kubernetes) {
       return parse(target, keys: keys);
     }
-    final name = target.trim();
+    final trimmed = target.trim();
+    // Parameter Store names a parameter by its path from the root: one
+    // name for `prod/db` and `/prod/db`, as the store lists it.
+    final name =
+        destination == TomSecretsSyncDestination.awsSsm &&
+            !trimmed.startsWith('/')
+        ? '/$trimmed'
+        : trimmed;
     final (pattern, told) = destination._names;
     if (!pattern.hasMatch(name)) {
       throw FormatException(

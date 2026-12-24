@@ -210,6 +210,14 @@ void main() {
           reason: '$id $bad',
         );
       }
+      expect(
+        TomSecretsSyncTarget.parseFor(
+          TomSecretsSyncDestination.awsSsm,
+          'prod/db',
+        ).path,
+        '/prod/db',
+        reason: 'a parameter is named from the root',
+      );
       expect(TomSecretsSyncDestination.byId('vault'), isNull);
     });
 
