@@ -44,6 +44,7 @@ import 'hardening.dart';
 import 'identity.dart';
 import 'key_expiry.dart';
 import 'csi_provider.dart';
+import 'gateway.dart';
 import 'kubernetes.dart';
 import 'link_client.dart';
 import 'link_server.dart';
@@ -68,7 +69,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.93.0';
+const String tomSecretsServiceVersion = '0.94.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -134,6 +135,7 @@ final class TomSecretsServiceConfig {
     this.groupClientSocket,
     this.kubernetes,
     this.csi,
+    this.gateway,
     TomSecretsPeerMeasurer? podMeasurer,
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
@@ -334,6 +336,11 @@ final class TomSecretsServiceConfig {
   /// 6.29): with [kubernetes], the provider socket the driver dials, the
   /// pods' values read as their pods; null: none.
   final TomSecretsCsiConfig? csi;
+
+  /// **[D]** The network gateway's settings (L-B, protocol.md 6.30): the
+  /// HTTPS address functions open sessions at with their platform identity;
+  /// null: none.
+  final TomSecretsGatewayConfig? gateway;
 
   final TomSecretsPeerMeasurer? _podMeasurer;
 
@@ -1421,6 +1428,15 @@ final class TomSecretsService
   ServerSocket? _groupClientServer;
   ServerSocket? _nodeClientServer;
   TomSecretsCsiServer? _csiServer;
+
+  /// **[D]** The network gateway (L-B), when configured.
+  TomSecretsGatewayServer? _gatewayServer;
+
+  /// The gateway's port, when it listens (for a test or a probe).
+  int? get gatewayPort => _gatewayServer?.port;
+
+  /// The gateway's logic, when it listens.
+  TomSecretsGateway? get gateway => _gatewayServer?.gateway;
   ServerSocket? _adminServer;
   String _clientToken = '';
   final Set<_ClientSession> _clients = {};
@@ -1726,6 +1742,27 @@ final class TomSecretsService
         );
       }
     }
+    if (config.gateway case final gateway?) {
+      // The network gateway (L-B): asked for, so a start without it
+      // refuses; it serves once the member's key file is read.
+      _gatewayServer = await TomSecretsGatewayServer.bind(
+        TomSecretsGateway(
+          host: _GatewayHost(this),
+          config: gateway,
+          proofs: TomSecretsPlatformProofs(
+            httpClient: config.workloadClient,
+            clock: () => now,
+            replayGuard: TomSecretsGatewayReplayGuard(clock: () => now),
+          ),
+          clock: () => now,
+        ),
+      );
+      config.log.info('gateway_listening', {
+        'address': gateway.address.address,
+        'port': _gatewayServer!.port,
+        'tls': _gatewayServer!.gateway.tls,
+      });
+    }
     if (config.groupClientSocket case final path?
         when runtime.transport == TomSecretsTransport.unix) {
       // An extra like the agent: a start goes on without it.
@@ -1961,6 +1998,51 @@ final class TomSecretsService
     List<Map<String, Object?>> refs,
     Duration timeout,
   ) async {
+    final m = await _internalClientRequest(identity, 'tsm-csi-provider', {
+      'op': 'getMany',
+      'id': 1,
+      'refs': refs,
+      'wait': false,
+      'timeoutMs': timeout.inMilliseconds,
+    }, timeout);
+    if (m['op'] == 'values') {
+      return [
+        for (final r in (m['results'] as List? ?? const []))
+          (r as Map).cast<String, Object?>(),
+      ];
+    }
+    final kind = '${m['kind'] ?? 'internal'}';
+    final reason = (m['details'] as Map?)?['reason'] as String?;
+    if (reason == 'timeout' && kind == 'unavailable') {
+      throw const TomSecretsCsiRefusal(
+        TomSecretsCsiRefusal.unavailable,
+        'no answer within the mount\'s deadline',
+        reason: 'timeout',
+      );
+    }
+    throw TomSecretsCsiRefusal(
+      switch (kind) {
+        'denied' => TomSecretsCsiRefusal.permissionDenied,
+        'locked' || 'rate_limited' => TomSecretsCsiRefusal.unavailable,
+        'malformed' => TomSecretsCsiRefusal.invalidArgument,
+        _ => TomSecretsCsiRefusal.internal,
+      },
+      '$kind${reason == null ? '' : ' ($reason)'}: ${m['message'] ?? ''}',
+      reason: reason ?? kind,
+    );
+  }
+
+  /// One client-endpoint [request] (with `id` 1) over a client session
+  /// inside the service for [identity], greeted as [clientName]: the
+  /// client endpoint's answer (`value`, `values` or `error`), so the
+  /// grants, approvals, limits and audit are a client's. No answer within
+  /// [timeout] (and a second) answers `unavailable`, reason `timeout`.
+  Future<Map<String, Object?>> _internalClientRequest(
+    TomSecretsIdentity identity,
+    String clientName,
+    Map<String, Object?> request,
+    Duration timeout,
+  ) async {
     final toService = StreamController<List<int>>();
     final toProvider = StreamController<List<int>>();
     final session = _ClientSession.internal(
@@ -2001,50 +2083,23 @@ final class TomSecretsService
           'op': 'hello',
           'protocol': 1,
           'client': {
-            'name': 'tsm-csi-provider',
+            'name': clientName,
             'version': tomSecretsServiceVersion,
             'language': 'dart',
           },
         }),
       )
-      ..add(
-        tomSecretsJsonFrame({
-          'op': 'getMany',
-          'id': 1,
-          'refs': refs,
-          'wait': false,
-          'timeoutMs': timeout.inMilliseconds,
-        }),
-      );
+      ..add(tomSecretsJsonFrame({...request, 'id': 1}));
     try {
-      final Map<String, Object?> m;
-      try {
-        m = await answer.future.timeout(timeout + const Duration(seconds: 1));
-      } on TimeoutException {
-        throw const TomSecretsCsiRefusal(
-          TomSecretsCsiRefusal.unavailable,
-          'no answer within the mount\'s deadline',
-          reason: 'timeout',
-        );
-      }
-      if (m['op'] == 'values') {
-        return [
-          for (final r in (m['results'] as List? ?? const []))
-            (r as Map).cast<String, Object?>(),
-        ];
-      }
-      final kind = '${m['kind'] ?? 'internal'}';
-      final reason = (m['details'] as Map?)?['reason'] as String?;
-      throw TomSecretsCsiRefusal(
-        switch (kind) {
-          'denied' => TomSecretsCsiRefusal.permissionDenied,
-          'locked' || 'rate_limited' => TomSecretsCsiRefusal.unavailable,
-          'malformed' => TomSecretsCsiRefusal.invalidArgument,
-          _ => TomSecretsCsiRefusal.internal,
-        },
-        '$kind${reason == null ? '' : ' ($reason)'}: ${m['message'] ?? ''}',
-        reason: reason ?? kind,
-      );
+      return await answer.future.timeout(timeout + const Duration(seconds: 1));
+    } on TimeoutException {
+      return {
+        'op': 'error',
+        'id': 1,
+        'kind': 'unavailable',
+        'message': 'no answer within the request\'s deadline',
+        'details': {'reason': 'timeout'},
+      };
     } finally {
       await reading.cancel();
       unawaited(session.connection.close());
@@ -2105,6 +2160,8 @@ final class TomSecretsService
     await _clientServer?.close();
     await _csiServer?.close();
     _csiServer = null;
+    await _gatewayServer?.close();
+    _gatewayServer = null;
     if (_nodeClientServer != null) {
       await _nodeClientServer!.close();
       _nodeClientServer = null;
@@ -13039,6 +13096,8 @@ final class _AdminSession {
                 TomSecretsPodSubject.parse(subject) == null &&
                 // A sync exception (K-D, protocol.md 6.29).
                 !tomSecretsIsSyncExceptionSubject(subject) &&
+                // A gateway function's subject (L-B, protocol.md 6.30).
+                !tomSecretsIsGatewaySubject(subject) &&
                 !_extensionSubject(subject)) ||
             secret is! String ||
             (secret.startsWith(TomSecretsSshGrantSecret.prefix)
@@ -16663,4 +16722,82 @@ final class _MemoryByteChannel implements TomSecretsByteChannel {
   void destroy() {
     if (!output.isClosed) unawaited(output.close());
   }
+}
+
+/// **[D]** The service as the network gateway's host (L-B, protocol.md
+/// 6.30): the group and member statement of its key file, its identity
+/// key, and a function's request run over a client session inside the
+/// service as `gateway:<subject>`.
+final class _GatewayHost implements TomSecretsGatewayHost {
+  _GatewayHost(this._service);
+
+  final TomSecretsService _service;
+
+  @override
+  String? get group => _service.isLocked ? null : _service._hostKeys?.group;
+
+  @override
+  Map<String, Object?>? get memberStatement =>
+      _service.isLocked ? null : _service._hostKeys?.memberStatement;
+
+  @override
+  Uint8List get identityPublicKey => _service._identityKey.publicKey;
+
+  @override
+  Future<Uint8List> signIdentity(Uint8List message, Uint8List context) =>
+      _service._identityKey.sign(message, context);
+
+  @override
+  Future<Map<String, Object?>> clientRequest(
+    String subject,
+    Map<String, Object?> request,
+  ) {
+    final timeoutMs = request['timeoutMs'];
+    final timeout = Duration(
+      milliseconds: timeoutMs is int && timeoutMs > 0
+          ? timeoutMs.clamp(1, 600000)
+          : 60000,
+    );
+    // A function that asks not to wait for an approval (protocol.md 6.30)
+    // is refused at once (`approval_needed`) where no grant covers it.
+    final wait = request['wait'] == true;
+    return _service._internalClientRequest(
+      TomSecretsIdentity(
+        kind: 'gateway',
+        // No local program: the function is named by its subject alone.
+        exe: 'gateway:$subject',
+        args: const [],
+        cwd: '/',
+        uid: 0,
+        gateway: subject,
+      ),
+      'tsm-gateway',
+      {
+        ...request,
+        'wait': wait,
+        'timeoutMs': wait ? timeout.inMilliseconds : 0,
+      },
+      timeout,
+    );
+  }
+
+  @override
+  void auditSession(String subject, String outcome, {String? address}) =>
+      _service.auditAdd(
+        TomSecretsAuditRecord(
+          time: _service.now,
+          host: _service.config.host,
+          identity: {
+            'kind': 'gateway',
+            if (subject.isNotEmpty) 'gateway': subject,
+            'address': ?address,
+          },
+          refs: const [],
+          outcome: outcome == 'session' ? 'gateway_session' : outcome,
+        ),
+      );
+
+  @override
+  void log(String event, Map<String, Object?> fields) =>
+      _service.log.info(event, fields);
 }

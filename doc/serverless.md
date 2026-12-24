@@ -12,15 +12,113 @@ attacker gets in each way is the [security model](security.md)
 | Way | What runs | The function gets its secrets | Trade-off | Built |
 | --- | --- | --- | --- | --- |
 | L-A derived credentials | nothing beside the function | none stored: it uses its own role, and short-lived credentials tsm derives (protocol.md 5.2) | only for cloud and GitHub access | yes |
-| L-B network gateway | a group member in the VPC with an HTTPS client endpoint | asks the gateway at cold start with its platform identity | a service to run in the VPC; the freshest values | no |
+| L-B network gateway | a group member in the VPC with an HTTPS client endpoint | asks the gateway at cold start with its platform identity | a service to run in the VPC; the freshest values, every call audited | yes |
 | L-C sealed bundle | `tsm bundle` in the deploy pipeline | from a file deployed with it, opened with one KMS call | the values of the deploy: a rotation needs a redeploy | yes |
 | L-D sync to the cloud's store | `tsm sync` on a group member | from AWS Secrets Manager, Parameter Store, Google Secret Manager or Azure Key Vault, with its own role | the cloud store's access control becomes the guard; tsm's audit ends at the write | yes |
 
-Choose L-A where it is enough. Between L-C and L-D: a bundle keeps the
-values out of every cloud store (only the function's role can open it) but
-fixes them at deploy; a synced store follows rotations within a minute but
-shows the values to everyone the cloud store's access control lets read
-them.
+Choose L-A where it is enough. The gateway (L-B) is the closest to a local
+client: the values never leave tsm's control, rotations reach the function
+at its next session, and every call is audited with its identity; it costs a
+service in the VPC and a network round trip at cold start. Between L-C and
+L-D: a bundle keeps the values out of every cloud store (only the function's
+role can open it) but fixes them at deploy; a synced store follows rotations
+within a minute but shows the values to everyone the cloud store's access
+control lets read them.
+
+## The network gateway (L-B)
+
+The gateway is a member of a server group in server mode with
+`TSM_GATEWAY_LISTEN` set: besides its local sockets it listens on an HTTPS
+address of its own (HTTP/2 and HTTP/1.1), inside the VPC.
+
+### How a function is served
+
+1. **A session.** The function sends `POST /v1/session` with a platform
+   proof of its own identity: an AWS `GetCallerIdentity` request signed with
+   its role, a GCP or Azure identity token, or a Kubernetes service-account
+   token, bound to a fresh nonce and the group. The gateway checks the proof
+   with tom_core's verifiers against its trust rules (`TSM_GATEWAY_TRUST`:
+   the accounts, projects, tenants or clusters it takes) and maps the
+   identity to a subject: `aws:<account>:<role>`,
+   `gcp:<project>:<email>`, `azure:<tenant>:<objectId>`,
+   `k8s:<cluster>/<namespace>/<sa>`.
+2. **The function checks the gateway.** The answer carries a token (15
+   minutes), the approvers' member statement (the group's members, signed
+   by an approver) and the member's signature over the nonce, the subject,
+   the token and the TLS certificate it serves. The function takes it only
+   when an approver key from its configuration signed the statement, the
+   statement names the member as active, the signature verifies and the
+   connection's certificate is the one signed; afterwards it talks to no
+   other certificate. No certificate authority is involved, and a man in
+   the middle gets no token.
+3. **Calls.** Each `POST /v1/client` with `Authorization: Tsm <token>`
+   carries one `get` or `getMany` and is answered as the local client
+   endpoint answers it: the grants naming `gateway <subject>` decide, the
+   production profile and development vaults apply, rate limits and the
+   audit (the subject, the references, the outcome; never a value) are the
+   client endpoint's. A call no grant covers waits for an approval on the
+   approver devices when the function asks to wait; otherwise it is refused
+   at once (`denied`, `approval_needed`).
+
+### Running it
+
+```bash
+TSM_GATEWAY_LISTEN=0.0.0.0:8443 TSM_GATEWAY_TRUST=/etc/tsm/gateway-trust.json \
+  tsm start --unlock
+```
+
+```json
+{
+  "rules": [
+    {"platform": "aws", "proofs": ["aws-sts"], "regions": ["eu-central-1"],
+     "match": {"account": "111122223333",
+               "role": "arn:aws:iam::111122223333:role/web-api"}},
+    {"platform": "kubernetes",
+     "match": {"issuer": "https://oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE",
+               "namespace": "functions"}}
+  ],
+  "clusters": {"https://oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE": "prod-eu"}
+}
+```
+
+- **Grants** name each function's subject, e.g. for the role `web-api`:
+
+  ```bash
+  tsm allow group:serverless "gateway aws:111122223333:web-api" team/Api/Token
+  ```
+
+- **TLS:** without `TSM_GATEWAY_CERT` and `TSM_GATEWAY_KEY` each member makes
+  a self-signed certificate at its start; several members behind one load
+  balancer serve one certificate from those two variables. A load balancer
+  passes TCP through (an AWS internal NLB); it must not end TLS, since the
+  function checks the certificate the member signed.
+- **Limits:** 100 sessions a minute per subject; 10 failed proofs a minute
+  from one address block it for an hour; the calls as the client endpoint's
+  token bucket. A replayed AWS proof (or GCP token) is refused; an Azure or
+  Kubernetes token may open several sessions until it ends, as the platform
+  hands it out again.
+- **In Kubernetes:** the chart's `gateway.enabled` (a Deployment enrolled by
+  E4, a Service, the trust rules as `gateway.trust`, a NetworkPolicy);
+  `deploy/cloud/aws/values-gateway-eks.yaml` puts it behind an internal NLB
+  for Lambda functions in the VPC.
+
+### The function's side
+
+In Dart, with `tom_secrets_provider`'s `gateway.dart`:
+
+```dart
+import 'package:tom_secrets_provider/gateway.dart';
+
+final gateway = TomSecretsGatewayClient.fromEnvironment();
+final token = (await gateway.get('team/Api/Token')).text;
+```
+
+Its configuration holds no secret: `TSM_GATEWAY` (`https://…`),
+`TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` (the group's approver public keys,
+`approvers` of `tsm groups bundle <group>`), and where the platform cannot be
+guessed `TSM_GATEWAY_PROOF` (`aws-sts`, `gcp`, `azure`, `kubernetes`). Values
+are kept in the process with their versions, so a warm function asks once;
+`refresh: true` asks again.
 
 ## A sealed bundle (L-C)
 
@@ -192,6 +290,10 @@ Its identity needs write access to the names it keeps, and no more:
 ## Examples
 
 ### AWS Lambda
+
+With the gateway: the function runs in the VPC's subnets, its execution role
+is the subject (`gateway aws:<account>:<role>`), and it opens one session in
+its initialisation; the gateway listens behind an internal NLB.
 
 With a bundle: package `secrets.tsmb` with the function and open it in the
 handler's initialisation (outside the handler, so a warm container does not

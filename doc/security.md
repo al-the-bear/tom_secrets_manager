@@ -1647,6 +1647,24 @@ of its own. Once written, a value is no longer tsm's to protect:
 A serverless function gets its secrets without a secrets service of its
 own ([serverless guide](serverless.md)):
 
+- **The network gateway (L-B)** exposes one HTTPS port inside the VPC. Its
+  only credential is the function's platform identity: a signed AWS
+  `GetCallerIdentity` (bound to the session's nonce and group, refused when
+  replayed), a GCP or Azure identity token, or a Kubernetes service-account
+  token, checked against the gateway's trust rules; no password, key or
+  token of tsm's reaches the function. A session (15 minutes) is served as
+  the grants naming its subject (`gateway aws:<account>:<role>`, ...) allow,
+  every call audited with the subject. The function checks the gateway
+  against the group's approver keys (public, in its configuration): the
+  approvers' member statement must name the member, and the member must
+  sign the session for the TLS certificate the connection shows, so a man
+  in the middle, a load balancer ending TLS or a stolen certificate alone
+  gets no token. Whoever can run code under a granted role (the cloud
+  account's administrators included) gets its secrets; a compromised
+  gateway hands out every secret its grants give any function from then on,
+  until its member is removed. Ten failed proofs a minute block an address
+  for an hour.
+
 - **A sealed bundle (L-C)** holds the values of the deploy, encrypted under a
   data key a cloud KMS key wraps (bound to the bundle's id). Whoever may
   decrypt with that key reads the bundle: give only the function's role

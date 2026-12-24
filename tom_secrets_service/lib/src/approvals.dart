@@ -408,6 +408,9 @@ String tomSecretsGrantSubject(
   TomSecretsApprovalAnswer a, {
   bool browser = false,
 }) {
+  // A function at the gateway is named by its platform identity's subject
+  // (L-B, protocol.md 6.30).
+  if (i.gateway case final subject?) return 'gateway $subject';
   // A client in a pod is named by its pod (K-A, protocol.md 7.3), never by
   // a path, which is its container's.
   if (i.pod case final pod?) {
@@ -839,6 +842,12 @@ final class TomSecretsApprovals
     if (space < 0) return false;
     final kind = subject.substring(0, space);
     final rest = subject.substring(space + 1);
+    // A function at the gateway: only a `gateway` grant names it, and a
+    // `gateway` grant names nothing else (L-B, protocol.md 6.30).
+    if (identity.gateway case final subject?) {
+      return kind == 'gateway' && rest == subject;
+    }
+    if (kind == 'gateway') return false;
     // A client in a pod: only a `k8s` grant names it, and a `k8s` grant
     // names nothing else (K-A, protocol.md 7.3).
     if (identity.pod case final pod?) {
@@ -1263,7 +1272,13 @@ final class TomSecretsApprovals
             : TomSecretsAccessDenied('never', grantId: grant.id);
       }
     }
-    if (open.isNotEmpty) {
+    if (open.isNotEmpty && batch.timeout == Duration.zero) {
+      // A request that may not wait (`timeoutMs` 0; a gateway function's
+      // `wait: false`, protocol.md 6.30): refused at once, no prompt.
+      for (final i in open) {
+        decisions[i] = const TomSecretsAccessDenied('approval_needed');
+      }
+    } else if (open.isNotEmpty) {
       final answers = await _ask(batch, [for (final i in open) batch.items[i]]);
       for (var k = 0; k < open.length; k++) {
         decisions[open[k]] = answers[k];

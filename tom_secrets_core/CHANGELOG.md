@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.7
+
+- **[D]** The approvers' member statement (protocol.md 6.28): every group key
+  file `tomSecretsSealGroupKeys` writes carries `memberStatement`, the
+  signed `tsm-groupmembers-v1` (`tomSecretsGroupMembersObject`: the
+  members by device, identity fingerprint and state, the approver key ids),
+  read back as `TomSecretsHostKeys.memberStatement`; a network gateway
+  hands it to its functions (6.30).
+- `TomSecretsPlatformProofs.verifyProof`: a platform proof verified against a
+  policy for a binding of the caller's (a gateway session's), beside
+  `verify` for an enrollment request.
+- Depends on `tom_secrets_age` 0.5.4.
+
 ## 0.6.6
 
 - A Parameter Store sync target (`tsm.sync.aws-ssm`) is named from the

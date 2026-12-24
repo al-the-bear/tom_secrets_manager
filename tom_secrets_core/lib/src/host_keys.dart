@@ -760,6 +760,7 @@ final class TomSecretsHostKeys {
     Map<String, int> versionsSeen = const {},
     this.policy,
     List<Map<String, Object?>> releaseKeys = const [],
+    this.memberStatement,
   }) : vaults = List.unmodifiable(vaults),
        grants = List.unmodifiable(grants),
        approvers = List.unmodifiable(approvers),
@@ -790,6 +791,12 @@ final class TomSecretsHostKeys {
   /// **[D]** The group's enrollment policy (`tsm-enroll-policy-v1`), or
   /// null.
   final Map<String, Object?>? policy;
+
+  /// **[D]** A group's key file: the approvers' signed member statement
+  /// `tsm-groupmembers-v1` written with it (protocol.md 6.28), which a
+  /// member hands to whoever talks to it (a gateway's function, 6.30), or
+  /// null (a host's file, or one written before it was carried).
+  final Map<String, Object?>? memberStatement;
 
   /// **[D]** The group's release keys (protocol.md 6.31).
   final List<Map<String, Object?>> releaseKeys;
@@ -1027,25 +1034,30 @@ final class TomSecretsHostKeys {
       _copy(configYaml: yaml, clearConfig: yaml == null);
 
   /// This content as written at [version] by [writer] at [written].
-  TomSecretsHostKeys _written(int version, String writer, DateTime written) =>
-      TomSecretsHostKeys(
-        host: host,
-        version: version,
-        writer: writer,
-        written: written.toUtc(),
-        vaults: vaults,
-        grants: grants,
-        approvers: approvers,
-        configYaml: configYaml,
-        server: server,
-        moved: moved,
-        members: members,
-        tokens: tokens,
-        pins: pins,
-        versionsSeen: versionsSeen,
-        policy: policy,
-        releaseKeys: releaseKeys,
-      );
+  TomSecretsHostKeys _written(
+    int version,
+    String writer,
+    DateTime written, [
+    Map<String, Object?>? statement,
+  ]) => TomSecretsHostKeys(
+    host: host,
+    version: version,
+    writer: writer,
+    written: written.toUtc(),
+    vaults: vaults,
+    grants: grants,
+    approvers: approvers,
+    configYaml: configYaml,
+    server: server,
+    moved: moved,
+    members: members,
+    tokens: tokens,
+    pins: pins,
+    versionsSeen: versionsSeen,
+    policy: policy,
+    releaseKeys: releaseKeys,
+    memberStatement: statement ?? memberStatement,
+  );
 
   /// Checks the limits; throws [TomSecretsHostKeysException] (`too_large`).
   void _checkLimits() {
@@ -1257,7 +1269,23 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
     TomSecretsWorkloadLabels.groupKeys,
     object,
   );
-  final bytes = Uint8List.fromList(utf8.encode(jsonEncode(signed)));
+  // The member statement (6.28): the members the approvers vouch for, signed
+  // on its own, so a member can show it without the file's secrets.
+  final statement = await tomSecretsSignWorkload(
+    signer,
+    TomSecretsWorkloadLabels.groupMembers,
+    tomSecretsGroupMembersObject(
+      group: group,
+      version: version,
+      members: content.members,
+      approvers: [for (final a in content.approvers) a.approverKey.keyId],
+      written: written,
+      writer: writer,
+    ),
+  );
+  final bytes = Uint8List.fromList(
+    utf8.encode(jsonEncode({...signed, 'memberStatement': statement})),
+  );
   if (bytes.length > tomSecretsHostKeysMaxBytes) {
     throw const TomSecretsHostKeysException(
       'too_large',
@@ -1277,8 +1305,34 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
     recovery: slots.first,
     devices: slots.sublist(1),
   );
-  return (file: file, keys: content._written(version, writer, written));
+  return (
+    file: file,
+    keys: content._written(version, writer, written, statement),
+  );
 }
+
+/// **[D]** The unsigned `tsm-groupmembers-v1` object (protocol.md 6.28): the
+/// group's [members] as `{device, identity, state}`, the approver key ids
+/// that may sign it, its [version] (the key file's), when and by whom it
+/// was [written].
+Map<String, Object?> tomSecretsGroupMembersObject({
+  required String group,
+  required int version,
+  required List<TomSecretsGroupMember> members,
+  required List<String> approvers,
+  required DateTime written,
+  required String writer,
+}) => {
+  'group': group,
+  'version': version,
+  'members': [
+    for (final m in members)
+      {'device': m.device, 'identity': m.identity, 'state': m.state},
+  ],
+  'approvers': approvers,
+  'written': '${written.toUtc().toIso8601String().split('.').first}Z',
+  'writer': writer,
+};
 
 /// **[D]** The key file of the server group [group] from its [file], opened
 /// with this device's slot [secret] (a member's, or an approver's), taken
@@ -1380,6 +1434,8 @@ Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
         null => null,
         _ => throw const FormatException('moved is no locator'),
       },
+      memberStatement: (object['memberStatement'] as Map?)
+          ?.cast<String, Object?>(),
     );
     keys._checkLimits();
     if ({for (final v in keys.vaults) v.name}.length != keys.vaults.length) {
@@ -1553,6 +1609,8 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
         null => null,
         _ => throw const FormatException('moved is no locator'),
       },
+      memberStatement: (object['memberStatement'] as Map?)
+          ?.cast<String, Object?>(),
     );
     keys._checkLimits();
     if ({for (final v in keys.vaults) v.name}.length != keys.vaults.length) {

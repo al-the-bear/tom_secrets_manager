@@ -396,6 +396,7 @@ final class Demo {
     TomSecretsPeerMeasurer? podMeasurer,
     // Its CSI provider (K-B).
     TomSecretsCsiConfig? csi,
+    TomSecretsGatewayConfig? gateway,
     // How soon a member still enrolling fetches its key file again.
     Duration enrollmentRetry = const Duration(milliseconds: 200),
   }) async {
@@ -459,6 +460,7 @@ final class Demo {
         serverHardening: serverHardening,
         kubernetes: kubernetes,
         csi: csi,
+        gateway: gateway,
         podMeasurer: podMeasurer,
       ),
     );

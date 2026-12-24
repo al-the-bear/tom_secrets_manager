@@ -311,6 +311,25 @@ void main() {
         trusted: [approver.publicKey],
       );
       expect(viaHost.members, hasLength(3));
+      // The member statement (6.28): signed on its own by the approver,
+      // the members by device, identity fingerprint and state.
+      final statement = viaHost.memberStatement!;
+      expect(statement['group'], 'web-api');
+      expect(statement['version'], 1);
+      expect((statement['members']! as List).map((m) => (m as Map)['device']), [
+        'web-api-0',
+        'web-api-1',
+        'web-api-2',
+      ]);
+      expect(
+        await tomSecretsWorkloadSignedBy(
+          TomSecretsWorkloadLabels.groupMembers,
+          statement,
+          [approver.publicKey],
+        ),
+        isNotNull,
+      );
+      expect(sealed.keys.memberStatement, statement);
       await expectLater(
         open(sealed.file, slots[0], trusted: [stranger.publicKey]),
         throwsA(

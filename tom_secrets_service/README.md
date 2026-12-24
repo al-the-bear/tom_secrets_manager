@@ -398,8 +398,11 @@ own, `TomSecretsApprovals` (protocol.md 7, 9), is the default;
   ask for (`tsm.sync.kubernetes`), a production secret only under the
   approvers' `k8s-sync` exception; a sync into a cloud's secret store
   (L-D) asks it for that store's secrets (`tsm.sync.<store>`, the exception
-  `cloud-sync <store>/<name>`). The secrets manager's `doc/kubernetes.md`
-  and `doc/serverless.md`.
+  `cloud-sync <store>/<name>`). As a network gateway (L-B,
+  `TSM_GATEWAY_LISTEN`) a member serves serverless functions over HTTPS,
+  each session opened with the function's platform identity and served as
+  its `gateway <subject>` grants allow. The secrets manager's
+  `doc/kubernetes.md` and `doc/serverless.md`.
 - **Prompts.** A request no grant answers goes to the approvers:
   `approval_needed` to the attached app and over the approval link,
   `progress {pending: approval}` to the client. `once`, `always` and `folder`

@@ -683,7 +683,7 @@ scenarios:
 
   - id: serverless-gateway
     name: Serverless through a gateway
-    status: specified
+    status: built
     summary: >-
       Functions ask a gateway in the VPC that checks their platform
       identity at each session.
@@ -703,16 +703,31 @@ scenarios:
     recommendations:
       - Configure the functions with the group's approver keys, which are public.
       - Grant by role, one role per function.
+      - Pass TLS through the load balancer; share one certificate between members.
     steps:
       - title: Run the gateway
-        text: Group members behind a load balancer inside the VPC.
+        text: >-
+          Group members in server mode with TSM_GATEWAY_LISTEN and the trust
+          rules (the chart's gateway.enabled), behind an internal load
+          balancer with TCP passthrough.
       - title: Grant the functions
-        text: A grant per function role.
+        text: A grant per function role, gateway aws:<account>:<role>.
+      - title: Configure the functions
+        text: >-
+          TSM_GATEWAY, TSM_GATEWAY_GROUP and TSM_GROUP_APPROVERS (from tsm
+          groups bundle); the client opens a session with the function's
+          role.
     templates:
       - file: function.env
         text: |
-          TSM_GATEWAY=https://gateway.internal
-          TSM_GROUP_APPROVERS=<approver public keys>
+          TSM_GATEWAY=https://gateway.internal:8443
+          TSM_GATEWAY_GROUP=serverless
+          TSM_GROUP_APPROVERS=<approvers of tsm groups bundle serverless>
+      - file: gateway-trust.json
+        text: |
+          {"rules": [{"platform": "aws", "proofs": ["aws-sts"],
+            "match": {"account": "<account>",
+                      "role": "arn:aws:iam::<account>:role/<role>"}}]}
     specification: ['6.30']
 
   - id: serverless-bundle

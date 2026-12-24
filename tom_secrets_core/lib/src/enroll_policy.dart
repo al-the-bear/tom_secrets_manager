@@ -532,9 +532,25 @@ final class TomSecretsPlatformProofs {
   Future<TomSecretsPlatformAdmission> verify(
     TomSecretsEnrollRequest request,
     TomSecretsEnrollPolicy policy,
-  ) async {
-    final kind = request.proofKind;
-    if (policy.group != request.group) {
+  ) => verifyProof(
+    kind: request.proofKind,
+    proof: (request.json['proof']! as Map).cast<String, Object?>(),
+    binding: request.binding,
+    group: request.group,
+    policy: policy,
+  );
+
+  /// **[D]** A platform [proof] of [kind] whose binding is [binding] (an
+  /// enrollment request's, or a gateway session's, protocol.md 6.30)
+  /// verified and matched against [policy] for [group]. Throws as [verify].
+  Future<TomSecretsPlatformAdmission> verifyProof({
+    required String kind,
+    required Map<String, Object?> proof,
+    required String binding,
+    required String group,
+    required TomSecretsEnrollPolicy policy,
+  }) async {
+    if (policy.group != group) {
       throw const TomSecretsEnrollmentException(
         'enroll_policy',
         'the policy is another group\'s',
@@ -556,11 +572,10 @@ final class TomSecretsPlatformProofs {
         'the group\'s policy takes no proof of kind $kind',
       );
     }
-    final proof = (request.json['proof']! as Map).cast<String, Object?>();
     try {
       return switch (kind) {
         TomSecretsPlatformProofKind.awsSts => await _awsSts(
-          request,
+          binding,
           proof,
           rules,
         ),
@@ -570,9 +585,7 @@ final class TomSecretsPlatformProofs {
           proof,
           rules,
           TomGcpIdentityTokenVerifier(
-            audiences: {
-              TomSecretsPlatformProofKind.gcpAudience(request.binding),
-            },
+            audiences: {TomSecretsPlatformProofKind.gcpAudience(binding)},
             projects: {for (final r in rules) r.match['project']!},
             httpClient: _http,
             clock: _clock,
@@ -642,7 +655,7 @@ final class TomSecretsPlatformProofs {
   }
 
   Future<TomSecretsPlatformAdmission> _awsSts(
-    TomSecretsEnrollRequest request,
+    String binding,
     Map<String, Object?> proof,
     List<TomSecretsEnrollRule> rules,
   ) async {
@@ -650,7 +663,7 @@ final class TomSecretsPlatformProofs {
       for (final r in rules) ...(r.regions.isEmpty ? ['us-east-1'] : r.regions),
     };
     final identity = await TomAwsCallerIdentityVerifier(
-      serverId: request.binding,
+      serverId: binding,
       regions: regions,
       accounts: {for (final r in rules) r.match['account']!},
       replayGuard: replayGuard,

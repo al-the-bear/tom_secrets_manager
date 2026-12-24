@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.94.0
+
+- **[D]** The network gateway (L-B, protocol.md 6.30): a member in server
+  mode with `TSM_GATEWAY_LISTEN` (and `TSM_GATEWAY_TRUST`, optionally
+  `TSM_GATEWAY_CERT` / `TSM_GATEWAY_KEY`) listens on HTTPS (HTTP/2 and
+  HTTP/1.1): `POST /v1/session` verifies a function's platform proof with
+  tom_core's verifiers against the trust rules, maps it to a subject and
+  answers a 15-minute session signed by the member's identity key for the
+  served certificate, with the approvers' member statement; `POST
+  /v1/client` runs one `get` / `getMany` as the function over a client
+  session inside the service (`TomSecretsGateway`, `TomSecretsGatewayServer`,
+  `TomSecretsGatewayConfig`). Grants name the function as
+  `gateway <subject>` (`tomSecretsIsGatewaySubject`); sessions and failed
+  proofs are audited, failed proofs block an address (10 a minute for an
+  hour), sessions are limited per subject (100 a minute).
+- A request with `timeoutMs` 0 that no grant covers is refused at once
+  (`denied`, reason `approval_needed`), no prompt.
+- The CSI provider and the gateway share one internal client round trip.
+- Depends on `tom_secrets_core` 0.6.7.
+
 ## 0.93.0
 
 - **[D]** Sync into a cloud's secret store (L-D, protocol.md 6.30):

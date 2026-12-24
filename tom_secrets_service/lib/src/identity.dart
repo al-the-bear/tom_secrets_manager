@@ -93,7 +93,15 @@ final class TomSecretsIdentity {
     this.injection,
     this.unit,
     this.pod,
+    this.gateway,
   });
+
+  /// **[D]** A function at the network gateway (L-B, protocol.md 6.30): the
+  /// subject its verified platform identity maps to (`aws:<account>:<role>`,
+  /// `gcp:<project>:<email>`, `azure:<tenant>:<objectId>`,
+  /// `k8s:<cluster>/<namespace>/<sa>`), or null. Only a `gateway <subject>`
+  /// grant names it, and such a grant names nothing else.
+  final String? gateway;
 
   /// **[D]** The pod the client runs in, as the node's kubelet names it
   /// (K-A, protocol.md 6.29), or null. Only a `k8s` grant names a client in
@@ -180,6 +188,7 @@ final class TomSecretsIdentity {
     injection: injection,
     unit: unit,
     pod: pod ?? this.pod,
+    gateway: gateway,
   );
 
   /// Whether the arguments and the working directory could be read (an
@@ -291,6 +300,7 @@ final class TomSecretsIdentity {
     'injection': ?injection,
     'unit': ?unit,
     'pod': ?pod?.toJson(),
+    'gateway': ?gateway,
   };
 
   @override

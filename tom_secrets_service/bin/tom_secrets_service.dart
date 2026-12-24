@@ -317,6 +317,8 @@ Future<void> main() async {
         csi: Platform.isLinux
             ? TomSecretsCsiConfig.fromEnvironment(Platform.environment)
             : null,
+        // The network gateway (L-B): off unless TSM_GATEWAY_LISTEN is set.
+        gateway: TomSecretsGatewayConfig.fromEnvironment(Platform.environment),
         // The identity key's secret: a system install's, read before the
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).
