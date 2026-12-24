@@ -1530,20 +1530,20 @@ programs' paths are its container's, so the service names a caller by its
 pod: the peer's cgroup gives the pod's UID and the container (the first
 path segment naming a pod, so a container's own sub-cgroups cannot name
 another), and the node's own kubelet (`GET /pods`, read-only) gives the
-namespace, the service account and the container's image digest. A
-`k8s <cluster>/<namespace>/<serviceAccount>` grant names them, optionally
+namespace, the service account and the container's image digest. A `k8s
+<cluster>/<namespace>/<serviceAccount>` grant names them, optionally
 pinned to the image digest (the app's default) and to the program, by its
 path in the container and its file's SHA-256 as the node reads it there
 (`exe <path> sha256:<hex>`), so a program replaced in a writable layer is
-not covered; a pod is named by such a grant alone, and such a grant names nothing else. A pod
-whose service account no grant names is refused when it connects and at
-every request (`pod`), without a prompt, so a new workload is served only
-after an approver pre-approved it; a pod whose image a grant of its
-account does not pin is refused (`image`); a pod the kubelet does not know
-is refused (`unidentifiable`). The pods reach a second client socket in a
-folder of root's (`/run/tsm`); the clients check it is root's and that
-root answers, so a pod cannot put its own service in the node service's
-place.
+not covered; a pod is named by such a grant alone, and such a grant names
+nothing else. A pod whose service account no grant names is refused when
+it connects and at every request (`pod`), without a prompt, so a new
+workload is served only after an approver pre-approved it; a pod whose
+image a grant of its account does not pin is refused (`image`); a pod the
+kubelet does not know is refused (`unidentifiable`). The pods reach a
+second client socket in a folder of root's (`/run/tsm`); the clients check
+it is root's and that root answers, so a pod cannot put its own service in
+the node service's place.
 
 What it does not stop:
 

@@ -693,6 +693,7 @@ for `tsm uninstall`).
 | `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
 | `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
 | `TSM_NODE_SERVICE` | the Dart client library, `tsm` | **[D]** `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
+| `TSM_IDENTITY_TOKEN_FILE` | `tom_secrets_provider`'s key-encryption key of kind `tsm` | **[D]** the file of the installation's identity token (a projected service-account token the tenant trusts), read for every request to the tenant key service when no credential is registered | — |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
 
@@ -729,7 +730,7 @@ those.
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`ci.sh :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
-| `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |
+| `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh`, `tool/publish_node_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |
 | `TSM_WINDOWS_SIGNING` | `ci.ps1 :release`, `ci.ps1 :signing` | the Windows signing properties (below) |
 | `TSM_DEMO_VAULT_TOKEN` | `tom_secrets_desktop/tool/demo_vault.dart` | the GitHub token the public demo vault carries, written into it when it is created or reset: a fine-grained token for `al-the-bear/tom_tsm_demo_vault` alone (contents read and write), kept outside every repository |
 | `TSM_DEB_REVISION` | `ci.sh :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
@@ -749,6 +750,10 @@ those.
 | `TSM_MANAGER_REPO`, `TSM_CLIENTS_REPO`, `TSM_TPM2_KEEP` | `tom_secrets_build/tool/sealed_credential_tpm2_check.sh`, `tom_secrets_build/tool/deb_in_container.sh` (the first two) | the `tom_secrets_manager` and `tom_secrets_clients` clones it builds from (else the ones the CI's default layout puts beside `tom_secrets_build`'s repository), and, set to anything, the check's virtual machines left running after a failed run |
 | `TSM_SELENIUM`, `TSM_FIREFOX`, `TSM_GECKODRIVER` | the browser extension's clickjacking check in Firefox (`npm run clickjack -- --firefox`) | the `selenium-webdriver` package folder, the Firefox binary (128 or later) and the geckodriver binary; none of them is a dependency of the extension |
 | `TSM_RELAY_DIR` | the service's `tsm:` vault tests (`ci.sh :test` sets it) | the `tom_secrets_relay` package folder the tests start a tsm server from, on loopback; unset: those tests are skipped |
+| `TSM_KEY_HARNESS_PORT` | `tom_secrets_provider/tool/run_key_harness_tests.sh` | the port of the key service's test harness the provider's tests run against (default `47940`; the control port is the next) |
+| `TSM_NODE_KIND_IMAGE`, `TSM_NODE_KIND_OTHER_IMAGE`, `TSM_NODE_KIND_SHARE`, `TSM_NODE_KIND_CHART`, `HELM_IMAGE` | the service's `test/node_kind_test.dart` (`ci.sh :node-kind`, `tool/node_kind_check.sh` sets them) | the node image and its variant loaded into kind, the folder shared with the cluster's node, the chart, the Helm image; unset: the test is skipped |
+| `TSM_NODE_KIND_KEEP` | `tom_secrets_build/tool/node_kind_check.sh` | `1`: a red run's kind cluster is kept for a look |
+| `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the `tom_ai/secrets_manager` and `tom_ai/secrets_clients` folders the node image is built from (default: beside the build's repository in the workspace) |
 | `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
 | `TSM_GCS_EMULATOR` | the relay's object storage tests (`ci.sh :gcs` sets it) | the throwaway GCS emulator (fake-gcs-server) the `credentials: gcp` tests run against; unset: those tests are skipped |
 | `TSM_POSTGRES_HOST`, `TSM_POSTGRES_PORT`, `TSM_POSTGRES_USER`, `TSM_POSTGRES_PASSWORD` | the relay's store tests (`ci.sh :object` sets them) | the throwaway PostgreSQL the store's tests run on, each harness in a database of its own; unset: SQLite, and the two-instance test is skipped |
@@ -885,6 +890,8 @@ top-level sections.
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
 | `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
 | `store.watchSeconds` | int | 60 | **[D]** how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
+| `store.awsStsRegions` | list | `[us-east-1]` | **[D]** the STS regions a tenant key service's AWS identity proof (`TSM-AWS`, protocol.md 6.33) may be signed for |
+| `store.awsStsEndpoints` | list | the regions' own | **[D]** the STS endpoints such a proof may name and is sent to (a VPC endpoint; `http://` only on the loopback address, for tests); a proof naming another is refused before anything is sent |
 | `store.backupDirectory` | path | `backups` beside the store's folder | **[D]** where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): a folder the server makes gets mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group; a folder that exists (a volume's root) keeps its mode |
 | `store.backupKeep` | int | 7 | **[D]** how many exports the backup folder keeps; the oldest go after each backup |
 | `store.backupRecipients` | list of `age1pq1…` | none | **[D]** the owner's backup recipients a sealed backup (B3, `backup --sealed`) is sealed to: hybrid recipients only (`tom_secrets_relay backup keygen` makes an identity and prints its recipient) |
@@ -1021,5 +1028,6 @@ Kept in `app-preferences.json` in the data directory.
 | `service.remotes` | — | the services on other machines paired for remote admin (protocol.md 6.9): id, name, address, when paired, this device's name there, the service's public identity and link keys |
 | `owner.servers` | — | **[D]** the tsm servers this device owns (the Servers screen, protocol.md 6.26): id, name, address and the pinned identity key |
 | `owner.declined` | — | **[D]** the proposals this owner declined (`<server id>/<proposal id>`), not told again while they wait |
+| `tenantKeys.clients` | — | **[D]** the tsm server clients added on the Servers screen's Tenant keys (protocol.md 6.33): address, client, the server's identity key and its words |
 | `reminders.snoozed`, `reminders.notifiedOn`, `reminders.ageNotifiedOn` | — | the key reminders' state; `ageNotifiedOn` the day the weekly notification of the system secrets' ages was last shown |
 | `approvalWatch.on` | off | `true`: Clients › "Waiting on a server" polls the paired servers' published requests every 15 seconds (protocol.md 7.5) |
