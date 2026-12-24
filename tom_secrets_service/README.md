@@ -387,7 +387,11 @@ own, `TomSecretsApprovals` (protocol.md 7, 9), is the default;
   node's kubelet): `identity.pod`, matched only by
   `k8s <cluster>/<namespace>/<serviceAccount>[ image <digest>][ exe
   <path>]` grants; a pod whose service account no grant names is refused
-  (`pod`). The secrets manager's `doc/kubernetes.md`.
+  (`pod`). With `TSM_CSI_SOCKET` it is also the Secrets Store CSI driver's
+  provider `tsm` (K-B, `TomSecretsCsiServer`, `TomSecretsCsiProvider`):
+  gRPC on a Unix socket, the pod's token checked, the values read as the
+  pod through the same grants and written by the driver as files into the
+  pod's mount. The secrets manager's `doc/kubernetes.md`.
 - **Prompts.** A request no grant answers goes to the approvers:
   `approval_needed` to the attached app and over the approval link,
   `progress {pending: approval}` to the client. `once`, `always` and `folder`

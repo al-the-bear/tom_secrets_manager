@@ -43,6 +43,7 @@ import 'github_opener.dart';
 import 'hardening.dart';
 import 'identity.dart';
 import 'key_expiry.dart';
+import 'csi_provider.dart';
 import 'kubernetes.dart';
 import 'link_client.dart';
 import 'link_server.dart';
@@ -67,7 +68,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.89.0';
+const String tomSecretsServiceVersion = '0.90.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -131,6 +132,7 @@ final class TomSecretsServiceConfig {
     this.passkeyPluginExecutables,
     this.groupClientSocket,
     this.kubernetes,
+    this.csi,
     TomSecretsPeerMeasurer? podMeasurer,
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
@@ -321,6 +323,11 @@ final class TomSecretsServiceConfig {
   /// ([TomSecretsKubernetesNode.socket], every user may connect, the
   /// folder root's), its peers measured with their pods; null: none.
   final TomSecretsKubernetesNode? kubernetes;
+
+  /// **[D]** The Secrets Store CSI provider's settings (K-B, protocol.md
+  /// 6.29): with [kubernetes], the provider socket the driver dials, the
+  /// pods' values read as their pods; null: none.
+  final TomSecretsCsiConfig? csi;
 
   final TomSecretsPeerMeasurer? _podMeasurer;
 
@@ -1403,6 +1410,7 @@ final class TomSecretsService
   ServerSocket? _clientServer;
   ServerSocket? _groupClientServer;
   ServerSocket? _nodeClientServer;
+  TomSecretsCsiServer? _csiServer;
   ServerSocket? _adminServer;
   String _clientToken = '';
   final Set<_ClientSession> _clients = {};
@@ -1684,6 +1692,22 @@ final class TomSecretsService
       _nodeClientServer!.listen(
         (socket) => _ClientSession(this, socket, measurer: config.podMeasurer),
       );
+      if (config.csi case final csi?) {
+        // The CSI driver's provider (K-B): a start without it refuses,
+        // as it was asked for.
+        _csiServer = await TomSecretsCsiServer.bind(
+          csi.socket,
+          TomSecretsCsiProvider(
+            cluster: node.cluster,
+            kubelet: node.kubelet,
+            verifier: csi.verifier,
+            audience: csi.audience,
+            values: _csiValues,
+            log: config.log.info,
+          ),
+          version: tomSecretsServiceVersion,
+        );
+      }
     }
     if (config.groupClientSocket case final path?
         when runtime.transport == TomSecretsTransport.unix) {
@@ -1739,6 +1763,108 @@ final class TomSecretsService
     return server;
   }
 
+  /// **[D]** The values a CSI mount asks for (K-B, protocol.md 6.29): a
+  /// `getMany` of [refs] over a client session inside the service for
+  /// [identity] (the pod, read from its verified token and the kubelet), so
+  /// the same grants, refusals (`pod`, `image`), limits and audit apply as
+  /// to a client of the pods' endpoint. Never waits for an unlock. Throws
+  /// [TomSecretsCsiRefusal] when the request is refused as a whole.
+  Future<List<Map<String, Object?>>> _csiValues(
+    TomSecretsIdentity identity,
+    List<Map<String, Object?>> refs,
+    Duration timeout,
+  ) async {
+    final toService = StreamController<List<int>>();
+    final toProvider = StreamController<List<int>>();
+    final session = _ClientSession.internal(
+      this,
+      _MemoryByteChannel(toService.stream, toProvider),
+      identity,
+    );
+    final reader = TomSecretsFrameReader(
+      maxPayload: tomSecretsMaxAnswerPayload,
+    );
+    final answer = Completer<Map<String, Object?>>();
+    final reading = toProvider.stream.listen(
+      (bytes) {
+        try {
+          final frames = reader.add(bytes);
+          if (bytes is Uint8List) bytes.fillRange(0, bytes.length, 0);
+          for (final frame in frames) {
+            if (frame.type != tomSecretsFrameJson) continue;
+            final m = tomSecretsDecodePayload(frame.payload);
+            frame.payload.fillRange(0, frame.payload.length, 0);
+            final op = m['op'];
+            if (op == 'welcome' || op == 'progress') continue;
+            if (!answer.isCompleted) answer.complete(m);
+          }
+        } on Object catch (e) {
+          if (!answer.isCompleted) answer.completeError(e);
+        }
+      },
+      onDone: () {
+        if (!answer.isCompleted) {
+          answer.completeError(StateError('the session ended'));
+        }
+      },
+    );
+    toService
+      ..add(
+        tomSecretsJsonFrame({
+          'op': 'hello',
+          'protocol': 1,
+          'client': {
+            'name': 'tsm-csi-provider',
+            'version': tomSecretsServiceVersion,
+            'language': 'dart',
+          },
+        }),
+      )
+      ..add(
+        tomSecretsJsonFrame({
+          'op': 'getMany',
+          'id': 1,
+          'refs': refs,
+          'wait': false,
+          'timeoutMs': timeout.inMilliseconds,
+        }),
+      );
+    try {
+      final Map<String, Object?> m;
+      try {
+        m = await answer.future.timeout(timeout + const Duration(seconds: 1));
+      } on TimeoutException {
+        throw const TomSecretsCsiRefusal(
+          TomSecretsCsiRefusal.unavailable,
+          'no answer within the mount\'s deadline',
+          reason: 'timeout',
+        );
+      }
+      if (m['op'] == 'values') {
+        return [
+          for (final r in (m['results'] as List? ?? const []))
+            (r as Map).cast<String, Object?>(),
+        ];
+      }
+      final kind = '${m['kind'] ?? 'internal'}';
+      final reason = (m['details'] as Map?)?['reason'] as String?;
+      throw TomSecretsCsiRefusal(
+        switch (kind) {
+          'denied' => TomSecretsCsiRefusal.permissionDenied,
+          'locked' || 'rate_limited' => TomSecretsCsiRefusal.unavailable,
+          'malformed' => TomSecretsCsiRefusal.invalidArgument,
+          _ => TomSecretsCsiRefusal.internal,
+        },
+        '$kind${reason == null ? '' : ' ($reason)'}: ${m['message'] ?? ''}',
+        reason: reason ?? kind,
+      );
+    } finally {
+      await reading.cancel();
+      unawaited(session.connection.close());
+      await toService.close();
+    }
+  }
+
   /// **[D]** Binds the pods' client endpoint at [path] (K-A): its folder
   /// the service user's, read and searched by all; the socket open to every
   /// user (a pod's program runs as any user); a socket a dead service left
@@ -1790,6 +1916,8 @@ final class TomSecretsService
 
   Future<void> _closeServers() async {
     await _clientServer?.close();
+    await _csiServer?.close();
+    _csiServer = null;
     if (_nodeClientServer != null) {
       await _nodeClientServer!.close();
       _nodeClientServer = null;
@@ -9909,15 +10037,38 @@ bool _validId(Object? id) => id is int && id >= 1 && id <= _maxId;
 /// One client connection.
 final class _ClientSession {
   _ClientSession(
-    this.service,
+    TomSecretsService service,
     Socket socket, {
     TomSecretsPeerMeasurer? measurer,
-  }) {
+  }) : this._over(
+         service,
+         TomSecretsSocketByteChannel(socket),
+         () => (measurer ?? service.config.peerMeasurer).measure(socket),
+       );
+
+  /// **[D]** A session inside the service for a client measured as
+  /// [identity] (the CSI provider's mount, K-B): the same checks, grants,
+  /// limits and audit as a client of the endpoint.
+  _ClientSession.internal(
+    TomSecretsService service,
+    TomSecretsByteChannel channel,
+    TomSecretsIdentity identity,
+  ) : this._over(
+        service,
+        channel,
+        () async => TomSecretsPeerMeasured(identity),
+      );
+
+  _ClientSession._over(
+    this.service,
+    TomSecretsByteChannel channel,
+    Future<TomSecretsPeerMeasurement> Function() measure,
+  ) {
     // Measured once, when accepted (part-protocol); messages wait for it,
     // in the order they came.
-    final measured = _measure(socket, measurer ?? service.config.peerMeasurer);
-    connection = TomSecretsConnection(
-      socket,
+    final measured = _measure(measure());
+    connection = TomSecretsConnection.channel(
+      channel,
       onMessage: (m) => measured.then((ok) {
         if (ok) {
           _message(m);
@@ -9951,8 +10102,8 @@ final class _ClientSession {
   String? _clientTokenHash;
   bool _greeted = false;
 
-  Future<bool> _measure(Socket socket, TomSecretsPeerMeasurer measurer) async {
-    var measurement = await measurer.measure(socket);
+  Future<bool> _measure(Future<TomSecretsPeerMeasurement> measuring) async {
+    var measurement = await measuring;
     // A pod whose service account no grant names (K-A): refused at once
     // while the grants are known (unlocked); `check` refuses it otherwise.
     if (measurement case TomSecretsPeerMeasured(:final identity)
@@ -16199,3 +16350,30 @@ TomSecretsServerLayout _layoutArgument(
       'layout is one of '
       '${TomSecretsServerLayout.values.map((l) => l.wireName).join(', ')}',
     );
+
+/// **[D]** One side of an in-process byte channel: reads [input], writes
+/// into [output] (the CSI provider's session, K-B).
+final class _MemoryByteChannel implements TomSecretsByteChannel {
+  _MemoryByteChannel(this.input, this.output);
+
+  @override
+  final Stream<List<int>> input;
+
+  /// Where the bytes go.
+  final StreamController<List<int>> output;
+
+  @override
+  void add(List<int> bytes) {
+    // A copy: the sender zeroes its frame once it is flushed, before the
+    // other side has read it; the reader zeroes the copy.
+    if (!output.isClosed) output.add(Uint8List.fromList(bytes));
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void destroy() {
+    if (!output.isClosed) unawaited(output.close());
+  }
+}

@@ -394,6 +394,8 @@ final class Demo {
     // A node service (K-A): the pods' endpoint and its measurer.
     TomSecretsKubernetesNode? kubernetes,
     TomSecretsPeerMeasurer? podMeasurer,
+    // Its CSI provider (K-B).
+    TomSecretsCsiConfig? csi,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -453,6 +455,7 @@ final class Demo {
         harden: harden,
         serverHardening: serverHardening,
         kubernetes: kubernetes,
+        csi: csi,
         podMeasurer: podMeasurer,
       ),
     );

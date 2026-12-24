@@ -562,7 +562,7 @@ scenarios:
 
   - id: kubernetes-csi
     name: Kubernetes with mounted files
-    status: specified
+    status: built
     summary: The node service also serves the Secrets Store CSI driver; values become files.
     answers: {purpose: machines, workload: kubernetes, kubernetes: files}
     setup: none
@@ -581,9 +581,11 @@ scenarios:
       - Prefer the socket (K-A) where the program can ask; files stay in the pod.
     steps:
       - title: Install the CSI driver
-        text: The Secrets Store CSI driver, then the node service as its provider.
+        text: The Secrets Store CSI driver with tokenRequests [{audience tsm-csi}] and enableSecretRotation, then the node service as its provider (nodeService.csi.enabled).
+      - title: Pre-approve the workloads
+        text: A grant per service account, as for the node service; a mount no grant covers is refused and retried.
       - title: Name the references
-        text: A SecretProviderClass per workload.
+        text: A SecretProviderClass of provider tsm per workload, its objects listing ref, field, path and mode.
     templates:
       - file: secretproviderclass.yaml
         text: |
@@ -593,7 +595,8 @@ scenarios:
           spec:
             provider: tsm
             parameters:
-              references: "web/db#Password"
+              objects: |
+                - {ref: web/Db/Main, path: db-password, mode: "0400"}
     specification: ['6.29']
 
   - id: kubernetes-sidecar

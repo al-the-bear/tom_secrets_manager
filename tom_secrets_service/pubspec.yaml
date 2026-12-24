@@ -3,7 +3,7 @@ description: >-
   The secrets service of the Tom Secrets Manager: a background process that
   holds one user's unlocked vaults and answers local clients, the manager
   app and tsm.
-version: 0.89.0
+version: 0.90.0
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
@@ -47,8 +47,13 @@ dependencies:
   # The idle time, the process hardening (prctl, setrlimit, the Windows
   # process DACL) and the Windows calls through FFI.
   ffi: ^2.1.0
-  # bootstrap.yaml.
+  # bootstrap.yaml; a SecretProviderClass's objects (K-B).
   yaml: ^3.1.0
+  # The Secrets Store CSI provider's gRPC (K-B): HTTP/2 on a Unix socket.
+  http2: ^3.1.0
+  # The pods' service-account tokens checked (K-B): TokenReview or the
+  # issuer's keys.
+  tom_core_cloud_credentials: ^1.4.0
 
 dev_dependencies:
   # Tests build demo vaults with the KDBX types directly; the package itself

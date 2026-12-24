@@ -1571,6 +1571,28 @@ What it does not stop:
 (`service/kubernetes.dart`, `service/approvals.dart`
 `TomSecretsApprovals.podAdmitted`.)
 
+The same node service can serve the Secrets Store CSI driver (K-B). The
+driver, which runs as root on the node, dials the provider socket (mode
+0600) and passes the pod's name, namespace, UID, service account and its
+service-account token for the provider's audience; the node service
+checks the token (TokenReview, or the issuer's key set), refuses a token
+that names another pod or service account, asks the kubelet for the pod
+and reads the values as that pod through the same grants. What changes:
+
+- **The values are files in the pod.** The driver writes them into the
+  pod's tmpfs mount, where every process of the pod that can read the
+  mount reads them, as long as the pod runs; a file's mode limits that
+  only as far as the pod's processes run as different users. A program
+  that reads its secret through a client library gets it on request and
+  keeps it as long as it chooses.
+- **No program is named.** The driver mounts for the whole pod, so a grant
+  limited to a program (`exe <path>`) never covers a mount; a grant pinned
+  to an image names the pod only when every container's image pins that
+  digest in the pod's spec (or, at a later mount, every container runs it).
+- **The driver is trusted** like the kubelet, as root on the node; the
+  token check keeps a driver from naming a pod whose token it does not
+  hold. Each mount is audited with the pod, never a value.
+
 ### The maximum age of system secrets
 
 The secrets programs use (API keys, tokens, database passwords) tend to

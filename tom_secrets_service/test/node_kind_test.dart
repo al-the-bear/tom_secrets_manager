@@ -13,7 +13,11 @@
 /// reads a secret through `/run/tsm/client.sock` (`TSM_NODE_SERVICE=1`); a
 /// pod of another service account is refused (`pod`); a grant pinned to an
 /// image digest refuses the same account in another image (`image`); the
-/// DaemonSet's pod stops on SIGTERM. Demo data only.
+/// node service is the Secrets Store CSI driver's provider (K-B): a pod of a
+/// granted service account mounts the value as a file, a pod of another is
+/// refused, and the driver's rotation brings a changed value into the
+/// mount; the DaemonSet's pod stops on SIGTERM. The CSI driver comes from
+/// its chart (CSI_DRIVER_CHART_VERSION, default below). Demo data only.
 ///
 /// Skipped unless TSM_NODE_KIND_IMAGE is set (with KUBECONFIG,
 /// TSM_NODE_KIND_OTHER_IMAGE, TSM_NODE_KIND_SHARE, TSM_NODE_KIND_CHART and
@@ -27,6 +31,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:tom_core_storage/settings.dart' show TomInMemorySecretStore;
+import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_client/admin.dart';
 
 import 'support/setup.dart';
@@ -36,6 +41,7 @@ const _cluster = 'kind';
 const _namespace = 'tsm';
 const _apps = 'apps';
 const _secret = 'team/Api/Token';
+const _csiDriverChart = '1.6.2';
 
 final _env = Platform.environment;
 final _image = _env['TSM_NODE_KIND_IMAGE'];
@@ -155,6 +161,39 @@ void main() {
       final bundleFile = File('${work.path}/bundle.json')
         ..writeAsStringSync(jsonEncode(bundle));
 
+      // ── The Secrets Store CSI driver (K-B) ──────────────────────────
+      // Its chart as the user installs it: the pods' tokens for the
+      // provider's audience, rotation every few seconds.
+      final driver = await run('docker', [
+        'run',
+        '--rm',
+        helmImage,
+        'template',
+        'csi',
+        'secrets-store-csi-driver',
+        '--repo',
+        'https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts',
+        '--version',
+        _env['CSI_DRIVER_CHART_VERSION'] ?? _csiDriverChart,
+        '--namespace',
+        'kube-system',
+        '--include-crds',
+        '--no-hooks',
+        '--set',
+        'tokenRequests[0].audience=tsm-csi',
+        '--set',
+        'enableSecretRotation=true',
+        '--set',
+        'rotationPollInterval=5s',
+      ]);
+      await kubectl([
+        '-n',
+        'kube-system',
+        'apply',
+        '-f',
+        '-',
+      ], stdinText: driver);
+
       // ── The chart ───────────────────────────────────────────────────
       await kubectl(['create', 'namespace', _namespace]);
       await kubectl(['create', 'namespace', _apps]);
@@ -178,6 +217,7 @@ nodeService:
   image: {repository: $repository, tag: "$tag", pullPolicy: Never}
   bundle: {existingSecret: tsm-node-bundle}
   kubelet: {insecureTls: true}
+  csi: {enabled: true}
   extraVolumes:
     - name: share
       hostPath: {path: "${share.path}", type: Directory}
@@ -364,6 +404,140 @@ spec:
       expect(changed.log, contains('image'), reason: changed.log);
       expect(changed.log, isNot(contains('demo-api-token')));
 
+      // ── K-B: the CSI provider ───────────────────────────────────────
+      await kubectl([
+        '-n',
+        'kube-system',
+        'wait',
+        '--for=condition=ready',
+        'pod',
+        '-l',
+        'app=secrets-store-csi-driver',
+        '--timeout=300s',
+      ]);
+      for (final sa in ['mounter', 'outsider']) {
+        await kubectl(['-n', _apps, 'create', 'serviceaccount', sa]);
+      }
+      await allow('k8s $_cluster/$_apps/mounter');
+      await reload();
+      await apply('''
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata: {name: tsm-demo, namespace: $_apps}
+spec:
+  provider: tsm
+  parameters:
+    objects: |
+      - {ref: "$_secret", path: api-token, mode: "0400"}
+''');
+      Future<void> mountPod(String name, String sa) => apply('''
+apiVersion: v1
+kind: Pod
+metadata: {name: $name, namespace: $_apps}
+spec:
+  serviceAccountName: $sa
+  containers:
+    - name: app
+      image: $image
+      imagePullPolicy: Never
+      command: [sleep, infinity]
+      volumeMounts:
+        - {name: secrets, mountPath: /mnt/tsm, readOnly: true}
+  volumes:
+    - name: secrets
+      csi:
+        driver: secrets-store.csi.k8s.io
+        readOnly: true
+        volumeAttributes: {secretProviderClass: tsm-demo}
+''');
+      Future<String> mounted(String file) async => (await kubectl([
+        '-n',
+        _apps,
+        'exec',
+        'mounter',
+        '--',
+        'cat',
+        '/mnt/tsm/$file',
+      ], check: false)).trim();
+
+      await mountPod('mounter', 'mounter');
+      await until(
+        () async => await mounted('api-token') == 'demo-api-token',
+        'the granted pod to mount its value',
+      );
+      final mode = await kubectl([
+        '-n',
+        _apps,
+        'exec',
+        'mounter',
+        '--',
+        'stat',
+        '-L',
+        '-c',
+        '%a',
+        '/mnt/tsm/api-token',
+      ]);
+      expect(mode.trim(), '400');
+
+      await mountPod('outsider', 'outsider');
+      var events = '';
+      await until(() async {
+        events = await kubectl([
+          '-n',
+          _apps,
+          'get',
+          'events',
+          '--field-selector',
+          'involvedObject.name=outsider',
+          '-o',
+          'jsonpath={.items[*].message}',
+        ]);
+        return events.contains('PermissionDenied');
+      }, 'the other account\'s mount refused');
+      expect(events, contains('pod'), reason: events);
+      expect(
+        (await kubectl([
+          '-n',
+          _apps,
+          'get',
+          'pod',
+          'outsider',
+          '-o',
+          'jsonpath={.status.phase}',
+        ])).trim(),
+        'Pending',
+      );
+
+      // Rotation: the value changed in the vault reaches the mount at the
+      // driver's next rotation, the pod left running.
+      final held = await admin.request('vaultFile', {'store': 'team'});
+      final team = await KdbxFormat().read(
+        base64.decode(held['bytes']! as String),
+        Credentials(ProtectedValue.fromString(teamPassword)),
+      );
+      final api = team.body.rootGroup.groups.firstWhere(
+        (g) => g.name.get() == 'Api',
+      );
+      api.entries
+          .firstWhere(
+            (e) => e.getString(KdbxKeyCommon.TITLE)?.getText() == 'Token',
+          )
+          .setString(
+            KdbxKeyCommon.PASSWORD,
+            ProtectedValue.fromString('demo-api-token-rotated'),
+          );
+      await admin.request('save', {
+        'store': 'team',
+        'bytes': base64.encode(await team.save()),
+        'baseRevision': held['revision'],
+      });
+      await reload();
+      await until(
+        () async => await mounted('api-token') == 'demo-api-token-rotated',
+        'the rotated value in the mount',
+        within: const Duration(minutes: 3),
+      );
+
       // ── SIGTERM stops the service ───────────────────────────────────
       // Within the grace period (the entrypoint stops the service and
       // ends); the replacement pod starts from the state on the node,
@@ -396,7 +570,7 @@ spec:
         hasLength(1),
       );
       final again = await ask('reader', image);
-      expect(again.log.trim(), 'demo-api-token', reason: again.log);
+      expect(again.log.trim(), 'demo-api-token-rotated', reason: again.log);
     },
     skip: _image == null
         ? 'run by tom_secrets_build/tool/node_kind_check.sh (needs kind)'

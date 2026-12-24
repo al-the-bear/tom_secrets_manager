@@ -10,12 +10,12 @@ Kubernetes", "Workload machines compared").
 | Way | What runs | A pod gets its secrets | Trade-off | Built |
 | --- | --- | --- | --- | --- |
 | K-A node service | the secrets service on every node (a DaemonSet), a member of a server group | through a socket on the node, as its service account's grants allow | one member per node; root on a node can pose as any pod on it | yes |
-| K-B CSI provider | the node service serving the Secrets Store CSI driver | as files in a tmpfs mount, refreshed at a rotation | the values are files in the pod | no |
+| K-B CSI provider | the node service serving the Secrets Store CSI driver | as files in a tmpfs mount, refreshed at a rotation | the values are files in the pod | yes |
 | K-C sidecar per pod | the secrets service beside the application in each pod | through a socket in an `emptyDir` | one member and one enrollment per pod | no |
 | K-D sync into Secrets | a controller writing Kubernetes `Secret` objects | as ordinary Secrets | every reader of the Secrets and etcd reads them; tsm's audit ends at the write | no |
 
-K-B, K-C and K-D are specified and not built. The rest of this guide is
-K-A.
+K-C and K-D are specified and not built. The rest of this guide is K-A,
+and K-B, which the same node service serves ("The CSI provider (K-B)").
 
 ## How the node service works
 
@@ -111,8 +111,10 @@ answering `"locked": false`.
 The image is built and checked by `tom_secrets_build`'s `./ci.sh
 :node-image`, tried end to end in a kind cluster by `./ci.sh :node-kind`
 (enrolled by the policy, ready, a granted pod reads a secret, another
-service account and another image refused), and published, signed, by
-`tool/publish_node_image.sh` (a person's step).
+service account and another image refused; with the Secrets Store CSI
+driver, a granted pod mounts its value, another account's mount is
+refused, a rotation brings a changed value into the mount), and published,
+signed, by `tool/publish_node_image.sh` (a person's step).
 
 ## The chart's values
 
@@ -131,6 +133,11 @@ service account and another image refused), and published, signed, by
 | `nodeService.kubelet.insecureTls` | a kubelet with a self-signed certificate, reached on the node's own address | `false` |
 | `nodeService.priorityClassName`, `.nodeSelector`, `.tolerations`, `.resources`, `.podLabels`, `.extraEgress` | scheduling and resources | — |
 | `nodeService.extraVolumes`, `.extraVolumeMounts` | more volumes for the service container, e.g. a `file:` vault or control location on the node, mounted at the path its locator names | — |
+| `nodeService.csi.enabled` | the node service is also the Secrets Store CSI driver's provider `tsm` (K-B) | `false` |
+| `nodeService.csi.providersDir` | the driver's provider folder on the node, where the provider socket `tsm.sock` is bound | `/var/run/secrets-store-csi-providers` |
+| `nodeService.csi.audience` | the audience of the pods' tokens the driver requests for the provider | `tsm-csi` |
+| `nodeService.csi.issuer` | empty: the tokens are checked by the TokenReview API; else the cluster's service-account issuer, whose key set checks them without API access | — |
+| `nodeService.csi.apiServerPort` | the API server's port behind the `kubernetes` Service, opened in the NetworkPolicy for TokenReview | `6443` |
 
 The DaemonSet updates one node at a time (`maxUnavailable: 1`), is ready
 once the service is unlocked, and removes the pods' socket before it stops.
@@ -142,11 +149,13 @@ after a restart or an update.
 - The node service's account has one ClusterRole rule: `nodes/proxy` `get`,
   which the kubelet asks for `/pods`. It also reaches the kubelet's other
   read endpoints on every node; no other account gets it.
+- With `nodeService.csi.enabled` and no `issuer` it may also create
+  `tokenreviews`, to check the pods' tokens the CSI driver passes.
 - It needs no Kubernetes API access otherwise, and the pods' service
   accounts need none for tsm.
 - Its NetworkPolicy allows no ingress (it listens on no port) and egress
-  to DNS, TCP 443 (GitHub, the group's tsm server, the relays) and the
-  kubelet's 10250.
+  to DNS, TCP 443 (GitHub, the group's tsm server, the relays), the
+  kubelet's 10250 and, for TokenReview, the API server's port.
 
 ## A pod that uses it
 
@@ -169,8 +178,96 @@ spec:
 
 `TSM_NODE_SERVICE=1` makes a client library check that the folder and the
 socket are root's and that root answers (protocol.md 3.3), instead of its
-own user. The Dart client library and `tsm` do so; the other languages'
-libraries do not yet.
+own user. Every client library and `tsm` do so.
+
+## The CSI provider (K-B)
+
+For a program without a client library: the node service also serves the
+[Secrets Store CSI driver](https://secrets-store-csi-driver.sigs.k8s.io/)'s
+provider interface, and the values arrive as files in the pod.
+
+1. **The driver**, from its chart, with a token for the provider and
+   rotation:
+
+   ```sh
+   helm install csi secrets-store-csi-driver \
+     --repo https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts \
+     -n kube-system \
+     --set "tokenRequests[0].audience=tsm-csi" \
+     --set enableSecretRotation=true
+   ```
+
+   `tokenRequests` makes the driver pass each pod's service-account token
+   for the audience `tsm-csi`; `enableSecretRotation` makes it mount again
+   every `rotationPollInterval` (two minutes by default).
+
+2. **The node service as the provider:** `--set nodeService.csi.enabled=true`
+   on the chart above. The service binds `tsm.sock` in the driver's provider
+   folder (mode 0600: only the driver, which runs as root, dials it).
+
+3. **A `SecretProviderClass` and a pod:**
+
+   ```yaml
+   apiVersion: secrets-store.csi.x-k8s.io/v1
+   kind: SecretProviderClass
+   metadata: {name: web-api-secrets, namespace: web}
+   spec:
+     provider: tsm
+     parameters:
+       objects: |
+         - {ref: team/Api/Token, path: api-token, mode: "0400"}
+         - {ref: team/Db/Main, field: UserName, path: db/user}
+   ---
+   apiVersion: v1
+   kind: Pod
+   metadata: {name: web-api, namespace: web}
+   spec:
+     serviceAccountName: web-api
+     containers:
+       - name: api
+         image: registry.example/web-api@sha256:<digest>
+         volumeMounts:
+           - {name: secrets, mountPath: /run/secrets/tsm, readOnly: true}
+     volumes:
+       - name: secrets
+         csi:
+           driver: secrets-store.csi.k8s.io
+           readOnly: true
+           volumeAttributes: {secretProviderClass: web-api-secrets}
+   ```
+
+   `objects` is a YAML list, each with the tsm reference `ref`, optionally
+   its `field`, the file's `path` inside the mount (relative, no `..`) and
+   its `mode` (octal; default the driver's, 0644). At most 64 objects, each
+   path once.
+
+At each mount the node service:
+
+1. checks the pod's token for its audience, by the TokenReview API (or
+   against the issuer's key set with `nodeService.csi.issuer`), and that it
+   names the pod and service account the driver names;
+2. asks the node's kubelet for the pod, which must match. Its image digest
+   is the one every container's image pins (`image@sha256:…` in the pod's
+   spec), else the one every container runs (a later mount); a pod whose
+   containers run different images has none, so a grant pinned to an image
+   does not name it;
+3. reads the values as that pod: the same `k8s` grants decide as for K-A,
+   a pod whose service account no grant names is refused (`pod`), one whose
+   grant pins another image too (`image`), and every value is audited with
+   the pod. A grant limited to a program (`exe <path>`) never covers a
+   mount: no program reads the values, the driver writes them.
+
+A mount is all or nothing: one value refused refuses the mount, and the pod
+waits in `ContainerCreating` with the reason in its events (`kubectl
+describe pod`); the driver tries again. A locked node service answers
+`UNAVAILABLE`, so the driver tries again too. At a rotation the driver
+mounts again and the files change in place; a program that reads them at
+start only needs a restart to see a new value.
+
+The values are files in the pod's tmpfs mount: every process in the pod
+that can read the mount reads them, and a mode of `0400` with the
+container's user limits that only as far as the pod's users differ
+([security model](security.md), "The node service on Kubernetes").
 
 ## Its limits
 
@@ -202,4 +299,6 @@ The node service reads these from its environment (the chart sets them;
 [configuration reference](configuration.md#environment-variables)):
 `TSM_KUBERNETES_CLUSTER`, `TSM_NODE_IP` or `TSM_KUBELET_URL`,
 `TSM_KUBELET_TOKEN_PATH`, `TSM_KUBELET_CA`, `TSM_KUBELET_INSECURE_TLS`,
-`TSM_NODE_SOCKET`.
+`TSM_NODE_SOCKET`; for the CSI provider `TSM_CSI_SOCKET`,
+`TSM_CSI_AUDIENCE`, `TSM_CSI_ISSUER`, `TSM_CSI_API_URL`,
+`TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`.

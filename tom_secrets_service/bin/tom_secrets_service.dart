@@ -312,6 +312,11 @@ Future<void> main() async {
         kubernetes: Platform.isLinux
             ? TomSecretsKubernetesNode.fromEnvironment(Platform.environment)
             : null,
+        // The Secrets Store CSI driver's provider (K-B, Linux): beside the
+        // pods' endpoint, with TSM_CSI_SOCKET.
+        csi: Platform.isLinux
+            ? TomSecretsCsiConfig.fromEnvironment(Platform.environment)
+            : null,
         // The identity key's secret: a system install's, read before the
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).

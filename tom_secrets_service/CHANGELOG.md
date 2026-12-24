@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.90.0
+
+- **[D]** The Secrets Store CSI provider (K-B, protocol.md 6.29): with
+  `TSM_CSI_SOCKET` a node service also serves the Secrets Store CSI
+  driver's provider interface (`v1alpha1.CSIDriverProvider`, `Version`
+  and `Mount`, gRPC over HTTP/2 on a Unix socket only root reaches). A
+  `SecretProviderClass` of provider `tsm` names the values in its
+  parameter `objects` (`[{ref, field?, path, mode?}]`); the pod's
+  service-account token for `TSM_CSI_AUDIENCE` (default `tsm-csi`) is
+  checked by TokenReview or against `TSM_CSI_ISSUER`'s keys, the pod named
+  through the kubelet (its image digest the one every container pins),
+  and the values read as that pod through a client session inside the
+  service, so its `k8s` grants, the `pod` and `image` refusals, the rate
+  limits and the audit are those of a client of the pods' endpoint. A
+  mount is all or nothing; the driver's rotation calls it again.
+
 ## 0.89.0
 
 - **[D]** The node service (K-A) in a cluster: a service running as root on

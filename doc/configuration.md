@@ -692,7 +692,14 @@ for `tsm uninstall`).
 | `TSM_KUBELET_CA` | the service | **[D]** the CA (PEM) the kubelet's certificate is checked against | the system's roots |
 | `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
 | `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
-| `TSM_NODE_SERVICE` | the Dart client library, `tsm` | **[D]** `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
+| `TSM_CSI_SOCKET` | the service | **[D]** with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
+| `TSM_CSI_AUDIENCE` | the service | **[D]** the audience of the pods' tokens the CSI driver passes (its `tokenRequests`) | `tsm-csi` |
+| `TSM_CSI_ISSUER` | the service | **[D]** the cluster's service-account issuer: the pods' tokens are checked against its key set, without API access | — (TokenReview) |
+| `TSM_CSI_API_URL` | the service | **[D]** the API server the pods' tokens are reviewed at (TokenReview) | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` |
+| `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | the service | **[D]** the API server's address, as Kubernetes sets it in every pod (TokenReview, above) | port `443` |
+| `TSM_CSI_API_TOKEN_PATH` | the service | **[D]** the node service's token for the TokenReview API (`tokenreviews` `create`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
+| `TSM_CSI_API_CA` | the service | **[D]** the CA (PEM) the API server's certificate is checked against | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` |
+| `TSM_NODE_SERVICE` | every client library, `tsm` | **[D]** `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
 | `TSM_IDENTITY_TOKEN_FILE` | `tom_secrets_provider`'s key-encryption key of kind `tsm` | **[D]** the file of the installation's identity token (a projected service-account token the tenant trusts), read for every request to the tenant key service when no credential is registered | — |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
@@ -753,7 +760,7 @@ those.
 | `TSM_KEY_HARNESS_PORT` | `tom_secrets_provider/tool/run_key_harness_tests.sh` | the port of the key service's test harness the provider's tests run against (default `47940`; the control port is the next) |
 | `TSM_NODE_KIND_IMAGE`, `TSM_NODE_KIND_OTHER_IMAGE`, `TSM_NODE_KIND_SHARE`, `TSM_NODE_KIND_CHART`, `HELM_IMAGE` | the service's `test/node_kind_test.dart` (`ci.sh :node-kind`, `tool/node_kind_check.sh` sets them) | the node image and its variant loaded into kind, the folder shared with the cluster's node, the chart, the Helm image; unset: the test is skipped |
 | `TSM_NODE_KIND_KEEP` | `tom_secrets_build/tool/node_kind_check.sh` | `1`: a red run's kind cluster is kept for a look |
-| `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the `tom_ai/secrets_manager` and `tom_ai/secrets_clients` folders the node image is built from (default: beside the build's repository in the workspace) |
+| `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the secrets manager's and the clients' repository folders the node image is built from (default: where the CI finds them, `bin/repository_roots.dart`: `repositories.yaml`, the workspace layout or side-by-side clones) |
 | `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
 | `TSM_GCS_EMULATOR` | the relay's object storage tests (`ci.sh :gcs` sets it) | the throwaway GCS emulator (fake-gcs-server) the `credentials: gcp` tests run against; unset: those tests are skipped |
 | `TSM_POSTGRES_HOST`, `TSM_POSTGRES_PORT`, `TSM_POSTGRES_USER`, `TSM_POSTGRES_PASSWORD` | the relay's store tests (`ci.sh :object` sets them) | the throwaway PostgreSQL the store's tests run on, each harness in a database of its own; unset: SQLite, and the two-instance test is skipped |
