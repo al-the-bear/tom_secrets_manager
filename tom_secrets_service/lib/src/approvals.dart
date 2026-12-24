@@ -1958,8 +1958,11 @@ final class TomSecretsApprovals
       'created': created.toIso8601String(),
       'pin': ?spec['pin'],
       'approver': service.trust.device,
-      // Every grant ends (protocol.md 7.3); one in use is signed again.
-      'expires': created.add(tomSecretsGrantLifetime).toIso8601String(),
+      // Every grant ends (protocol.md 7.3); one in use is signed again. A
+      // shorter end where the request named one (a sync exception).
+      'expires':
+          spec['expires'] ??
+          created.add(tomSecretsGrantLifetime).toIso8601String(),
       'unit': ?tomSecretsGrantUnit(spec),
     });
     if (held) {

@@ -68,7 +68,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.91.0';
+const String tomSecretsServiceVersion = '0.92.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1778,6 +1778,152 @@ final class TomSecretsService
     );
     tomSecretsOwnerOnly([path]);
     return server;
+  }
+
+  /// The entries a sync refused at its last plan (`<reference> <reason>`),
+  /// so a refusal is audited once, not at every plan.
+  final Set<String> _syncRefusedSeen = {};
+
+  /// **[D]** A sync plan into Kubernetes Secrets (K-D, protocol.md 6.29)
+  /// of [namespaces] for [cluster] (`sync.plan`): the Secrets the served
+  /// vaults' entries ask to be synced into, a production secret (outside a
+  /// development vault) only under a sync exception (a grant
+  /// `k8s-sync <cluster>/<namespace>` naming it, allowed, not expired).
+  /// [have] maps `<namespace>/<name>` to the version the cluster holds: an
+  /// item at that version is answered without its values (`unchanged`),
+  /// every other with them and audited `synced` (tsm's audit ends at the
+  /// write). A refused entry is audited `denied:<reason>` once while it
+  /// stays refused. The values ([TomSecretsFieldValue]s in `held`) are the
+  /// caller's to dispose once sent.
+  ({Map<String, Object?> answer, List<TomSecretsFieldValue> held})
+  kubernetesSyncPlan({
+    required String cluster,
+    required Set<String> namespaces,
+    Map<String, String> have = const {},
+  }) {
+    final resolver = _vaults.resolver;
+    if (resolver == null) throw StateError('locked');
+    final grants = _approvals?.grants ?? const <TomSecretsGrant>[];
+    String canonical(String ref) {
+      try {
+        return TomSecretReference.parse(ref).canonical;
+      } on FormatException {
+        return ref;
+      }
+    }
+
+    final plan = tomSecretsKubernetesSyncPlan(
+      stores: resolver.stores,
+      namespaces: namespaces,
+      exception: (namespace, reference, uuidReference) {
+        final path = canonical(reference);
+        final uuid = canonical(uuidReference);
+        return grants.any(
+          (g) => tomSecretsIsSyncException(
+            subject: g.subject,
+            secret: g.secret,
+            decision: g.decision,
+            expires: tomSecretsGrantExpiry(g.object),
+            cluster: cluster,
+            namespace: namespace,
+            reference: path,
+            uuidReference: uuid,
+            now: now,
+          ),
+        );
+      },
+    );
+    final held = <TomSecretsFieldValue>[];
+    final secrets = <Map<String, Object?>>[];
+    final refused = [for (final r in plan.refused) r.toJson()];
+    final identity = {'kind': 'sync', 'to': 'kubernetes', 'cluster': cluster};
+    for (final item in plan.items) {
+      final path = item.target.path;
+      final version = item.version;
+      if (have[path] == version) {
+        secrets.add({
+          'namespace': item.target.namespace,
+          'name': item.target.name,
+          'reference': item.reference,
+          'version': version,
+          'unchanged': true,
+        });
+        continue;
+      }
+      final data = <String, Object?>{};
+      String? missing;
+      for (final MapEntry(key: key, value: field) in item.target.keys.entries) {
+        try {
+          final resolution = resolver.resolve(item.uuidReference, field: field);
+          held.add(resolution.value);
+          data[key] = {
+            'value': TomSecretsSecretSlot.ofValue(resolution.value),
+            'encoding': resolution.value.isText ? 'utf8' : 'base64',
+          };
+        } on Object {
+          missing = field;
+          break;
+        }
+      }
+      if (missing != null) {
+        refused.add({
+          'reference': item.reference,
+          'reason': 'invalid',
+          'target': path,
+          'message': 'no field $missing',
+        });
+        continue;
+      }
+      secrets.add({
+        'namespace': item.target.namespace,
+        'name': item.target.name,
+        'reference': item.reference,
+        'version': version,
+        'data': data,
+      });
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: identity,
+          refs: [item.reference, 'k8s-sync $cluster/$path'],
+          outcome: 'synced',
+          entries: [item.entry.uuid],
+        ),
+      );
+    }
+    final seen = <String>{};
+    for (final r in refused) {
+      final key = '${r['reference']} ${r['reason']}';
+      seen.add(key);
+      if (_syncRefusedSeen.contains(key)) continue;
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: identity,
+          refs: [
+            '${r['reference']}',
+            if (r['target'] != null) 'k8s-sync $cluster/${r['target']}',
+          ],
+          outcome: 'denied:${r['reason']}',
+        ),
+      );
+    }
+    _syncRefusedSeen
+      ..clear()
+      ..addAll(seen);
+    log.info('sync_plan', {
+      'cluster': cluster,
+      'namespaces': namespaces.join(','),
+      'secrets': secrets.length,
+      'written': secrets.where((x) => x['unchanged'] != true).length,
+      'refused': refused.length,
+    });
+    return (
+      answer: {'cluster': cluster, 'secrets': secrets, 'refused': refused},
+      held: held,
+    );
   }
 
   /// **[D]** The values a CSI mount asks for (K-B, protocol.md 6.29): a
@@ -12222,6 +12368,8 @@ final class _AdminSession {
   /// The admin requests that change nothing: not audited.
   static const Set<String> _readOnlyOps = {
     'status',
+    // Audited by what it plans (synced, denied), not at every pass.
+    'sync.plan',
     'subscribe',
     'vaultKeys',
     'vaultFile',
@@ -12865,6 +13013,8 @@ final class _AdminSession {
                 ).hasMatch(subject) &&
                 // A pod's service account (K-A, protocol.md 7.3).
                 TomSecretsPodSubject.parse(subject) == null &&
+                // A sync exception (K-D, protocol.md 6.29).
+                !tomSecretsIsSyncExceptionSubject(subject) &&
                 !_extensionSubject(subject)) ||
             secret is! String ||
             (secret.startsWith(TomSecretsSshGrantSecret.prefix)
@@ -12879,6 +13029,23 @@ final class _AdminSession {
             TomSecretsPin.parse(pin);
           } on FormatException {
             return malformed('pin');
+          }
+        }
+        // A sync exception (K-D) names one secret and allows it; its
+        // expiry may be shorter than a grant's lifetime.
+        if (tomSecretsIsSyncExceptionSubject(subject) &&
+            (secret == 'all' ||
+                secret.startsWith('store ') ||
+                spec['decision'] != 'allow')) {
+          return malformed('grant');
+        }
+        DateTime? expires;
+        if (spec['expires'] != null) {
+          expires = DateTime.tryParse('${spec['expires']}')?.toUtc();
+          if (expires == null ||
+              !expires.isAfter(service.now) ||
+              expires.isAfter(service.now.add(tomSecretsGrantLifetime))) {
+            return malformed('expires');
           }
         }
         // A pre-approval pinned to a systemd unit (protocol.md 7.3).
@@ -12902,8 +13069,43 @@ final class _AdminSession {
               : _canonicalTarget(secret),
           'decision': spec['decision'],
           'pin': ?pin,
+          'expires': ?expires?.toIso8601String(),
         });
         connection.send({'op': 'ok', 'id': id});
+      case 'sync.plan':
+        // K-D (protocol.md 6.29): what a sync controller writes into
+        // Kubernetes Secrets; the guard is the service's.
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final label = RegExp(r'^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$');
+        final to = m['to'];
+        final cluster = m['cluster'];
+        final namespaces = m['namespaces'];
+        final have = m['have'] ?? const {};
+        if (to != 'kubernetes' ||
+            cluster is! String ||
+            !label.hasMatch(cluster) ||
+            namespaces is! List ||
+            namespaces.isEmpty ||
+            namespaces.any((n) => n is! String || !label.hasMatch(n)) ||
+            have is! Map ||
+            have.values.any((v) => v is! String)) {
+          return malformed('sync');
+        }
+        final plan = service.kubernetesSyncPlan(
+          cluster: cluster,
+          namespaces: {for (final n in namespaces) n as String},
+          have: {for (final e in have.entries) '${e.key}': e.value as String},
+        );
+        try {
+          connection.send({'op': 'syncPlan', 'id': id, ...plan.answer});
+        } finally {
+          for (final v in plan.held) {
+            v.dispose();
+          }
+        }
       case 'grants.revoke':
         if (isTsm && !cli) return notAllowed();
         final host = m['host'];
@@ -16216,7 +16418,8 @@ final class _AdminSession {
           'audit.stores' ||
           'audit.store.query' ||
           'approvals.watch' ||
-          'approvals.watch.answer':
+          'approvals.watch.answer' ||
+          'sync.plan':
         try {
           await _approvalRequest(id, op, m);
           // A server's key file that could not be written (protocol.md
@@ -16284,6 +16487,8 @@ final class TomSecretsPairsRotated {
 /// The admin requests a service in server mode answers (protocol.md 6.11);
 /// every other one needs the primary or a master password.
 const Set<String> _serverModeOps = {
+  // A sync controller is a group member in server mode (K-D).
+  'sync.plan',
   'unlock',
   'lock',
   'shutdown',

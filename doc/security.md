@@ -1621,6 +1621,27 @@ service account decide. What differs from the node service:
 - **No node-wide service to trust**: root on the node still reads any
   pod's memory, the sidecar's included.
 
+A sync controller (K-D) writes values into Kubernetes `Secret` objects for
+programs that can read nothing else: the secrets service in server mode and
+`tsm sync --to kubernetes` beside it in one pod, a member of a server group
+of its own. Once written, a value is no longer tsm's to protect:
+
+- **Kubernetes protects it.** etcd holds it (in the clear unless Secrets
+  are encrypted at rest), so do etcd's backups, every account that may
+  `get`, `list` or `watch` Secrets in the namespace, and everyone who may
+  create a pod there. tsm's audit ends at the write (`synced`): who reads
+  the Secret later is the cluster's audit log's to record.
+- **Nothing is synced unless an entry asks** (`tsm.sync.kubernetes`), and
+  the service decides, not `tsm`: an entry outside a `development` vault (a
+  production secret) is refused unless the approvers signed a sync
+  exception for that one reference and namespace (a grant
+  `k8s-sync <cluster>/<namespace>`, `allow`, with an expiry); a refusal is
+  audited (`denied:production`).
+- **The controller writes only what it labelled.** It removes the Secrets
+  carrying its label that no entry asks for any more and never touches a
+  Secret of the same name it did not write; its service account may touch
+  Secrets of its namespaces alone.
+
 ### The maximum age of system secrets
 
 The secrets programs use (API keys, tokens, database passwords) tend to

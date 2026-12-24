@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.4
+
+- **[D]** Sync into Kubernetes Secrets (K-D, protocol.md 6.29):
+  `tomSecretsKubernetesSyncPlan` (the entries whose `tsm.sync.kubernetes`
+  names a Secret in the namespaces synced, a production secret only under
+  an exception, a Secret named twice refused), `TomSecretsSyncTarget`
+  (`<namespace>/<name>`, `tsm.sync.kubernetes.keys`) and
+  `tomSecretsIsSyncException` (a grant `k8s-sync <cluster>/<namespace>`
+  naming the one secret, allowed, not expired).
+
 ## 0.6.3
 
 - **[D]** Enrollment by platform identity (E4, protocol.md 6.27):

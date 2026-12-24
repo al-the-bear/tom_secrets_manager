@@ -12,11 +12,11 @@ Kubernetes", "Workload machines compared").
 | K-A node service | the secrets service on every node (a DaemonSet), a member of a server group | through a socket on the node, as its service account's grants allow | one member per node; root on a node can pose as any pod on it | yes |
 | K-B CSI provider | the node service serving the Secrets Store CSI driver | as files in a tmpfs mount, refreshed at a rotation | the values are files in the pod | yes |
 | K-C sidecar per pod | the secrets service beside the application in each pod | through a socket in an `emptyDir` | one member and one enrollment per pod | yes |
-| K-D sync into Secrets | a controller writing Kubernetes `Secret` objects | as ordinary Secrets | every reader of the Secrets and etcd reads them; tsm's audit ends at the write | no |
+| K-D sync into Secrets | a controller writing Kubernetes `Secret` objects | as ordinary Secrets | every reader of the Secrets and etcd reads them; tsm's audit ends at the write | yes |
 
-K-D is specified and not built. The rest of this guide is K-A, K-B,
-which the same node service serves ("The CSI provider (K-B)"), and K-C
-("The sidecar per pod (K-C)").
+The rest of this guide is K-A, K-B, which the same node service serves
+("The CSI provider (K-B)"), K-C ("The sidecar per pod (K-C)") and K-D
+("Sync into Kubernetes Secrets (K-D)").
 
 ## How the node service works
 
@@ -408,6 +408,100 @@ restarted inside the pod keeps the member and its state.
   trusted service account in the namespace gets a member.
 - **An application running as root** reaches everything the sidecar holds.
 
+## Sync into Kubernetes Secrets (K-D)
+
+> **Warning.** Once a value is synced, Kubernetes protects it, not tsm:
+> etcd (encrypt Secrets at rest, or the value lies in etcd in the clear),
+> every backup of etcd, every account that may `get`, `list` or `watch`
+> Secrets in the namespace, and everyone who may create a pod there (a pod
+> mounts any Secret of its namespace). tsm's audit ends at the write: it
+> records that the value was written, never who read it from the cluster.
+> Use K-D only for a program that can read nothing but a Kubernetes
+> Secret; every other program should ask a node service (K-A), the CSI
+> provider (K-B) or a sidecar (K-C).
+
+A sync controller is the secrets service in server mode, a member of a
+server group enrolled by its own token (E4), with `tsm sync --to
+kubernetes` beside it in the same pod. Every pass (60 seconds by default):
+
+1. it reads the Secrets of its namespaces that carry the label
+   `app.kubernetes.io/managed-by: tom-secrets-manager`, with the version
+   each holds;
+2. the service plans (`sync.plan`): every served entry whose field
+   `tsm.sync.kubernetes` names a Secret in those namespaces;
+3. it writes each planned Secret whose version changed, through tom_core's
+   Kubernetes secrets provider with the pod's service account; a Secret the
+   cluster holds at its version is left as it is and its values never leave
+   the service;
+4. it removes a labelled Secret no entry asks for any more. A Secret of the
+   same name it did not write (no label) is never touched.
+
+**Off unless an entry asks.** An entry asks with two fields:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `tsm.sync.kubernetes` | the Secret, `<namespace>/<name>` | — (not synced) |
+| `tsm.sync.kubernetes.keys` | the Secret's keys and the entry fields they hold, `key=Field,...` | `value=Password` |
+
+Each written Secret is `Opaque`, labelled
+`app.kubernetes.io/managed-by: tom-secrets-manager` and
+`tom-writer: tom-secrets-manager`, and annotated
+`tom-secrets-manager/reference` (the entry, `<vault>/<group>/<title>`) and
+`tom-secrets-manager/version` (its last modification).
+
+**Production secrets need the approvers' exception.** An entry outside a
+`development` vault is a production secret: it is refused (`production`,
+audited `denied:production` once while it stays refused) unless the
+approvers signed a sync exception for it and its namespace, a grant of the
+subject `k8s-sync <cluster>/<namespace>` naming that one reference,
+`allow`, with an expiry (never `all` or a whole vault):
+
+```sh
+tsm allow group:k8s-sync "k8s-sync prod-eu/web" team/Api/Token --expires 30d
+```
+
+When it expires, or is revoked, the next pass refuses the entry again; the
+Secret it wrote stays until the entry stops asking or the Secret is deleted
+by hand. A written value is audited `synced`.
+
+**Installing it.** The same chart, `sync.enabled`:
+
+```sh
+tsm groups create k8s-sync --vault team
+tsm groups policy k8s-sync \
+  --rule kubernetes:issuer=<the cluster's OIDC issuer>,namespace=tsm,serviceAccount=tsm-sync \
+  --max 4
+tsm groups bundle k8s-sync > bundle.json
+kubectl -n tsm create secret generic tsm-sync-bundle --from-file=bundle.json
+helm install tsm-sync ./tom-secrets-server -n tsm \
+  --set server.enabled=false \
+  --set sync.enabled=true \
+  --set sync.cluster=prod-eu \
+  --set sync.group=k8s-sync \
+  --set sync.bundle.existingSecret=tsm-sync-bundle \
+  --set "sync.namespaces={web}"
+```
+
+| Value | Meaning | Default |
+| --- | --- | --- |
+| `sync.enabled` | the sync controller's Deployment (one replica, recreated on update), its service account, a Role and RoleBinding per namespace, its NetworkPolicy | `false` |
+| `sync.cluster` | the cluster's name in the exceptions; required | — |
+| `sync.group` | the server group it joins (shown in the notes) | — |
+| `sync.bundle.existingSecret` | the Secret holding the group's `bundle.json`; required | — |
+| `sync.namespaces` | the namespaces it writes Secrets into; required | — |
+| `sync.interval` | seconds between passes | `60` |
+| `sync.image.repository`, `.tag`, `.digest` | the node image | the service version the chart was made with |
+| `sync.serviceAccountName` | its service account, which the group's policy names | `tsm-sync` |
+| `sync.apiServerPort` | the API server's port, opened in the NetworkPolicy | `6443` |
+| `sync.extraVolumes`, `.extraVolumeMounts`, `.resources` | more volumes, resources | — |
+
+Its RBAC is a Role in each of `sync.namespaces` allowing `get`, `list`,
+`create`, `update` and `delete` on Secrets, nothing else; its NetworkPolicy
+allows no ingress and egress to DNS, TCP 443 and the API server. Like the
+sidecar it runs as root with every capability dropped, its state in the
+pod's memory: a new pod enrolls again, and the member of a pod that is gone
+is removed after the policy's `staleAfter`.
+
 ## Configuration
 
 The node service reads these from its environment (the chart sets them;
@@ -418,4 +512,5 @@ The node service reads these from its environment (the chart sets them;
 `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT`; for the CSI
 provider `TSM_CSI_SOCKET`,
 `TSM_CSI_AUDIENCE`, `TSM_CSI_ISSUER`, `TSM_CSI_API_URL`,
-`TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`.
+`TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`; the sync controller's image
+`TSM_SYNC` (the arguments of `tsm sync` it runs beside the service).

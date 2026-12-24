@@ -40,6 +40,7 @@ export 'src/import_browser_csv.dart';
 export 'src/import_enpass.dart';
 export 'src/import_kdbx.dart';
 export 'src/key_file.dart';
+export 'src/kubernetes_sync.dart';
 export 'src/locator.dart';
 export 'src/mapping.dart';
 export 'src/member_keys.dart';

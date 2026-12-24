@@ -644,7 +644,7 @@ scenarios:
 
   - id: kubernetes-secrets
     name: Kubernetes Secrets
-    status: specified
+    status: built
     summary: A controller syncs chosen values into Kubernetes Secrets.
     answers: {purpose: machines, workload: kubernetes, kubernetes: secrets}
     setup: none
@@ -663,14 +663,22 @@ scenarios:
       - Only for programs that cannot read anything else; every reader of the Secrets reads them.
       - Turn on etcd encryption at rest.
     steps:
+      - title: Create the group and its policy
+        text: A Kubernetes rule naming the cluster's issuer and the controller's service account.
       - title: Deploy the controller
-        text: A group member with the references and the Secrets to write.
+        text: The chart's sync.enabled with the namespaces it writes Secrets into, the group's bundle as a Secret.
+      - title: Mark the entries
+        text: tsm.sync.kubernetes names the Secret (<namespace>/<name>), tsm.sync.kubernetes.keys its keys; a production secret also needs the approvers' exception (tsm allow group:<group> "k8s-sync <cluster>/<namespace>" <ref> --expires 30d).
     templates:
-      - file: sync.yaml
+      - file: values-sync.yaml
         text: |
+          server: {enabled: false}
           sync:
-            - ref: web/db#Password
-              secret: web/db-password
+            enabled: true
+            cluster: prod-eu
+            group: k8s-sync
+            bundle: {existingSecret: tsm-sync-bundle}
+            namespaces: [web]
     specification: ['6.29']
 
   - id: serverless-gateway

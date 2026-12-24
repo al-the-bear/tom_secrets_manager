@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.92.0
+
+- **[D]** Sync into Kubernetes Secrets (K-D, protocol.md 6.29): the admin
+  request `sync.plan {to: kubernetes, cluster, namespaces, have}` answers
+  the Secrets the served entries ask for (`tsm.sync.kubernetes`), the
+  guard the service's: an entry outside a development vault only under a
+  sync exception (a grant `k8s-sync <cluster>/<namespace>` naming it,
+  allowed, not expired), else refused `production`; a Secret the cluster
+  holds at its version comes without values; written values audited
+  `synced`, a refusal `denied:<reason>` once while it stays refused;
+  answered in server mode. `grants.add` takes a sync exception (one
+  reference, allow) and an `expires` within a year.
+
 ## 0.91.0
 
 - **[D]** The sidecar per pod (K-C, protocol.md 6.29): with
