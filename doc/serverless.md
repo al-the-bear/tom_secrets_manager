@@ -135,7 +135,18 @@ token := v.Text()
 The session's check needs ML-DSA-65, which Go's standard library does not
 have, so this module takes `github.com/cloudflare/circl` (BSD-3); the base Go
 client (`clients/go`, package `tsm`) stays on the standard library alone.
-Clients for TypeScript, Python and Java follow the Go module's API.
+
+On Node.js (20.19 or later), with `@al-the-bear/tom-secrets-serverless` (the
+same configuration; `@noble/post-quantum`, MIT, for ML-DSA-65):
+
+```ts
+import { GatewayClient } from '@al-the-bear/tom-secrets-serverless';
+
+const gateway = GatewayClient.fromEnvironment();
+const token = (await gateway.get('team/Api/Token')).text();
+```
+
+Clients for Python and Java follow the same API.
 
 ## A sealed bundle (L-C)
 
@@ -202,7 +213,16 @@ v, err := bundle.Value("team/Db/Main")
 password := v.Text()
 ```
 
-It unwraps the data key with the process's cloud identity: AWS the
+On Node.js:
+
+```ts
+import { TomSecretsBundle } from '@al-the-bear/tom-secrets-serverless';
+
+const bundle = await TomSecretsBundle.openFile('secrets.tsmb');
+const password = bundle.value('team/Db/Main').text();
+```
+
+Both unwrap the data key with the process's cloud identity: AWS the
 function's credentials (Lambda's `AWS_ACCESS_KEY_ID` and so on, else a web
 identity, the container's or the instance's role), Google Cloud the metadata
 server's token, Azure workload identity or the managed identity. The format
@@ -396,8 +416,21 @@ With the gateway: the function runs in the VPC's subnets, its execution role
 is the subject (`gateway aws:<account>:<role>`), and it opens one session in
 its initialisation; the gateway listens behind an internal NLB. A function
 in any language takes the Lambda extension's layer and reads
-`http://127.0.0.1:2774/v1/value?ref=…`; a Go function can link the client
-instead, in its initialisation:
+`http://127.0.0.1:2774/v1/value?ref=…`; a Node.js or Go function can link
+the client instead, in its initialisation. On Node.js, outside the handler:
+
+```ts
+import { GatewayClient } from '@al-the-bear/tom-secrets-serverless';
+
+const gateway = GatewayClient.fromEnvironment();
+
+export const handler = async () => {
+  const token = (await gateway.get('team/Api/Token')).text();
+  // a warm container asks no more: the value is kept
+};
+```
+
+In Go:
 
 ```go
 var gateway *serverless.GatewayClient
@@ -413,9 +446,11 @@ func init() {
 
 With a bundle: package `secrets.tsmb` with the function and open it in the
 handler's initialisation (outside the handler, so a warm container does not
-open it again). The function's execution role is the KMS key's decrypter;
-Lambda hands its credentials to the function in `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, which the bundle reads.
+open it again; on Node.js `const bundle = await
+TomSecretsBundle.openFile('secrets.tsmb')` at the top of an ES module).
+The function's execution role is the KMS key's decrypter; Lambda hands its
+credentials to the function in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+and `AWS_SESSION_TOKEN`, which the bundle reads.
 
 With a synced store: the function reads `prod/web/db-password` from Secrets
 Manager with its role (`secretsmanager:GetSecretValue` on that name), or
