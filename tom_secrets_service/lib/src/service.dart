@@ -68,7 +68,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.92.0';
+const String tomSecretsServiceVersion = '0.93.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -1780,25 +1780,43 @@ final class TomSecretsService
     return server;
   }
 
-  /// The entries a sync refused at its last plan (`<reference> <reason>`),
-  /// so a refusal is audited once, not at every plan.
-  final Set<String> _syncRefusedSeen = {};
+  /// The entries each sync refused at its last plan
+  /// (`<reference> <reason>`, by `<destination> <scope>`), so a refusal is
+  /// audited once, not at every plan.
+  final Map<String, Set<String>> _syncRefusedSeen = {};
 
   /// **[D]** A sync plan into Kubernetes Secrets (K-D, protocol.md 6.29)
-  /// of [namespaces] for [cluster] (`sync.plan`): the Secrets the served
-  /// vaults' entries ask to be synced into, a production secret (outside a
-  /// development vault) only under a sync exception (a grant
-  /// `k8s-sync <cluster>/<namespace>` naming it, allowed, not expired).
-  /// [have] maps `<namespace>/<name>` to the version the cluster holds: an
-  /// item at that version is answered without its values (`unchanged`),
-  /// every other with them and audited `synced` (tsm's audit ends at the
-  /// write). A refused entry is audited `denied:<reason>` once while it
-  /// stays refused. The values ([TomSecretsFieldValue]s in `held`) are the
-  /// caller's to dispose once sent.
+  /// of [namespaces] for [cluster] (`sync.plan`): [syncPlan] for
+  /// Kubernetes.
   ({Map<String, Object?> answer, List<TomSecretsFieldValue> held})
   kubernetesSyncPlan({
     required String cluster,
     required Set<String> namespaces,
+    Map<String, String> have = const {},
+  }) => syncPlan(
+    destination: TomSecretsSyncDestination.kubernetes,
+    scope: cluster,
+    namespaces: namespaces,
+    have: have,
+  );
+
+  /// **[D]** A sync plan (`sync.plan`) to [destination]: Kubernetes Secrets
+  /// of [namespaces] for the cluster [scope] (K-D, protocol.md 6.29), or a
+  /// cloud's secret store named [scope] (L-D, 6.30). The targets the served
+  /// vaults' entries ask to be synced to; a production secret (outside a
+  /// development vault) only under a sync exception (a grant
+  /// `k8s-sync <cluster>/<namespace>` or `cloud-sync <store>/<name>` naming
+  /// it, allowed, not expired). [have] maps a target's path
+  /// (`<namespace>/<name>`, or the cloud secret's name) to the version it
+  /// holds: an item at that version is answered without its values
+  /// (`unchanged`), every other with them and audited `synced` (tsm's audit
+  /// ends at the write). A refused entry is audited `denied:<reason>` once
+  /// while it stays refused. The values ([TomSecretsFieldValue]s in `held`)
+  /// are the caller's to dispose once sent.
+  ({Map<String, Object?> answer, List<TomSecretsFieldValue> held}) syncPlan({
+    required TomSecretsSyncDestination destination,
+    required String scope,
+    Set<String> namespaces = const {},
     Map<String, String> have = const {},
   }) {
     final resolver = _vaults.resolver;
@@ -1812,20 +1830,25 @@ final class TomSecretsService
       }
     }
 
-    final plan = tomSecretsKubernetesSyncPlan(
+    final plan = tomSecretsSyncPlan(
       stores: resolver.stores,
+      destination: destination,
       namespaces: namespaces,
       exception: (namespace, reference, uuidReference) {
         final path = canonical(reference);
         final uuid = canonical(uuidReference);
+        final subject = tomSecretsSyncExceptionSubject(
+          destination,
+          scope,
+          namespace: namespace,
+        );
         return grants.any(
-          (g) => tomSecretsIsSyncException(
+          (g) => tomSecretsIsSyncExceptionFor(
             subject: g.subject,
             secret: g.secret,
             decision: g.decision,
             expires: tomSecretsGrantExpiry(g.object),
-            cluster: cluster,
-            namespace: namespace,
+            expectedSubject: subject,
             reference: path,
             uuidReference: uuid,
             now: now,
@@ -1833,21 +1856,27 @@ final class TomSecretsService
         );
       },
     );
+    final cloud = destination.isCloud;
+    final scopeKey = cloud ? 'name' : 'cluster';
+    String auditTarget(String path) =>
+        '${destination.exceptionKind} '
+        '${cloud ? '${destination.id}/$scope' : scope}/$path';
     final held = <TomSecretsFieldValue>[];
     final secrets = <Map<String, Object?>>[];
     final refused = [for (final r in plan.refused) r.toJson()];
-    final identity = {'kind': 'sync', 'to': 'kubernetes', 'cluster': cluster};
+    final identity = {'kind': 'sync', 'to': destination.id, scopeKey: scope};
+    Map<String, Object?> target(TomSecretsSyncItem item) => {
+      if (!cloud) 'namespace': item.target.namespace,
+      'name': item.target.name,
+      'reference': item.reference,
+      'version': item.version,
+      if (cloud) 'single': item.target.single,
+    };
     for (final item in plan.items) {
       final path = item.target.path;
       final version = item.version;
       if (have[path] == version) {
-        secrets.add({
-          'namespace': item.target.namespace,
-          'name': item.target.name,
-          'reference': item.reference,
-          'version': version,
-          'unchanged': true,
-        });
+        secrets.add({...target(item), 'unchanged': true});
         continue;
       }
       final data = <String, Object?>{};
@@ -1874,29 +1903,25 @@ final class TomSecretsService
         });
         continue;
       }
-      secrets.add({
-        'namespace': item.target.namespace,
-        'name': item.target.name,
-        'reference': item.reference,
-        'version': version,
-        'data': data,
-      });
+      secrets.add({...target(item), 'data': data});
       auditAdd(
         TomSecretsAuditRecord(
           time: now,
           host: config.host,
           identity: identity,
-          refs: [item.reference, 'k8s-sync $cluster/$path'],
+          refs: [item.reference, auditTarget(path)],
           outcome: 'synced',
           entries: [item.entry.uuid],
         ),
       );
     }
     final seen = <String>{};
+    final seenBefore =
+        _syncRefusedSeen['${destination.id} $scope'] ?? const <String>{};
     for (final r in refused) {
       final key = '${r['reference']} ${r['reason']}';
       seen.add(key);
-      if (_syncRefusedSeen.contains(key)) continue;
+      if (seenBefore.contains(key)) continue;
       auditAdd(
         TomSecretsAuditRecord(
           time: now,
@@ -1904,24 +1929,23 @@ final class TomSecretsService
           identity: identity,
           refs: [
             '${r['reference']}',
-            if (r['target'] != null) 'k8s-sync $cluster/${r['target']}',
+            if (r['target'] != null) auditTarget('${r['target']}'),
           ],
           outcome: 'denied:${r['reason']}',
         ),
       );
     }
-    _syncRefusedSeen
-      ..clear()
-      ..addAll(seen);
+    _syncRefusedSeen['${destination.id} $scope'] = seen;
     log.info('sync_plan', {
-      'cluster': cluster,
-      'namespaces': namespaces.join(','),
+      'to': destination.id,
+      scopeKey: scope,
+      if (!cloud) 'namespaces': namespaces.join(','),
       'secrets': secrets.length,
       'written': secrets.where((x) => x['unchanged'] != true).length,
       'refused': refused.length,
     });
     return (
-      answer: {'cluster': cluster, 'secrets': secrets, 'refused': refused},
+      answer: {scopeKey: scope, 'secrets': secrets, 'refused': refused},
       held: held,
     );
   }
@@ -13079,23 +13103,26 @@ final class _AdminSession {
           connection.sendError(id, 'locked', 'unlock the service first');
           return;
         }
+        // L-D (6.30): the same for a cloud's secret store, named `name`.
         final label = RegExp(r'^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$');
-        final to = m['to'];
-        final cluster = m['cluster'];
-        final namespaces = m['namespaces'];
+        final to = TomSecretsSyncDestination.byId('${m['to']}');
+        final cloud = to?.isCloud ?? false;
+        final scope = cloud ? m['name'] : m['cluster'];
+        final namespaces = m['namespaces'] ?? const [];
         final have = m['have'] ?? const {};
-        if (to != 'kubernetes' ||
-            cluster is! String ||
-            !label.hasMatch(cluster) ||
+        if (to == null ||
+            scope is! String ||
+            !label.hasMatch(scope) ||
             namespaces is! List ||
-            namespaces.isEmpty ||
+            (cloud ? namespaces.isNotEmpty : namespaces.isEmpty) ||
             namespaces.any((n) => n is! String || !label.hasMatch(n)) ||
             have is! Map ||
             have.values.any((v) => v is! String)) {
           return malformed('sync');
         }
-        final plan = service.kubernetesSyncPlan(
-          cluster: cluster,
+        final plan = service.syncPlan(
+          destination: to,
+          scope: scope,
           namespaces: {for (final n in namespaces) n as String},
           have: {for (final e in have.entries) '${e.key}': e.value as String},
         );

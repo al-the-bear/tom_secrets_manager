@@ -5,7 +5,9 @@
 /// (only entries that ask, only the namespaces synced, a Secret named
 /// twice refused), the target's fields, and the guard (a production secret
 /// only under an exception, a development secret without one; the
-/// exception's subject, secret, decision and expiry). Demo data only.
+/// exception's subject, secret, decision and expiry); L-D's cloud stores
+/// (6.30): their names, the one value or an object, the plan and the
+/// `cloud-sync` exception. Demo data only.
 library;
 
 import 'package:test/test.dart';
@@ -177,6 +179,107 @@ void main() {
       expect(tomSecretsIsSyncExceptionSubject('k8s-sync kind/apps'), isTrue);
       expect(tomSecretsIsSyncExceptionSubject('k8s-sync kind'), isFalse);
       expect(tomSecretsIsSyncExceptionSubject('k8s-sync Kind/apps'), isFalse);
+    });
+  });
+
+  group('a cloud store (L-D)', () {
+    test('names each store takes; Password as the one value, .keys an '
+        'object', () {
+      final d = TomSecretsSyncDestination.byId('aws-secrets-manager')!;
+      final t = TomSecretsSyncTarget.parseFor(d, 'prod/web-api/token');
+      expect(t.path, 'prod/web-api/token');
+      expect(t.single, isTrue);
+      expect(t.keys, {'value': 'Password'});
+      final o = TomSecretsSyncTarget.parseFor(
+        d,
+        'prod/db',
+        keys: 'username=UserName,password=Password',
+      );
+      expect(o.single, isFalse);
+      expect(o.keys.keys, ['username', 'password']);
+      for (final (id, good, bad) in [
+        ('aws-ssm', '/prod/db/password', 'prod db'),
+        ('gcp-secret-manager', 'prod-db_password', 'prod/db'),
+        ('azure-key-vault', 'prod-db-password', 'prod_db'),
+      ]) {
+        final dest = TomSecretsSyncDestination.byId(id)!;
+        expect(TomSecretsSyncTarget.parseFor(dest, good).path, good);
+        expect(
+          () => TomSecretsSyncTarget.parseFor(dest, bad),
+          throwsFormatException,
+          reason: '$id $bad',
+        );
+      }
+      expect(TomSecretsSyncDestination.byId('vault'), isNull);
+    });
+
+    test('the plan reads tsm.sync.<store>; a production secret only under '
+        'a cloud-sync exception', () {
+      final v = DemoVault();
+      TomSecretsMetadata(
+        store: 'team',
+        kind: TomSecretsVaultKind.shared,
+      ).writeTo(v.file);
+      v.add(
+        'Api/Token',
+        password: 'demo-token',
+        fields: {
+          'tsm.sync.gcp-secret-manager': 'web-api-token',
+          'tsm.sync.kubernetes': 'apps/api-token',
+        },
+      );
+      v.add(
+        'Db/Main',
+        password: 'demo-db',
+        fields: {'tsm.sync.aws-secrets-manager': 'prod/db'},
+      );
+      final store = TomSecretsStore.fromFile(v.file, name: 'team');
+      final gcp = TomSecretsSyncDestination.gcpSecretManager;
+      final asked = <String>[];
+      final plan = tomSecretsSyncPlan(
+        stores: [store],
+        destination: gcp,
+        exception: (namespace, reference, uuid) {
+          asked.add('$namespace|$reference');
+          return true;
+        },
+      );
+      expect(asked, ['|team/Api/Token']);
+      expect(plan.items.single.target.path, 'web-api-token');
+      expect(plan.items.single.target.destination, gcp);
+      final refused = tomSecretsSyncPlan(
+        stores: [store],
+        destination: gcp,
+        exception: (_, _, _) => false,
+      );
+      expect(refused.refused.single.reason, 'production');
+      expect(refused.refused.single.target, 'web-api-token');
+
+      final subject = tomSecretsSyncExceptionSubject(gcp, 'prod');
+      expect(subject, 'cloud-sync gcp-secret-manager/prod');
+      expect(tomSecretsIsSyncExceptionSubject(subject), isTrue);
+      expect(
+        tomSecretsIsSyncExceptionSubject('cloud-sync kubernetes/prod'),
+        isFalse,
+      );
+      expect(
+        tomSecretsIsSyncExceptionSubject('cloud-sync gcp-secret-manager/P'),
+        isFalse,
+      );
+      final now = DateTime.utc(2026, 12, 24);
+      bool holds(String s, {DateTime? expires}) => tomSecretsIsSyncExceptionFor(
+        subject: s,
+        secret: 'team/Api/Token',
+        decision: 'allow',
+        expires: expires ?? now.add(const Duration(days: 1)),
+        expectedSubject: subject,
+        reference: 'team/Api/Token',
+        uuidReference: 'team/~x',
+        now: now,
+      );
+      expect(holds(subject), isTrue);
+      expect(holds('cloud-sync gcp-secret-manager/other'), isFalse);
+      expect(holds(subject, expires: now), isFalse);
     });
   });
 }

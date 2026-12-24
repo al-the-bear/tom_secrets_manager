@@ -717,7 +717,7 @@ scenarios:
 
   - id: serverless-bundle
     name: Serverless with a sealed bundle
-    status: specified
+    status: built
     summary: Values sealed at deploy to a KMS key only the function's role may use.
     answers: {purpose: machines, workload: serverless, serverless: bundle}
     setup: none
@@ -734,13 +734,21 @@ scenarios:
       restart: [restart-retry]
     recommendations:
       - Give the bundle a short expiry and redeploy at each rotation.
+      - Let only the function's role decrypt with the KMS key.
     steps:
       - title: Seal at deploy
-        text: tsm bundle seal in the pipeline, with a grant for the pipeline.
+        text: >-
+          tsm bundle in the pipeline, with a grant for the pipeline or
+          command-line approvals.
+      - title: Open at cold start
+        text: >-
+          TomSecretsBundle.open (tom_secrets_provider) with the function's
+          own role: one KMS call.
     templates:
       - file: deploy.sh
         text: |
-          tsm bundle seal --kms aws:<key-arn> --ref web/db --out bundle.tsmb
+          tsm bundle --refs function.refs --kms aws:<key-arn> \
+            --subject <function> --expires 30d --out secrets.tsmb
     specification: ['6.30']
 
   - id: serverless-derived
@@ -774,7 +782,7 @@ scenarios:
 
   - id: serverless-cloud-store
     name: Serverless with the cloud's secret store
-    status: specified
+    status: built
     summary: A group member syncs values into the cloud's secret store.
     answers: {purpose: machines, workload: serverless, serverless: cloud-store}
     setup: none
@@ -791,13 +799,21 @@ scenarios:
       restart: [restart-retry]
     recommendations:
       - The cloud account's administrators read the synced values.
+      - Give the controller's identity write access to its own names only.
     steps:
-      - title: Deploy the sync
-        text: A group member with the references and the secret names.
+      - title: Choose the secrets
+        text: >-
+          The field tsm.sync.<store> on each entry names its secret there; a
+          production secret also needs the approvers' cloud-sync exception.
+      - title: Run the sync
+        text: >-
+          tsm sync --to <store> --name <name> on a group member in server
+          mode, with the cloud identity that may write the store.
     templates:
-      - file: sync.yaml
+      - file: entry-fields.txt
         text: |
-          sync:
-            - ref: web/db#Password
-              awsSecret: prod/web/db-password
+          tsm.sync.aws-secrets-manager: prod/web/db-password
+      - file: sync.sh
+        text: |
+          tsm sync --to aws-secrets-manager --name prod --region eu-central-1
     specification: ['6.30']

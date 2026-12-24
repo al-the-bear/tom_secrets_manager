@@ -176,7 +176,9 @@ void main() {
           ),
         ),
       );
-    });
+      // Why: each 500 is retried with the HTTP client's backoff before it
+      // counts as an answer, about 35 s for the six of them.
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     Future<Object?> vault(Map<String, int> status) async {
       try {

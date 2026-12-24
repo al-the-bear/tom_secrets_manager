@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.93.0
+
+- **[D]** Sync into a cloud's secret store (L-D, protocol.md 6.30):
+  `sync.plan {to: aws-secrets-manager | aws-ssm | gcp-secret-manager |
+  azure-key-vault, name, have}` answers the secrets the served entries ask
+  for (`tsm.sync.<store>`), each with `single` (the Password as the one
+  value), with the same guard as Kubernetes: a production secret only under
+  a sync exception `cloud-sync <store>/<name>`. Refusals are audited once
+  per controller (`<store> <name>`), written values `synced` with the
+  target `cloud-sync <store>/<name>/<secret>`.
+- Depends on `tom_secrets_core` 0.6.5.
+
 ## 0.92.0
 
 - **[D]** Sync into Kubernetes Secrets (K-D, protocol.md 6.29): the admin

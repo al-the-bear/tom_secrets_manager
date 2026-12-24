@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.5
+
+- **[D]** Sync into a cloud's secret store (L-D, protocol.md 6.30):
+  `TomSecretsSyncDestination` (`kubernetes`, `aws-secrets-manager`,
+  `aws-ssm`, `gcp-secret-manager`, `azure-key-vault`, each with its field
+  `tsm.sync.<id>` and the names its store takes), `tomSecretsSyncPlan` (the
+  plan for any of them; `tomSecretsKubernetesSyncPlan` is its Kubernetes
+  form), `TomSecretsSyncTarget.parseFor` (a cloud secret's name, the
+  Password as its one value or the fields of `.keys` as an object),
+  `tomSecretsSyncExceptionSubject` / `tomSecretsIsSyncExceptionFor` (the
+  exception `cloud-sync <store>/<name>` beside `k8s-sync`).
+
 ## 0.6.4
 
 - **[D]** Sync into Kubernetes Secrets (K-D, protocol.md 6.29):

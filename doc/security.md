@@ -1642,6 +1642,28 @@ of its own. Once written, a value is no longer tsm's to protect:
   Secret of the same name it did not write; its service account may touch
   Secrets of its namespaces alone.
 
+### Serverless functions
+
+A serverless function gets its secrets without a secrets service of its
+own ([serverless guide](serverless.md)):
+
+- **A sealed bundle (L-C)** holds the values of the deploy, encrypted under a
+  data key a cloud KMS key wraps (bound to the bundle's id). Whoever may
+  decrypt with that key reads the bundle: give only the function's role
+  decrypt, the pipeline encrypt. A stolen bundle opens nowhere else; a
+  rotated value stays in the bundle until the next deploy, and an expired
+  bundle is refused. The pipeline that seals it reads the values with its
+  grant like any program, audited.
+- **A synced cloud store (L-D)** holds the chosen values in AWS Secrets
+  Manager, Parameter Store, Google Secret Manager or Azure Key Vault. The
+  cloud store's access control is then the guard: every identity its IAM
+  lets read a secret reads it, the account's administrators included, and
+  tsm's audit ends at the write (`synced`). As for K-D, nothing is synced
+  unless an entry asks (`tsm.sync.<store>`), a production secret only under
+  the approvers' exception for that one reference and store
+  (`cloud-sync <store>/<name>`, `allow`, with an expiry), and the controller
+  deletes only the secrets it tagged as its own.
+
 ### The maximum age of system secrets
 
 The secrets programs use (API keys, tokens, database passwords) tend to

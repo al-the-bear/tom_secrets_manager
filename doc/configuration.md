@@ -462,6 +462,8 @@ the ceiling alone. A new vault is held to both.
 | `KPEX_PASSKEY_RELYING_PARTY`, `_CREDENTIAL_ID`, `_PRIVATE_KEY_PEM`, `_USER_HANDLE`, `_USERNAME` | a passkey | none | the passkey providers; never served to a client |
 | `tsm.sync.kubernetes` | `<namespace>/<name>` | none: not synced | a sync controller (K-D, protocol.md 6.29): the Kubernetes Secret the entry is written into; an entry outside a development vault only under the approvers' sync exception (`k8s-sync <cluster>/<namespace>`) |
 | `tsm.sync.kubernetes.keys` | `key=Field,...` | `value=Password` | a sync controller: the Secret's keys and the entry fields they hold |
+| `tsm.sync.aws-secrets-manager`, `tsm.sync.aws-ssm`, `tsm.sync.gcp-secret-manager`, `tsm.sync.azure-key-vault` | the secret's name in that store (Secrets Manager `prod/db`, a parameter path `/prod/db`, Secret Manager `prod-db`, Key Vault `prod-db`) | none: not synced | a sync controller into a cloud's secret store (L-D, protocol.md 6.30): the secret the entry is written into; an entry outside a development vault only under the approvers' exception (`cloud-sync <store>/<name>`) ([serverless guide](serverless.md)) |
+| `tsm.sync.<store>.keys` | `key=Field,...` | none: the Password alone | a cloud sync: without it the secret is the Password as its one value; with it a JSON object of the named fields |
 | `tsm.derive` | `aws`, `github` | none | the service: the entry is a source of derived credentials (protocol.md 5.2); a field under the prefix `tsm.derive.` naming `aws.` or `github.` makes it one too |
 | `tsm.derive.aws.roleArn` | the role to assume | none: `GetSessionToken` | the service, for an AWS source (UserName the access key id, Password the secret) |
 | `tsm.derive.aws.externalId` | the external id the role's trust policy asks for | none | the service, for an AWS source |
@@ -694,7 +696,8 @@ for `tsm uninstall`).
 | `TSM_KUBELET_CA` | the service | **[D]** the CA (PEM) the kubelet's certificate is checked against | the system's roots |
 | `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
 | `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
-| `TSM_SYNC` | the node image's entrypoint | **[D]** the arguments of `tsm sync` (K-D) run beside the service, e.g. `--to kubernetes --cluster prod-eu --namespace web`; set, its ending ends the container | — (no sync) |
+| `TSM_SYNC` | the node image's entrypoint | **[D]** the arguments of `tsm sync` (K-D, L-D) run beside the service, e.g. `--to kubernetes --cluster prod-eu --namespace web` or `--to aws-secrets-manager --name prod`; set, its ending ends the container | — (no sync) |
+| `TSM_BUNDLE` | `tom_secrets_provider`'s `TomBundleSecretsProvider.file` | **[D]** the deployed bundle a Tom server's `secret:bundle:` values are read from (L-C, protocol.md 6.30) | `secrets.tsmb` in the working directory |
 | `TSM_KUBERNETES_SIDECAR` | the service | **[D]** `1`: with `TSM_KUBERNETES_CLUSTER`, a sidecar beside one pod's application (K-C, protocol.md 6.29): no kubelet, every peer of `TSM_NODE_SOCKET` is its own pod | — (a node service) |
 | `TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT` | the service | **[D]** a sidecar's pod, from the downward API (`metadata.name`, `metadata.namespace`, `metadata.uid`, `spec.serviceAccountName`); required with `TSM_KUBERNETES_SIDECAR` | — |
 | `TSM_CSI_SOCKET` | the service | **[D]** with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
@@ -732,8 +735,11 @@ those.
 | `XDG_SESSION_TYPE`, `DISPLAY`, `WAYLAND_DISPLAY` | the desktop app | whether auto-type is possible (X11 only) |
 | `PATH` | `tsm integrations` | finding git for the credential helper |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION` | the relay server (a tsm server with `keys.kms: aws:…`) | static AWS credentials for KMS where set (else the role it runs under: `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` / `AWS_CONTAINER_CREDENTIALS_FULL_URI` / `AWS_CONTAINER_AUTHORIZATION_TOKEN` in a task, else the instance metadata service), and the KMS key's region when its ARN names none |
-| `GCE_METADATA_HOST` | the relay server (`keys.kms: gcp:…`) | another Google metadata server than `metadata.google.internal` (an emulator) |
-| `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | the relay server (`keys.kms: azure:…`) | the App Service / Container Apps managed-identity endpoint; else the instance metadata endpoint of a VM |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION` | `tsm bundle`, `tom_secrets_provider`'s `TomSecretsBundle.open`, `tsm sync --to aws-secrets-manager` / `aws-ssm` | the same: static AWS credentials where set (a Lambda function's role arrives so), else the role it runs under; the KMS key's or the store's region (`--region` and `--kms-region` win) |
+| `GCE_METADATA_HOST` | the relay server (`keys.kms: gcp:…`), bundles, `tsm sync --to gcp-secret-manager` | another Google metadata server than `metadata.google.internal` (an emulator) |
+| `GOOGLE_CLOUD_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS` | `tsm sync --to gcp-secret-manager` | the project (`--project` wins) and a service-account key file; without the key file the metadata server's service account |
+| `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | the relay server (`keys.kms: azure:…`), bundles, `tsm sync --to azure-key-vault` | the App Service / Container Apps managed-identity endpoint; else the instance metadata endpoint of a VM |
+| `AZURE_KEYVAULT_URL`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_FEDERATED_TOKEN_FILE` | `tsm sync --to azure-key-vault`, bundles (`azure:` keys) | the vault (`--vault` wins); a service principal when tenant, client and secret are all set, else AKS workload identity (the federated token file) or the managed identity |
 
 ### For the build and the tests only
 
@@ -767,6 +773,7 @@ those.
 | `TSM_NODE_KIND_KEEP` | `tom_secrets_build/tool/node_kind_check.sh` | `1`: a red run's kind cluster is kept for a look |
 | `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the secrets manager's and the clients' repository folders the node image is built from (default: where the CI finds them, `bin/repository_roots.dart`: `repositories.yaml`, the workspace layout or side-by-side clones) |
 | `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
+| `TSM_LOCALSTACK_ENDPOINT` | tsm's cloud sync tests (`ci.sh :localstack` sets it) | the throwaway LocalStack the `aws-secrets-manager` and `aws-ssm` sync tests write into; unset: those tests are skipped |
 | `TSM_GCS_EMULATOR` | the relay's object storage tests (`ci.sh :gcs` sets it) | the throwaway GCS emulator (fake-gcs-server) the `credentials: gcp` tests run against; unset: those tests are skipped |
 | `TSM_POSTGRES_HOST`, `TSM_POSTGRES_PORT`, `TSM_POSTGRES_USER`, `TSM_POSTGRES_PASSWORD` | the relay's store tests (`ci.sh :object` sets them) | the throwaway PostgreSQL the store's tests run on, each harness in a database of its own; unset: SQLite, and the two-instance test is skipped |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST`, `TSM_LIVE_DEMO_VAULT`, `TSM_STORE_SCREENSHOTS` | tests | writing transcripts and vectors, the live checks against GitHub, a wormhole server and the demo vault, and the folder the store screenshots are written into |

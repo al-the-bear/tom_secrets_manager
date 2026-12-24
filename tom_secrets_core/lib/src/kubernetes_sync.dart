@@ -1,9 +1,18 @@
 // Copyright (c) 2026 Peter Nicolai Alexis Kyaw
 // SPDX-License-Identifier: BSD-3-Clause
 
-/// **[D]** K-D, sync into Kubernetes Secrets (protocol.md 6.29): which
-/// entries a sync controller writes into which `Secret`, and which it
-/// refuses.
+/// **[D]** K-D, sync into Kubernetes Secrets (protocol.md 6.29), and L-D,
+/// sync into a cloud's secret store (6.30: AWS Secrets Manager, AWS Systems
+/// Manager Parameter Store, Google Secret Manager, Azure Key Vault): which
+/// entries a sync controller writes where, and which it refuses.
+///
+/// A cloud store is synced the same way: the field `tsm.sync.<store>`
+/// (`aws-secrets-manager`, `aws-ssm`, `gcp-secret-manager`,
+/// `azure-key-vault`) names the secret there; without
+/// `tsm.sync.<store>.keys` its value is the entry's Password alone, with it
+/// a JSON object of the named fields. The exception is a grant
+/// `cloud-sync <store>/<name>`, `<name>` the store's name the controller
+/// runs with (`tsm sync --name`).
 ///
 /// Nothing is synced unless the entry asks for it: its field
 /// `tsm.sync.kubernetes` names the Secret (`<namespace>/<name>`), and
@@ -32,31 +41,151 @@ const KdbxKey tomSecretsSyncKubernetesKeysField = KdbxKey(
 /// `k8s-sync <cluster>/<namespace>`.
 const String tomSecretsSyncExceptionKind = 'k8s-sync';
 
+/// The grant subject kind of a cloud sync exception:
+/// `cloud-sync <store>/<name>`.
+const String tomSecretsCloudSyncExceptionKind = 'cloud-sync';
+
+/// Where a sync writes (`tsm sync --to <id>`).
+enum TomSecretsSyncDestination {
+  /// Kubernetes Secrets (K-D).
+  kubernetes('kubernetes', tomSecretsSyncExceptionKind),
+
+  /// AWS Secrets Manager (L-D).
+  awsSecretsManager('aws-secrets-manager', tomSecretsCloudSyncExceptionKind),
+
+  /// AWS Systems Manager Parameter Store (L-D), as SecureString.
+  awsSsm('aws-ssm', tomSecretsCloudSyncExceptionKind),
+
+  /// Google Secret Manager (L-D).
+  gcpSecretManager('gcp-secret-manager', tomSecretsCloudSyncExceptionKind),
+
+  /// Azure Key Vault secrets (L-D).
+  azureKeyVault('azure-key-vault', tomSecretsCloudSyncExceptionKind);
+
+  const TomSecretsSyncDestination(this.id, this.exceptionKind);
+
+  /// Its id: `tsm sync --to`, the field's suffix.
+  final String id;
+
+  /// The kind of its exceptions' subject.
+  final String exceptionKind;
+
+  /// Whether it is a cloud's secret store (no namespaces).
+  bool get isCloud => this != kubernetes;
+
+  /// The entry field naming the target.
+  KdbxKey get field => KdbxKey('tsm.sync.$id');
+
+  /// The entry field mapping its keys to the entry's fields.
+  KdbxKey get keysField => KdbxKey('tsm.sync.$id.keys');
+
+  /// The destination of [id], or `null`.
+  static TomSecretsSyncDestination? byId(String id) =>
+      values.where((d) => d.id == id).firstOrNull;
+
+  /// The names the store takes, and how they are told.
+  (RegExp, String) get _names => switch (this) {
+    kubernetes => (_secretName, 'lower-case letters, digits, - and .'),
+    awsSecretsManager => (
+      RegExp(r'^[A-Za-z0-9/_+=.@-]{1,512}$'),
+      'letters, digits and /_+=.@-, at most 512',
+    ),
+    awsSsm => (
+      RegExp(r'^/?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+){0,14}$'),
+      'a parameter path: letters, digits and _.- between slashes',
+    ),
+    gcpSecretManager => (
+      RegExp(r'^[A-Za-z0-9_-]{1,255}$'),
+      'letters, digits, _ and -, at most 255',
+    ),
+    azureKeyVault => (
+      RegExp(r'^[0-9a-zA-Z-]{1,127}$'),
+      'letters, digits and -, at most 127',
+    ),
+  };
+}
+
 final RegExp _dnsLabel = RegExp(r'^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$');
 final RegExp _secretName = RegExp(r'^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$');
 final RegExp _dataKey = RegExp(r'^[-._a-zA-Z0-9]{1,253}$');
 
-/// The Secret an entry is synced into: [namespace]/[name], each key of
-/// [keys] holding the entry field it names.
+/// Where an entry is synced: a Kubernetes Secret [namespace]/[name], or a
+/// cloud store's secret [name] ([namespace] empty); each key of [keys]
+/// holding the entry field it names. A [single] target (a cloud store's
+/// without `.keys`) holds the one value, not an object.
 final class TomSecretsSyncTarget {
   /// A target.
   const TomSecretsSyncTarget({
     required this.namespace,
     required this.name,
     required this.keys,
+    this.destination = TomSecretsSyncDestination.kubernetes,
+    this.single = false,
   });
 
-  /// The namespace.
+  /// The namespace (Kubernetes), else empty.
   final String namespace;
 
-  /// The Secret's name.
+  /// The Secret's (or the cloud secret's) name.
   final String name;
 
   /// Secret key to entry field, in order.
   final Map<String, String> keys;
 
-  /// `<namespace>/<name>`.
-  String get path => '$namespace/$name';
+  /// Where it is.
+  final TomSecretsSyncDestination destination;
+
+  /// Whether it holds the one value of [keys], not an object of them.
+  final bool single;
+
+  /// `<namespace>/<name>`, or a cloud secret's name.
+  String get path => destination.isCloud ? name : '$namespace/$name';
+
+  /// The target of [target] at [destination] and [keys] (`key=Field,...`;
+  /// default `value=Password`, which a cloud store holds as the one value);
+  /// throws [FormatException] for a name or key the destination does not
+  /// take.
+  static TomSecretsSyncTarget parseFor(
+    TomSecretsSyncDestination destination,
+    String target, {
+    String? keys,
+  }) {
+    if (destination == TomSecretsSyncDestination.kubernetes) {
+      return parse(target, keys: keys);
+    }
+    final name = target.trim();
+    final (pattern, told) = destination._names;
+    if (!pattern.hasMatch(name)) {
+      throw FormatException(
+        'tsm.sync.${destination.id} is a name of $told: $target',
+      );
+    }
+    final text = keys?.trim() ?? '';
+    return TomSecretsSyncTarget(
+      namespace: '',
+      name: name,
+      keys: _keys(text, destination.id),
+      destination: destination,
+      single: text.isEmpty,
+    );
+  }
+
+  static Map<String, String> _keys(String text, String id) {
+    final mapping = <String, String>{};
+    for (final pair in (text.isEmpty ? 'value=Password' : text).split(',')) {
+      final eq = pair.indexOf('=');
+      final key = eq < 0 ? '' : pair.substring(0, eq).trim();
+      final field = eq < 0 ? '' : pair.substring(eq + 1).trim();
+      if (!_dataKey.hasMatch(key) || field.isEmpty) {
+        throw FormatException('tsm.sync.$id.keys is key=Field,...: $pair');
+      }
+      if (mapping.containsKey(key)) {
+        throw FormatException('tsm.sync.$id.keys names $key twice');
+      }
+      mapping[key] = field;
+    }
+    return mapping;
+  }
 
   /// The target of [target] (`<namespace>/<name>`) and [keys]
   /// (`key=Field,...`, default `value=Password`); throws [FormatException]
@@ -71,22 +200,7 @@ final class TomSecretsSyncTarget {
         'digits and -): $target',
       );
     }
-    final mapping = <String, String>{};
-    final text = keys?.trim() ?? '';
-    for (final pair in (text.isEmpty ? 'value=Password' : text).split(',')) {
-      final eq = pair.indexOf('=');
-      final key = eq < 0 ? '' : pair.substring(0, eq).trim();
-      final field = eq < 0 ? '' : pair.substring(eq + 1).trim();
-      if (!_dataKey.hasMatch(key) || field.isEmpty) {
-        throw FormatException(
-          'tsm.sync.kubernetes.keys is key=Field,...: $pair',
-        );
-      }
-      if (mapping.containsKey(key)) {
-        throw FormatException('tsm.sync.kubernetes.keys names $key twice');
-      }
-      mapping[key] = field;
-    }
+    final mapping = _keys(keys?.trim() ?? '', 'kubernetes');
     return TomSecretsSyncTarget(
       namespace: parts[0],
       name: parts[1],
@@ -188,23 +302,45 @@ TomSecretsSyncPlan tomSecretsKubernetesSyncPlan({
     String uuidReference,
   )
   exception,
+}) => tomSecretsSyncPlan(
+  stores: stores,
+  destination: TomSecretsSyncDestination.kubernetes,
+  namespaces: namespaces,
+  exception: exception,
+);
+
+/// The plan of a sync to [destination] over [stores]: every entry whose
+/// `tsm.sync.<destination>` names a target there (for Kubernetes, in one of
+/// [namespaces]). An entry outside a `development` vault is planned only
+/// when [exception] holds for its reference (path or UUID) and its
+/// namespace (empty for a cloud store); else refused `production`. Two
+/// entries naming the same target are both refused (`duplicate`).
+TomSecretsSyncPlan tomSecretsSyncPlan({
+  required List<TomSecretsStore> stores,
+  required TomSecretsSyncDestination destination,
+  Set<String> namespaces = const {},
+  required bool Function(
+    String namespace,
+    String reference,
+    String uuidReference,
+  )
+  exception,
 }) {
   final candidates = <TomSecretsSyncItem>[];
   final refused = <TomSecretsSyncRefusal>[];
   for (final store in stores) {
     final development = store.metadata.kind == TomSecretsVaultKind.development;
     for (final e in store.entries) {
-      final target = e.entry
-          .getString(tomSecretsSyncKubernetesField)
-          ?.getText();
+      final target = e.entry.getString(destination.field)?.getText();
       if (target == null || target.trim().isEmpty) continue;
       final reference = '${store.name}/${e.pathText}';
       final uuidReference = '${store.name}/~${e.uuid}';
       final TomSecretsSyncTarget parsed;
       try {
-        parsed = TomSecretsSyncTarget.parse(
+        parsed = TomSecretsSyncTarget.parseFor(
+          destination,
           target,
-          keys: e.entry.getString(tomSecretsSyncKubernetesKeysField)?.getText(),
+          keys: e.entry.getString(destination.keysField)?.getText(),
         );
       } on FormatException catch (x) {
         refused.add(
@@ -216,7 +352,9 @@ TomSecretsSyncPlan tomSecretsKubernetesSyncPlan({
         );
         continue;
       }
-      if (!namespaces.contains(parsed.namespace)) continue;
+      if (!destination.isCloud && !namespaces.contains(parsed.namespace)) {
+        continue;
+      }
       if (!development &&
           !exception(parsed.namespace, reference, uuidReference)) {
         refused.add(
@@ -276,16 +414,58 @@ bool tomSecretsIsSyncException({
   required String reference,
   required String uuidReference,
   required DateTime now,
+}) => tomSecretsIsSyncExceptionFor(
+  subject: subject,
+  secret: secret,
+  decision: decision,
+  expires: expires,
+  expectedSubject: '$tomSecretsSyncExceptionKind $cluster/$namespace',
+  reference: reference,
+  uuidReference: uuidReference,
+  now: now,
+);
+
+/// The subject a sync exception to [destination] names: for Kubernetes
+/// `k8s-sync <scope>/<namespace>` ([scope] the cluster), for a cloud store
+/// `cloud-sync <store>/<scope>` ([scope] the store's name).
+String tomSecretsSyncExceptionSubject(
+  TomSecretsSyncDestination destination,
+  String scope, {
+  String namespace = '',
+}) => destination.isCloud
+    ? '$tomSecretsCloudSyncExceptionKind ${destination.id}/$scope'
+    : '$tomSecretsSyncExceptionKind $scope/$namespace';
+
+/// Whether a grant is a sync exception whose subject is [expectedSubject]
+/// (as [tomSecretsSyncExceptionSubject] writes it) for [reference] /
+/// [uuidReference] at [now]: the one secret named exactly, `allow`, not
+/// yet expired.
+bool tomSecretsIsSyncExceptionFor({
+  required String subject,
+  required String secret,
+  required String decision,
+  required DateTime? expires,
+  required String expectedSubject,
+  required String reference,
+  required String uuidReference,
+  required DateTime now,
 }) =>
-    subject == '$tomSecretsSyncExceptionKind $cluster/$namespace' &&
+    subject == expectedSubject &&
     decision == 'allow' &&
     expires != null &&
     expires.isAfter(now) &&
     (secret == reference || secret == uuidReference);
 
 /// Whether [subject] is a sync exception's subject:
-/// `k8s-sync <cluster>/<namespace>`.
+/// `k8s-sync <cluster>/<namespace>` or `cloud-sync <store>/<name>`.
 bool tomSecretsIsSyncExceptionSubject(String subject) {
+  final cloud = '$tomSecretsCloudSyncExceptionKind ';
+  if (subject.startsWith(cloud)) {
+    final parts = subject.substring(cloud.length).split('/');
+    return parts.length == 2 &&
+        (TomSecretsSyncDestination.byId(parts[0])?.isCloud ?? false) &&
+        _dnsLabel.hasMatch(parts[1]);
+  }
   final prefix = '$tomSecretsSyncExceptionKind ';
   if (!subject.startsWith(prefix)) return false;
   final parts = subject.substring(prefix.length).split('/');

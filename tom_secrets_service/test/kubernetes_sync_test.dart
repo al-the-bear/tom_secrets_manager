@@ -7,7 +7,9 @@
 /// sync exception (a grant `k8s-sync <cluster>/<namespace>` naming it, with
 /// an expiry) covers it; a Secret the cluster holds at its version comes
 /// without values; `synced` and the refusal are audited once; `grants.add`
-/// takes an exception only for one secret, allowed. Demo data only.
+/// takes an exception only for one secret, allowed. L-D (6.30): the same
+/// for a cloud's secret store (`cloud-sync <store>/<name>`), its one value.
+/// Demo data only.
 @TestOn('vm')
 @Timeout(Duration(minutes: 2))
 library;
@@ -47,6 +49,10 @@ void main() {
       ..setString(
         const KdbxKey('tsm.sync.kubernetes.keys'),
         PlainValue('token=Password,title=Title'),
+      )
+      ..setString(
+        const KdbxKey('tsm.sync.aws-secrets-manager'),
+        PlainValue('prod/web-api/token'),
       );
     await admin.request('save', {
       'store': 'team',
@@ -186,5 +192,78 @@ void main() {
       }),
       throwsA(isA<TomSecretsAdminException>()),
     );
+  });
+
+  test('a cloud store (L-D): refused until the cloud-sync exception, then '
+      'the one value; audited', () async {
+    Future<Map<String, Object?>> cloud([Map<String, String> have = const {}]) =>
+        admin.request('sync.plan', {
+          'to': 'aws-secrets-manager',
+          'name': 'prod',
+          'have': have,
+        });
+    var p = await cloud();
+    expect(p['name'], 'prod');
+    expect((p['refused']! as List).single, {
+      'reference': 'team/Api/Token',
+      'reason': 'production',
+      'target': 'prod/web-api/token',
+    });
+    // The Kubernetes exception does not cover the cloud store.
+    await exception();
+    expect(
+      ((await cloud())['refused']! as List).single['reason'],
+      'production',
+    );
+    await admin.request('grants.add', {
+      'grant': {
+        'host': 'demo-host',
+        'subject': 'cloud-sync aws-secrets-manager/prod',
+        'secret': 'team/Api/Token',
+        'decision': 'allow',
+        'expires': DateTime.now()
+            .toUtc()
+            .add(const Duration(days: 7))
+            .toIso8601String(),
+      },
+    });
+    p = await cloud();
+    final secret = (p['secrets']! as List).single as Map;
+    expect(secret.containsKey('namespace'), isFalse);
+    expect(secret['name'], 'prod/web-api/token');
+    expect(secret['single'], isTrue);
+    expect(
+      ((secret['data']! as Map)['value']! as Map)['value'],
+      'demo-api-token',
+    );
+    p = await cloud({'prod/web-api/token': secret['version']! as String});
+    expect(((p['secrets']! as List).single as Map)['unchanged'], isTrue);
+    final records = await audit();
+    expect(
+      records.where(
+        (r) =>
+            r['outcome'] == 'synced' &&
+            (r['refs'] as List).last ==
+                'cloud-sync aws-secrets-manager/prod/prod/web-api/token',
+      ),
+      hasLength(1),
+    );
+    expect(jsonEncode(records), isNot(contains('demo-api-token')));
+    // A cloud store takes no namespaces; an unknown store is refused.
+    for (final bad in [
+      {
+        'to': 'aws-secrets-manager',
+        'name': 'prod',
+        'namespaces': ['apps'],
+      },
+      {'to': 'aws-secrets-manager', 'name': 'Prod'},
+      {'to': 'vault', 'name': 'prod'},
+    ]) {
+      await expectLater(
+        admin.request('sync.plan', bad),
+        throwsA(isA<TomSecretsAdminException>()),
+        reason: '$bad',
+      );
+    }
   });
 }

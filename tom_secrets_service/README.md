@@ -396,8 +396,10 @@ own, `TomSecretsApprovals` (protocol.md 7, 9), is the default;
   peer of its endpoint is that pod, named from the downward API. A sync
   controller (K-D) asks `sync.plan` for the Kubernetes Secrets the entries
   ask for (`tsm.sync.kubernetes`), a production secret only under the
-  approvers' `k8s-sync` exception. The secrets manager's
-  `doc/kubernetes.md`.
+  approvers' `k8s-sync` exception; a sync into a cloud's secret store
+  (L-D) asks it for that store's secrets (`tsm.sync.<store>`, the exception
+  `cloud-sync <store>/<name>`). The secrets manager's `doc/kubernetes.md`
+  and `doc/serverless.md`.
 - **Prompts.** A request no grant answers goes to the approvers:
   `approval_needed` to the attached app and over the approval link,
   `progress {pending: approval}` to the client. `once`, `always` and `folder`

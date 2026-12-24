@@ -158,7 +158,7 @@ library re-exports the KDBX types a caller handles
 | Offline cache | `TomSecretsOfflineCache` |
 | Compaction or force push | `tomSecretsClassifyMove`, `TomSecretsCommitReader` |
 | History compaction and the repository's workflow files | `tomSecretsCompact`, `tomSecretsCompactionFiles` |
-| **[D]** The plan of a sync into Kubernetes Secrets and its guard (K-D) | `tomSecretsKubernetesSyncPlan`, `TomSecretsSyncTarget`, `tomSecretsIsSyncException` |
+| **[D]** The plan of a sync into Kubernetes Secrets (K-D) or a cloud's secret store (L-D) and its guard | `tomSecretsSyncPlan`, `TomSecretsSyncDestination`, `tomSecretsKubernetesSyncPlan`, `TomSecretsSyncTarget`, `tomSecretsIsSyncExceptionFor`, `tomSecretsIsSyncException` |
 
 ### Sharing
 
