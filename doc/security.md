@@ -3073,6 +3073,35 @@ a first use of a program the group's grants served on the old member is
 not alerted again on the new one. A member declared compromised is never
 treated as replaced.
 
+**Signer grants.** A grant pinned to a signer (`signer:macos-dr:<designated
+requirement>`) covers every build that signer signs, so an update needs no
+prompt. The service checks the signature itself at every request
+(`SecStaticCodeCheckValidity` with the requirement); nothing is recorded,
+and a build signed by anyone else asks again. What it trusts is the
+signer's key: whoever can sign as that team (a stolen Developer ID key, a
+compromised build pipeline) gets the grant's secrets on any machine that
+holds it, from then on. The prompt offers it only for a valid signature,
+never for one signed ad hoc (whose requirement is the file's own hash).
+Prefer a requirement that names an anchor (`anchor apple generic and
+certificate leaf[subject.OU] = "<team>"`); a self-signed certificate's
+requirement pins that certificate. A kind the service cannot check
+(`authenticode` and `sigstore` for now) never holds.
+
+**A version approved ahead.** `grants.prepare` records the next version's
+pinned state before the deploy; its first request is served without a
+prompt and becomes the pin. It is an approval like a prompt's: on the
+host itself it needs the app or command-line approvals, and for a server
+or a group it is written into the key file only by an approver. A server
+never prepares its own grants, so whoever controls a server cannot
+pre-approve a build of their choosing there.
+
+**Release keys outside a group.** A desktop's or a single server's release
+keys work as a group's. A desktop's live in the primary vault, where
+anyone who can write the primary can add one; that is no more than they
+can do already by writing grants there. An image release carries a pod's
+grant only from the image digest it names to the new one, never a grant
+of another repository or service account.
+
 **State that survives an image.** A state volume keeps the device's keys
 where they were, so it adds nothing to protect: the volume is as sensitive
 as the machine's disk. `tsm doctor --state` refuses a state on a

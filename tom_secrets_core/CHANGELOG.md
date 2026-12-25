@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.10
+
+- **[D]** Image release statements (protocol.md 6.31): platform `oci`,
+  the image repository as program, image digests as hashes, `images` the
+  build's further digests; `TomSecretsRelease.isImage`, `images`,
+  `carriesImage`, `tomSecretsImageRepository`, `tomSecretsImagePlatform`;
+  the helper's `release.sign` passes `images`.
+- **[D]** Release keys of hosts outside a group in the primary
+  (`TomSecretsHostReleaseKeys`, `.tom-secrets/release-keys`).
+- **[D]** The next version approved ahead (protocol.md 7.3):
+  `TomSecretsTrust.nextPins`; a key file's `pins[].next`
+  (`nextPinOf`, `withNextPin`, `TomSecretsHostKeysGrants.setNextPin`,
+  `tomSecretsSetNextPin`).
+- `tomSecretsProductChild` (the group below `.tom-secrets`) is public.
+- Fixed: the trust's pin maps read from JSON are maps of their own, so an
+  absent member never leaves an unmodifiable constant behind.
+
 ## 0.6.9
 
 - **[D]** The pins of a server group's grants (protocol.md 6.28, 6.31):

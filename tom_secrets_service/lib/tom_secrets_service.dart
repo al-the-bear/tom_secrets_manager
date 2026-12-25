@@ -17,6 +17,7 @@ export 'src/audit.dart';
 export 'src/audit_inbox.dart';
 export 'src/bootstrap.dart';
 export 'src/browser_automation.dart';
+export 'src/code_signing.dart';
 export 'src/connection.dart';
 export 'src/file_secret_store.dart';
 export 'src/github_app.dart';

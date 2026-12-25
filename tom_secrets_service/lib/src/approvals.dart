@@ -30,6 +30,7 @@ import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
 import 'access.dart';
 import 'audit.dart';
+import 'code_signing.dart';
 import 'identity.dart';
 import 'kubernetes.dart';
 import 'log.dart';
@@ -77,9 +78,14 @@ abstract interface class TomSecretsGroupMemberHost {
 /// **[D]** A service that takes release statements (protocol.md 6.31): a
 /// server group member, the statements of its group's release keys.
 abstract interface class TomSecretsReleaseHost {
-  /// The release statements taken (checked against the group's release
-  /// keys when read), newest first.
+  /// The release statements taken (checked against the release keys when
+  /// read), newest first.
   List<TomSecretsRelease> get releases;
+
+  /// The next version its approvers approved ahead for the grant [grantId]
+  /// in this host's key file (a group's or a server's; protocol.md 7.3),
+  /// or null.
+  String? hostKeysNextPin(String grantId);
 }
 
 /// What the approvals need from the service.
@@ -299,7 +305,13 @@ final class _Waiting {
     this.passkey = false,
     this.passkeyCreate,
     this.pinned,
+    this.signer,
   });
+
+  /// **[D]** The program's signer, when it is signed (protocol.md 7.3): a
+  /// lasting answer may pin it (`pin` `signer`, "Any build signed by
+  /// <label>").
+  final TomSecretsSigner? signer;
 
   /// **[D]** A server group member's request (protocol.md 6.31): the pinned
   /// state of each file of the program as measured
@@ -387,6 +399,7 @@ final class _Waiting {
     // prompt shows.
     'profile': profile,
     'pinned': ?pinned,
+    'signer': ?signer?.toJson(),
   };
 
   /// Whether the client asked for a client token.
@@ -616,7 +629,13 @@ final class TomSecretsApprovals
     this.service, {
     TomSecretsFileHashes? hashes,
     this.canWriteFolder = tomSecretsUserCanWrite,
-  }) : hashes = hashes ?? TomSecretsFileHashes();
+    TomSecretsCodeSigning? codeSigning,
+  }) : hashes = hashes ?? TomSecretsFileHashes(),
+       codeSigning = codeSigning ?? TomSecretsCodeSigning.platform();
+
+  /// **[D]** How code signatures are read and checked (signer pins,
+  /// protocol.md 7.3).
+  final TomSecretsCodeSigning codeSigning;
 
   /// The service.
   final TomSecretsApprovalHost service;
@@ -681,6 +700,32 @@ final class TomSecretsApprovals
   ];
 
   // ── The allow list ──────────────────────────────────────────────────────
+
+  /// **[D]** The signer of [identity]'s program a lasting answer may pin
+  /// (protocol.md 7.3): its executable's (a script is not signed); none
+  /// for a pod (its image is its pin) or an unsigned or ad hoc signed
+  /// program.
+  TomSecretsSigner? _signerOf(TomSecretsIdentity identity) {
+    if (identity.pod != null || identity.kind != 'exe') return null;
+    try {
+      return codeSigning.signerOf(identity.exe);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// **[D]** A lasting answer's pin: `signer` names [signer] (refused
+  /// without one), anything else as it is.
+  static Object? _resolvePin(Object? pin, Object? signer) {
+    if (pin != 'signer') return pin;
+    if (signer case {
+      'kind': final String kind,
+      'value': final String value,
+    } when tomSecretsSignerKinds.contains(kind)) {
+      return 'signer:$kind:$value';
+    }
+    throw ArgumentError('the program is not signed: no signer to pin');
+  }
 
   /// **[D]** On a server group member: the pinned state of each file a
   /// grant of [identity] may pin (its executable, script, `tsm run`'s
@@ -1191,6 +1236,15 @@ final class TomSecretsApprovals
     if (pin is TomSecretsPinOff) return true;
     // A pod's grant pins its image digest, not a file on this node.
     if (g.subject.startsWith('k8s ')) return true;
+    // A signer (protocol.md 7.3): any build its signer signed, the
+    // signature checked here; nothing recorded.
+    if (pin is TomSecretsPinSigner) {
+      return codeSigning.satisfies(
+        _pinnedFile(g.subject, identity),
+        pin.kind,
+        pin.value,
+      );
+    }
     if (relaxations.contains(TomSecretsDevelopmentRelaxation.tsmRunCommand) &&
         g.subject.startsWith('tsm-run ')) {
       return true;
@@ -1211,6 +1265,11 @@ final class TomSecretsApprovals
     if (groupPin != null && current != null && local != groupPin) {
       final byGroup = pin.check(recorded: groupPin, current: current);
       if (byGroup.accepted && byGroup.record == null) return true;
+    }
+    // The next version approved ahead (`grants.prepare`, protocol.md 7.3):
+    // recorded as the pin at its first request.
+    if (current != null && await _takeNext(g, identity, current)) {
+      return true;
     }
     final recorded = local ?? groupPin;
     if (recorded == null &&
@@ -1260,6 +1319,127 @@ final class TomSecretsApprovals
       return true;
     }
     return check.accepted;
+  }
+
+  /// **[D]** The next version approved ahead for [g] (`grants.prepare`,
+  /// protocol.md 7.3), this host's own (`nextPins`) or its approvers' in
+  /// its key file: when the program as it is now ([current]) is that
+  /// version (the whole state where the folder is pinned too, else the
+  /// file's hash), it becomes the grant's recorded pin, the host's own
+  /// entry goes, and it is audited (`next_version`). Whether it was.
+  Future<bool> _takeNext(
+    TomSecretsGrant g,
+    TomSecretsIdentity identity,
+    String current,
+  ) async {
+    final own = service.trust.nextPins[g.id];
+    final s = service;
+    final next =
+        own ??
+        (s is TomSecretsReleaseHost
+            ? (s as TomSecretsReleaseHost).hostKeysNextPin(g.id)
+            : null);
+    if (next == null) return false;
+    final matches = current.contains(' folder:')
+        ? next == current
+        : next.split(' folder:').first == current;
+    if (!matches) return false;
+    service.trust.pins[g.id] = current;
+    service.trust.nextPins.remove(g.id);
+    await service.writeTrust();
+    service.log.info('next_version_taken', {'grantId': g.id});
+    service.audit?.add(
+      TomSecretsAuditRecord(
+        time: service.now,
+        host: service.host,
+        identity: identity.toJson(),
+        refs: [
+          'program: ${_pinnedFile(g.subject, identity)}',
+          'state: $current',
+          'approved: ${own != null ? 'here' : 'key file'}',
+        ],
+        outcome: 'next_version',
+        grantId: g.id,
+      ),
+    );
+    return true;
+  }
+
+  /// **[D]** A pod's grant pinned to another image digest ([g], found by
+  /// `_imageChanged`), carried to the image the pod runs now: approved
+  /// ahead (`grants.prepare` with the digest, this host's or its key
+  /// file's), recorded before (an image pin taken), or named by an image
+  /// release statement (protocol.md 6.31) whose `previousHash` is the
+  /// grant's digest (or the image pin recorded). The new digest is
+  /// recorded as the grant's image pin and audited (`next_version` or
+  /// `release`). Whether it holds.
+  Future<bool> _takeImage(
+    TomSecretsGrant g,
+    TomSecretsIdentity identity,
+  ) async {
+    final pod = identity.pod;
+    final digest = pod?.imageDigest;
+    if (pod == null || digest == null) return false;
+    final granted = TomSecretsPodSubject.parse(g.subject)?.imageDigest;
+    if (granted == null) return false;
+    final recorded = service.trust.pins[g.id] ?? granted;
+    if (recorded == digest) return true;
+    final s = service;
+    final next =
+        service.trust.nextPins[g.id] ??
+        (s is TomSecretsReleaseHost
+            ? (s as TomSecretsReleaseHost).hostKeysNextPin(g.id)
+            : null);
+    String? release;
+    String? version;
+    String? releaseKey;
+    if (next != digest) {
+      final image = pod.image;
+      if (s is! TomSecretsReleaseHost || image == null) return false;
+      final repository = tomSecretsImageRepository(image);
+      final now = service.now;
+      final r = (s as TomSecretsReleaseHost).releases
+          .where(
+            (r) =>
+                !r.key.expiredAt(now) &&
+                r.carriesImage(
+                  repository: repository,
+                  recorded: recorded,
+                  current: digest,
+                ),
+          )
+          .firstOrNull;
+      if (r == null) return false;
+      release = r.id;
+      version = r.version;
+      releaseKey = r.key.keyId;
+    }
+    service.trust.pins[g.id] = digest;
+    service.trust.nextPins.remove(g.id);
+    await service.writeTrust();
+    service.log.info(release == null ? 'next_version_taken' : 'release_taken', {
+      'grantId': g.id,
+      'release': ?release,
+    });
+    service.audit?.add(
+      TomSecretsAuditRecord(
+        time: service.now,
+        host: service.host,
+        identity: identity.toJson(),
+        refs: [
+          'image: ${pod.image ?? ''}',
+          'digest: $digest',
+          if (release != null) ...[
+            'version: $version',
+            'release: $release',
+            'releaseKey: $releaseKey',
+          ],
+        ],
+        outcome: release == null ? 'next_version' : 'release',
+        grantId: g.id,
+      ),
+    );
+    return true;
   }
 
   /// **[D]** A pinned grant whose program changed, carried to the new
@@ -1387,7 +1567,17 @@ final class TomSecretsApprovals
       if (grant == null) {
         if (_imageChanged(identity, batch.items[i]) case final pinned?) {
           // A grant of its service account pinned to another image: the
-          // pod's image changed (K-A, protocol.md 7.3); refused, no prompt.
+          // pod's image changed (K-A, protocol.md 7.3). Approved ahead or
+          // named by an image release (6.31): it holds for the new image;
+          // else refused, no prompt.
+          if (pinned.allows &&
+              pinned.decision == 'allow' &&
+              pinned.unitHolds(identity) &&
+              await _takeImage(pinned, identity)) {
+            _lastUsed[pinned.id] = DateTime.now().toUtc();
+            decisions[i] = TomSecretsAccessAllowed(grantId: pinned.id);
+            continue;
+          }
           decisions[i] = TomSecretsAccessDenied('image', grantId: pinned.id);
           continue;
         }
@@ -1598,6 +1788,7 @@ final class TomSecretsApprovals
       passkey: passkey,
       passkeyCreate: passkeyCreate,
       pinned: _measuredPins(identity),
+      signer: _signerOf(identity),
     );
     _waiting[approvalId] = waiting;
     var limit = connected
@@ -2014,7 +2205,7 @@ final class TomSecretsApprovals
     // A pod's grant pins its image digest, never a file (K-A).
     final pin = identity.pod != null
         ? 'off'
-        : a.pin ??
+        : _resolvePin(a.pin, w.signer?.toJson()) ??
               (identity.kind == 'script' &&
                       !w.batch.relaxations.contains(
                         TomSecretsDevelopmentRelaxation.pins,
@@ -2034,7 +2225,7 @@ final class TomSecretsApprovals
         'pin': pin,
         if (a.unit && a.decision != 'never') 'unit': ?identity.unit,
       }, save: false);
-      if (pin != 'off') {
+      if (pin != 'off' && tomSecretsParseSignerPin(pin) == null) {
         final state = tomSecretsPinnedState(
           _pinnedFile(subject, identity),
           hashes,
@@ -2229,6 +2420,8 @@ final class TomSecretsApprovals
       // (K-A).
       final pin = identity.pod != null
           ? 'off'
+          : a.pin == 'signer'
+          ? _resolvePin('signer', request['signer'])
           : a.grantHost != null
           ? 'hash'
           : a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
@@ -2258,12 +2451,7 @@ final class TomSecretsApprovals
               )
               .firstOrNull;
           if (twin != null) {
-            pins.setPin(
-              '${twin['id']}',
-              pinState,
-              by: writer,
-              at: service.now,
-            );
+            pins.setPin('${twin['id']}', pinState, by: writer, at: service.now);
             continue;
           }
           final grant = await addGrant({
@@ -2274,12 +2462,7 @@ final class TomSecretsApprovals
             'pin': pin,
             if (a.unit) 'unit': ?identity.unit,
           }, into: group);
-          pins.setPin(
-            '${grant['id']}',
-            pinState,
-            by: writer,
-            at: service.now,
-          );
+          pins.setPin('${grant['id']}', pinState, by: writer, at: service.now);
           continue;
         }
         await addGrant({
@@ -2952,6 +3135,20 @@ final class TomSecretsApprovals
   /// Whether this host's pinned grant [g] still matches the program it
   /// pinned, as its subject names it; null for a grant without a pin, one
   /// not used yet (nothing recorded), or a `folder` grant.
+  /// The file a pinned grant of [subject] pins, as its subject names it:
+  /// `tsm run`'s command, `tsm get`'s caller, a script, the executable;
+  /// null for a folder grant or a subject naming no program.
+  String? grantFileOf(String subject) {
+    final programs = tomSecretsGrantPrograms(subject);
+    if (programs.isEmpty) return null;
+    return switch (subject.split(' ').first) {
+      'tsm-run' => programs.length >= 3 ? programs[2] : null,
+      'tsm-get' => programs.length >= 2 ? programs[programs.length - 2] : null,
+      'folder' => null,
+      _ => programs.last,
+    };
+  }
+
   bool? _pinHoldsNow(Map<String, Object?> g) {
     final pin = g['pin'];
     if (pin == null || pin == 'off') return null;
@@ -2962,17 +3159,7 @@ final class TomSecretsApprovals
             ? (s as TomSecretsGroupMemberHost).groupPin('${g['id']}')
             : null);
     if (recorded == null) return null;
-    final subject = g['subject'] as String? ?? '';
-    final programs = tomSecretsGrantPrograms(subject);
-    if (programs.isEmpty) return null;
-    // The file a pin names: `tsm run`'s command, `tsm get`'s caller, a
-    // script, the executable.
-    final file = switch (subject.split(' ').first) {
-      'tsm-run' => programs.length >= 3 ? programs[2] : null,
-      'tsm-get' => programs.length >= 2 ? programs[programs.length - 2] : null,
-      'folder' => null,
-      _ => programs.last,
-    };
+    final file = grantFileOf(g['subject'] as String? ?? '');
     if (file == null) return null;
     final current = tomSecretsPinnedState(
       file,

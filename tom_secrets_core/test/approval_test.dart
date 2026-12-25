@@ -601,4 +601,25 @@ void main() {
       },
     );
   });
+
+  test('[D] the next versions approved ahead travel with the trust; read '
+      'back without any, both pin maps can still be written', () {
+    final trust = TomSecretsTrust.create('demo-host');
+    trust.nextPins['g-1'] = 'a' * 64;
+    final back = TomSecretsTrust.fromJson(
+      jsonDecode(jsonEncode(trust.toJson())) as Map<String, Object?>,
+    );
+    expect(back.nextPins, {'g-1': 'a' * 64});
+    final bare = TomSecretsTrust.fromJson(
+      (jsonDecode(jsonEncode(TomSecretsTrust.create('demo-host').toJson()))
+            as Map<String, Object?>)
+        ..remove('pins'),
+    );
+    expect(bare.toJson().containsKey('nextPins'), isFalse);
+    bare
+      ..nextPins['g-2'] = 'b' * 64
+      ..pins['g-2'] = 'c' * 64
+      ..takeUp(back);
+    expect(bare.nextPins, {'g-1': 'a' * 64});
+  });
 }

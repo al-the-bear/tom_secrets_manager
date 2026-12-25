@@ -12,6 +12,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'code_signing.dart';
 import 'kubernetes.dart';
 
 /// What a process is, measured by the service (never what it says).
@@ -797,7 +798,14 @@ sealed class TomSecretsPin {
     {'relaxedUntil': final String until} => TomSecretsPinRelaxed(
       DateTime.parse(until).toUtc(),
     ),
-    _ => throw FormatException('a pin is hash, off or {relaxedUntil}: $value'),
+    final String s when tomSecretsParseSignerPin(s) != null =>
+      TomSecretsPinSigner(
+        tomSecretsParseSignerPin(s)!.$1,
+        tomSecretsParseSignerPin(s)!.$2,
+      ),
+    _ => throw FormatException(
+      'a pin is hash, off, signer:<kind>:<value> or {relaxedUntil}: $value',
+    ),
   };
 
   /// The protocol's `pin` value.
@@ -872,6 +880,31 @@ final class TomSecretsPinRelaxed extends TomSecretsPin {
     }
     return const TomSecretsPinCheck.changed();
   }
+}
+
+/// **[D]** A signer (protocol.md 7.3, 6.31): every build of the program
+/// signed by [kind] [value] holds; the service checks the signature itself
+/// ([TomSecretsCodeSigning]), never a recorded hash.
+final class TomSecretsPinSigner extends TomSecretsPin {
+  /// The signer [kind] [value].
+  const TomSecretsPinSigner(this.kind, this.value);
+
+  /// `macos-dr`, `authenticode` or `sigstore`.
+  final String kind;
+
+  /// The designated requirement, publisher, or identity and issuer.
+  final String value;
+
+  @override
+  Object toJson() => 'signer:$kind:$value';
+
+  /// Never by hash: the approvals check the signature.
+  @override
+  TomSecretsPinCheck check({
+    required String? recorded,
+    required String? current,
+    DateTime? now,
+  }) => const TomSecretsPinCheck.changed();
 }
 
 /// What a pin says about a file.

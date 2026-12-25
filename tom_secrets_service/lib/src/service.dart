@@ -37,6 +37,7 @@ import 'audit.dart';
 import 'audit_inbox.dart';
 import 'bootstrap.dart';
 import 'browser_automation.dart';
+import 'code_signing.dart';
 import 'connection.dart';
 import 'github_app.dart';
 import 'github_opener.dart';
@@ -71,7 +72,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.97.0';
+const String tomSecretsServiceVersion = '0.98.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -152,6 +153,7 @@ final class TomSecretsServiceConfig {
     this.agentPipe = TomSecretsRuntime.agentPipe,
     this.identityStore,
     this.identityKey,
+    this.codeSigning,
     this.windowsSystem,
     this.inApp = false,
     this.serverModeIdentityFile = false,
@@ -435,6 +437,10 @@ final class TomSecretsServiceConfig {
   /// directory's, and never rotated by the service (it can no longer write
   /// where the key is kept).
   final TomSecretsServiceIdentityKey? identityKey;
+
+  /// **[D]** How code signatures are read and checked for signer pins
+  /// (protocol.md 7.3); null: this platform's.
+  final TomSecretsCodeSigning? codeSigning;
 
   /// The user's `known_hosts`, read for the names of a destination in an
   /// agent prompt; null: none.
@@ -878,6 +884,8 @@ final class TomSecretsService
   Future<void> _syncSlotDevices() async {
     final primary = _vaults.primary;
     if (primary == null) return;
+    // A host reading the primary takes its release statements (6.31).
+    if (!serverMode) await _loadReleases();
     final unapproved = <String>[];
     final set = await tomSecretsSlotDeviceSet(
       TomSecretsDeviceRecords(primary.file).list(),
@@ -2538,7 +2546,10 @@ final class TomSecretsService
         (_) => unawaited(_auditTick()),
       );
     }
-    final approvals = _approvals = TomSecretsApprovals(this);
+    final approvals = _approvals = TomSecretsApprovals(
+      this,
+      codeSigning: config.codeSigning,
+    );
     await approvals.reload();
     // An in-app service leaves the links to a standalone service of the
     // user that runs beside it (protocol.md 6.7).
@@ -3031,6 +3042,10 @@ final class TomSecretsService
   @override
   List<TomSecretsRelease> get releases => _releases;
 
+  @override
+  String? hostKeysNextPin(String grantId) =>
+      serverMode ? _hostKeys?.nextPinOf(grantId) : null;
+
   /// Reads the group's release folder in its control location
   /// (`releases/<group>/`) and takes the statements its key file's release
   /// keys accept (protocol.md 6.31); a refused one is logged and audited
@@ -3038,20 +3053,41 @@ final class TomSecretsService
   /// statements at once. A folder that cannot be read keeps the
   /// statements taken.
   Future<void> _loadReleases() async {
-    final group = memberGroup;
-    final keys = TomSecretsReleaseKey.listOf(_hostKeys?.releaseKeys ?? []);
-    if (group == null || keys.isEmpty || hostKeysLocator == null) {
+    // Where this host's release keys and statements are (protocol.md
+    // 6.31): a group member's in its group key file and `releases/<group>/`
+    // of the control location; a server's in its key file and
+    // `releases/<host>/` there; any other host's in the primary
+    // (`.tom-secrets/release-keys`) and `releases/<host>/` beside it.
+    final primary = _vaults.primary;
+    final String? scope;
+    final List<Map<String, Object?>> entries;
+    final String? anchor;
+    if (serverMode) {
+      scope = memberGroup ?? config.host;
+      entries = _hostKeys?.releaseKeys ?? const [];
+      anchor = hostKeysLocator == null
+          ? null
+          : '${tomSecretsControlOfKeyFile(hostKeysLocator!)}/enroll.tsmx';
+    } else if (primary != null) {
+      scope = config.host;
+      entries = TomSecretsHostReleaseKeys(primary.file).of(config.host);
+      anchor = _primaryLocator.isEmpty ? null : _primaryLocator;
+    } else {
+      scope = null;
+      entries = const [];
+      anchor = null;
+    }
+    final keys = TomSecretsReleaseKey.listOf(entries);
+    if (scope == null || keys.isEmpty || anchor == null) {
       _releases = const [];
       _releaseTexts.clear();
       return;
     }
-    final anchor =
-        '${tomSecretsControlOfKeyFile(hostKeysLocator!)}/enroll.tsmx';
     final Map<String, String> files;
     try {
       files = await _vaults.opener.listBeside(
         anchor,
-        tomSecretsReleasesFolder(group),
+        tomSecretsReleasesFolder(scope),
       );
     } on Object catch (e) {
       log.info('releases_unreadable', {'error': e.runtimeType.toString()});
@@ -13114,6 +13150,121 @@ final class _AdminSession {
           'id': id,
           'grants': await approvals.listGrants(host as String?, filter),
         });
+      // [D] The release keys and statements this device sees (6.31).
+      case 'releaseKeys.list':
+        if (service.serverMode || service.isLocked) {
+          connection.sendError(
+            id,
+            service.isLocked ? 'locked' : 'denied',
+            'an unlocked approver lists the release keys',
+            {if (service.serverMode) 'reason': 'server_mode'},
+          );
+          return;
+        }
+        connection.send({
+          'op': 'releaseKeys',
+          'id': id,
+          ...await service.listReleaseKeys(),
+        });
+      // [D] The next version approved ahead (protocol.md 7.3).
+      case 'grants.prepare':
+        if (isTsm && !cli) return notAllowed();
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final next = m['hash'];
+        final host = m['host'];
+        final grantId = m['grantId'];
+        final program = m['program'];
+        if (next is! String ||
+            (host != null && host is! String) ||
+            (grantId != null && grantId is! String) ||
+            (program != null && program is! String) ||
+            (grantId == null && program == null)) {
+          return malformed(
+            'a preparation names its hash and a grant or program',
+          );
+        }
+        try {
+          final prepared = await service.prepareGrants(
+            host: host as String?,
+            grantId: grantId as String?,
+            program: program as String?,
+            next: next,
+          );
+          connection.send({'op': 'ok', 'id': id, 'grants': prepared});
+        } on ArgumentError catch (e) {
+          connection.sendError(id, 'malformed', '${e.message}', {
+            'reason': 'prepare',
+          });
+        }
+      // [D] Release keys and statements of a host outside a group
+      // (protocol.md 6.31).
+      case 'host.releaseKey.set' || 'host.release.publish':
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (service.serverMode) {
+          connection.sendError(id, 'denied', 'a server approves nothing', {
+            'reason': 'server_mode',
+          });
+          return;
+        }
+        final host = m['host'];
+        if (host is! String) return malformed('$op names a host');
+        if (!isApp && !await _passwordProven(id, op, m)) return;
+        try {
+          if (op == 'host.release.publish') {
+            final statement = m['release'];
+            if (statement is! Map) return malformed('the release');
+            final path = await service.publishHostRelease(
+              host,
+              statement.cast<String, Object?>(),
+            );
+            connection.send({'op': 'ok', 'id': id, 'path': path});
+            return;
+          }
+          final keyId = m['keyId'];
+          final key = m['key'];
+          final scope = m['scope'];
+          if (keyId is! String ||
+              (key != null && key is! Map) ||
+              (scope != null && scope is! Map)) {
+            return malformed('a release key names its keyId');
+          }
+          final programs = (scope as Map?)?['programs'];
+          final expires = scope?['expires'];
+          if ((programs != null && programs is! List) ||
+              (expires != null && DateTime.tryParse('$expires') == null)) {
+            return malformed('scope {programs, expires}');
+          }
+          final where = await service.setHostReleaseKey(
+            host,
+            keyId: keyId,
+            key: (key as Map?)?.cast<String, Object?>(),
+            programs: [for (final p in programs as List? ?? const []) '$p'],
+            expires: expires == null ? null : DateTime.parse('$expires'),
+            remove: m['remove'] == true,
+          );
+          connection.send({'op': 'ok', 'id': id, 'where': where});
+        } on TomSecretsReleaseException catch (e) {
+          connection.sendError(
+            id,
+            op == 'host.release.publish' ? 'denied' : 'malformed',
+            e.message,
+            {
+              'reason': op == 'host.release.publish'
+                  ? (e.reason.startsWith('release_')
+                        ? e.reason
+                        : 'release_${e.reason}')
+                  : 'release',
+            },
+          );
+        } on ArgumentError catch (e) {
+          malformed('${e.message}');
+        }
       case 'grants.revokeMany' || 'grants.update':
         if (isTsm && !cli) return notAllowed();
         final listed = m['grants'];
@@ -16677,6 +16828,10 @@ final class _AdminSession {
           'grants.revoke' ||
           'grants.revokeMany' ||
           'grants.update' ||
+          'grants.prepare' ||
+          'releaseKeys.list' ||
+          'host.releaseKey.set' ||
+          'host.release.publish' ||
           'device.label' ||
           'approvers.cliSwitch' ||
           'audit.query' ||

@@ -24,7 +24,10 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
+import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+
+import 'server_groups.dart' show tomSecretsProductChild;
 
 /// The folder of a group's release statements in its control location.
 String tomSecretsReleasesFolder(String group) => 'releases/$group';
@@ -228,6 +231,38 @@ final class TomSecretsRelease {
   /// When it was released.
   DateTime get released => DateTime.parse(json['released']! as String);
 
+  /// **[D]** An image release (platform `oci`): its program is the image
+  /// repository, its hashes image digests (`sha256:<hex>`).
+  bool get isImage => platform == tomSecretsImagePlatform;
+
+  /// **[D]** An image release's further digests of the same build (the
+  /// per-platform manifests of an index), beside [hash].
+  List<String> get images => [
+    for (final d in json['images'] as List? ?? const []) '$d',
+  ];
+
+  /// **[D]** Whether this image release carries a pod grant pinned to the
+  /// image digest [recorded] over to [current], for a container of the
+  /// image repository [repository] (protocol.md 6.31): the repository its
+  /// program (or matched by it) and covered by its key's scope, its
+  /// `previousHash` (when named) [recorded], and [current] its `hash` or
+  /// one of its `images`.
+  bool carriesImage({
+    required String repository,
+    required String recorded,
+    required String current,
+  }) {
+    if (!isImage) return false;
+    if (!key.covers(repository)) return false;
+    if (program != repository &&
+        !tomSecretsProgramMatches(program, repository)) {
+      return false;
+    }
+    final previous = previousHash;
+    if (previous != null && previous != recorded) return false;
+    return current == hash || images.contains(current);
+  }
+
   /// Whether it carries a pin recorded as [recorded] over to [current], for
   /// the program at [path] on [platform]: the program and platform its own
   /// and covered by its key's scope, its `previousHash` (when named) the
@@ -282,10 +317,27 @@ final class TomSecretsRelease {
     if (json['previousHash'] != null && json['previousHash'] is! String) {
       throw const TomSecretsReleaseException('format', 'previousHash');
     }
-    if (!RegExp(
-      r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$',
-    ).hasMatch(json['hash']! as String)) {
+    // An image release names image digests, a program release pinned
+    // states (protocol.md 7.3).
+    final image = json['platform'] == tomSecretsImagePlatform;
+    final state = image
+        ? tomSecretsImageDigestPattern
+        : RegExp(r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$');
+    if (!state.hasMatch(json['hash']! as String)) {
       throw const TomSecretsReleaseException('format', 'hash');
+    }
+    if (json['previousHash'] case final String previous
+        when !state.hasMatch(previous)) {
+      throw const TomSecretsReleaseException('format', 'previousHash');
+    }
+    final images = json['images'];
+    if (images != null &&
+        (!image ||
+            images is! List ||
+            images.any(
+              (d) => d is! String || !tomSecretsImageDigestPattern.hasMatch(d),
+            ))) {
+      throw const TomSecretsReleaseException('format', 'images');
     }
     final released = DateTime.tryParse(json['released']! as String);
     if (released == null) {
@@ -351,9 +403,11 @@ final class TomSecretsRelease {
     required String hash,
     String? previousHash,
     String? scope,
+    List<String> images = const [],
     required DateTime released,
   }) => tomSecretsSignWorkload(releaseKey, TomSecretsWorkloadLabels.release, {
     'id': id,
+    if (images.isNotEmpty) 'images': images,
     'scope': ?scope,
     'program': program,
     'platform': platform,
@@ -396,5 +450,99 @@ final class TomSecretsRelease {
     return taken.length > tomSecretsReleasesKept
         ? taken.sublist(0, tomSecretsReleasesKept)
         : taken;
+  }
+}
+
+/// **[D]** The platform of an image release (protocol.md 6.31).
+const String tomSecretsImagePlatform = 'oci';
+
+/// **[D]** An image digest as an image release names it.
+final tomSecretsImageDigestPattern = RegExp(r'^sha256:[0-9a-f]{64}$');
+
+/// **[D]** The repository of the image reference [image]
+/// (`ghcr.io/acme/web-api:2.4.1`, `...@sha256:<hex>`): without its digest
+/// and tag.
+String tomSecretsImageRepository(String image) {
+  var repo = image;
+  final at = repo.indexOf('@');
+  if (at >= 0) repo = repo.substring(0, at);
+  final slash = repo.lastIndexOf('/');
+  final colon = repo.lastIndexOf(':');
+  if (colon > slash) repo = repo.substring(0, colon);
+  return repo;
+}
+
+/// **[D]** The primary's group of release keys for hosts that are no
+/// server group member and no server with a key file (protocol.md 6.31):
+/// `.tom-secrets/release-keys`, one entry per host.
+const String tomSecretsReleaseKeysGroup = 'release-keys';
+
+const _releaseKeys = KdbxKey('tsm.releaseKeys');
+
+/// **[D]** The release keys of hosts kept in the primary vault [file]
+/// (`.tom-secrets/release-keys`): a desktop or a host whose grants live in
+/// `tsm.grants/<host>`; its statements lie beside the primary in
+/// `releases/<host>/` (protocol.md 6.31).
+final class TomSecretsHostReleaseKeys {
+  /// The release keys of [file].
+  TomSecretsHostReleaseKeys(this.file);
+
+  /// The primary vault.
+  final KdbxFile file;
+
+  /// The release keys of [host] (each `{keyId, key, scope, added?,
+  /// addedBy?}`, as a group key file's `releaseKeys`).
+  List<Map<String, Object?>> of(String host) {
+    final entry = tomSecretsProductChild(
+      file,
+      tomSecretsReleaseKeysGroup,
+    )?.entries.where((e) => e.label == host).firstOrNull;
+    final text = entry?.getString(_releaseKeys)?.getText();
+    if (text == null) return const [];
+    try {
+      return [
+        for (final e in jsonDecode(text) as List)
+          (e as Map).cast<String, Object?>(),
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  /// The hosts with release keys.
+  List<String> hosts() => [
+    for (final e
+        in tomSecretsProductChild(file, tomSecretsReleaseKeysGroup)?.entries ??
+            const <KdbxEntry>[])
+      ?e.label,
+  ];
+
+  /// [host]'s keys with [entry] added (replacing one of its `keyId`), or
+  /// with [removeKeyId] removed.
+  void set(String host, {Map<String, Object?>? entry, String? removeKeyId}) {
+    final keys = [
+      for (final k in of(host))
+        if (k['keyId'] != (entry?['keyId'] ?? removeKeyId)) k,
+      ?entry,
+    ];
+    final group = tomSecretsProductChild(
+      file,
+      tomSecretsReleaseKeysGroup,
+      create: true,
+    )!;
+    var found = group.entries.where((e) => e.label == host).firstOrNull;
+    if (keys.isEmpty) {
+      if (found != null) file.deletePermanently(found);
+      return;
+    }
+    if (found == null) {
+      found = KdbxEntry.create(file, group);
+      group.addEntry(found);
+      found.label = host;
+    }
+    final target = found;
+    target.modify(
+      () => target.setString(_releaseKeys, PlainValue(jsonEncode(keys))),
+    );
   }
 }

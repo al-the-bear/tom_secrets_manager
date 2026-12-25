@@ -558,6 +558,20 @@ records, its approvers' public keys and the configuration of its vaults
   (`group.pin.set` writes one by hand). On the approvers, `audit.hosts`
   names a member replaced as cattle (`replacedBy`, no lag alert) and the
   member that replaced it (`replaces`).
+- **Updates without a prompt** (protocol.md 6.31, 7.3):
+  - a signer pin (`signer:macos-dr:<requirement>`) holds for any build its
+    signer signed, checked with Security.framework at each request
+    (`TomSecretsCodeSigning`; `codeSigning` in the configuration lets a
+    test replace it); a prompt names a validly signed program's `signer`,
+    and an answer with `pin` `signer` writes it;
+  - `grants.prepare` keeps the next version approved ahead (`nextPins` in
+    the trust material, or `pins[].next` in a server's or group's key
+    file), taken at its first request and audited `next_version`;
+  - a host outside a group takes release statements from
+    `releases/<host>/` (beside the primary, or a server's control
+    location) under its release keys (the primary's
+    `.tom-secrets/release-keys`, or a server's key file); an image release
+    carries a pod's grant pinned to an image digest to the new digest.
 - **Enrollment** (protocol.md 6.27) sets a machine up as a group member
   without a person logging in to pair it: `tsm enroll --request` writes a
   request an approver admits (E2), or `tsm start` with an enrollment

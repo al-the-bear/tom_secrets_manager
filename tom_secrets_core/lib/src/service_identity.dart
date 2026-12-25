@@ -127,6 +127,7 @@ Future<Map<String, Object?>> tomSecretsIdentityHelperAnswer(
             hash: s['hash']! as String,
             previousHash: s['previousHash'] as String?,
             scope: s['scope'] as String?,
+            images: [for (final d in s['images'] as List? ?? const []) '$d'],
             released: DateTime.parse(s['released']! as String),
           ),
         };

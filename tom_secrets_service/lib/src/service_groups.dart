@@ -1266,6 +1266,320 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return path;
   }
 
+  /// **[D]** `host.releaseKey.set` (protocol.md 6.31): a release key for
+  /// a host that is no server group member, kept where the host reads it:
+  /// a server's key file (`releaseKeys`), else the primary
+  /// (`.tom-secrets/release-keys`). [keyId], [key], [programs], [expires]
+  /// and [remove] as for a group. Answers where it was written (`key file`
+  /// or `primary`). Throws [TomSecretsReleaseException] for a key that
+  /// cannot be, [ArgumentError] for a group member.
+  Future<String> setHostReleaseKey(
+    String host, {
+    required String keyId,
+    Map<String, Object?>? key,
+    List<String> programs = const [],
+    DateTime? expires,
+    bool remove = false,
+  }) async {
+    final primary = _vaults.primary;
+    if (primary == null) throw StateError('locked');
+    if (_groupOfServer(host) != null) {
+      throw ArgumentError.value(
+        host,
+        'host',
+        'a group member takes its group\'s release keys',
+      );
+    }
+    Map<String, Object?>? entry;
+    if (!remove) {
+      if (key == null) {
+        throw const TomSecretsReleaseException(
+          'format',
+          'a release key names its public key',
+        );
+      }
+      entry = TomSecretsReleaseKey.fromJson({
+        'keyId': keyId,
+        'key': key,
+        'scope': {
+          'programs': programs,
+          'expires': ?expires?.toUtc().toIso8601String(),
+        },
+        'added': now.toUtc().toIso8601String(),
+        'addedBy': trust.device,
+      }).toJson();
+    }
+    final String where;
+    if (isServerHost(host)) {
+      await updateServerKeys(
+        host,
+        (k) async => remove
+            ? k.withReleaseKey(removeKeyId: keyId)
+            : k.withReleaseKey(entry: entry),
+      );
+      where = 'key file';
+    } else {
+      TomSecretsHostReleaseKeys(
+        primary.file,
+      ).set(host, entry: entry, removeKeyId: remove ? keyId : null);
+      await savePrimary();
+      if (host == config.host) await _loadReleases();
+      where = 'primary';
+    }
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'host: $host',
+          'releaseKey: $keyId',
+          for (final p in programs) 'program: $p',
+        ],
+        outcome: remove ? 'release_key_removed' : 'release_key',
+      ),
+    );
+    log.info('host_release_key', {
+      'host': host,
+      'keyId': keyId,
+      'removed': remove,
+      'where': where,
+    });
+    return where;
+  }
+
+  /// **[D]** The release keys of [host] (no group member): its key file's
+  /// for a server, else the primary's.
+  Future<List<TomSecretsReleaseKey>> hostReleaseKeys(String host) async {
+    final primary = _vaults.primary;
+    if (primary == null) throw StateError('locked');
+    return TomSecretsReleaseKey.listOf(
+      isServerHost(host)
+          ? (await _readHostKeysOf(host))?.keys.releaseKeys ?? const []
+          : TomSecretsHostReleaseKeys(primary.file).of(host),
+    );
+  }
+
+  /// **[D]** `host.release.publish` (protocol.md 6.31): the statement
+  /// checked against [host]'s release keys and written to
+  /// `releases/<host>/<id>.json`, in a server's control location or beside
+  /// the primary. Answers its path.
+  Future<String> publishHostRelease(
+    String host,
+    Map<String, Object?> statement,
+  ) async {
+    final keys = await hostReleaseKeys(host);
+    final release = await TomSecretsRelease.accept(statement, keys, now: now);
+    if (!RegExp(r'^[A-Za-z0-9._-]{1,128}$').hasMatch(release.id)) {
+      throw const TomSecretsReleaseException(
+        'format',
+        'a release id is letters, digits, ".", "_" and "-"',
+      );
+    }
+    final path = tomSecretsReleaseFilePath(host, release.id);
+    final root = isServerHost(host) ? _controlRootOf(host) : null;
+    final existing = await _vaults.listBesidePrimary(
+      tomSecretsReleasesFolder(host),
+      root: root,
+    );
+    await _serial(
+      () => _vaults.writeBesidePrimaryOver(
+        path,
+        Uint8List.fromList(utf8.encode('${jsonEncode(statement)}\n')),
+        baseRevision: existing[path],
+        root: root,
+      ),
+    );
+    if (host == config.host) await _loadReleases();
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'host: $host',
+          'program: ${release.program}',
+          'version: ${release.version}',
+          'release: ${release.id}',
+          'releaseKey: ${release.key.keyId}',
+        ],
+        outcome: 'release_published',
+      ),
+    );
+    log.info('host_release_published', {'host': host, 'release': release.id});
+    return path;
+  }
+
+  /// **[D]** `releaseKeys.list` (protocol.md 6.31): every release key this
+  /// device can read — of its server groups (their key files), of servers
+  /// (their key files) and of hosts kept in the primary — and the
+  /// statements of the last [days] days: those published from this device
+  /// (its audit's `release_published`) and those taken (`release` records
+  /// of the hosts' audits it holds, and its own).
+  Future<Map<String, Object?>> listReleaseKeys({int days = 90}) async {
+    final primary = _vaults.primary;
+    if (primary == null) throw StateError('locked');
+    Map<String, Object?> key(TomSecretsReleaseKey k) => {
+      'keyId': k.keyId,
+      'programs': k.programs,
+      'expires': ?k.expires?.toIso8601String(),
+      'addedBy': ?k.addedBy,
+      'added': ?k.added?.toIso8601String(),
+    };
+    final keys = <Map<String, Object?>>[];
+    for (final g in _groups().list()) {
+      try {
+        final held = await _readGroupKeysOf(g.group);
+        for (final k in TomSecretsReleaseKey.listOf(
+          held?.keys.releaseKeys ?? const [],
+        )) {
+          keys.add({'group': g.group, ...key(k)});
+        }
+      } on Object {
+        continue;
+      }
+    }
+    final inPrimary = TomSecretsHostReleaseKeys(primary.file);
+    final hosts = {
+      ...inPrimary.hosts(),
+      for (final r in TomSecretsDeviceRecords(primary.file).list())
+        if (r.serverMode && r.group == null && !r.isRevoked) r.device,
+    };
+    for (final host in hosts.toList()..sort()) {
+      try {
+        for (final k in await hostReleaseKeys(host)) {
+          keys.add({'host': host, ...key(k)});
+        }
+      } on Object {
+        continue;
+      }
+    }
+    final from = now.subtract(Duration(days: days));
+    Map<String, Object?> statement(
+      TomSecretsAuditRecord r, {
+      required String host,
+    }) {
+      String? ref(String name) => [
+        for (final x in r.refs)
+          if (x.startsWith('$name: ')) x.substring(name.length + 2),
+      ].firstOrNull;
+      return {
+        'host': host,
+        'time': r.time.toUtc().toIso8601String(),
+        'release': ?ref('release'),
+        'version': ?ref('version'),
+        'releaseKey': ?ref('releaseKey'),
+        'program': ?(ref('program') ?? ref('image')),
+        'group': ?ref('group'),
+        'target': ?ref('host'),
+        'grantId': ?r.grantId,
+      };
+    }
+
+    final published = <Map<String, Object?>>[];
+    final taken = <Map<String, Object?>>[];
+    for (final r in await audit?.query(from: from, to: now) ?? const []) {
+      if (r.outcome == 'release_published') {
+        published.add(statement(r, host: config.host));
+      } else if (r.outcome == 'release') {
+        taken.add(statement(r, host: config.host));
+      }
+    }
+    final inbox = _auditInbox;
+    if (inbox != null) {
+      for (final host in await inbox.hosts()) {
+        for (final e in await inbox.query(
+          host,
+          from: from,
+          to: now,
+          outcome: 'release',
+        )) {
+          taken.add(statement(e.record, host: host));
+        }
+      }
+    }
+    int newest(Map<String, Object?> a, Map<String, Object?> b) =>
+        '${b['time']}'.compareTo('${a['time']}');
+    return {
+      'keys': keys,
+      'published': published..sort(newest),
+      'taken': taken..sort(newest),
+    };
+  }
+
+  /// **[D]** `grants.prepare` (protocol.md 7.3): the next version [next]
+  /// (a pinned state, or an image digest for a pod's grant) approved ahead
+  /// for the pinned grants of [host] the [grantId] names, or (without it)
+  /// those whose pinned file is [program]. This host's own: kept in its
+  /// trust material (`nextPins`); a server's or a group's: written into
+  /// its key file (`pins[].next`), which the member reads. Another host
+  /// keeps its own pins: refused (`ArgumentError`). Answers the grants
+  /// prepared.
+  Future<List<String>> prepareGrants({
+    String? host,
+    String? grantId,
+    String? program,
+    required String next,
+  }) async {
+    final approvals = _approvals;
+    if (approvals == null || isLocked) throw StateError('locked');
+    final target = host ?? config.host;
+    final image = tomSecretsImageDigestPattern.hasMatch(next);
+    if (!image && !tomSecretsGroupPinPattern.hasMatch(next)) {
+      throw ArgumentError.value(next, 'hash', 'no pinned state or digest');
+    }
+    bool wanted(Map<String, Object?> g) {
+      if (grantId != null) return g['id'] == grantId;
+      if (program == null) return false;
+      return approvals.grantFileOf('${g['subject']}') == program;
+    }
+
+    final ids = <String>[];
+    if (target == config.host && !serverMode) {
+      for (final g in approvals.grants) {
+        if (g.object['host'] != config.host || !wanted(g.object)) continue;
+        trust.nextPins[g.id] = next;
+        ids.add(g.id);
+      }
+      if (ids.isNotEmpty) await writeTrust();
+    } else if (isServerHost(target) || _groupOfServer(target) != null) {
+      await changeServerGrants(target, (store) async {
+        final hostKeys = store as TomSecretsHostKeysGrants;
+        for (final g in store.read(
+          hostKeys.keys.host,
+          TomSecretsSignedKind.grant,
+        )) {
+          if (!wanted(g)) continue;
+          hostKeys.setNextPin('${g['id']}', next, by: trust.device, at: now);
+          ids.add('${g['id']}');
+        }
+      });
+    } else {
+      throw ArgumentError.value(
+        target,
+        'host',
+        'it keeps its own pins: prepare it on that host',
+      );
+    }
+    if (ids.isNotEmpty) {
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'admin'},
+          refs: [
+            'host: $target',
+            for (final id in ids) 'grant: $id',
+            'next: $next',
+          ],
+          outcome: 'next_version_prepared',
+        ),
+      );
+    }
+    log.info('grants_prepared', {'host': target, 'grants': ids.length});
+    return ids;
+  }
+
   /// **[D]** Members as cattle (protocol.md 6.28): of each group whose key
   /// file this device reads, a member a policy admitted (removed, or still
   /// listed but silent) and the active member a policy admitted after its

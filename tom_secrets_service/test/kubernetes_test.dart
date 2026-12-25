@@ -16,6 +16,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart'
+    show TomSecretsApproverKey, TomSecretsRelease;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
@@ -25,6 +27,7 @@ final _api = '0f' * 32;
 final _proxy = '1e' * 32;
 final _digestA = 'sha256:${'a1' * 32}';
 final _digestB = 'sha256:${'b2' * 32}';
+final _digestC = 'sha256:${'c3' * 32}';
 const _hashA =
     'c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3';
 const _hashB =
@@ -544,6 +547,96 @@ void main() {
         records.cast<Map>().where((r) => r['outcome'] == 'denied:image'),
         hasLength(1),
       );
+    });
+
+    test('[D] an image release statement of the host\'s release key '
+        'carries the pinned grant to the new digest; an image approved '
+        'ahead (grants.prepare) too; any other still refused (protocol.md '
+        '6.31, 7.3)', () async {
+      await start();
+      await allow('k8s demo/web/web-api image $_digestA');
+      final grantId =
+          (((await admin.request('grants.list'))['grants']! as List)
+                  .cast<Map>()
+                  .single)['id']!
+              as String;
+      peer.pod = _pod(digest: _digestB);
+      await expectLater(
+        (await client()).get('team/Api/Token'),
+        deniedFor('image'),
+      );
+      // The pipeline's release key, registered for this host (the primary,
+      // `.tom-secrets/release-keys`).
+      final pipeline = await TomSecretsApproverKey.fromSeeds(
+        List.filled(32, 31),
+        List.filled(32, 32),
+      );
+      final set = await admin.request('host.releaseKey.set', {
+        'host': 'demo-host',
+        'keyId': pipeline.keyId,
+        'key': pipeline.publicKey.toJson(),
+        'scope': {
+          'programs': ['registry.example/**'],
+        },
+      });
+      expect(set['where'], 'primary');
+      Future<Map<String, Object?>> image(String previous, String digest) =>
+          TomSecretsRelease.sign(
+            pipeline,
+            id: 'web-api-${digest.substring(7, 11)}',
+            program: 'registry.example/web-api',
+            platform: 'oci',
+            version: '1.5',
+            previousHash: previous,
+            hash: digest,
+            released: DateTime.now().toUtc().subtract(
+              const Duration(minutes: 1),
+            ),
+          );
+      // A statement from another digest does not carry it.
+      await admin.request('host.release.publish', {
+        'host': 'demo-host',
+        'release': await image(_digestC, _digestB),
+      });
+      await expectLater(
+        (await client()).get('team/Api/Token'),
+        deniedFor('image'),
+      );
+      await admin.request('host.release.publish', {
+        'host': 'demo-host',
+        'release': await image(_digestA, _digestB),
+      });
+      expect(
+        (await (await client()).get('team/Api/Token')).text,
+        'demo-api-token',
+      );
+      // Approved ahead: the next image, before the deploy.
+      final prepared = await admin.request('grants.prepare', {
+        'grantId': grantId,
+        'hash': _digestC,
+      });
+      expect(prepared['grants'], [grantId]);
+      peer.pod = _pod(digest: _digestC);
+      expect(
+        (await (await client()).get('team/Api/Token')).text,
+        'demo-api-token',
+      );
+      // A digest no statement or preparation names: refused.
+      peer.pod = _pod(digest: 'sha256:${'d4' * 32}');
+      await expectLater(
+        (await client()).get('team/Api/Token'),
+        deniedFor('image'),
+      );
+      final records =
+          (((await admin.request('audit.query', {
+                        'from': DateTime.utc(2000).toIso8601String(),
+                        'to': DateTime.utc(2100).toIso8601String(),
+                      }))['records']!
+                      as List)
+                  .cast<Map>())
+              .map((r) => r['outcome'])
+              .toList();
+      expect(records, containsAll(['release', 'next_version']));
     });
 
     test('a secret its grant does not cover prompts, naming the pod; the '

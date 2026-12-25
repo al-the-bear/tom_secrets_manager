@@ -12,6 +12,8 @@ import 'dart:convert';
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+import 'support/vaults.dart';
+
 void main() {
   late TomSecretsApproverKey pipeline;
   late TomSecretsApproverKey other;
@@ -282,5 +284,109 @@ void main() {
       await tomSecretsIdentityHelperAnswer({'op': 'release.sign'}),
       contains('error'),
     );
+  });
+
+  test('[D] an image release: digests for hashes, the repository for the '
+      'program; it carries a pod\'s digest pin to the new digest', () async {
+    final a = 'sha256:${'a1' * 32}';
+    final b = 'sha256:${'b2' * 32}';
+    final arm = 'sha256:${'c3' * 32}';
+    final key = keyOf(pipeline, programs: const ['registry.example/**']);
+    final json = await TomSecretsRelease.sign(
+      pipeline,
+      id: 'web-api-1-5',
+      program: 'registry.example/web-api',
+      platform: 'oci',
+      version: '1.5',
+      previousHash: a,
+      hash: b,
+      images: [arm],
+      released: now.subtract(const Duration(minutes: 1)),
+    );
+    final r = await TomSecretsRelease.accept(json, [key], now: now);
+    expect(r.isImage, isTrue);
+    expect(r.images, [arm]);
+    for (final current in [b, arm]) {
+      expect(
+        r.carriesImage(
+          repository: 'registry.example/web-api',
+          recorded: a,
+          current: current,
+        ),
+        isTrue,
+      );
+    }
+    expect(
+      r.carriesImage(
+        repository: 'registry.example/web-api',
+        recorded: b,
+        current: arm,
+      ),
+      isFalse,
+      reason: 'another previous digest',
+    );
+    expect(
+      r.carriesImage(
+        repository: 'registry.example/other',
+        recorded: a,
+        current: b,
+      ),
+      isFalse,
+    );
+    // A program release never carries an image, nor the reverse.
+    expect(
+      r.carries(path: '/x', platform: 'oci', recorded: a, current: b),
+      isFalse,
+    );
+    // A program's state in an image release, or images on a program's, is
+    // malformed.
+    for (final bad in [
+      {...json, 'hash': 'a' * 64},
+      {...json, 'platform': 'linux-x64'},
+      {
+        ...json,
+        'images': ['sha256:short'],
+      },
+    ]) {
+      await expectLater(
+        TomSecretsRelease.accept(bad, [key], now: now),
+        throwsA(isA<TomSecretsReleaseException>()),
+      );
+    }
+    expect(
+      tomSecretsImageRepository('registry.example:5000/acme/web-api:1.5'),
+      'registry.example:5000/acme/web-api',
+    );
+    expect(
+      tomSecretsImageRepository('ghcr.io/acme/web-api@$b'),
+      'ghcr.io/acme/web-api',
+    );
+  });
+
+  test('[D] a host\'s release keys in the primary, and a key file\'s next '
+      'versions', () {
+    final file = DemoVault().file;
+    final keys = TomSecretsHostReleaseKeys(file);
+    expect(keys.of('demo-host'), isEmpty);
+    final entry = keyOf(pipeline).toJson();
+    keys.set('demo-host', entry: entry);
+    expect(keys.of('demo-host').single['keyId'], pipeline.keyId);
+    expect(keys.hosts(), ['demo-host']);
+    keys.set('demo-host', removeKeyId: pipeline.keyId);
+    expect(keys.of('demo-host'), isEmpty);
+    expect(keys.hosts(), isEmpty);
+
+    final at = DateTime.utc(2026, 12, 25);
+    var group = TomSecretsHostKeys.group(
+      'web-api',
+    ).withPin('g-1', v1, by: 'mbp', at: at);
+    group = group.withNextPin('g-1', v2, by: 'mbp', at: at);
+    expect(group.pinOf('g-1'), v1, reason: 'the pin kept');
+    expect(group.nextPinOf('g-1'), v2);
+    final server = TomSecretsHostKeysGrants(TomSecretsHostKeys(host: 'srv'))
+      ..setNextPin('g-9', v2, by: 'mbp', at: at);
+    expect(server.changed, isTrue);
+    expect(server.keys.nextPinOf('g-9'), v2);
+    expect(server.keys.pinOf('g-9'), isNull);
   });
 }

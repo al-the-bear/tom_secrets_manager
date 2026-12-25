@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.98.0
+
+- **[D]** Signer grants (protocol.md 6.31, 7.3): `pin`
+  `signer:<kind>:<value>`, checked by the service itself
+  (`TomSecretsCodeSigning`; on macOS `macos-dr` through Security.framework,
+  `SecStaticCodeCheckValidity`); a prompt names a validly signed program's
+  `signer`, an answer with `pin` `signer` writes it (also for a group,
+  from a member's published request). `authenticode` and `sigstore` never
+  hold yet.
+- **[D]** Image release statements carry a pod's grant pinned to an image
+  digest to the new digest (audited `release`).
+- **[D]** Release statements for hosts outside a group: a server's key
+  file and control location, else the primary and `releases/<host>/`
+  beside it; `host.releaseKey.set`, `host.release.publish`,
+  `releaseKeys.list`.
+- **[D]** `grants.prepare`: the next version approved ahead (this host's
+  trust, or a server's or group's key file), taken at its first request
+  and audited `next_version`; for a pod's grant, its next image digest.
+
 ## 0.97.0
 
 - **[D]** Members as cattle (protocol.md 6.28, 6.31): a group grant's pin

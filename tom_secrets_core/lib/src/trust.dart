@@ -207,10 +207,12 @@ final class TomSecretsTrust {
     Uint8List? previousLinkSeeds,
     this.previousLinkUntil,
     Map<String, String>? pins,
+    Map<String, String>? nextPins,
     Map<String, TomSecretsClientTokenRecord>? clientTokens,
     Uint8List? slotSecret,
     this.slotKeySince,
   }) : pins = pins ?? {},
+       nextPins = nextPins ?? {},
        _slotSecret = slotSecret,
        clientTokens = clientTokens ?? {},
        _approverSeeds = approverSeeds,
@@ -240,6 +242,9 @@ final class TomSecretsTrust {
     pins
       ..clear()
       ..addAll(other.pins);
+    nextPins
+      ..clear()
+      ..addAll(other.nextPins);
     clientTokens
       ..clear()
       ..addAll(other.clientTokens);
@@ -268,40 +273,44 @@ final class TomSecretsTrust {
   }
 
   /// From the stored JSON.
-  factory TomSecretsTrust.fromJson(Map<String, Object?> json) =>
-      TomSecretsTrust._(
-        device: json['device']! as String,
-        approverSeeds: _b64(json['approverSeeds']),
-        linkSeeds: _b64(json['linkSeeds']),
-        auditKey: _b64(json['auditKey']),
-        approvers: [
-          for (final a in (json['approvers'] as List?) ?? const [])
-            TomSecretsRecordedApprover.fromJson((a as Map).cast()),
-        ],
-        hosts: [
-          for (final h in (json['hosts'] as List?) ?? const [])
-            TomSecretsRecordedHost.fromJson((h as Map).cast()),
-        ],
-        cliApprovals: json['cliApprovals'] == true,
-        approverKeySince: _time(json['approverKeySince']),
-        linkKeySince: _time(json['linkKeySince']),
-        previousLinkSeeds: json['previousLinkSeeds'] == null
-            ? null
-            : _b64(json['previousLinkSeeds']),
-        previousLinkUntil: _time(json['previousLinkUntil']),
-        pins: ((json['pins'] as Map?) ?? const {}).cast<String, String>(),
-        clientTokens: {
-          for (final MapEntry(:key, :value)
-              in ((json['clientTokens'] as Map?) ?? const {}).entries)
-            key as String: TomSecretsClientTokenRecord.fromJson(
-              (value as Map).cast(),
-            ),
-        },
-        slotSecret: json['slotSecret'] == null
-            ? null
-            : _b64(json['slotSecret']),
-        slotKeySince: _time(json['slotKeySince']),
-      );
+  factory TomSecretsTrust.fromJson(
+    Map<String, Object?> json,
+  ) => TomSecretsTrust._(
+    device: json['device']! as String,
+    approverSeeds: _b64(json['approverSeeds']),
+    linkSeeds: _b64(json['linkSeeds']),
+    auditKey: _b64(json['auditKey']),
+    approvers: [
+      for (final a in (json['approvers'] as List?) ?? const [])
+        TomSecretsRecordedApprover.fromJson((a as Map).cast()),
+    ],
+    hosts: [
+      for (final h in (json['hosts'] as List?) ?? const [])
+        TomSecretsRecordedHost.fromJson((h as Map).cast()),
+    ],
+    cliApprovals: json['cliApprovals'] == true,
+    approverKeySince: _time(json['approverKeySince']),
+    linkKeySince: _time(json['linkKeySince']),
+    previousLinkSeeds: json['previousLinkSeeds'] == null
+        ? null
+        : _b64(json['previousLinkSeeds']),
+    previousLinkUntil: _time(json['previousLinkUntil']),
+    // Kept as maps of their own: an absent member (`nextPins` is left
+    // out while empty) must not leave an unmodifiable constant behind.
+    pins: Map.of(((json['pins'] as Map?) ?? const {}).cast<String, String>()),
+    nextPins: Map.of(
+      ((json['nextPins'] as Map?) ?? const {}).cast<String, String>(),
+    ),
+    clientTokens: {
+      for (final MapEntry(:key, :value)
+          in ((json['clientTokens'] as Map?) ?? const {}).entries)
+        key as String: TomSecretsClientTokenRecord.fromJson(
+          (value as Map).cast(),
+        ),
+    },
+    slotSecret: json['slotSecret'] == null ? null : _b64(json['slotSecret']),
+    slotKeySince: _time(json['slotKeySince']),
+  );
 
   /// This device's id (its approver identity at pairing).
   final String device;
@@ -429,6 +438,12 @@ final class TomSecretsTrust {
   /// here, out of the synced vault, so no one who can write the vault can
   /// move a pin (DP-18).
   final Map<String, String> pins;
+
+  /// **[D]** The next version approved ahead for a pinned grant of this host
+  /// (grant id → pinned state, or an image digest for a pod's grant;
+  /// protocol.md 7.3, `grants.prepare`): the first request of that version
+  /// records it as the grant's pin, and the entry goes.
+  final Map<String, String> nextPins;
 
   /// The client tokens of this host's `exe-token` grants (token id →
   /// record): only the token's hash, never the token (DP-20).
@@ -682,6 +697,7 @@ final class TomSecretsTrust {
         : base64.encode(_previousLinkSeeds!)),
     'previousLinkUntil': ?_iso(previousLinkUntil),
     'pins': pins,
+    if (nextPins.isNotEmpty) 'nextPins': nextPins,
     'clientTokens': {
       for (final e in clientTokens.entries) e.key: e.value.toJson(),
     },

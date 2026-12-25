@@ -957,6 +957,25 @@ final class TomSecretsHostKeys {
   String? pinOf(String grantId) =>
       tomSecretsGroupPinState(tomSecretsGroupPinEntries(pins)[grantId]);
 
+  /// **[D]** The next version the approvers approved ahead for the grant
+  /// [grantId] of this key file (a group's or a server's; protocol.md 7.3,
+  /// `grants.prepare`): a pinned state, or an image digest; null for none.
+  String? nextPinOf(String grantId) {
+    final next = tomSecretsGroupPinEntries(pins)[grantId]?['next'];
+    return next is String && next.isNotEmpty ? next : null;
+  }
+
+  /// **[D]** This content with the next version of the grant [grantId] set
+  /// to [next] (null: none) by [by] at [at]; the grant's pin, if any, kept.
+  TomSecretsHostKeys withNextPin(
+    String grantId,
+    String? next, {
+    required String by,
+    required DateTime at,
+  }) => _copy(
+    pins: tomSecretsSetNextPin(pins, grantId, next, by: by, at: at),
+  );
+
   /// **[D]** This group's content with the pin of its grant [grantId] set
   /// to [state] (null: removed) by the approver [by] at [at].
   TomSecretsHostKeys withPin(
@@ -1155,6 +1174,20 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
 
   /// The content with the list (and a group's pins) as changed.
   TomSecretsHostKeys get keys => _content._copy(grants: _objects, pins: _pins);
+
+  /// **[D]** A group's or a server's file: the next version of its grant
+  /// [grantId] set to [next] (null: none) by [by] at [at] (protocol.md
+  /// 7.3, `grants.prepare`).
+  void setNextPin(
+    String grantId,
+    String? next, {
+    required String by,
+    required DateTime at,
+  }) {
+    if (_content._copy(pins: _pins).nextPinOf(grantId) == next) return;
+    _pins = tomSecretsSetNextPin(_pins, grantId, next, by: by, at: at);
+    changed = true;
+  }
 
   /// **[D]** A group's file: the pin of its grant [grantId] set to [state]
   /// (null: removed) by the approver [by] at [at] (protocol.md 6.31).
@@ -1869,3 +1902,27 @@ List<Map<String, Object?>> tomSecretsSetGroupPin(
     'at': at.toUtc().toIso8601String(),
   },
 ];
+
+/// **[D]** [pins] with the next version of grant [grantId] set to [next]
+/// (null: none) by [by] at [at]; the grant's pin (or its removal) kept.
+List<Map<String, Object?>> tomSecretsSetNextPin(
+  List<Map<String, Object?>> pins,
+  String grantId,
+  String? next, {
+  required String by,
+  required DateTime at,
+}) {
+  final had = tomSecretsGroupPinEntries(pins)[grantId];
+  return [
+    for (final p in pins)
+      if (p['grant'] != grantId) p,
+    {
+      'grant': grantId,
+      'state': ?had?['state'],
+      if (had?['removed'] == true) 'removed': true,
+      'next': ?next,
+      'by': by,
+      'at': at.toUtc().toIso8601String(),
+    },
+  ];
+}

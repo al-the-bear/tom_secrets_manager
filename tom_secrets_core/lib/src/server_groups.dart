@@ -32,7 +32,13 @@ const _record = KdbxKey('tsm.group');
 const _tokenGroup = KdbxKey('tsm.enroll.group');
 const _tokenExpires = KdbxKey('tsm.enroll.expires');
 
-KdbxGroup? _productChild(KdbxFile file, String name, {bool create = false}) {
+/// The group [name] below the primary vault [file]'s `.tom-secrets`, or
+/// null; with [create] made when missing.
+KdbxGroup? tomSecretsProductChild(
+  KdbxFile file,
+  String name, {
+  bool create = false,
+}) {
   final root = file.body.rootGroup;
   var product = root.groups
       .where((g) => g.name.get() == tomSecretsProductGroup)
@@ -184,7 +190,7 @@ final class TomSecretsServerGroups {
   /// Every group, by id.
   List<TomSecretsServerGroup> list() => [
     for (final e
-        in _productChild(file, tomSecretsServerGroupsGroup)?.entries ??
+        in tomSecretsProductChild(file, tomSecretsServerGroupsGroup)?.entries ??
             const <KdbxEntry>[])
       if (e.label case final group?
           when tomSecretsGroupIdPattern.hasMatch(group))
@@ -200,7 +206,7 @@ final class TomSecretsServerGroups {
 
   /// Keeps [record] (replacing the group's).
   void put(TomSecretsServerGroup record) {
-    final group = _productChild(
+    final group = tomSecretsProductChild(
       file,
       tomSecretsServerGroupsGroup,
       create: true,
@@ -219,7 +225,7 @@ final class TomSecretsServerGroups {
 
   /// Removes the group [group]; whether there was one.
   bool remove(String group) {
-    final g = _productChild(file, tomSecretsServerGroupsGroup);
+    final g = tomSecretsProductChild(file, tomSecretsServerGroupsGroup);
     if (g == null) return false;
     final same = [
       for (final e in g.entries)
@@ -252,7 +258,7 @@ final class TomSecretsEnrollTokenKeys {
   /// Every proof key.
   List<TomSecretsEnrollTokenKey> list() => [
     for (final e
-        in _productChild(file, tomSecretsEnrollTokensGroup)?.entries ??
+        in tomSecretsProductChild(file, tomSecretsEnrollTokensGroup)?.entries ??
             const <KdbxEntry>[])
       if ((
             e.label,
@@ -285,7 +291,11 @@ final class TomSecretsEnrollTokenKeys {
     required List<int> proofKey,
     required DateTime expires,
   }) {
-    final g = _productChild(file, tomSecretsEnrollTokensGroup, create: true)!;
+    final g = tomSecretsProductChild(
+      file,
+      tomSecretsEnrollTokensGroup,
+      create: true,
+    )!;
     final entry = KdbxEntry.create(file, g);
     g.addEntry(entry);
     entry.label = id;
@@ -305,7 +315,7 @@ final class TomSecretsEnrollTokenKeys {
   /// Removes the proof key of token [id] (used, or expired); whether there
   /// was one.
   bool remove(String id) {
-    final g = _productChild(file, tomSecretsEnrollTokensGroup);
+    final g = tomSecretsProductChild(file, tomSecretsEnrollTokensGroup);
     if (g == null) return false;
     final same = [
       for (final e in g.entries)

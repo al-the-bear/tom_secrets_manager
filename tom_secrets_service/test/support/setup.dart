@@ -353,6 +353,7 @@ final class Demo {
     // Derived credentials (protocol.md 5.2): the fake STS and GitHub.
     http.Client? deriveClient,
     http.Client? workloadClient,
+    TomSecretsCodeSigning? codeSigning,
     Map<String, String>? workloadEnvironment,
     Duration sealedStateInterval = const Duration(seconds: 30),
     Uri? stsEndpoint,
@@ -436,6 +437,7 @@ final class Demo {
         githubClient: githubClient,
         deriveClient: deriveClient,
         workloadClient: workloadClient,
+        codeSigning: codeSigning,
         workloadEnvironment: workloadEnvironment,
         sealedStateInterval: sealedStateInterval,
         stsEndpoint: stsEndpoint,
