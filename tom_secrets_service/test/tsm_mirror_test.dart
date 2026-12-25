@@ -361,7 +361,7 @@ void main() {
     final again = await refusal(
       admin.request('vault.restoreFromMirror', {'store': 'tsmteam'}),
     );
-    expect(again['reason'], 'not_newer');
+    expect(again['reason'], 'not_newer', reason: '$again');
   });
 
   test('the server and its keys lost for good: the vault is restored onto a '

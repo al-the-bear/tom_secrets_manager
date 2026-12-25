@@ -2,6 +2,9 @@
 
 ## 0.100.0
 
+- The store heads' book (`store-heads.json`) is saved one write after
+  another: two at once shared the temporary file, which Windows refused
+  (a restore from the mirror answered `internal`).
 - The gateway's and the CSI provider's client sessions inside the service
   greet the client endpoint with its client token where it runs on TCP
   (Windows), which refused them before (`bad_token`).

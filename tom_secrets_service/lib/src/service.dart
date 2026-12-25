@@ -1220,9 +1220,21 @@ final class TomSecretsService
     }
   }
 
-  Future<void> _saveHeadBook(TomSecretsHeadBook book) async {
+  Future<void> _saveHeadBook(TomSecretsHeadBook book) {
+    // Why: saves one after another; two at once share the temporary file,
+    // which Windows refuses to open or rename while the other holds it.
+    final text = jsonEncode(book.toJson());
+    final write = _headBookWriting.then((_) => _writeHeadBook(text));
+    _headBookWriting = write.then<void>((_) {}, onError: (Object _) {});
+    return write;
+  }
+
+  /// The head book's last save, which the next one waits for.
+  Future<void> _headBookWriting = Future<void>.value();
+
+  Future<void> _writeHeadBook(String text) async {
     final temp = File('$_headBookPath.tmp');
-    await temp.writeAsString(jsonEncode(book.toJson()), flush: true);
+    await temp.writeAsString(text, flush: true);
     if (!Platform.isWindows) await Process.run('chmod', ['600', temp.path]);
     await temp.rename(_headBookPath);
   }

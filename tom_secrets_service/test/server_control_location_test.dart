@@ -343,6 +343,8 @@ void main() {
     expect(oldKeyFile.existsSync(), isFalse);
 
     // A control location that cannot be read: `unavailable`, `control`.
+    // srv stops first: Windows deletes no file it still holds open.
+    await srv2.stop();
     controlDir.deleteSync(recursive: true);
     await expectLater(
       adminA.request('host.keys.get', {'host': 'srv'}),

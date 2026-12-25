@@ -140,6 +140,9 @@ void main() {
 
   String keyFilePath() => '${demoA.dir}/${tomSecretsHostKeysPath('srv')}';
 
+  /// [keyFilePath] with `/`, as [repository] names it.
+  String keyFileEntry() => keyFilePath().replaceAll(r'\', '/');
+
   /// Every file of the repository folder (the primary's, where srv's key
   /// file is too) with its hash: what srv must never change.
   Map<String, String> repository() => {
@@ -365,8 +368,8 @@ void main() {
 
       // Nothing srv did changed a file of the repository but the key file,
       // which only mbp writes.
-      final after = repository()..remove(keyFilePath());
-      expect(after, before..remove(keyFilePath()));
+      final after = repository()..remove(keyFileEntry());
+      expect(after, before..remove(keyFileEntry()));
       expect(
         File('${demoA.dir}/${tomSecretsWaitingPath('srv')}').existsSync(),
         isFalse,
