@@ -62,13 +62,27 @@ final class _WindowsSigners {
     return '${r.stdout}'.trim() == 'True';
   }
 
+  /// Windows PowerShell's environment: this process's without
+  /// `PSModulePath`, which a PowerShell 7 session (an SSH login) points at
+  /// its own modules, so Windows PowerShell would miss its Security module
+  /// and the `Cert:` drive.
+  static Map<String, String> get _env => {
+    for (final e in Platform.environment.entries)
+      if (e.key.toUpperCase() != 'PSMODULEPATH') e.key: e.value,
+  };
+
   Future<String> _ps(String script) async {
-    final r = await Process.run('powershell', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      r"$ErrorActionPreference='Stop'; " + script,
-    ]);
+    final r = await Process.run(
+      'powershell',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r"$ErrorActionPreference='Stop'; " + script,
+      ],
+      environment: _env,
+      includeParentEnvironment: false,
+    );
     if (r.exitCode != 0) throw StateError('powershell: ${r.stderr}');
     return '${r.stdout}'.trim();
   }
@@ -99,16 +113,45 @@ final class _WindowsSigners {
     "{ throw \$s.StatusMessage }",
   );
 
-  Future<void> dispose() async {
-    for (final t in _thumbprints.values) {
-      await Process.run('powershell', [
-        '-NoProfile',
-        '-Command',
-        "Remove-Item -Force -ErrorAction SilentlyContinue "
-            "'Cert:\\LocalMachine\\Root\\$t','Cert:\\LocalMachine\\My\\$t'",
-      ]);
+  /// Removes the certificates (and their private keys, which Windows
+  /// PowerShell's provider keeps when it removes a certificate) from every
+  /// store they went into: `My`, `Root`, and the intermediate store, where
+  /// `New-SelfSignedCertificate` puts a copy of a self-signed certificate.
+  /// Answers how many are left anywhere in the machine's or the user's
+  /// stores (0); safe to call again.
+  Future<int> dispose() async {
+    final thumbs = _thumbprints.values.toList();
+    _thumbprints.clear();
+    var left = 0;
+    if (thumbs.isNotEmpty) {
+      final list = thumbs.map((t) => "'$t'").join(',');
+      final r = await Process.run(
+        'powershell',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "foreach (\$t in @($list)) { "
+              "\$c = Get-Item \"Cert:\\LocalMachine\\My\\\$t\" "
+              '-ErrorAction SilentlyContinue; '
+              'if (\$c) { \$k = [Security.Cryptography.X509Certificates.'
+              'RSACertificateExtensions]::GetRSAPrivateKey(\$c); '
+              'if (\$k -is [Security.Cryptography.RSACng]) '
+              '{ \$k.Key.Delete() } }; '
+              "foreach (\$s in 'LocalMachine\\My','LocalMachine\\Root',"
+              "'LocalMachine\\CA','CurrentUser\\CA','CurrentUser\\My') "
+              '{ Remove-Item -Force -ErrorAction SilentlyContinue '
+              '"Cert:\\\$s\\\$t" } }; '
+              '@(Get-ChildItem -Recurse Cert:\\ | Where-Object '
+              '{ @($list) -contains \$_.Thumbprint }).Count',
+        ],
+        environment: _env,
+        includeParentEnvironment: false,
+      );
+      left = int.tryParse('${r.stdout}'.trim()) ?? thumbs.length;
     }
-    dir.deleteSync(recursive: true);
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    return left;
   }
 }
 
@@ -372,6 +415,12 @@ void main() {
     expect(await get(s.demo), 'demo-api-token');
     File(b1).copySync(program);
     expect(await get(s.demo), 'refused:approval_needed');
+    await s.admin.close();
+    await s.service.stop();
+
+    // Nothing of the test is left in the machine's or the user's stores
+    // (the intermediate store's copies and the private keys included).
+    expect(await signers.dispose(), 0, reason: 'certificates left');
   }, skip: Platform.isWindows ? false : 'Windows signatures (WinVerifyTrust)');
 
   test('the authenticode value is read and written; the Windows structures '
