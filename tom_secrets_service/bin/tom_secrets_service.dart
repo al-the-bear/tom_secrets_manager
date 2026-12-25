@@ -47,6 +47,7 @@ import 'package:tom_secrets_core/tom_secrets_core.dart'
     show
         TomSecretsIdentityKeyUnavailable,
         TomSecretsServiceIdentityKey,
+        TomSecretsStateVersionException,
         tomSecretsIdentityHelperAnswer;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
@@ -137,6 +138,28 @@ Future<void> main() async {
         );
         await stdout.flush();
       }
+      exit(0);
+    }
+    // `tsm doctor --update` and `tsm state rollback` (protocol.md 6.31):
+    // the state versions this executable reads and the data directory's
+    // manifest; the rollback of the last migration (no service of the data
+    // directory may run). Then it ends.
+    if (first is Map && first['stateVersions'] is Map) {
+      stdout.writeln(
+        jsonEncode(
+          await _stateVersions((first['stateVersions'] as Map).cast()),
+        ),
+      );
+      await stdout.flush();
+      exit(0);
+    }
+    if (first is Map && first['stateRollback'] is Map) {
+      stdout.writeln(
+        jsonEncode(
+          await _stateRollback((first['stateRollback'] as Map).cast()),
+        ),
+      );
+      await stdout.flush();
       exit(0);
     }
     // `tsm start --state-from` (protocol.md 6.31): the restore mode puts a
@@ -379,6 +402,17 @@ Future<void> main() async {
       'code': 'identity',
       'message': e.message,
     }, 9);
+  } on TomSecretsStateVersionException catch (e) {
+    // A state a newer service wrote (protocol.md 6.31): not read, not
+    // changed; tsm state rollback puts back the state before that update.
+    await answer({
+      'status': 'error',
+      'code': 'state_version',
+      'component': e.component,
+      'found': e.found,
+      'known': e.known,
+      'message': e.message,
+    }, 10);
   } on FileSystemException catch (e) {
     // The identity key in the data directory cannot be read: it is never
     // replaced silently (protocol.md 6.1).
@@ -552,5 +586,65 @@ Future<Map<String, Object?>> _restoreState(
     };
   } on TomSecretsSealedStateException catch (e) {
     return {'error': e.reason, 'message': e.message};
+  }
+}
+
+/// The state versions this executable reads, its version, and the manifest
+/// of the data directory the request names (null when it has none).
+Future<Map<String, Object?>> _stateVersions(Map<String, Object?> m) async {
+  final dir = m['dataDirectory'];
+  TomSecretsStateManifest? manifest;
+  if (dir is String) {
+    try {
+      manifest = await TomSecretsStateManifest.read(dir);
+    } on Object catch (e) {
+      return {'error': 'manifest', 'message': '$e'};
+    }
+  }
+  return {
+    'versions': tomSecretsServiceVersions(),
+    'known': tomSecretsKnownStateVersions,
+    'manifest': manifest?.toJson(),
+  };
+}
+
+/// Rolls the data directory the request names back to the state before its
+/// last migration; refused while a service of it runs.
+Future<Map<String, Object?>> _stateRollback(Map<String, Object?> m) async {
+  final dir = m['dataDirectory'];
+  if (dir is! String) return {'error': 'malformed', 'message': 'no folder'};
+  final runtime = TomSecretsRuntime.current();
+  var held = false;
+  var running = false;
+  try {
+    running = await runtime.inAppRunning();
+    if (!running) {
+      await runtime.acquire();
+      held = true;
+    }
+  } on TomSecretsAlreadyRunning {
+    running = true;
+  } on Object {
+    // No runtime directory to lock (none was ever made): nothing runs.
+  }
+  if (running) {
+    return {
+      'error': 'running',
+      'message':
+          'a service of this data directory runs: stop it first (tsm stop)',
+    };
+  }
+  try {
+    final done = await tomSecretsStateRollback(dir);
+    return {
+      'rolledBack': true,
+      'restored': done.restored,
+      'service': done.service,
+      'stateVersion': done.stateVersion,
+    };
+  } on StateError catch (e) {
+    return {'error': 'nothing', 'message': e.message};
+  } finally {
+    if (held) await runtime.release();
   }
 }

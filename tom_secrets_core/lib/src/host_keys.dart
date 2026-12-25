@@ -37,6 +37,7 @@ import 'outer.dart';
 import 'primary.dart';
 import 'server_mail.dart' show tomSecretsSlotMemberKey, tomSecretsSlotRecipient;
 import 'security_profile.dart';
+import 'state_version.dart';
 import 'waiting_requests.dart' show tomSecretsWaitingPath;
 
 /// What [TomSecretsHostKeys._copy] leaves as it is.
@@ -83,7 +84,9 @@ final class TomSecretsHostKeysException implements Exception {
   /// `no_slot` (no slot for this device's key, or the file was sealed for
   /// another host's path), `unsigned` (not signed by an approver the reader
   /// trusts), `wrong_host` (it names another host), `rolled_back` (older
-  /// than the version seen), `too_large` (beyond the limits), `malformed`.
+  /// than the version seen), `too_large` (beyond the limits), **[D]**
+  /// `state_version` (written in a format newer than this code reads,
+  /// protocol.md 6.31), `malformed`.
   final String reason;
 
   /// What is wrong.
@@ -502,9 +505,14 @@ final class TomSecretsGroupMember {
   TomSecretsGroupMember withToken(TomSecretsGroupMemberToken? token) =>
       _copy(state: state, token: token);
 
+  /// **[D]** This member reporting [versions] (protocol.md 6.32).
+  TomSecretsGroupMember withVersions(Map<String, Object?> versions) =>
+      _copy(state: state, token: token, versions: versions);
+
   TomSecretsGroupMember _copy({
     required String state,
     required TomSecretsGroupMemberToken? token,
+    Map<String, Object?>? versions,
   }) => TomSecretsGroupMember(
     device: device,
     identity: identity,
@@ -513,7 +521,7 @@ final class TomSecretsGroupMember {
     added: added,
     addedBy: addedBy,
     state: state,
-    versions: versions,
+    versions: versions ?? this.versions,
     token: token,
     byPolicy: byPolicy,
   );
@@ -773,6 +781,28 @@ final class TomSecretsHostKeys {
   /// **[D]** An empty key file of the server group [group].
   factory TomSecretsHostKeys.group(String group) =>
       TomSecretsHostKeys(host: tomSecretsGroupHost(group));
+
+  /// **[D]** The format its writers write (protocol.md 6.31): for a group,
+  /// the lowest every active member reports reading
+  /// (`members[].versions.state.groupKeys`, 1 for a member that reports
+  /// none), at most this code's, so a group runs versions n and n-1 side by
+  /// side during a rolling update; a single server's file at the format
+  /// every server reads.
+  int get writeStateVersion => writeStateVersionReading(
+    isGroup ? tomSecretsGroupKeysStateVersion : tomSecretsHostKeysStateVersion,
+  );
+
+  /// [writeStateVersion] for a writer that reads up to [known].
+  int writeStateVersionReading(int known) {
+    if (!isGroup) return known;
+    var version = known;
+    for (final m in members) {
+      if (!m.active) continue;
+      final reported = tomSecretsReportedStateVersion(m.versions, 'groupKeys');
+      if (reported < version) version = reported;
+    }
+    return version < 1 ? 1 : version;
+  }
 
   /// **[D]** The group's members, every state (a removed one stays listed,
   /// so a merge does not bring it back).
@@ -1267,14 +1297,17 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
 /// The file of [content] sealed by the approver [writer] with its approver
 /// key [signer]: the version raised by one, sealed to [serverSlot] (the
 /// server's slot key) and to every approver's slot key in the content,
-/// [written] then. Throws [TomSecretsHostKeysException] (`too_large`) for
-/// content beyond the limits. Answers the file and the content as written.
+/// [written] then, in the format [stateVersion] (default
+/// [TomSecretsHostKeys.writeStateVersion]; protocol.md 6.31). Throws
+/// [TomSecretsHostKeysException] (`too_large`) for content beyond the
+/// limits. Answers the file and the content as written.
 Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
   TomSecretsHostKeys content, {
   required String writer,
   required TomSecretsApproverKey signer,
   required TomSecretsSlotPublicKey serverSlot,
   required DateTime written,
+  int? stateVersion,
 }) async {
   if (content.isGroup) {
     throw ArgumentError.value(
@@ -1288,6 +1321,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
   final object = {
     'host': content.host,
     'version': '$version',
+    'stateVersion': '${stateVersion ?? content.writeStateVersion}',
     'writer': writer,
     'written': written.toUtc().toIso8601String(),
     'vaults': jsonEncode([for (final v in content.vaults) v._toJson()]),
@@ -1321,7 +1355,9 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
 /// sealed by the approver [writer] with its approver key [signer]: the
 /// version raised by one, the signed object `tsm-groupkeys-v1`, sealed to
 /// every active member's slot key and every approver's, the path
-/// `hosts/groups/<group>.tsmx` bound in, [written] then. Throws
+/// `hosts/groups/<group>.tsmx` bound in, [written] then, in the format
+/// [stateVersion] (default [TomSecretsHostKeys.writeStateVersion], what
+/// every member reads; protocol.md 6.31). Throws
 /// [TomSecretsHostKeysException] (`too_large`), [ArgumentError] for a file
 /// with no slot to seal to.
 Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
@@ -1329,6 +1365,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
   required String writer,
   required TomSecretsApproverKey signer,
   required DateTime written,
+  int? stateVersion,
 }) async {
   final group = content.group;
   if (group == null) {
@@ -1342,6 +1379,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
   final object = <String, Object?>{
     'group': group,
     'version': version,
+    'stateVersion': stateVersion ?? content.writeStateVersion,
     'writer': writer,
     'written': written.toUtc().toIso8601String(),
     'members': [for (final m in content.members) m.toJson()],
@@ -1462,6 +1500,15 @@ Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
       'unsigned',
       'the key file of the group $group is not signed by an approver it '
           'trusts',
+    );
+  }
+  final stateVersion = object['stateVersion'];
+  if (stateVersion is int && stateVersion > tomSecretsGroupKeysStateVersion) {
+    throw TomSecretsHostKeysException(
+      'state_version',
+      'the key file of the group $group is in format $stateVersion, newer '
+          'than the $tomSecretsGroupKeysStateVersion this service reads: '
+          'update this service',
     );
   }
   final version = object['version'];
@@ -1650,6 +1697,15 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
     throw TomSecretsHostKeysException(
       'unsigned',
       'the key file of $host is not signed by an approver it trusts',
+    );
+  }
+  final stateVersion = int.tryParse('${object['stateVersion']}');
+  if (stateVersion != null && stateVersion > tomSecretsHostKeysStateVersion) {
+    throw TomSecretsHostKeysException(
+      'state_version',
+      'the key file of $host is in format $stateVersion, newer than the '
+          '$tomSecretsHostKeysStateVersion this service reads: update this '
+          'service',
     );
   }
   final version = int.tryParse('${object['version']}');

@@ -285,6 +285,7 @@ drwx------  audit/
 -rw-------  device-settings.kdbx.lock
 -rw-------  service-identity.json
 -rw-------  service.log
+-rw-------  state.json
 ```
 
 `device-settings.kdbx.lock` is held while the settings container is
@@ -302,6 +303,10 @@ service until you compare the new words. The `tsm` user guide says how:
 [`tsm trust`](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md#tsm-trust).
 Where the key's secret half is kept differs per platform; see
 [The identity key and the system install](#the-identity-key-and-the-system-install).
+
+`state.json` records the format version of each state file and the
+service that wrote them; after an update it also names the version before
+and the backups kept (see [Upgrading and moving it](#upgrading-and-moving-it)).
 
 `audit/` is the audit log: a file a day, the chain's state and its signed
 heads (see [The audit your approvers hold](#the-audit-your-approvers-hold)).
@@ -731,6 +736,32 @@ $ tsm status --json
     "version": "<version>",
     "start": 1795510800000
   },
+  "versions": {
+    "service": "0.100.0",
+    "protocol": 1,
+    "features": [
+      "binary",
+      "getFile",
+      "match",
+      "propose",
+      "passkey"
+    ],
+    "state": {
+      "container": 1,
+      "hostKeys": 1,
+      "groupKeys": 1
+    }
+  },
+  "state": {
+    "versions": {
+      "container": 1,
+      "trust": 1,
+      "hostKeys": 1,
+      "groupKeys": 1,
+      "audit": 1,
+      "storeHeads": 1
+    }
+  },
   "mode": "primary",
   "securityProfile": {
     "profile": "production"
@@ -1127,10 +1158,55 @@ key to the service.
    `tsm stop`): a running service keeps its old version, and the new app
    attaches to it until it stops.
 3. Start it again (open the app, or `tsm start --unlock`) and check the
-   version in `tsm status --json` (`service.version`).
+   version in `tsm status --json` (`versions.service`).
 
-Nothing in the data directory needs converting; the vaults and the
-device settings stay as they are.
+Before step 1, `tsm doctor --update --to <the new service executable>`
+says what the update would stop at: an ad-hoc signed service on macOS (its
+keychain item trusts that one build, so the new one asks once, and on a
+headless Mac nobody answers that prompt), a sealed credential bound to PCR
+values (below), and a state newer than the new release reads.
+
+**State versions.** The data directory's `state.json` records the format
+version of each state file: the device settings container and its trust
+material, the key file reader, the group file, the audit chain and the
+store heads. Each file carries its own version too where its format lets
+it. At its start a newer service migrates an older state forward: every
+file it rewrites is first kept as `<file>.v<n>.bak`, and `state.json` names
+where it came from. `tsm status` says so (`state  migrated from …`) and
+whether the version before still reads the state as it is now. The
+backups stay until the next start of the new version that unlocks.
+
+A service never reads a state newer than it knows: an older service on a
+migrated data directory does not start (`tsm start` exits
+`unsupported`, naming the component and `tsm state rollback`). To go back
+to the version before an update:
+
+1. Stop the service (`tsm stop`).
+2. `tsm state rollback` (with the new `tsm`, before its next good start):
+   the backups are put back and `state.json` returns to the versions
+   before.
+3. Install the version before and start it.
+
+`tsm state versions` shows the versions the service executable reads and
+the ones this machine's state is at.
+
+**A group, member by member.** A server group's members are updated one
+at a time: each one reports its versions (`versions {service, protocol,
+features, state}`) in its enrollment request and, after an update, in its
+audit; the approvers write them into its entry of the group key file. The
+writers write the group file in the format every active member reads
+until all of them report a newer one, and a group runs protocol versions
+n and n-1 side by side; a machine two versions apart is not admitted.
+
+**A sealed credential.** An unattended server's master password sealed
+as a systemd credential is bound to the TPM alone (`--tpm2-pcrs=`) or to a
+signed PCR policy (`--tpm2-public-key=`), never to raw PCR values: a
+firmware, Secure Boot or kernel update changes them and the server then
+stays locked. `tsm doctor` says what each sealed credential in `/etc/tsm`
+is bound to (`--credential <file>` names another) and reports one bound to
+PCR values with the command to seal it again. A Windows system install's
+identity key is sealed to the TPM by a non-exportable key of its account,
+bound to no PCR (`tsm doctor`: `identity sealed to the TPM alone`).
 
 With the service installed on its own, step 1 leaves it as it is: update
 it with Settings › "Update from this app" or `tsm install` from the new

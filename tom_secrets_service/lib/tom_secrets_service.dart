@@ -26,6 +26,7 @@ export 'src/hardening.dart';
 export 'src/identity.dart';
 export 'src/identity_store.dart';
 export 'src/image_signatures.dart';
+export 'src/state_versions.dart';
 export 'src/key_expiry.dart';
 export 'src/csi_provider.dart';
 export 'src/gateway.dart';

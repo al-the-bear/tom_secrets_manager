@@ -972,9 +972,15 @@ never swapped and that only root and the unit's user read (systemd 255
 keeps it there while the unit is active, 257 no longer shows it once the
 start has finished). A copied disk, a backup or another user does not
 open it, nor, sealed to the TPM, another machine; root and the service's
-user do, as they read the unlocked service's memory anyway. Sealed to the
-TPM it is also bound to PCR 7 (the Secure Boot state), so a firmware or
-Secure Boot update stops the unattended start until it is sealed again.
+user do, as they read the unlocked service's memory anyway. The guide
+seals it to the TPM alone (`--tpm2-pcrs=`) or to a signed PCR policy
+(`--tpm2-public-key`), never to raw PCR values: systemd's default binds
+PCR 7 (the Secure Boot state), so a firmware or Secure Boot update would
+stop the unattended start until a person seals it again. Sealed to the
+TPM alone, whatever runs as root on that machine opens it, a system
+booted with Secure Boot off included; a signed policy keeps it opening
+only for a boot chain its key signed. `tsm doctor` reads each sealed
+credential's header and reports one bound to PCR values.
 The recipe is run on a real systemd by `tom_secrets_build`'s
 `:credential` stage (the host key) and, with a TPM 2.0, by its
 `tool/sealed_credential_tpm2_check.sh`.

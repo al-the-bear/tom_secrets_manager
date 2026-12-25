@@ -402,6 +402,11 @@ final class Demo {
     TomSecretsGatewayConfig? gateway,
     // How soon a member still enrolling fetches its key file again.
     Duration enrollmentRetry = const Duration(milliseconds: 200),
+    // The state versions it runs as (protocol.md 6.31): an older or newer
+    // version's, and their migrations.
+    Map<String, int> stateVersions = tomSecretsKnownStateVersions,
+    List<TomSecretsStateMigration>? stateMigrations,
+    Map<String, Object?>? versions,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -440,6 +445,9 @@ final class Demo {
         workloadClient: workloadClient,
         codeSigning: codeSigning,
         imageSignatures: imageSignatures,
+        stateVersions: stateVersions,
+        stateMigrations: stateMigrations,
+        versions: versions,
         workloadEnvironment: workloadEnvironment,
         sealedStateInterval: sealedStateInterval,
         stsEndpoint: stsEndpoint,

@@ -28,6 +28,10 @@ import 'dart:math';
 import 'package:cryptography/cryptography.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+/// **[D]** The audit chain's format (`chain.state`'s `stateVersion`,
+/// protocol.md 6.31).
+const int tomSecretsAuditStateVersion = 1;
+
 /// One audit record (protocol.md 6.3 `audit.query`).
 final class TomSecretsAuditRecord {
   /// A record of [refs] asked by [identity] on [host] at [time], ending in
@@ -218,6 +222,15 @@ final class TomSecretsAuditLog {
     final state = File(_statePath);
     if (await state.exists()) {
       final json = await _decryptJson(await state.readAsString());
+      // A chain a newer service wrote is not continued (protocol.md 6.31).
+      if (json?['stateVersion'] case final int v
+          when v > tomSecretsAuditStateVersion) {
+        throw TomSecretsStateVersionException(
+          'audit',
+          v,
+          tomSecretsAuditStateVersion,
+        );
+      }
       if (json != null) {
         _seq = (json['seq'] as int?) ?? 0;
         _hash = (json['hash'] as String?) ?? tomSecretsAuditGenesis;
@@ -382,6 +395,7 @@ final class TomSecretsAuditLog {
     await Directory(directory).create(recursive: true);
     await File(_statePath).writeAsString(
       await _encryptJson({
+        'stateVersion': tomSecretsAuditStateVersion,
         'seq': _seq,
         'hash': _hash,
         'acked': _acked,

@@ -18,6 +18,7 @@ import 'package:tom_core_storage/settings.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'first_run.dart' show tomSecretsPrimaryKeyMonths;
 import 'primary.dart';
+import 'state_version.dart';
 import 'trust.dart';
 import 'vault_version.dart';
 
@@ -45,6 +46,11 @@ const String tomSecretsServerTokensGroup = 'server-tokens';
 /// (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked
 /// grant back.
 const String tomSecretsRevocationsGroup = 'revocations';
+
+/// **[D]** The container's group holding its state versions (protocol.md
+/// 6.31): `{"stateVersion": {"container": n, "trust": n}}`, written with
+/// every save, read before anything else.
+const String tomSecretsStateGroup = 'state';
 
 /// Where the device settings container's key is kept (DP-15).
 enum TomSecretsDeviceKeyMode {
@@ -627,6 +633,25 @@ final class TomSecretsDeviceContainer {
   // The trust fragment as this process last read or wrote it.
   String? _trustSeen;
 
+  // Whether the file carries this version's state versions; else the next
+  // save writes them.
+  bool _stamped = false;
+
+  /// Its state versions, in the `state` fragment, before a save.
+  void _stamp() {
+    if (_stamped) return;
+    _container.store!.writeFragment(
+      tomSecretsStateGroup,
+      jsonEncode({
+        'stateVersion': {
+          'container': tomSecretsContainerStateVersion,
+          'trust': tomSecretsTrustStateVersion,
+        },
+      }),
+    );
+    _stamped = true;
+  }
+
   // The file as last read or written (its time and size): [refresh] reads
   // it again only when it changed.
   ({DateTime modified, int size})? _seen;
@@ -636,6 +661,24 @@ final class TomSecretsDeviceContainer {
   // trust held.
   Future<void> _load({bool keepTrust = false}) async {
     final store = await _container.load();
+    // A container a newer service wrote is not read (protocol.md 6.31).
+    final state = store.readFragment(tomSecretsStateGroup);
+    final versions = state == null
+        ? const <String, Object?>{}
+        : ((jsonDecode(state) as Map)['stateVersion'] as Map? ?? const {})
+              .cast<String, Object?>();
+    for (final (component, known) in [
+      ('container', tomSecretsContainerStateVersion),
+      ('trust', tomSecretsTrustStateVersion),
+    ]) {
+      final found = versions[component];
+      if (found is int && found > known) {
+        throw TomSecretsStateVersionException(component, found, known);
+      }
+    }
+    _stamped =
+        versions['container'] == tomSecretsContainerStateVersion &&
+        versions['trust'] == tomSecretsTrustStateVersion;
     final fragment = store.readFragment(tomSecretsDeviceGroup);
     settings = fragment == null
         ? const TomSecretsDeviceSettings()
@@ -781,6 +824,7 @@ final class TomSecretsDeviceContainer {
       tomSecretsRevocationsGroup,
       jsonEncode(revokedGrants.toList()..sort()),
     );
+    _stamp();
     await _container.save(message: 'tsm: revocations');
     _seen = await _stat();
     return true;
@@ -840,6 +884,7 @@ final class TomSecretsDeviceContainer {
   /// under the old key is never left half written. Its mode is kept.
   Future<void> rekey(String key) => _exclusive(() async {
     await _load();
+    _stamp();
     final store = _container.store!;
     final credentials = Credentials(ProtectedValue.fromString(key));
     store.file.credentials = credentials;
@@ -864,6 +909,7 @@ final class TomSecretsDeviceContainer {
     final json = jsonEncode(value);
     _container.store!.writeFragment(group, json);
     if (group == tomSecretsTrustGroup) _trustSeen = json;
+    _stamp();
     await _container.save(message: message);
     _seen = await _stat();
   }

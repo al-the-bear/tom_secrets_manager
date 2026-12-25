@@ -52,6 +52,7 @@ import 'link_client.dart';
 import 'link_server.dart';
 import 'lock_policy.dart';
 import 'log.dart';
+import 'state_versions.dart';
 import 'logged_keychain.dart';
 import 'peer_identity.dart';
 import 'quick_unlock.dart';
@@ -73,7 +74,27 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.99.1';
+const String tomSecretsServiceVersion = '0.100.0';
+
+/// **[D]** The protocol version this service speaks (section 8): features
+/// carry additions; a group tolerates n and n-1 (protocol.md 6.31).
+const int tomSecretsProtocolVersion = 1;
+
+/// **[D]** The versions a service reports (protocol.md 6.32): the service,
+/// the protocol, its features and the state versions it reads ([states],
+/// this version's by default).
+Map<String, Object?> tomSecretsServiceVersions({
+  Map<String, int> states = tomSecretsKnownStateVersions,
+}) => {
+  'service': tomSecretsServiceVersion,
+  'protocol': tomSecretsProtocolVersion,
+  'features': tomSecretsServiceFeatures,
+  'state': {
+    'container': states['container'],
+    'hostKeys': states['hostKeys'],
+    'groupKeys': states['groupKeys'],
+  },
+};
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -156,6 +177,9 @@ final class TomSecretsServiceConfig {
     this.identityKey,
     this.codeSigning,
     this.imageSignatures,
+    this.stateVersions = tomSecretsKnownStateVersions,
+    this.stateMigrations,
+    this.versions,
     this.windowsSystem,
     this.inApp = false,
     this.serverModeIdentityFile = false,
@@ -449,6 +473,19 @@ final class TomSecretsServiceConfig {
   /// (`TSM_SIGSTORE_TRUST_ROOT`), else none.
   final TomSecretsImageSignatures? imageSignatures;
 
+  /// **[D]** The state versions it reads and writes (protocol.md 6.31); a
+  /// test names others to run as an older or newer version.
+  final Map<String, int> stateVersions;
+
+  /// **[D]** The state migrations; null: this version's
+  /// ([tomSecretsStateMigrations]).
+  final List<TomSecretsStateMigration>? stateMigrations;
+
+  /// **[D]** The versions it reports (protocol.md 6.32); null: this
+  /// version's ([tomSecretsServiceVersions] of [stateVersions]). A test
+  /// runs a member as an older or newer version with it.
+  final Map<String, Object?>? versions;
+
   /// The user's `known_hosts`, read for the names of a destination in an
   /// agent prompt; null: none.
   final String? knownHostsFile;
@@ -659,6 +696,13 @@ final class TomSecretsService
       await runtime.acquire();
     }
     try {
+      // Its state versions (protocol.md 6.31), before anything reads the
+      // data directory: a newer state stops the start, an older one is
+      // migrated forward with backups. An in-app service beside a running
+      // standalone one only checks: the other one may be reading it.
+      await service._checkStateVersions(
+        migrate: !(config.inApp && await service._standaloneRunning()),
+      );
       await service._deviceKeys.effectiveMode();
       // Its identity key (protocol.md 6.1): made at the first start, the
       // same from then on; one that cannot be read stops the start, since
@@ -1167,6 +1211,9 @@ final class TomSecretsService
       final file = File(_headBookPath);
       if (!file.existsSync()) return TomSecretsHeadBook();
       return TomSecretsHeadBook.fromJson(jsonDecode(file.readAsStringSync()));
+    } on TomSecretsStateVersionException {
+      // A newer service's book is never replaced by an empty one.
+      rethrow;
     } on Object catch (e) {
       log.info('store_heads_unreadable', {'error': e.runtimeType.toString()});
       return TomSecretsHeadBook();
@@ -2602,8 +2649,10 @@ final class TomSecretsService
     if (!_unlocked.isCompleted) _unlocked.complete();
   }
 
-  /// Logs the unlock with its stores' states.
+  /// Logs the unlock with its stores' states; the first unlock of a start
+  /// is its good start (protocol.md 6.31).
   void _announceUnlocked() {
+    unawaited(_confirmGoodStart());
     final states = _vaults.status.map((s) => s.state.wireName).toList();
     log.info('unlock', {
       'mode': serverMode ? 'server' : 'primary',
@@ -3610,6 +3659,7 @@ final class TomSecretsService
         if (raised) _vaults.checkVersions();
       }
       await _enrollmentDone(keys);
+      _reportVersions(keys);
     }
     // Read-only (protocol.md 6.14): every write refused from now on.
     _vaults.readOnlyServer = keys.server?.readOnly ?? false;
@@ -4757,6 +4807,84 @@ final class TomSecretsService
     return true;
   }
 
+  /// **[D]** The data directory's state manifest as this start found or
+  /// wrote it (protocol.md 6.31).
+  TomSecretsStateManifest? _stateManifest;
+
+  // Whether this start's good-start cleanup ran (once, at the first
+  // unlock).
+  bool _goodStartConfirmed = false;
+
+  // Whether this start reported its versions to its group's approvers (a
+  // member whose entry names other versions, protocol.md 6.32).
+  bool _versionsReported = false;
+
+  /// Checks (and, when [migrate], migrates) the state versions of the data
+  /// directory; throws [TomSecretsStateVersionException] for a newer state.
+  Future<void> _checkStateVersions({required bool migrate}) async {
+    final dir = config.bootstrap.dataDirectory;
+    if (!migrate) {
+      final manifest = await TomSecretsStateManifest.read(dir);
+      for (final MapEntry(:key, :value) in config.stateVersions.entries) {
+        final found = manifest?.of(key) ?? 0;
+        if (found > value) {
+          throw TomSecretsStateVersionException(
+            key,
+            found,
+            value,
+            service: manifest?.service,
+          );
+        }
+      }
+      _stateManifest = manifest;
+      return;
+    }
+    final result = await tomSecretsMigrateState(
+      dir,
+      service: tomSecretsServiceVersion,
+      start: '$startedAt',
+      known: config.stateVersions,
+      migrations: config.stateMigrations,
+      now: now,
+    );
+    _stateManifest = result.manifest;
+    if (result.migrated.isNotEmpty) {
+      log.info('state_migrated', {
+        'components': result.migrated.join(', '),
+        'from': result.manifest.previous?.service ?? '',
+        'backups': result.manifest.backups.length,
+      });
+    }
+  }
+
+  /// After the first unlock of a start: the backups of an earlier start's
+  /// migration are deleted (its next good start, protocol.md 6.31).
+  Future<void> _confirmGoodStart() async {
+    if (_goodStartConfirmed) return;
+    _goodStartConfirmed = true;
+    try {
+      if (await tomSecretsConfirmGoodStart(
+        config.bootstrap.dataDirectory,
+        '$startedAt',
+      )) {
+        _stateManifest = await TomSecretsStateManifest.read(
+          config.bootstrap.dataDirectory,
+        );
+        log.info('state_backups_removed', const {});
+      }
+    } on Object catch (e) {
+      log.error('state_backups_unremoved', e);
+    }
+  }
+
+  /// **[D]** The versions this service runs (protocol.md 6.32): `versions
+  /// {service, protocol, features[], state {container, hostKeys,
+  /// groupKeys}}`, in `status`, in its group record and in its enrollment
+  /// request.
+  Map<String, Object?> get versionsReport =>
+      config.versions ??
+      tomSecretsServiceVersions(states: config.stateVersions);
+
   /// The `statusReport` members.
   Map<String, Object?> statusReport() => {
     'locked': isLocked,
@@ -4769,6 +4897,10 @@ final class TomSecretsService
     },
     'protocol': 1,
     'service': {'version': tomSecretsServiceVersion, 'start': startedAt},
+    // Its versions and its state's (protocol.md 6.31, 6.32).
+    'versions': versionsReport,
+    if (_stateManifest case final manifest?)
+      'state': tomSecretsStateStatus(manifest),
     // Server mode (protocol.md 6.11): the key file in place of a primary.
     'mode': serverMode ? 'server' : 'primary',
     // The security profile (protocol.md 6.12), read while unlocked.
@@ -9920,8 +10052,22 @@ final class TomSecretsService
       for (final h in trust.hosts)
         if (h.host != host) h.host,
     ];
-    if (hosts.isEmpty) return;
     final primary = _vaults.primary;
+    // The members of the groups this device approves for ship their audit
+    // into their group's control location (protocol.md 6.28, 7.7).
+    if (primary != null && !serverMode) {
+      for (final m in await _groupMemberAudits()) {
+        if (hosts.contains(m.host)) continue;
+        try {
+          await _auditCollectAt(m.host, m.root);
+        } on TomSecretsSaveException catch (e) {
+          log.info('audit_control_unreachable', {
+            'host': m.host,
+            'kind': e.kind,
+          });
+        }
+      }
+    }
     for (final h in hosts) {
       final roots = <String?>{_controlRootOf(h)};
       final from = primary == null
@@ -10032,6 +10178,13 @@ final class TomSecretsService
           'refs': [final String location, ...],
         }) {
           await memberFollowedGroupControl(host, location);
+        }
+        // Its versions after an update (protocol.md 6.32).
+        if (e.record case {
+          'outcome': 'versions',
+          'identity': {'versions': final Map<Object?, Object?> versions},
+        }) {
+          await memberReportedVersions(host, versions.cast());
         }
       }
     }

@@ -182,11 +182,17 @@ options:
     - id: service-signed
       kind: service
       name: Signed service
-      summary: OS trust bound to the team signature, TPM seals to a signed policy.
+      summary: >-
+        OS trust bound to the team signature (an ad-hoc signed service on a
+        macOS server stops an update at a keychain prompt, which nobody
+        answers on a headless Mac); a TPM seal to the TPM alone or a signed
+        policy, never PCR values; tsm doctor --update says what would stop.
     - id: service-rolling
       kind: service
       name: Rolling update
-      summary: Versions n and n-1 side by side in a group; state migrated forward.
+      summary: >-
+        Versions n and n-1 side by side in a group; state migrated forward
+        with backups, tsm state rollback to go back.
     - id: restart-retry
       kind: restart
       name: Retry, ready, drain

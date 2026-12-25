@@ -32,7 +32,7 @@ import 'service.dart'
     show
         tomSecretsServerContainerLabel,
         TomSecretsEnrollmentSent,
-        tomSecretsServiceVersion,
+        tomSecretsServiceVersions,
         tomSecretsSendEnrollment;
 
 /// Runs the enrollment mode for [handover]: the token line read from
@@ -179,11 +179,7 @@ Future<int> tomSecretsRunEnrollMode(
       approver: await trust.approverKey(),
       slotKey: slot.publicKey,
       platform: handover.platform,
-      versions: {
-        'service': tomSecretsServiceVersion,
-        'protocol': 1,
-        'state': 1,
-      },
+      versions: tomSecretsServiceVersions(),
       created: now,
       token: token,
       platformProof: proof == null

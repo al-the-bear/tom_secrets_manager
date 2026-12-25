@@ -179,6 +179,8 @@ A standalone service can listen for the manager app on another machine: `tsm rem
 
 The service refreshes the vaults every five minutes by default. A change made on the desktop, a new value, a rotated key or a revoked grant, reaches every server at its next refresh. `tsm status` lists the keys and secrets that are due: GitHub tokens, key files, repository keys, the device's own key pairs and the system secrets past their age. `tsm audit` shows who read which secret.
 
+**Updating the service.** Before an update, `tsm doctor --update --to <the new service executable>` says what it would stop at. On a macOS server the service is ad-hoc signed until it is signed with the team's identity: its keychain item trusts that one build, so the updated service waits for a keychain prompt, which nobody answers on a headless Mac; update it with someone at the screen (or over screen sharing). A master password sealed as a systemd credential must be bound to the TPM alone (`--tpm2-pcrs=`) or to a signed PCR policy, not to PCR values a firmware or kernel update changes; `tsm doctor` says what each seal is bound to. The new service migrates the data directory's state forward and keeps the old files until its next good start; if it has to go, `tsm state rollback` puts them back for the version before. A server group is updated one member at a time: the approvers keep writing the group file in the format every member reads until all of them run the new version.
+
 **Security at this step.**
 
 - A **rotation** with a migration period puts the new key beside the old one, waits until every device has it, switches, and then cuts the repository's history, so the old key opens nothing that is still kept.

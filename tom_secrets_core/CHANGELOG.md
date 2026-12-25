@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.13
+
+- **[D]** State versions (protocol.md 6.31, `state_version.dart`): the
+  device settings container stamps its `state` fragment (container,
+  trust) at each save and refuses one a newer service wrote; the store
+  heads write `stateVersion`; the server and group key files carry
+  `stateVersion`, written in the format every active member reads
+  (`TomSecretsHostKeys.writeStateVersion`, from `members[].versions`) and
+  refused when newer (`state_version`); `TomSecretsStateVersionException`,
+  `TomSecretsGroupMember.withVersions`, `tomSecretsReportedStateVersion`,
+  `tomSecretsSameVersions`, `tomSecretsProtocolCompatible` (n and n-1).
+
 ## 0.6.12
 
 - **[D]** `TomSecretsSigstoreTrustRoot.fromJson` also reads Sigstore's

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.100.0
+
+- **[D]** Service upgrades (protocol.md 6.31, 6.32): the data directory's
+  `state.json` (`state_versions.dart`): a newer state stops the start
+  (`state_version`, exit 10), an older one is migrated forward with its
+  files kept as `<file>.v<n>.bak` until the next good start; the
+  executable's `stateVersions` and `stateRollback` modes (`tsm state
+  versions|rollback`); `status.versions` and `status.state`; the audit
+  chain's `stateVersion`; a member reports changed versions through its
+  audit and its approvers write them into the group key file; an
+  enrollment more than one protocol version apart is refused
+  (`versions`).
+- **[D]** An approver collects the audit batches of the members of its
+  groups from each group's control location (`hosts/<member>.audit/`): a
+  writable group's members ship them there, and only relay mailboxes and
+  the approval link reached the approver before.
+
 ## 0.99.1
 
 - **[D]** The Sigstore trust root (`TSM_SIGSTORE_TRUST_ROOT`) may be

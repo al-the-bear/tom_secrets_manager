@@ -671,6 +671,83 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    test(
+      'the format its writers write is the lowest every active member '
+      'reads (members[].versions.state.groupKeys, 1 for none); a file in a '
+      'newer format than the reader knows is refused (state_version)',
+      () async {
+        // Every member reporting nothing: format 1.
+        expect(three.writeStateVersion, 1);
+        expect(three.writeStateVersionReading(2), 1);
+        // A rolling update to a version reading format 2: the writer writes 1
+        // until every active member reports 2.
+        var content = three;
+        for (var i = 0; i < 3; i++) {
+          final m = content.member('web-api-$i')!;
+          content = content.withMember(
+            m.withVersions({
+              'service': i < 2 ? '0.100.0' : '0.99.1',
+              'protocol': 1,
+              'state': {
+                'container': 1,
+                'hostKeys': 1,
+                'groupKeys': i < 2 ? 2 : 1,
+              },
+            }),
+          );
+        }
+        expect(content.writeStateVersionReading(2), 1);
+        // An enrollment from before (`state` one integer for all).
+        final old = content.member('web-api-2')!;
+        content = content.withMember(
+          old.withVersions({'service': '0.99.0', 'protocol': 1, 'state': 1}),
+        );
+        expect(content.writeStateVersionReading(2), 1);
+        content = content.withMember(
+          old.withVersions({
+            'service': '0.100.0',
+            'protocol': 1,
+            'state': {'container': 1, 'hostKeys': 1, 'groupKeys': 2},
+          }),
+        );
+        expect(content.writeStateVersionReading(2), 2);
+        // A removed member does not hold the format back.
+        expect(
+          content
+              .withMember(old.withVersions(const {'state': 1}))
+              .withMemberState('web-api-2', 'removed')
+              .writeStateVersionReading(2),
+          2,
+        );
+        // Written in this version's format, every member opens it.
+        final now = await tomSecretsSealGroupKeys(
+          content,
+          writer: 'mbp',
+          signer: approver,
+          written: DateTime.utc(2026, 12, 25),
+        );
+        expect((await open(now.file, slots[0])).members, hasLength(3));
+        // A newer writer's format: refused, never read as this one.
+        final newer = await tomSecretsSealGroupKeys(
+          content,
+          writer: 'mbp',
+          signer: approver,
+          written: DateTime.utc(2026, 12, 25),
+          stateVersion: tomSecretsGroupKeysStateVersion + 1,
+        );
+        await expectLater(
+          open(newer.file, slots[0]),
+          throwsA(
+            isA<TomSecretsHostKeysException>().having(
+              (e) => e.reason,
+              'reason',
+              'state_version',
+            ),
+          ),
+        );
+      },
+    );
   });
 
   test('the approvers\' records: groups and tokens\' proof keys', () {

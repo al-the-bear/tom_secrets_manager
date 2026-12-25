@@ -75,6 +75,7 @@ way.
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
 | `enrollment.json` | **[D]** a machine enrolling into a server group (protocol.md 6.27): the bundle's public part (group, key file, approvers, relays, the group's tsm server, whether it is writable) and, for E3, its request and its id on the tsm server (`storeId`), sent again every hour (or asked after on the server) until the group key file opens for it; deleted then | the enrollment mode, the service |
 | `control/hosts/groups/<group>.tsmx` | **[D]** a group key file carried in by hand (`tsm enroll --import`, E2) where the machine cannot read the control location | `tsm` |
+| `state.json` | **[D]** the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
 | `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
@@ -332,6 +333,11 @@ them. `tsm`, the app and the service refuse a value outside its range. Read by
 `TomSecretsDeviceSettings` (`tom_secrets_core`); `tsm` and the app name
 them by the dotted keys of `tomSecretsSettingKeys` (`tom_secrets_client`),
 e.g. `serviceLock.idleSeconds`.
+
+Beside the settings the container holds its own `state` fragment,
+`{"stateVersion": {"container": n, "trust": n}}` (protocol.md 6.31),
+written with every save; a service never reads a container whose
+`stateVersion` is newer than it knows.
 
 | Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -746,6 +752,7 @@ those.
 | `ProgramData`, `ProgramFiles` | `tsm`, the app, the service | Windows: the system install's record and data folders, and its programs' folder (default `C:\ProgramData`, `C:\Program Files`) |
 | `SystemRoot`, `windir` | the TypeScript and Java clients | Windows: the folder whose `System32` holds `netstat`, `tasklist` and `whoami`, which check who answers (protocol.md 3.3); where `SystemRoot` is not set, TypeScript takes `windir`, else `C:\Windows`, and Java the tool on the `PATH` |
 | `USERNAME` | the service, the core | the user-only permissions on Windows |
+| `USER`, `SSH_CONNECTION` | `tsm doctor --update` (macOS) | whether nobody of this user is at the screen: the console belongs to another user, or `tsm` runs over SSH (an ad-hoc signed service's update then waits for a keychain prompt nobody answers) |
 | `TMPDIR` | the clients, the service | the runtime directory on macOS |
 | `XDG_RUNTIME_DIR` | the clients, the service | the runtime directory on Linux |
 | `XDG_DATA_HOME` | the app, `tsm` | the data directory on Linux |
@@ -794,6 +801,8 @@ those.
 | `TSM_KEY_HARNESS_PORT` | `tom_secrets_provider/tool/run_key_harness_tests.sh` | the port of the key service's test harness the provider's tests run against (default `47940`; the control port is the next) |
 | `TSM_NODE_KIND_IMAGE`, `TSM_NODE_KIND_OTHER_IMAGE`, `TSM_NODE_KIND_SHARE`, `TSM_NODE_KIND_CHART`, `HELM_IMAGE`, `TSM_NODE_KIND_REGISTRY`, `TSM_NODE_KIND_CLUSTER_REGISTRY` | the service's `test/node_kind_test.dart` (`ci.sh :node-kind`, `tool/node_kind_check.sh` sets them) | the node image and its variant loaded into kind, the folder shared with the cluster's node, the chart, the Helm image, the registry beside the cluster as this machine and as the cluster reach it; unset: the test is skipped |
 | `TSM_NODE_KIND_KEEP` | `tom_secrets_build/tool/node_kind_check.sh` | `1`: a red run's kind cluster is kept for a look |
+| `TSM_NODE_KIND_PREVIOUS` | `tom_secrets_build/tool/node_kind_check.sh` | the previous node image the rolling update starts from (default `ghcr.io/al-the-bear/tom-secrets-node:0.96.0`; not on this machine: that check is skipped) |
+| `TSM_NODE_UPDATE_KIND_PREVIOUS`, `TSM_NODE_UPDATE_KIND_IMAGE` | the service's `test/group_update_kind_test.dart` (`node_kind_check.sh` sets them) | the previous node image and the one being checked; unset: the test is skipped |
 | `SKOPEO_IMAGE`, `SOCAT_IMAGE` | `tom_secrets_build/tool/node_kind_check.sh` | the skopeo image that copies the test images into the registry beside the kind cluster (default `quay.io/skopeo/stable:v1.25.1`), and the socat image that forwards this machine's loopback to it (default `alpine/socat:1.8.0.3`) |
 | `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the secrets manager's and the clients' repository folders the node image is built from (default: where the CI finds them, `bin/repository_roots.dart`: `repositories.yaml`, the workspace layout or side-by-side clones) |
 | `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |

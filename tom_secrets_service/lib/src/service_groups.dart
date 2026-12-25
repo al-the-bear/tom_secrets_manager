@@ -701,6 +701,96 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return written.version;
   }
 
+  /// **[D]** A member of a group whose entry in the group key file names
+  /// other versions than it runs (after an update): it records `versions`
+  /// in its audit, which reaches its approvers by the link or the relay
+  /// (protocol.md 6.32), once per start.
+  void _reportVersions(TomSecretsHostKeys keys) {
+    if (_versionsReported) return;
+    final self = keys.member(config.host);
+    if (self == null || !self.active) return;
+    _versionsReported = true;
+    final runs = versionsReport;
+    if (tomSecretsSameVersions(self.versions, runs)) return;
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: {'kind': 'service', 'versions': runs},
+        refs: const [],
+        outcome: 'versions',
+      ),
+    );
+    log.info('versions_reported', {
+      'service': tomSecretsServiceVersion,
+      'group': ?memberGroup,
+    });
+  }
+
+  /// **[D]** The member [device] reported [versions] (its audit's
+  /// `versions`, protocol.md 6.32): written into its entry of the group key
+  /// file, so the writers write the formats every member reads
+  /// (`members[].versions.state`, 6.31). A member whose protocol this
+  /// service does not work beside (more than one version apart) is logged.
+  Future<void> memberReportedVersions(
+    String device,
+    Map<String, Object?> versions,
+  ) async {
+    if (serverMode) return;
+    final group = _groupOfServer(device);
+    if (group == null) return;
+    final protocol = versions['protocol'];
+    if (protocol is int &&
+        !tomSecretsProtocolCompatible(tomSecretsProtocolVersion, protocol)) {
+      log.info('member_protocol_unsupported', {
+        'group': group,
+        'device': device,
+        'protocol': protocol,
+      });
+    }
+    final keys = (await _readGroupKeysOf(group))?.keys;
+    final member = keys?.member(device);
+    if (member == null || tomSecretsSameVersions(member.versions, versions)) {
+      return;
+    }
+    await updateGroupKeys(
+      group,
+      (keys) async => switch (keys.member(device)) {
+        final m? => keys.withMember(m.withVersions(versions)),
+        null => keys,
+      },
+      create: false,
+    );
+    log.info('member_versions', {
+      'group': group,
+      'device': device,
+      'service': '${versions['service'] ?? ''}',
+    });
+  }
+
+  /// The active members of the groups this device approves for, each with
+  /// the root of its group's control location, where it ships its audit
+  /// batches (`hosts/<member>.audit/`, protocol.md 6.28, 7.7).
+  Future<List<({String host, String root})>> _groupMemberAudits() async {
+    final out = <({String host, String root})>[];
+    for (final g in _groups().list()) {
+      try {
+        final keys = (await _readGroupKeysOf(g.group))?.keys;
+        if (keys == null) continue;
+        final root = tomSecretsServerRootLocator(_groupKeyFileLocator(g.group));
+        for (final m in keys.activeMembers) {
+          out.add((host: m.device, root: root));
+        }
+      } on Object catch (e) {
+        log.info('group_audit_unread', {
+          'group': g.group,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
+    return out;
+  }
+
   /// The member [device] reported that it reads its group's key file at the
   /// control location [location] (its audit's `control_followed`, or
   /// `hostState.control` over the approval link; protocol.md 6.28). When
@@ -1825,6 +1915,19 @@ extension TomSecretsServiceGroups on TomSecretsService {
         'denied',
         'the request asks to join ${r.group}, not $group',
         reason: 'group',
+      );
+    }
+    // A group tolerates protocol versions n and n-1 (protocol.md 6.31).
+    final protocol = r.versions['protocol'];
+    if (approve &&
+        protocol is int &&
+        !tomSecretsProtocolCompatible(tomSecretsProtocolVersion, protocol)) {
+      throw TomSecretsSaveException(
+        'unsupported',
+        'the machine speaks protocol $protocol, this service '
+            '$tomSecretsProtocolVersion: a group runs versions next to each '
+            'other only',
+        reason: 'versions',
       );
     }
     if (!approve) {

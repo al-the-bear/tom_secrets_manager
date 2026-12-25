@@ -15,6 +15,8 @@ import 'dart:convert';
 
 import 'package:tom_secrets_age/tom_secrets_age.dart';
 
+import 'state_version.dart';
+
 /// A split view of one vault: the conflicting [heads] (signed heads or
 /// write records, each naming its device or writer), why it was raised,
 /// and whether the user resolved it.
@@ -153,6 +155,16 @@ final class TomSecretsHeadBook {
   factory TomSecretsHeadBook.fromJson(Object? json) {
     final book = TomSecretsHeadBook();
     if (json is! Map) return book;
+    // Written by a newer service: not read (protocol.md 6.31).
+    final stateVersion = json['stateVersion'];
+    if (stateVersion is int &&
+        stateVersion > tomSecretsStoreHeadsStateVersion) {
+      throw TomSecretsStateVersionException(
+        'storeHeads',
+        stateVersion,
+        tomSecretsStoreHeadsStateVersion,
+      );
+    }
     for (final e in ((json['realms'] as Map?) ?? const {}).entries) {
       book._realms['${e.key}'] = _Realm.fromJson(
         (e.value as Map).cast<String, Object?>(),
@@ -174,6 +186,7 @@ final class TomSecretsHeadBook {
   /// Its JSON.
   Map<String, Object?> toJson() => {
     'version': 1,
+    'stateVersion': tomSecretsStoreHeadsStateVersion,
     'realms': {for (final e in _realms.entries) e.key: e.value.toJson()},
     'splitViews': [for (final s in splitViews) s.toJson()],
   };
