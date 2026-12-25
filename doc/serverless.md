@@ -261,6 +261,10 @@ identity, the container's or the instance's role), Google Cloud the metadata
 server's token, Azure workload identity or the managed identity. The format
 is protocol.md 6.30; `protocol/vectors/serverless.json` holds bundles of each
 KMS with the fake KMS's answers, which every library opens in its tests.
+The conformance suite's gateway table (`tom_secrets_clients/conformance`)
+runs every function library against one fake gateway and fake KMS: the
+sessions it must refuse, `getMany` with an error in place, a forgotten
+session, and bundles opened, expired, changed and refused.
 
 ## The Lambda extension
 
