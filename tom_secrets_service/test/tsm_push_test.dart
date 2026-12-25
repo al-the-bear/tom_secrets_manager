@@ -266,7 +266,11 @@ void main() {
       final state = relay.storage
           .listSync(recursive: true)
           .whereType<File>()
-          .where((f) => f.path.endsWith('$client/main.state.json'));
+          .where(
+            (f) => f.path
+                .replaceAll(r'\', '/')
+                .endsWith('$client/main.state.json'),
+          );
       if (state.isEmpty) return false;
       final acks =
           (jsonDecode(state.single.readAsStringSync()) as Map)['acks'] as Map?;

@@ -339,7 +339,7 @@ void main() {
     await serverUp(
       emptied: (data) {
         for (final d in data.listSync(recursive: true).whereType<Directory>()) {
-          if (d.path.endsWith('/$client') && d.existsSync()) {
+          if (RegExp('[/\\\\]$client\$').hasMatch(d.path) && d.existsSync()) {
             d.deleteSync(recursive: true);
           }
         }

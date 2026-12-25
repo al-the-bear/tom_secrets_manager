@@ -147,7 +147,9 @@ void main() {
       if (f is File &&
           !RegExp(r'[/\\](data|run)[/\\]').hasMatch(f.path) &&
           !f.path.endsWith('.tmp'))
-        f.path: crypto.sha256.convert(f.readAsBytesSync()).toString(),
+        f.path.replaceAll(r'\', '/'): crypto.sha256
+            .convert(f.readAsBytesSync())
+            .toString(),
   };
 
   /// mbp and srv paired (with an approval link when [link]), srv in server
