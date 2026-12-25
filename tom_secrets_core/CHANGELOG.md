@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.11
+
+- **[D]** Sigstore image signatures verified offline (protocol.md 6.31,
+  `sigstore.dart`): `tomSecretsVerifyCosign` checks a cosign signature
+  (the Fulcio chain to a `TomSecretsSigstoreTrustRoot`, the signature over
+  the simple-signing payload naming the digest, the Rekor entry's signed
+  entry timestamp and its binding to the signature, payload and
+  certificate, the certificates valid at the entry's time; ECDSA P-256 and
+  P-384) and answers the identity and OIDC issuer.
+  `package:tom_secrets_core/sigstore_testing.dart` is a test Sigstore
+  (`TomSecretsSigstoreFixture`) for tests and the kind check.
+
 ## 0.6.10
 
 - **[D]** Image release statements (protocol.md 6.31): platform `oci`,

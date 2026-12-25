@@ -32,6 +32,7 @@ import 'access.dart';
 import 'audit.dart';
 import 'code_signing.dart';
 import 'identity.dart';
+import 'image_signatures.dart';
 import 'kubernetes.dart';
 import 'log.dart';
 import 'peer_identity.dart' show tomSecretsUserCanWrite;
@@ -233,7 +234,13 @@ final class TomSecretsApprovalAnswer {
     this.grantHost,
     this.podImage = true,
     this.podProgram = false,
+    this.podSigner = false,
   });
+
+  /// **[D]** For a client in a pod whose image the node service found
+  /// signed (protocol.md 6.31): the lasting grant holds for any image that
+  /// signer signs (`k8s ... signer <identity>|<issuer>`), not one digest.
+  final bool podSigner;
 
   /// **[D]** For a client in a pod (K-A): the lasting grant holds only for
   /// the image digest it runs (`k8s ... image <digest>`, the default).
@@ -306,7 +313,13 @@ final class _Waiting {
     this.passkeyCreate,
     this.pinned,
     this.signer,
+    this.podSigner,
   });
+
+  /// **[D]** For a client in a pod: the verified Sigstore signer of its image
+  /// (`<identity>|<issuer>`), which a lasting answer may name instead of
+  /// its digest ("Any image signed by …").
+  final String? podSigner;
 
   /// **[D]** The program's signer, when it is signed (protocol.md 7.3): a
   /// lasting answer may pin it (`pin` `signer`, "Any build signed by
@@ -400,6 +413,7 @@ final class _Waiting {
     'profile': profile,
     'pinned': ?pinned,
     'signer': ?signer?.toJson(),
+    'podSigner': ?podSigner,
   };
 
   /// Whether the client asked for a client token.
@@ -440,6 +454,7 @@ String tomSecretsGrantSubject(
   TomSecretsIdentity i,
   TomSecretsApprovalAnswer a, {
   bool browser = false,
+  String? podSigner,
 }) {
   // A function at the gateway is named by its platform identity's subject
   // (L-B, protocol.md 6.30).
@@ -451,7 +466,12 @@ String tomSecretsGrantSubject(
       cluster: pod.cluster,
       namespace: pod.namespace,
       serviceAccount: pod.serviceAccount,
-      imageDigest: a.podImage ? pod.imageDigest : null,
+      imageDigest: a.podSigner && podSigner != null
+          ? null
+          : a.podImage
+          ? pod.imageDigest
+          : null,
+      signer: a.podSigner ? podSigner : null,
       // A sidecar's peer (K-C) names no program: the pod alone.
       exe: a.podProgram && i.exe.startsWith('/') ? i.exe : null,
       // "Only for this program" pins its file too.
@@ -630,12 +650,18 @@ final class TomSecretsApprovals
     TomSecretsFileHashes? hashes,
     this.canWriteFolder = tomSecretsUserCanWrite,
     TomSecretsCodeSigning? codeSigning,
+    this.imageSignatures,
   }) : hashes = hashes ?? TomSecretsFileHashes(),
        codeSigning = codeSigning ?? TomSecretsCodeSigning.platform();
 
   /// **[D]** How code signatures are read and checked (signer pins,
   /// protocol.md 7.3).
   final TomSecretsCodeSigning codeSigning;
+
+  /// **[D]** How pod images' Sigstore signatures are fetched and checked
+  /// (`k8s ... signer` grants, protocol.md 6.31); null: none, and such a
+  /// grant never holds.
+  final TomSecretsImageSignatures? imageSignatures;
 
   /// The service.
   final TomSecretsApprovalHost service;
@@ -712,6 +738,29 @@ final class TomSecretsApprovals
     } on Object {
       return null;
     }
+  }
+
+  /// **[D]** The Sigstore signer (`<identity>|<issuer>`) a pod's grant [g]
+  /// requires: its subject's ` signer ...`, or its pin
+  /// `signer:sigstore:<identity>|<issuer>` (the same); null for none.
+  static String? _podSignerOfGrant(TomSecretsGrant g) {
+    final fromSubject = TomSecretsPodSubject.parse(g.subject)?.signer;
+    if (fromSubject != null) return fromSubject;
+    final pin = g.object['pin'];
+    final parsed = tomSecretsParseSignerPin(pin);
+    return parsed != null && parsed.$1 == 'sigstore' ? parsed.$2 : null;
+  }
+
+  /// **[D]** The verified Sigstore signer of [identity]'s pod image
+  /// (`<identity>|<issuer>`, the first one), or null.
+  Future<String?> _podSignerOf(TomSecretsIdentity identity) async {
+    final pod = identity.pod;
+    final image = pod?.image;
+    final digest = pod?.imageDigest;
+    if (image == null || digest == null) return null;
+    final found = await imageSignatures?.signers(image, digest);
+    if (found == null || found.isEmpty) return null;
+    return '${found.first.identity}|${found.first.issuer}';
   }
 
   /// **[D]** A lasting answer's pin: `signer` names [signer] (refused
@@ -1233,9 +1282,18 @@ final class TomSecretsApprovals
     Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
   ]) async {
     final pin = g.pin;
+    // A pod's grant pins its image digest, not a file on this node; one
+    // naming a Sigstore signer holds only for an image that signer signed.
+    if (g.subject.startsWith('k8s ')) {
+      final signer = _podSignerOfGrant(g);
+      if (signer == null) return true;
+      final pod = identity.pod;
+      final image = pod?.image;
+      final digest = pod?.imageDigest;
+      if (image == null || digest == null) return false;
+      return await imageSignatures?.signedBy(image, digest, signer) ?? false;
+    }
     if (pin is TomSecretsPinOff) return true;
-    // A pod's grant pins its image digest, not a file on this node.
-    if (g.subject.startsWith('k8s ')) return true;
     // A signer (protocol.md 7.3): any build its signer signed, the
     // signature checked here; nothing recorded.
     if (pin is TomSecretsPinSigner) {
@@ -1517,8 +1575,9 @@ final class TomSecretsApprovals
       final subject = TomSecretsPodSubject.parse(g.subject);
       if (g.allows &&
           subject != null &&
-          subject.imageDigest != null &&
-          subject.imageDigest != pod.imageDigest &&
+          (_podSignerOfGrant(g) != null ||
+              (subject.imageDigest != null &&
+                  subject.imageDigest != pod.imageDigest)) &&
           subject.namesAccountOf(pod) &&
           (subject.exe == null || subject.exe == identity.exe) &&
           _secretRank(g.secret, item) > 0) {
@@ -1711,14 +1770,17 @@ final class TomSecretsApprovals
     bool browser = false,
     bool passkey = false,
     Map<String, Object?>? passkeyCreate,
-  }) {
+  }) async {
     final identity = batch.identity;
     List<TomSecretsAccess> all(TomSecretsAccess a) => [
       for (final _ in items) a,
     ];
     if (!identity.complete) {
-      return Future.value(all(const TomSecretsAccessDenied('unidentifiable')));
+      return all(const TomSecretsAccessDenied('unidentifiable'));
     }
+    // The pod image's signer, read before the prompt is built (protocol.md
+    // 6.31): the registry asked once, the answer cached.
+    final podSigner = await _podSignerOf(identity);
     final key = _keyOf(identity);
     final now = DateTime.now();
     // Development secrets may relax the prompts' limits: no hold-back after
@@ -1789,6 +1851,7 @@ final class TomSecretsApprovals
       passkeyCreate: passkeyCreate,
       pinned: _measuredPins(identity),
       signer: _signerOf(identity),
+      podSigner: podSigner,
     );
     _waiting[approvalId] = waiting;
     var limit = connected
@@ -2192,7 +2255,12 @@ final class TomSecretsApprovals
   }) async {
     final identity = w.batch.identity;
     final subject = clientTokenId == null
-        ? tomSecretsGrantSubject(identity, a, browser: w.browser)
+        ? tomSecretsGrantSubject(
+            identity,
+            a,
+            browser: w.browser,
+            podSigner: w.podSigner,
+          )
         : 'exe-token ${identity.exe} $clientTokenId';
     final secrets = tomSecretsGrantSecrets(
       a,
@@ -2414,7 +2482,11 @@ final class TomSecretsApprovals
         stores: stores,
         ssh: ssh is Map ? ssh.cast<String, Object?>() : null,
       );
-      final subject = tomSecretsGrantSubject(identity, a);
+      final subject = tomSecretsGrantSubject(
+        identity,
+        a,
+        podSigner: request['podSigner'] as String?,
+      );
       // A group's grant holds on every member: only for the program by its
       // hash (protocol.md 6.28); a pod's by its image digest, never a file
       // (K-A).

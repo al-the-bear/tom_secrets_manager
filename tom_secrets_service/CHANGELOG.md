@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.99.0
+
+- **[D]** Pods granted by image signature (protocol.md 6.29, 6.31, 7.3):
+  `k8s ... signer <identity>|<issuer>` (or the pin
+  `signer:sigstore:<identity>|<issuer>`) holds for any image that signer
+  signed; the node service fetches the cosign signature from the registry
+  (`TomSecretsCosignFetcher`) and verifies it against
+  `TSM_SIGSTORE_TRUST_ROOT` (`TomSecretsImageSignatures`, cached);
+  another signer, an unsigned or unverifiable image is refused `image`
+  without a prompt; a pod's prompt names `podSigner` and `approve`
+  `imageSigner` writes the signer subject.
+
 ## 0.98.1
 
 - **[D]** Authenticode signer grants on Windows (protocol.md 6.31, 7.3):

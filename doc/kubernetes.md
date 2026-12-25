@@ -190,6 +190,29 @@ spec:
 socket are root's and that root answers (protocol.md 3.3), instead of its
 own user. Every client library and `tsm` do so.
 
+## Grants by image signature
+
+A grant pinned to an image digest needs a new grant (or a release
+statement) for every new image. A grant naming a Sigstore signer covers
+every image that signer signs:
+
+```text
+tsm allow demo-host "k8s prod/web/web-api signer https://github.com/acme/web-api/.github/workflows/release.yml@refs/heads/main|https://token.actions.githubusercontent.com" team/Api/Token
+```
+
+The node service needs a trust root: `TSM_SIGSTORE_TRUST_ROOT` names a
+JSON file `{"fulcio": [PEM, ...], "rekor": [PEM, ...]}` with Fulcio's
+root certificates and Rekor's public keys. At each request of a pod it
+fetches the image's cosign signature from the registry by the image's
+digest (`<repository>:sha256-<hex>.sig`) and verifies it offline: the
+certificate chain, the signature over the digest, the Rekor entry and the
+certificate's validity at the entry's time. A verified signer is cached
+for an hour per digest, a failure for a minute. A pod whose image another
+identity signed, or no one, is refused (`image`) without a prompt. A
+cluster's own registry over plain HTTP is named in
+`TSM_SIGSTORE_INSECURE_REGISTRIES`. The approval prompt of a pod whose
+image verifies offers "Any image signed by `<identity>`".
+
 ## The CSI provider (K-B)
 
 For a program without a client library: the node service also serves the

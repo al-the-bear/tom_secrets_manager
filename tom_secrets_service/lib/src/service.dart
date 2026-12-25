@@ -43,6 +43,7 @@ import 'github_app.dart';
 import 'github_opener.dart';
 import 'hardening.dart';
 import 'identity.dart';
+import 'image_signatures.dart';
 import 'key_expiry.dart';
 import 'csi_provider.dart';
 import 'gateway.dart';
@@ -72,7 +73,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.98.1';
+const String tomSecretsServiceVersion = '0.99.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -154,6 +155,7 @@ final class TomSecretsServiceConfig {
     this.identityStore,
     this.identityKey,
     this.codeSigning,
+    this.imageSignatures,
     this.windowsSystem,
     this.inApp = false,
     this.serverModeIdentityFile = false,
@@ -441,6 +443,11 @@ final class TomSecretsServiceConfig {
   /// **[D]** How code signatures are read and checked for signer pins
   /// (protocol.md 7.3); null: this platform's.
   final TomSecretsCodeSigning? codeSigning;
+
+  /// **[D]** How pod images' Sigstore signatures are fetched and checked
+  /// (protocol.md 6.31); null: from the environment
+  /// (`TSM_SIGSTORE_TRUST_ROOT`), else none.
+  final TomSecretsImageSignatures? imageSignatures;
 
   /// The user's `known_hosts`, read for the names of a destination in an
   /// agent prompt; null: none.
@@ -2549,6 +2556,9 @@ final class TomSecretsService
     final approvals = _approvals = TomSecretsApprovals(
       this,
       codeSigning: config.codeSigning,
+      imageSignatures:
+          config.imageSignatures ??
+          TomSecretsImageSignatures.fromEnvironment(Platform.environment),
     );
     await approvals.reload();
     // An in-app service leaves the links to a standalone service of the
@@ -12999,6 +13009,7 @@ final class _AdminSession {
               unit: m['unit'] == true,
               podImage: m['image'] != false,
               podProgram: m['program'] == true,
+              podSigner: m['imageSigner'] == true,
               // "For every member of <group>" (protocol.md 6.28).
               grantHost: m['forGroup'] == true
                   ? switch (service._groupOfServer(host)) {
@@ -13023,6 +13034,7 @@ final class _AdminSession {
         final unit = m['unit'] ?? false;
         final podImage = m['image'] ?? true;
         final podProgram = m['program'] ?? false;
+        final podSigner = m['imageSigner'] ?? false;
         if (approvalId is! String ||
             decision is! String ||
             secret is! String ||
@@ -13031,7 +13043,8 @@ final class _AdminSession {
             withParent is! bool ||
             unit is! bool ||
             podImage is! bool ||
-            podProgram is! bool) {
+            podProgram is! bool ||
+            podSigner is! bool) {
           return malformed('approve');
         }
         final answer = TomSecretsApprovalAnswer(
@@ -13049,6 +13062,7 @@ final class _AdminSession {
           store: m['store'] is String ? m['store'] as String : null,
           podImage: podImage,
           podProgram: podProgram,
+          podSigner: podSigner,
         );
         try {
           // A paired host's prompt goes back over its approval link.

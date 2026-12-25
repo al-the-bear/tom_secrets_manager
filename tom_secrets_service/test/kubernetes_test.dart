@@ -14,10 +14,13 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart';
+import 'package:tom_secrets_core/sigstore_testing.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart'
-    show TomSecretsApproverKey, TomSecretsRelease;
+    show TomSecretsApproverKey, TomSecretsCosignSignature, TomSecretsRelease;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
@@ -82,6 +85,7 @@ Map<String, Object?> _pod({
   String namespace = 'web',
   String account = 'web-api',
   String? digest,
+  String image = 'registry.example/web-api:1.4',
 }) => {
   'cluster': 'demo',
   'namespace': namespace,
@@ -89,7 +93,7 @@ Map<String, Object?> _pod({
   'pod': 'web-api-7f3k',
   'podUid': _podUid,
   'container': 'api',
-  'image': 'registry.example/web-api:1.4',
+  'image': image,
   'imageDigest': digest ?? _digestA,
 };
 
@@ -453,14 +457,19 @@ void main() {
     late _InPod peer;
     late TomSecretsAdminClient admin;
 
-    Future<void> start({TomSecretsKubernetesNode? node}) async {
+    Future<void> start({
+      TomSecretsKubernetesNode? node,
+      TomSecretsImageSignatures? signatures,
+      Map<String, Object?>? pod,
+    }) async {
       demo = await Demo.create();
-      peer = _InPod(_pod());
+      peer = _InPod(pod ?? _pod());
       await demo.start(
         policy: null,
         peerMeasurer: peer,
         kubernetes: node,
         podMeasurer: node == null ? null : peer,
+        imageSignatures: signatures,
       );
       admin = await TomSecretsAdminClient.connect(
         demo.runtime(),
@@ -637,6 +646,169 @@ void main() {
               .map((r) => r['outcome'])
               .toList();
       expect(records, containsAll(['release', 'next_version']));
+    });
+
+    group('[D] image signatures (protocol.md 6.31)', () {
+      const identity =
+          'https://github.com/acme/web-api/.github/workflows/release.yml'
+          '@refs/heads/main';
+      const issuer = 'https://token.actions.githubusercontent.com';
+      final sigstore = TomSecretsSigstoreFixture.create();
+      late HttpServer registry;
+      late String image;
+      final artifacts = <String, TomSecretsCosignSignature>{};
+
+      /// A registry serving each digest's `.sig` artifact from [artifacts].
+      Future<TomSecretsImageSignatures> serve() async {
+        registry = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => registry.close(force: true));
+        final blobs = <String, List<int>>{};
+        registry.listen((r) async {
+          final path = r.uri.path;
+          final tag = RegExp(
+            r'/manifests/(sha256-[0-9a-f]{64})\.sig$',
+          ).firstMatch(path)?.group(1);
+          final blob = RegExp(
+            r'/blobs/(sha256:[0-9a-f]{64})$',
+          ).firstMatch(path)?.group(1);
+          final s = tag == null ? null : artifacts[tag.replaceFirst('-', ':')];
+          final bytes = blob == null ? null : blobs[blob];
+          if (s != null) {
+            final digest = 'sha256:${sha256.convert(s.payload)}';
+            blobs[digest] = s.payload;
+            r.response.headers.contentType = ContentType(
+              'application',
+              'vnd.oci.image.manifest.v1+json',
+            );
+            r.response.write(
+              jsonEncode({
+                'schemaVersion': 2,
+                'layers': [
+                  {
+                    'digest': digest,
+                    'annotations': {
+                      'dev.cosignproject.cosign/signature': s.signature,
+                      'dev.sigstore.cosign/certificate': s.certificate,
+                      'dev.sigstore.cosign/chain': s.chain,
+                      'dev.sigstore.cosign/bundle': jsonEncode(s.bundle),
+                    },
+                  },
+                ],
+              }),
+            );
+          } else if (bytes != null) {
+            r.response.add(bytes);
+          } else {
+            r.response.statusCode = 404;
+          }
+          await r.response.close();
+        });
+        final host = 'localhost:${registry.port}';
+        image = '$host/acme/web-api:1.5';
+        return TomSecretsImageSignatures(
+          fetcher: TomSecretsCosignFetcher(http.Client(), insecure: {host}),
+          trustRoot: sigstore.trustRoot,
+        );
+      }
+
+      String digest(String byte) => 'sha256:${byte * 32}';
+      void signed(String d, String who, {bool tamper = false}) =>
+          artifacts[d] = sigstore.sign(
+            digest: d,
+            identity: who,
+            issuer: issuer,
+            tamper: tamper,
+          );
+
+      test('a grant by signer serves every image that signer signs; another '
+          'signer, an unsigned image and a changed signature are refused '
+          'without a prompt', () async {
+        final signatures = await serve();
+        signed(digest('a1'), identity);
+        signed(digest('b2'), identity);
+        signed(digest('c3'), 'https://github.com/mallory/evil/.github/x.yml');
+        signed(digest('e5'), identity, tamper: true);
+        await start(
+          signatures: signatures,
+          pod: _pod(image: image, digest: digest('a1')),
+        );
+        await allow('k8s demo/web/web-api signer $identity|$issuer');
+        var prompted = false;
+        admin.events
+            .where((e) => e['op'] == 'approval_needed')
+            .listen((_) => prompted = true);
+        for (final d in ['a1', 'b2']) {
+          peer.pod = _pod(image: image, digest: digest(d));
+          expect(
+            (await (await client()).get('team/Api/Token')).text,
+            'demo-api-token',
+            reason: d,
+          );
+        }
+        for (final d in ['c3', 'd4', 'e5']) {
+          peer.pod = _pod(image: image, digest: digest(d));
+          await expectLater(
+            (await client()).get('team/Api/Token'),
+            deniedFor('image'),
+            reason: d,
+          );
+        }
+        expect(prompted, isFalse);
+        // The same signer as a grant's pin (`signer:sigstore:...`).
+        final listed = (await admin.request('grants.list'))['grants']! as List;
+        await admin.request('grants.revoke', {
+          'host': 'demo-host',
+          'grantId': (listed.cast<Map>().single)['id'],
+        });
+        await admin.request('grants.add', {
+          'grant': {
+            'host': 'demo-host',
+            'subject': 'k8s demo/web/web-api',
+            'secret': 'all',
+            'decision': 'allow',
+            'pin': 'signer:sigstore:$identity|$issuer',
+          },
+        });
+        peer.pod = _pod(image: image, digest: digest('b2'));
+        expect(
+          (await (await client()).get('team/Api/Token')).text,
+          'demo-api-token',
+        );
+        peer.pod = _pod(image: image, digest: digest('c3'));
+        await expectLater(
+          (await client()).get('team/Api/Token'),
+          deniedFor('image'),
+        );
+      });
+
+      test('the prompt names the image\'s signer; "Any image signed by" '
+          'writes the signer grant', () async {
+        final signatures = await serve();
+        signed(digest('a1'), identity);
+        await start(
+          signatures: signatures,
+          pod: _pod(image: image, digest: digest('a1')),
+        );
+        await allow('k8s demo/web/web-api', secret: 'store other');
+        final needed = admin.events.firstWhere(
+          (e) => e['op'] == 'approval_needed',
+        );
+        final value = (await client()).get('team/Api/Token');
+        final event = await needed;
+        expect(event['podSigner'], '$identity|$issuer');
+        await admin.request('approve', {
+          'approvalId': event['approvalId'],
+          'decision': 'always',
+          'secret': 'ref',
+          'imageSigner': true,
+        });
+        expect((await value).text, 'demo-api-token');
+        final grants = (await admin.request('grants.list'))['grants']! as List;
+        expect(
+          grants.cast<Map>().map((g) => g['subject']),
+          contains('k8s demo/web/web-api signer $identity|$issuer'),
+        );
+      });
     });
 
     test('a secret its grant does not cover prompts, naming the pod; the '

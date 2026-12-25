@@ -3089,8 +3089,17 @@ publisher's certificate subject and the chain's root
 (`signer:authenticode:<subject>;root=<sha1>`), checked with
 `WinVerifyTrust`: a certificate of the same subject under another root is
 not the signer, and whoever can add a root to the machine's store can
-already sign as anyone there. A kind the service cannot check (`sigstore`
-for now) never holds.
+already sign as anyone there. A pod's grant may name a Sigstore signer
+(`k8s ... signer <identity>|<issuer>`): any image that identity signed
+through the trust root the node service is given is served, checked
+offline (the Fulcio chain, the signature over the image's digest, the
+Rekor entry and the certificate valid at the entry's time). It trusts the
+build pipeline the identity names (a workflow, an e-mail) and the trust
+root: whoever controls that workflow, or a Fulcio or Rekor key of the
+trust root, gets the grant's secrets for every pod of the account. The
+registry is not trusted: a signature it serves holds only when it
+verifies, and a registry that hides it makes the pod refused, never
+served. Without a trust root such a grant never holds.
 
 **A version approved ahead.** `grants.prepare` records the next version's
 pinned state before the deploy; its first request is served without a

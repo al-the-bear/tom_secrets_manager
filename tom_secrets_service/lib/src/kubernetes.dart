@@ -174,7 +174,9 @@ final class TomSecretsPodIdentity {
 
 /// A `k8s` grant subject (protocol.md 7.3):
 /// `k8s <cluster>/<namespace>/<serviceAccount>`, then optionally
-/// ` image <digest>` (only that image) and ` exe <path>` (only that
+/// ` image <digest>` (only that image) or **[D]** ` signer <identity>|<issuer>`
+/// (any image a Sigstore signature of that identity and OIDC issuer signs,
+/// protocol.md 6.31), and ` exe <path>` (only that
 /// program of the container, its path inside the container), the path
 /// optionally followed by ` sha256:<hex>` (only that file: a program
 /// replaced in the container's writable layer is refused).
@@ -185,9 +187,14 @@ final class TomSecretsPodSubject {
     required this.namespace,
     required this.serviceAccount,
     this.imageDigest,
+    this.signer,
     this.exe,
     this.exeHash,
   });
+
+  /// **[D]** The Sigstore signer (`<identity>|<issuer>`) its images must be
+  /// signed by, or null; never with [imageDigest].
+  final String? signer;
 
   /// The cluster.
   final String cluster;
@@ -227,12 +234,22 @@ final class TomSecretsPodSubject {
       }
       if (!exe.startsWith('/')) return null;
     }
+    String? signer;
+    final signerAt = rest.indexOf(' signer ');
+    if (signerAt >= 0) {
+      signer = rest.substring(signerAt + 8);
+      rest = rest.substring(0, signerAt);
+      final bar = signer.indexOf('|');
+      if (bar <= 0 || bar == signer.length - 1 || signer.contains(' ')) {
+        return null;
+      }
+    }
     String? digest;
     final imageAt = rest.indexOf(' image ');
     if (imageAt >= 0) {
       digest = rest.substring(imageAt + 7);
       rest = rest.substring(0, imageAt);
-      if (!_digest.hasMatch(digest)) return null;
+      if (!_digest.hasMatch(digest) || signer != null) return null;
     }
     final parts = rest.split('/');
     if (parts.length != 3 || parts.any((p) => !_name.hasMatch(p))) {
@@ -243,6 +260,7 @@ final class TomSecretsPodSubject {
       namespace: parts[1],
       serviceAccount: parts[2],
       imageDigest: digest,
+      signer: signer,
       exe: exe,
       exeHash: exeHash,
     );
@@ -252,6 +270,7 @@ final class TomSecretsPodSubject {
   String get text =>
       'k8s $cluster/$namespace/$serviceAccount'
       '${imageDigest == null ? '' : ' image $imageDigest'}'
+      '${signer == null ? '' : ' signer $signer'}'
       '${exe == null ? '' : ' exe $exe'}'
       '${exe == null || exeHash == null ? '' : ' sha256:$exeHash'}';
 

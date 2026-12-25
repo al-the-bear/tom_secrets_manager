@@ -715,6 +715,8 @@ for `tsm uninstall`).
 | `TSM_LAMBDA_PORT` | `tsm-lambda-extension` | **[D]** the port on `127.0.0.1` it serves the function on | `2774` |
 | `TSM_LAMBDA_TOKEN` | `tsm-lambda-extension` | **[D]** the token a function sends in `X-Tsm-Token`; a request without it is refused | `AWS_SESSION_TOKEN` (which Lambda gives the function and its extensions) |
 | `AWS_LAMBDA_RUNTIME_API`, `LAMBDA_TASK_ROOT` | `tsm-lambda-extension` (set by Lambda) | the Extensions API it registers with and follows; the function's code folder a relative `TSM_BUNDLE` is in | —; `/var/task` |
+| `TSM_SIGSTORE_TRUST_ROOT` | the service | **[D]** a node service: a JSON file `{fulcio: [PEM], rekor: [PEM]}`, the Sigstore trust root pods' image signatures are verified against (`k8s ... signer` grants, protocol.md 6.31) | — (no `signer` grant holds) |
+| `TSM_SIGSTORE_INSECURE_REGISTRIES` | the service | **[D]** comma-separated `host[:port]`: registries the image signatures are fetched from over plain HTTP (a cluster's own registry) | — (HTTPS only) |
 | `TSM_KUBERNETES_SIDECAR` | the service | **[D]** `1`: with `TSM_KUBERNETES_CLUSTER`, a sidecar beside one pod's application (K-C, protocol.md 6.29): no kubelet, every peer of `TSM_NODE_SOCKET` is its own pod | — (a node service) |
 | `TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT` | the service | **[D]** a sidecar's pod, from the downward API (`metadata.name`, `metadata.namespace`, `metadata.uid`, `spec.serviceAccountName`); required with `TSM_KUBERNETES_SIDECAR` | — |
 | `TSM_CSI_SOCKET` | the service | **[D]** with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
