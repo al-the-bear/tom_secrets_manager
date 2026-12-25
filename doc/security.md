@@ -3084,8 +3084,13 @@ holds it, from then on. The prompt offers it only for a valid signature,
 never for one signed ad hoc (whose requirement is the file's own hash).
 Prefer a requirement that names an anchor (`anchor apple generic and
 certificate leaf[subject.OU] = "<team>"`); a self-signed certificate's
-requirement pins that certificate. A kind the service cannot check
-(`authenticode` and `sigstore` for now) never holds.
+requirement pins that certificate. On Windows the pin names the
+publisher's certificate subject and the chain's root
+(`signer:authenticode:<subject>;root=<sha1>`), checked with
+`WinVerifyTrust`: a certificate of the same subject under another root is
+not the signer, and whoever can add a root to the machine's store can
+already sign as anyone there. A kind the service cannot check (`sigstore`
+for now) never holds.
 
 **A version approved ahead.** `grants.prepare` records the next version's
 pinned state before the deploy; its first request is served without a

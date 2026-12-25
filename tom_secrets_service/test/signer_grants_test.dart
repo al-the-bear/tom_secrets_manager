@@ -9,6 +9,16 @@
 ///   approved "Any build signed by …" (`pin` `signer`), is served after a
 ///   new build signed by A and asks again for a build signed by B; the
 ///   signature checked by the service itself (Security.framework);
+/// - a signer grant (Windows, elevated): two throwaway code-signing
+///   certificates, A with the Store's publisher (as
+///   `tom_secrets_build/windows/store_admission_check.ps1` makes it) and B,
+///   trusted in the machine's root store for the test and removed after;
+///   `Set-AuthenticodeSignature` signs copies of a program; one grant
+///   (`signer:authenticode:<subject>;root=<sha1>`) serves both of A's
+///   builds, B's asks, an unsigned file and one whose signature was cut
+///   are refused (`WinVerifyTrust`);
+/// - the `authenticode` value read and written, and the Windows structures'
+///   layout (every platform);
 /// - the next version approved ahead (`grants.prepare`): served at its
 ///   first request without a prompt, recorded as the pin, audited;
 /// - a desktop host's release statement: its release key in the primary,
@@ -30,6 +40,77 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'approvals_test.dart' show FixedMeasurer;
 import 'support/setup.dart';
+
+/// Throwaway Authenticode certificates in the machine's stores (Windows,
+/// elevated): made in `LocalMachine\My`, trusted in `LocalMachine\Root`
+/// for the test, both removed by [dispose].
+final class _WindowsSigners {
+  _WindowsSigners(this.dir);
+
+  final Directory dir;
+  final Map<String, String> _thumbprints = {};
+
+  /// Whether this session is elevated (the machine's stores need it).
+  static Future<bool> elevated() async {
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-Command',
+      '([Security.Principal.WindowsPrincipal][Security.Principal.'
+          'WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.'
+          'WindowsBuiltInRole]::Administrator)',
+    ]);
+    return '${r.stdout}'.trim() == 'True';
+  }
+
+  Future<String> _ps(String script) async {
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r"$ErrorActionPreference='Stop'; " + script,
+    ]);
+    if (r.exitCode != 0) throw StateError('powershell: ${r.stderr}');
+    return '${r.stdout}'.trim();
+  }
+
+  /// Makes and trusts a certificate of [subject]; answers its thumbprint.
+  Future<String> certificate(String subject) async {
+    final cer = '${dir.path}\\${_thumbprints.length}.cer';
+    final thumb = await _ps(
+      "\$c = New-SelfSignedCertificate -Type Custom -Subject '$subject' "
+      "-FriendlyName 'Tom Secrets Manager signer grant test (throwaway)' "
+      "-KeyUsage DigitalSignature -CertStoreLocation 'Cert:\\LocalMachine\\My' "
+      "-TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', "
+      "'2.5.29.19={text}'); "
+      "Export-Certificate -Cert \$c -FilePath '$cer' | Out-Null; "
+      "Import-Certificate -FilePath '$cer' "
+      "-CertStoreLocation 'Cert:\\LocalMachine\\Root' | Out-Null; "
+      '\$c.Thumbprint',
+    );
+    _thumbprints[subject] = thumb;
+    return thumb;
+  }
+
+  /// Signs [file] with the certificate of [subject].
+  Future<void> sign(String file, String subject) => _ps(
+    "\$c = Get-Item 'Cert:\\LocalMachine\\My\\${_thumbprints[subject]}'; "
+    "\$s = Set-AuthenticodeSignature -FilePath '$file' -Certificate \$c "
+    "-HashAlgorithm SHA256; if (\$s.Status -ne 'Valid') "
+    "{ throw \$s.StatusMessage }",
+  );
+
+  Future<void> dispose() async {
+    for (final t in _thumbprints.values) {
+      await Process.run('powershell', [
+        '-NoProfile',
+        '-Command',
+        "Remove-Item -Force -ErrorAction SilentlyContinue "
+            "'Cert:\\LocalMachine\\Root\\$t','Cert:\\LocalMachine\\My\\$t'",
+      ]);
+    }
+    dir.deleteSync(recursive: true);
+  }
+}
 
 /// Throwaway code-signing identities in a keychain of their own, on the
 /// user's search list only while one signs (macOS).
@@ -236,6 +317,101 @@ void main() {
     File(b1).copySync(program);
     expect(await get(s.demo), 'refused:approval_needed');
   }, skip: Platform.isMacOS ? false : 'macOS signatures (Security.framework)');
+
+  test('an Authenticode signer grant: a new build of the granted publisher '
+      'is served, another publisher\'s asks; unsigned and cut signatures '
+      'refused', () async {
+    if (!await _WindowsSigners.elevated()) {
+      markTestSkipped('needs an elevated session (the machine\'s stores)');
+      return;
+    }
+    final signers = _WindowsSigners(
+      Directory.systemTemp.createTempSync('tsm_authenticode'),
+    );
+    addTearDown(signers.dispose);
+    const store = 'CN=4421D297-1007-4750-8443-0D40DFCB06EF';
+    const other = 'CN=TSM Test Publisher B';
+    await signers.certificate(store);
+    await signers.certificate(other);
+    final system32 = '${Platform.environment['SystemRoot']}\\System32';
+    Future<String> build(String name, String from, String? subject) async {
+      final path = '${signers.dir.path}\\$name.exe';
+      File('$system32\\$from').copySync(path);
+      if (subject != null) await signers.sign(path, subject);
+      return path;
+    }
+
+    final a1 = await build('a1', 'whoami.exe', store);
+    final a2 = await build('a2', 'hostname.exe', store);
+    final b1 = await build('b1', 'whoami.exe', other);
+    final signing = TomSecretsWindowsCodeSigning();
+    final signerA = signing.signerOf(a1)!;
+    expect(signerA.kind, 'authenticode');
+    expect(signerA.value, startsWith(store));
+    expect(signerA.label, '4421D297-1007-4750-8443-0D40DFCB06EF');
+    expect(signing.signerOf(a2)!.value, signerA.value);
+    expect(signing.satisfies(a2, 'authenticode', signerA.value), isTrue);
+    expect(signing.satisfies(b1, 'authenticode', signerA.value), isFalse);
+    expect(signing.satisfies(a2, 'macos-dr', signerA.value), isFalse);
+    // Unsigned, and a signature cut off the end of the file.
+    final unsigned = File('${signers.dir.path}\\plain.txt')
+      ..writeAsStringSync('not a program');
+    expect(signing.signerOf(unsigned.path), isNull);
+    final cut = File('${signers.dir.path}\\cut.exe');
+    final bytes = File(a1).readAsBytesSync();
+    cut.writeAsBytesSync(bytes.sublist(0, bytes.length - 64));
+    expect(signing.satisfies(cut.path, 'authenticode', signerA.value), isFalse);
+
+    // The service: one grant pinned to A serves A's new build; B's asks.
+    final program = '${signers.dir.path}\\server.exe';
+    File(a1).copySync(program);
+    final s = await start(program);
+    final event = await approveNext(s.admin, s.demo, 'signer');
+    expect((event['signer']! as Map)['value'], signerA.value);
+    File(a2).copySync(program);
+    expect(await get(s.demo), 'demo-api-token');
+    File(b1).copySync(program);
+    expect(await get(s.demo), 'refused:approval_needed');
+  }, skip: Platform.isWindows ? false : 'Windows signatures (WinVerifyTrust)');
+
+  test('the authenticode value is read and written; the Windows structures '
+      'have the x64 layout; no code signing offers and holds nothing', () {
+    final value = tomSecretsAuthenticodeValue(
+      'CN=Peter Kyaw, O=Peter Kyaw, C=DE',
+      'A1' * 20,
+    );
+    expect(value, 'CN=Peter Kyaw, O=Peter Kyaw, C=DE;root=${'a1' * 20}');
+    expect(tomSecretsParseAuthenticode(value), (
+      'CN=Peter Kyaw, O=Peter Kyaw, C=DE',
+      'a1' * 20,
+    ));
+    // A semicolon in the subject: the last `;root=` counts.
+    expect(
+      tomSecretsParseAuthenticode('CN=a;root=x, O=b;root=${'0f' * 20}')!.$1,
+      'CN=a;root=x, O=b',
+    );
+    for (final bad in ['CN=x', 'CN=x;root=12', ';root=${'0f' * 20}']) {
+      expect(tomSecretsParseAuthenticode(bad), isNull, reason: bad);
+    }
+    expect(tomSecretsAuthenticodeLabel('CN=Peter Kyaw, O=Acme'), 'Peter Kyaw');
+    expect(tomSecretsAuthenticodeLabel('CN="Acme, Inc.", C=US'), 'Acme, Inc.');
+    expect(tomSecretsAuthenticodeLabel('O=Acme'), 'O=Acme');
+    expect(
+      TomSecretsPin.parse('signer:authenticode:$value'),
+      isA<TomSecretsPinSigner>()
+          .having((p) => p.kind, 'kind', 'authenticode')
+          .having((p) => p.value, 'value', value),
+    );
+    // LP64 (macOS, Linux) and Windows x64 lay pointers out alike.
+    expect(tomSecretsWindowsStructSizes(), {
+      'WINTRUST_FILE_INFO': 32,
+      'WINTRUST_DATA': 88,
+      'GUID': 16,
+    });
+    const none = TomSecretsNoCodeSigning();
+    expect(none.signerOf('/bin/sh'), isNull);
+    expect(none.satisfies('/bin/sh', 'authenticode', value), isFalse);
+  });
 
   test('the next version approved ahead is served at its first request and '
       'recorded; a desktop host\'s release statement carries a pin', () async {

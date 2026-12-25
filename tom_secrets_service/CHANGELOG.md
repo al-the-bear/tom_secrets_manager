@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.98.1
+
+- **[D]** Authenticode signer grants on Windows (protocol.md 6.31, 7.3):
+  `TomSecretsWindowsCodeSigning` checks a signature with `WinVerifyTrust`
+  (`WINTRUST_ACTION_GENERIC_VERIFY_V2`, revocation along the chain but the
+  root) and reads the signer from its provider data; the pin's value is
+  `<subject>;root=<sha1 of the chain's root>`
+  (`tomSecretsAuthenticodeValue`, `tomSecretsParseAuthenticode`).
+  `TomSecretsCodeSigning.platform()` takes it on Windows.
+
 ## 0.98.0
 
 - **[D]** Signer grants (protocol.md 6.31, 7.3): `pin`

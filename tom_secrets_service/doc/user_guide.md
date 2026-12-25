@@ -559,11 +559,13 @@ records, its approvers' public keys and the configuration of its vaults
   names a member replaced as cattle (`replacedBy`, no lag alert) and the
   member that replaced it (`replaces`).
 - **Updates without a prompt** (protocol.md 6.31, 7.3):
-  - a signer pin (`signer:macos-dr:<requirement>`) holds for any build its
-    signer signed, checked with Security.framework at each request
-    (`TomSecretsCodeSigning`; `codeSigning` in the configuration lets a
-    test replace it); a prompt names a validly signed program's `signer`,
-    and an answer with `pin` `signer` writes it;
+  - a signer pin (`signer:macos-dr:<requirement>` on macOS,
+    `signer:authenticode:<subject>;root=<sha1>` on Windows) holds for any
+    build its signer signed, checked with Security.framework or
+    `WinVerifyTrust` at each request (`TomSecretsCodeSigning`;
+    `codeSigning` in the configuration lets a test replace it); a prompt
+    names a validly signed program's `signer`, and an answer with `pin`
+    `signer` writes it;
   - `grants.prepare` keeps the next version approved ahead (`nextPins` in
     the trust material, or `pins[].next` in a server's or group's key
     file), taken at its first request and audited `next_version`;
