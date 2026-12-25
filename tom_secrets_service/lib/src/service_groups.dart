@@ -308,6 +308,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
           for (final v in keys?.served ?? const <TomSecretsVaultKeys>[]) v.name,
         ],
         'policy': ?keys?.policy?['id'],
+        // Its members may seal their state (protocol.md 6.31).
+        if (keys?.policy?['sealedState'] == true) 'sealedState': true,
         // Its release keys (protocol.md 6.31): id, programs, expiry.
         if (keys != null && keys.releaseKeys.isNotEmpty)
           'releaseKeys': [
@@ -1007,7 +1009,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
   /// `group.policy.set` (protocol.md 6.27): [group]'s enrollment policy
   /// signed by this device from [spec] (`rules`, `maxMembers`, `expires?`,
   /// `tokens?`, `agents?`, `confirm?`, `autoscaling?`, `staleAfter?`
-  /// seconds) and written into its key file; null removes it. Answers the
+  /// seconds, `sealedState?`: the members may seal their state, protocol.md
+  /// 6.31) and written into its key file; null removes it. Answers the
   /// key file's version. Throws [TomSecretsEnrollmentException]
   /// (`enroll_policy`) for a policy that cannot be.
   Future<({int version, String? id})> setGroupPolicy(
@@ -1052,9 +1055,17 @@ extension TomSecretsServiceGroups on TomSecretsService {
             : TomSecretsEnrollPolicy.defaultStaleAfter,
       );
     }
+    // Sealed state for the group's members (protocol.md 6.31): offered
+    // only with an enrollment policy, the flag beside it in the key file
+    // (which the approver signs as a whole).
+    final sealedState = spec?['sealedState'] == true;
     final written = await updateGroupKeys(
       group,
-      (k) async => k.withPolicy(policy?.json),
+      (k) async => k.withPolicy(
+        policy == null
+            ? null
+            : {...policy.json, if (sealedState) 'sealedState': true},
+      ),
     );
     auditAdd(
       TomSecretsAuditRecord(

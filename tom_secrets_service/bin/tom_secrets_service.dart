@@ -139,6 +139,18 @@ Future<void> main() async {
       }
       exit(0);
     }
+    // `tsm start --state-from` (protocol.md 6.31): the restore mode puts a
+    // replaced instance's sealed state into its empty data directory with
+    // this instance's cloud identity, then ends.
+    if (first is Map && first['stateRestore'] is Map) {
+      stdout.writeln(
+        jsonEncode(
+          await _restoreState((first['stateRestore'] as Map).cast(), system),
+        ),
+      );
+      await stdout.flush();
+      exit(0);
+    }
     // `tsm pair`: the pairing mode sets the machine up and ends.
     final pairing = TomSecretsPairingHandover.fromJson(first);
     if (pairing != null) {
@@ -499,4 +511,46 @@ Future<Map<String, Object?>?> _releaseHash(Map<Object?, Object?> r) async {
   return state == null
       ? {'error': 'unreadable'}
       : {'hash': state, 'path': File(file).absolute.path};
+}
+
+/// The restore mode (`tsm start --state-from`, protocol.md 6.31): the
+/// sealed state at `{from}` (a store) opened with this instance's cloud
+/// identity (the KMS at `{endpoint}` when named) and written into
+/// `{dataDirectory}`, which must hold no state yet. Answers `{restored,
+/// member, files, sealedAt}` or `{error, message}`.
+Future<Map<String, Object?>> _restoreState(
+  Map<String, Object?> r,
+  TomSecretsSystemMode? system,
+) async {
+  final dir = r['dataDirectory'];
+  final from = r['from'];
+  final endpoint = r['endpoint'];
+  if (dir is! String || from is! String) {
+    return {'error': 'format', 'message': 'dataDirectory and from'};
+  }
+  if (system != null && !_samePath(dir, system.dataDirectory)) {
+    return {
+      'error': 'format',
+      'message':
+          'a system-installed service restores only its own data '
+          'directory',
+    };
+  }
+  try {
+    final uri = endpoint is String ? Uri.parse(endpoint) : null;
+    final data = await TomSecretsStateStore.parse(from).read();
+    if (data == null) {
+      return {'error': 'store', 'message': 'no sealed state at $from'};
+    }
+    final opened = await tomSecretsOpenSealedState(data, endpoint: uri);
+    await tomSecretsRestoreState(dir, opened.files);
+    return {
+      'restored': true,
+      'member': opened.header.member,
+      'files': opened.files.length,
+      'sealedAt': opened.header.created.toIso8601String(),
+    };
+  } on TomSecretsSealedStateException catch (e) {
+    return {'error': e.reason, 'message': e.message};
+  }
 }

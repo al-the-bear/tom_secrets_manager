@@ -354,6 +354,7 @@ final class Demo {
     http.Client? deriveClient,
     http.Client? workloadClient,
     Map<String, String>? workloadEnvironment,
+    Duration sealedStateInterval = const Duration(seconds: 30),
     Uri? stsEndpoint,
     // The audit's minute and its repository interval (protocol.md 7.7).
     Duration auditTick = const Duration(minutes: 1),
@@ -436,6 +437,7 @@ final class Demo {
         deriveClient: deriveClient,
         workloadClient: workloadClient,
         workloadEnvironment: workloadEnvironment,
+        sealedStateInterval: sealedStateInterval,
         stsEndpoint: stsEndpoint,
         auditTick: auditTick,
         auditRepoInterval: auditRepoInterval,

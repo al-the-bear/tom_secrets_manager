@@ -40,6 +40,7 @@ export 'src/peer_identity.dart';
 export 'src/rate_limits.dart';
 export 'src/relay_links.dart';
 export 'src/remote_admin.dart';
+export 'src/sealed_state.dart';
 export 'src/secret_frame.dart';
 export 'src/settings_change.dart';
 export 'src/split_views.dart';

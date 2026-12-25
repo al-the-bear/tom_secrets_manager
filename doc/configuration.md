@@ -68,6 +68,7 @@ way.
 | `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line (an entry of the shipped chain, or a record kept local), kept 90 days and, on a device with approvers, until an approver acknowledged every entry in it (protocol.md 7.7) | the service |
 | `audit/chain.state`, `audit/heads.log` | the audit chain's state (its last entry and hash, the acknowledged entry, the last signed head, the repository batches written) and the signed heads, encrypted under the audit-log key | the service |
 | `audit-app/` | the audit log of the manager app's own service while a service of its own runs beside it (protocol.md 6.7): kept apart, never shipped | the app's own service |
+| `sealed-state.json` | **[D]** where a server group member seals its state (`{to, store, endpoint?, member}`, protocol.md 6.31), so it seals it again after each change and a restored instance goes on doing so | the service (`tsm state seal`) |
 | `audit-hosts/<host>/` | on an approver, the audit chain each host it approves for shipped: `entries.log`, `heads.log` and `state`, encrypted under this device's audit-log key (protocol.md 7.7) | the service |
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
 | `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
@@ -674,6 +675,11 @@ for `tsm uninstall`).
 | `TSM_RUNTIME_DIR` | the service, every client, the app | the runtime directory | the OS's (above) |
 | `TSM_DATA_DIR` | the app, `tsm` | the data directory | the OS's (above) |
 | `TSM_CONFIG_DIR` | the app, `tsm` | the directory of the pin file | the OS's (above) |
+| `TSM_STATE_DIR` | `tsm` | **[D]** the one folder all state lies below (protocol.md 6.31, the state volume): `TSM_DATA_DIR` defaults to it and `TSM_CONFIG_DIR` to its `config`; either set on its own wins | — (`/var/lib/tsm` in the node image) |
+| `TSM_STATE_FROM` | `tsm start` | **[D]** a store (`file:`, `s3://`, `ssm:`, `k8s-secret:`) whose sealed state an instance with an empty data directory restores first (`--state-from`) | — |
+| `TSM_STATE_KMS_ENDPOINT` | `tsm start` | **[D]** another KMS endpoint for that restore (`--kms-endpoint`) | the provider's |
+| `TSM_STATE_EPHEMERAL` | the node image's entrypoint | **[D]** `1`: a state that goes with the pod is meant (members as cattle, sealed state); `tsm doctor --state --ephemeral` | — (set by the chart for the sidecar, the gateway and the sync controller) |
+| `TSM_STATE_SEAL_TO`, `TSM_STATE_STORE` | the node image's entrypoint | **[D]** seal the state under that KMS key into that store once started (`tsm state seal`), where the group allows it | — |
 | `TSM_INSTALL_DIR` | the app, `tsm`, the service's admin check | another folder for the service installed on its own (tests) | the OS's (above) |
 | `TSM_SERVICE` | `tsm`, the app | the service executable to start, and one an admin expects to answer on the admin endpoint (protocol.md 6.0) | `tom_secrets_service` beside `tsm` or in the app's `tsm/bin` |
 | `TSM_LOGIN_ITEM` | the desktop app | `off`: a development run; no login item is registered, an old one is removed | on |
@@ -748,6 +754,7 @@ those.
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION` | the gateway clients' AWS proof (Dart and Go), `tsm bundle`, the bundle openers (`TomSecretsBundle.open`, Go's `OpenBundle`), `tsm sync --to aws-secrets-manager` / `aws-ssm` | the same: static AWS credentials where set (a Lambda function's role arrives so), else the role it runs under; the KMS key's or the store's region (`--region` and `--kms-region` win) |
 | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME`, `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` | the Go, Node.js, Python and Java serverless packages (their proof and their AWS KMS unwrap) | without static keys: a web identity (with `AWS_ROLE_ARN`; EKS IRSA) exchanged at STS under the session name (default `tsm-serverless`), else the container credentials endpoint (ECS, EKS Pod Identity), else the instance metadata service (IMDSv2) |
 | `AWS_ENDPOINT_URL_KMS`, `AWS_ENDPOINT_URL` | the Go, Node.js, Python and Java serverless packages' AWS KMS unwrap | another KMS endpoint than `https://kms.<region>.amazonaws.com/` (a VPC endpoint, an emulator) |
+| `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL_SSM` | the service's sealed state (its `s3://` and `ssm:` stores, protocol.md 6.31) | another S3 endpoint (path-style requests; MinIO, a VPC endpoint) or Parameter Store endpoint; the cloud identity variables above (AWS, Google Cloud, Azure) reach the sealed state's KMS key the same way |
 | `GCE_METADATA_HOST` | the relay server (`keys.kms: gcp:…`), bundles, `tsm sync --to gcp-secret-manager`, the gateway clients' `gcp` proof | another Google metadata server than `metadata.google.internal` (an emulator) |
 | `GOOGLE_CLOUD_PROJECT`, `GOOGLE_APPLICATION_CREDENTIALS` | `tsm sync --to gcp-secret-manager` | the project (`--project` wins) and a service-account key file; without the key file the metadata server's service account |
 | `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | the relay server (`keys.kms: azure:…`), bundles, `tsm sync --to azure-key-vault`, the gateway clients' `azure` proof | the App Service / Container Apps managed-identity endpoint; else the instance metadata endpoint of a VM |

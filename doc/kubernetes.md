@@ -98,10 +98,17 @@ carries the node service. Without the tsm server in the same cluster,
 
 `ghcr.io/al-the-bear/tom-secrets-node` carries the secrets service and
 `tsm`, compiled for linux/amd64 and linux/arm64, on Debian slim, versioned
-as the service. Its entrypoint runs `tsm start --unlock`: on the first
-start it enrolls the node into its group (`TSM_ENROLL_PROOF=kubernetes`,
-the projected token, `TSM_ENROLL_BUNDLE_FILE`), then starts the service in
-server mode and unlocks it without a password, and waits while it runs.
+as the service. All its state lies below `TSM_STATE_DIR`
+(`/var/lib/tsm`: the data directory and `tsm`'s pins). Its entrypoint
+first runs `tsm doctor --state` and stops when that state would be lost
+with the container (a container's own layer or memory), unless
+`TSM_STATE_EPHEMERAL=1` says it is meant: the chart sets that for the
+sidecar, the gateway and the sync controller, members as cattle that
+enroll again by their group's policy. Then it runs `tsm start --unlock`:
+on the first start it enrolls the node into its group
+(`TSM_ENROLL_PROOF=kubernetes`, the projected token,
+`TSM_ENROLL_BUNDLE_FILE`), then starts the service in server mode and
+unlocks it without a password, and waits while it runs.
 SIGTERM stops the service; the service ending by itself ends the
 container. The service's identity key is a file of root's in the node's
 `dataDir`: a service running as root keeps it there (root on the node

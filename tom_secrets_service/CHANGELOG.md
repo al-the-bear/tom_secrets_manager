@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.96.0
+
+- **[D]** Sealed state (protocol.md 6.31, `sealed_state.dart`): a server
+  group member's data directory sealed under a data key a cloud KMS wraps
+  (AWS KMS, Google Cloud KMS, Azure Key Vault), bound to
+  `tsm-sealed-state:<member>`, into a store (`file:`, `s3://`, `ssm:`,
+  `k8s-secret:`). `state.seal` (refused `sealed_state_off` unless the
+  group key file's policy says `sealedState: true`) seals it now, keeps
+  the place in `sealed-state.json` and seals it again whenever it changed
+  (every `sealedStateInterval`, and at the lock after the audit's last
+  records); `status.sealedState`. The executable's restore mode
+  (`stateRestore`, for `tsm start --state-from`) restores it into an empty
+  data directory with the instance's identity, never over a state.
+  `group.policy.set` takes `sealedState`, `groups.list` names it.
+
 ## 0.95.0
 
 - **[D]** Release statements (protocol.md 6.31): a group member reads its

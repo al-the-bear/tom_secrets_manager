@@ -56,6 +56,7 @@ import 'quick_unlock.dart';
 import 'relay_links.dart';
 import 'remote_admin.dart';
 import 'rate_limits.dart';
+import 'sealed_state.dart';
 import 'secret_frame.dart';
 import 'service_keychain.dart' show tomSecretsFirstRunKeychainHandle;
 import 'settings_change.dart';
@@ -67,9 +68,10 @@ import 'tsm_opener.dart';
 import 'vault_set.dart';
 
 part 'service_groups.dart';
+part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.95.0';
+const String tomSecretsServiceVersion = '0.96.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -114,6 +116,7 @@ final class TomSecretsServiceConfig {
     this.githubReaderFor,
     this.refreshTick = const Duration(minutes: 1),
     this.enrollmentRetry = const Duration(seconds: 5),
+    this.sealedStateInterval = const Duration(seconds: 30),
     DateTime Function()? clock,
     TomSecretsIdleSource? idleSource,
     Future<List<String>> Function()? localAddresses,
@@ -218,6 +221,10 @@ final class TomSecretsServiceConfig {
   /// its proofs from (the platform's endpoints and files; null: this
   /// process's).
   final Map<String, String>? workloadEnvironment;
+
+  /// **[D]** How often a member sealing its state (protocol.md 6.31) looks
+  /// whether it changed and seals it again.
+  final Duration sealedStateInterval;
 
   /// The git remote a compaction pushes to (null: GitHub's smart HTTP).
   final TomSecretsGitRemoteFor? githubRemoteFor;
@@ -2970,6 +2977,7 @@ final class TomSecretsService
       rethrow;
     }
     _startTimers();
+    _startSealing();
     _announceUnlocked();
     _emit({'op': 'unlocked'});
     _startPushes();
@@ -3162,6 +3170,13 @@ final class TomSecretsService
   }
 
   Timer? _keyFileRetry;
+
+  /// **[D]** Sealed state (protocol.md 6.31): the timer that seals again,
+  /// the digest sealed last, what `status` reports, a seal in progress.
+  Timer? _sealTimer;
+  String? _sealedDigest;
+  Map<String, Object?> _sealedReport = {};
+  bool _sealing = false;
 
   /// **[D]** A machine holding no key file yet (still enrolling): the key
   /// file is due again after [TomSecretsServiceConfig.enrollmentRetry], and
@@ -4445,6 +4460,8 @@ final class TomSecretsService
         outcome: 'lock',
       ),
     );
+    _sealTimer?.cancel();
+    _sealTimer = null;
     _lockTimer.stop();
     _refreshTimer?.cancel();
     _refreshTimer = null;
@@ -4461,6 +4478,9 @@ final class TomSecretsService
     _mailedWaiting.clear();
     _waitingRoutes.clear();
     await _dropApprovals();
+    // The last state sealed before the instance goes (protocol.md 6.31),
+    // after the audit log wrote its last records.
+    if (serverMode) await sealStateIfChanged();
     _pushRefresh?.cancel();
     _pushSync?.cancel();
     await _pushes?.stopAll();
@@ -4701,6 +4721,8 @@ final class TomSecretsService
       },
     // Where its control files are (protocol.md 6.14).
     if (serverMode && !isLocked) 'control': controlStatus,
+    // Its sealed state (protocol.md 6.31): where, when, whether allowed.
+    if (serverMode && !isLocked) 'sealedState': ?sealedStateStatus,
     // The manager app's own service (protocol.md 6.7): no endpoint.
     if (config.inApp) 'inApp': true,
     // The quick unlock (protocol.md 6.4): never a key or a PIN. The switch
@@ -16485,6 +16507,44 @@ final class _AdminSession {
         await service.stop();
       // A server's key file (protocol.md 6.10): its vaults, read and
       // changed by one of its approvers.
+      // [D] Sealed state (protocol.md 6.31): a group member's data
+      // directory sealed under a cloud KMS key, sealed again after each
+      // change; `remove` stops it.
+      case 'state.seal':
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        final to = m['to'];
+        final store = m['store'];
+        final endpoint = m['kmsEndpoint'];
+        final remove = m['remove'] == true;
+        if (!remove && (to is! String || store is! String) ||
+            (endpoint != null && endpoint is! String)) {
+          connection.sendError(
+            id,
+            'malformed',
+            'state.seal names the KMS key (to) and the store',
+            {'reason': 'format'},
+          );
+          return;
+        }
+        try {
+          final bytes = await service.sealStateTo(
+            to: to as String?,
+            store: store as String?,
+            endpoint: endpoint as String?,
+            remove: remove,
+          );
+          connection.send({'op': 'ok', 'id': id, 'bytes': ?bytes});
+        } on TomSecretsSealedStateException catch (e) {
+          connection.sendError(
+            id,
+            e.reason == 'sealed_state_off' ? 'denied' : 'unavailable',
+            e.message,
+            {'reason': e.reason},
+          );
+        }
       // [D] Server groups and enrollment (protocol.md 6.27, 6.28).
       case 'groups.list' ||
           'group.create' ||
@@ -16655,6 +16715,8 @@ final class TomSecretsPairsRotated {
 const Set<String> _serverModeOps = {
   // A sync controller is a group member in server mode (K-D).
   'sync.plan',
+  // Sealed state is a group member's (protocol.md 6.31).
+  'state.seal',
   'unlock',
   'lock',
   'shutdown',

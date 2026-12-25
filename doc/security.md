@@ -3055,6 +3055,28 @@ hash as a first use. Removing the key from the group stops all its
 statements at the members' next refresh. Builds already carried keep
 their pins.
 
+**State that survives an image.** A state volume keeps the device's keys
+where they were, so it adds nothing to protect: the volume is as sensitive
+as the machine's disk. `tsm doctor --state` refuses a state on a
+container's own layer or in memory, because such a machine comes back as a
+new device that must pair or enroll again. Sealed state is different: the
+member's whole data directory (its identity key, slot key, approver and
+link keys, device container, pins and audit chain) is sealed under a data
+key the cloud KMS wraps, in a store of that cloud. Whoever controls the
+instance role and the KMS key can open it and is this device: an attacker
+with the cloud account's administration gets the member's keys, and
+through them the secrets its group's grants give it. An E4 enrollment
+policy for the same role already lets that attacker start a machine that
+joins the group, so sealed state is offered only together with one, and
+only where an approver turned it on for the group (`tsm groups policy
+<group> --sealed-state`). The data key is bound to the member, so one
+member's sealed state never opens as another's. A changed file does not
+open, and a sealed copy never overwrites a data directory that holds a
+state. Restrict the KMS key's decrypt permission to the instance role, and
+the store's write permission to it alone. A copy taken from the store and
+kept is the device as it was then: revoke the member when instances of
+its group are retired for good.
+
 ## The threat model
 
 **Protected against:**
