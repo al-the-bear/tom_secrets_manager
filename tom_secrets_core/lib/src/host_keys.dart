@@ -872,6 +872,7 @@ final class TomSecretsHostKeys {
     Object? moved = _keepMember,
     List<TomSecretsGroupMember>? members,
     List<TomSecretsEnrollTokenRecord>? tokens,
+    List<Map<String, Object?>>? pins,
     Map<String, int>? versionsSeen,
     Object? policy = _keepMember,
     List<Map<String, Object?>>? releaseKeys,
@@ -890,7 +891,7 @@ final class TomSecretsHostKeys {
     moved: identical(moved, _keepMember) ? this.moved : moved as String?,
     members: members ?? this.members,
     tokens: tokens ?? this.tokens,
-    pins: pins,
+    pins: pins ?? this.pins,
     versionsSeen: versionsSeen ?? this.versionsSeen,
     policy: identical(policy, _keepMember)
         ? this.policy
@@ -949,6 +950,23 @@ final class TomSecretsHostKeys {
     }
     return changed ? _copy(versionsSeen: next) : this;
   }
+
+  /// **[D]** The pinned state the approvers wrote for the group's grant
+  /// [grantId] (protocol.md 6.31: `<sha256>[ folder:<sha256>]`), or null
+  /// (none written, or removed).
+  String? pinOf(String grantId) =>
+      tomSecretsGroupPinState(tomSecretsGroupPinEntries(pins)[grantId]);
+
+  /// **[D]** This group's content with the pin of its grant [grantId] set
+  /// to [state] (null: removed) by the approver [by] at [at].
+  TomSecretsHostKeys withPin(
+    String grantId,
+    String? state, {
+    required String by,
+    required DateTime at,
+  }) => _copy(
+    pins: tomSecretsSetGroupPin(pins, grantId, state, by: by, at: at),
+  );
 
   /// **[D]** This group's content with the enrollment [policy] (null:
   /// none).
@@ -1125,16 +1143,40 @@ final class TomSecretsHostKeysGrants implements TomSecretsGrantStore {
   /// The store over [content]'s grants.
   TomSecretsHostKeysGrants(TomSecretsHostKeys content)
     : _content = content,
-      _objects = [for (final g in content.grants) Map.of(g)];
+      _objects = [for (final g in content.grants) Map.of(g)],
+      _pins = content.pins;
 
   final TomSecretsHostKeys _content;
   final List<Map<String, Object?>> _objects;
+  List<Map<String, Object?>> _pins;
 
-  /// Whether a [write] or [remove] changed the list.
+  /// Whether a [write], [remove] or [setPin] changed the file.
   bool changed = false;
 
-  /// The content with the list as changed.
-  TomSecretsHostKeys get keys => _content.withGrants(_objects);
+  /// The content with the list (and a group's pins) as changed.
+  TomSecretsHostKeys get keys => _content._copy(grants: _objects, pins: _pins);
+
+  /// **[D]** A group's file: the pin of its grant [grantId] set to [state]
+  /// (null: removed) by the approver [by] at [at] (protocol.md 6.31).
+  /// Throws [StateError] on a server's own file.
+  void setPin(
+    String grantId,
+    String? state, {
+    required String by,
+    required DateTime at,
+  }) {
+    if (!_content.isGroup) {
+      throw StateError('a pin is written into a group\'s key file');
+    }
+    if (tomSecretsGroupPinState(tomSecretsGroupPinEntries(_pins)[grantId]) ==
+            state &&
+        (state != null ||
+            !tomSecretsGroupPinEntries(_pins).containsKey(grantId))) {
+      return;
+    }
+    _pins = tomSecretsSetGroupPin(_pins, grantId, state, by: by, at: at);
+    changed = true;
+  }
 
   int _indexOf(TomSecretsSignedKind kind, Map<String, Object?> o) {
     final key = tomSecretsSignedObjectKey(kind, o);
@@ -1739,9 +1781,8 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
   for (final MapEntry(:key, :value) in newer.versionsSeen.entries) {
     if ((seen[key] ?? 0) < value) seen[key] = value;
   }
-  final pins = <String, Map<String, Object?>>{
-    for (final p in [...older.pins, ...newer.pins]) jsonEncode(p): p,
-  };
+  // A grant's pin: the newer write wins (a removal is a write too).
+  final pins = tomSecretsGroupPinEntries([...older.pins, ...newer.pins]);
   return TomSecretsHostKeys(
     host: a.host,
     version: newer.version,
@@ -1750,7 +1791,14 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
     members: [...members.values],
     tokens: [...tokens.values],
     versionsSeen: seen,
-    pins: [...pins.values],
+    pins: [
+      ...pins.values,
+      // Entries of no grant (a signer's), each kept once.
+      ...<String, Map<String, Object?>>{
+        for (final p in [...older.pins, ...newer.pins])
+          if (p['grant'] is! String) jsonEncode(p): p,
+      }.values,
+    ],
     policy: newer.policy ?? older.policy,
     releaseKeys: newer.releaseKeys.isNotEmpty
         ? newer.releaseKeys
@@ -1768,3 +1816,56 @@ TomSecretsHostKeys tomSecretsMergeHostKeys(
     moved: newer.moved,
   );
 }
+
+/// **[D]** A group's pins (protocol.md 6.31) by grant id: of several
+/// entries of one grant the newest (`at`) wins. Entries without a grant id
+/// (a signer's, kept as they are) are left out.
+Map<String, Map<String, Object?>> tomSecretsGroupPinEntries(
+  List<Map<String, Object?>> pins,
+) {
+  final out = <String, Map<String, Object?>>{};
+  for (final p in pins) {
+    final grant = p['grant'];
+    if (grant is! String) continue;
+    final had = out[grant];
+    final at = DateTime.tryParse('${p['at']}');
+    final hadAt = had == null ? null : DateTime.tryParse('${had['at']}');
+    if (had == null || (at != null && (hadAt == null || at.isAfter(hadAt)))) {
+      out[grant] = p;
+    }
+  }
+  return out;
+}
+
+/// **[D]** A pinned state as a group's pin holds it: the file's SHA-256,
+/// and the folder's when the folder is pinned too.
+final tomSecretsGroupPinPattern = RegExp(
+  r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$',
+);
+
+/// **[D]** The state of a group's pin [entry], or null (none, or removed).
+String? tomSecretsGroupPinState(Map<String, Object?>? entry) {
+  if (entry == null || entry['removed'] == true) return null;
+  final state = entry['state'];
+  return state is String && state.isNotEmpty ? state : null;
+}
+
+/// **[D]** [pins] with the pin of grant [grantId] set to [state] (null:
+/// removed, kept as an entry so a merge does not bring it back) by [by] at
+/// [at]; one entry per grant.
+List<Map<String, Object?>> tomSecretsSetGroupPin(
+  List<Map<String, Object?>> pins,
+  String grantId,
+  String? state, {
+  required String by,
+  required DateTime at,
+}) => [
+  for (final p in pins)
+    if (p['grant'] != grantId) p,
+  {
+    'grant': grantId,
+    if (state != null) 'state': state else 'removed': true,
+    'by': by,
+    'at': at.toUtc().toIso8601String(),
+  },
+];

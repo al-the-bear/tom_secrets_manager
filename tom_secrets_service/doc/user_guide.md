@@ -546,6 +546,18 @@ records, its approvers' public keys and the configuration of its vaults
   names the new place) and records `control_followed` in its audit,
   which tells its approvers it has moved; the pointer is deleted once
   every member has.
+  Each time it reads the group key file, a member raises its vault
+  versions seen to the file's `versionsSeen` before its vaults open, so a
+  fresh member refuses an older vault (`rolled_back`). A group grant's pin
+  is the one the approvers wrote into the file (`pins`); a member
+  compares the program with it as well as with a pin a release statement
+  carried. On the `production` profile it records no pin at a group
+  grant's first use: without the approvers' pin the request asks, and is
+  published with `pinned` (the measured state of the program's files),
+  which an answer "for every member" writes as the pin
+  (`group.pin.set` writes one by hand). On the approvers, `audit.hosts`
+  names a member replaced as cattle (`replacedBy`, no lag alert) and the
+  member that replaced it (`replaces`).
 - **Enrollment** (protocol.md 6.27) sets a machine up as a group member
   without a person logging in to pair it: `tsm enroll --request` writes a
   request an approver admits (E2), or `tsm start` with an enrollment

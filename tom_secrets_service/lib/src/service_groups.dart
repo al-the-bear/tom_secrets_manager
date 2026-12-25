@@ -321,6 +321,19 @@ extension TomSecretsServiceGroups on TomSecretsService {
                 'addedBy': ?k.addedBy,
               },
           ],
+        // Its grants' pins the approvers wrote (protocol.md 6.31).
+        if (keys != null && tomSecretsGroupPinEntries(keys.pins).isNotEmpty)
+          'pins': [
+            for (final MapEntry(key: grant, value: e)
+                in tomSecretsGroupPinEntries(keys.pins).entries)
+              if (tomSecretsGroupPinState(e) case final state?)
+                {
+                  'grantId': grant,
+                  'state': state,
+                  'by': ?e['by'],
+                  'at': ?e['at'],
+                },
+          ],
         'layout': ?g.layout?.wireName,
         'readOnly': g.readOnly,
         // The tsm server machines post their requests to (6.27).
@@ -1146,6 +1159,56 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return written.version;
   }
 
+  /// **[D]** `group.pin.set` (protocol.md 6.31): the pinned state [state]
+  /// (`<sha256>[ folder:<sha256>]`) written into [group]'s key file as the
+  /// pin of its grant [grantId], or with [remove] taken out (the members
+  /// then ask for that grant until a pin is written again). Answers the key
+  /// file's version. Throws [ArgumentError] for a grant the group's file
+  /// does not hold or a state that is no pinned state.
+  Future<int> setGroupPin(
+    String group, {
+    required String grantId,
+    String? state,
+    bool remove = false,
+  }) async {
+    _groupRecord(group);
+    if (!remove &&
+        (state == null || !tomSecretsGroupPinPattern.hasMatch(state))) {
+      throw ArgumentError.value(state, 'state', 'no pinned state');
+    }
+    final written = await updateGroupKeys(group, (k) async {
+      final held = k.grants.any(
+        (o) =>
+            o['id'] == grantId &&
+            tomSecretsSignedKindOf(o) == TomSecretsSignedKind.grant,
+      );
+      if (!held) {
+        throw ArgumentError.value(grantId, 'grantId', 'no grant of $group');
+      }
+      return k.withPin(
+        grantId,
+        remove ? null : state,
+        by: trust.device,
+        at: now,
+      );
+    });
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: ['group: $group', 'grant: $grantId', if (!remove) 'pin: $state'],
+        outcome: remove ? 'group_pin_removed' : 'group_pin',
+      ),
+    );
+    log.info('group_pin', {
+      'group': group,
+      'grantId': grantId,
+      'removed': remove,
+    });
+    return written.version;
+  }
+
   /// **[D]** `group.release.publish` (protocol.md 6.31): the release
   /// statement [statement] checked against [group]'s release keys and
   /// written into its control location (`releases/<group>/<id>.json`),
@@ -1201,6 +1264,69 @@ extension TomSecretsServiceGroups on TomSecretsService {
       'version': release.version,
     });
     return path;
+  }
+
+  /// **[D]** Members as cattle (protocol.md 6.28): of each group whose key
+  /// file this device reads, a member a policy admitted (removed, or still
+  /// listed but silent) and the active member a policy admitted after its
+  /// audit last came, whose own audit reaches this device. `replacedBy`
+  /// maps the old member to the first such member, `replaces` the new one
+  /// to the old. A member declared compromised is never replaced.
+  Future<({Map<String, String> replacedBy, Map<String, String> replaces})>
+  memberReplacements() async {
+    // Read at most once a minute: `audit.hosts` and the alerts ask often,
+    // and each read opens the groups' key files.
+    final cached = _replacements;
+    if (cached != null &&
+        now.difference(cached.at).abs() < const Duration(minutes: 1)) {
+      return cached.value;
+    }
+    final value = await _readMemberReplacements();
+    _replacements = (at: now, value: value);
+    return value;
+  }
+
+  Future<({Map<String, String> replacedBy, Map<String, String> replaces})>
+  _readMemberReplacements() async {
+    final replacedBy = <String, String>{};
+    final replaces = <String, String>{};
+    final inbox = _auditInbox;
+    if (inbox == null || _vaults.primary == null || serverMode) {
+      return (replacedBy: replacedBy, replaces: replaces);
+    }
+    for (final g in _groups().list()) {
+      final TomSecretsHostKeys? keys;
+      try {
+        keys = (await _readGroupKeysOf(g.group))?.keys;
+      } on Object {
+        continue;
+      }
+      if (keys == null) continue;
+      final byPolicy = [
+        for (final m in keys.members)
+          if (m.byPolicy != null && m.state != 'compromised') m,
+      ]..sort((a, b) => a.added.compareTo(b.added));
+      final received = <String, DateTime?>{
+        for (final m in byPolicy)
+          m.device: (await inbox.state(m.device, since: now)).received,
+      };
+      for (final old in byPolicy) {
+        final last = received[old.device];
+        final seen = last != null && last.isAfter(old.added) ? last : old.added;
+        for (final next in byPolicy) {
+          if (next.device == old.device ||
+              next.state != 'active' ||
+              !next.added.isAfter(seen) ||
+              received[next.device] == null) {
+            continue;
+          }
+          replacedBy[old.device] = next.device;
+          replaces.putIfAbsent(next.device, () => old.device);
+          break;
+        }
+      }
+    }
+    return (replacedBy: replacedBy, replaces: replaces);
   }
 
   /// **[D]** Removes the members a policy admitted that have gone unseen
@@ -2078,7 +2204,7 @@ Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
 /// `group.members`, `group.member.remove`, `group.token.create`,
 /// `group.bundle`, `group.enrollments`, `group.enroll.answer`,
 /// `group.member.token.set`, `group.control.move`, `group.policy.set`,
-/// `group.releaseKey.set`, `group.release.publish`.
+/// `group.releaseKey.set`, `group.release.publish`, `group.pin.set`.
 extension _AdminSessionGroups on _AdminSession {
   Future<void> _groupRequest(int id, String op, Map<String, Object?> m) async {
     final service = this.service;
@@ -2113,6 +2239,7 @@ extension _AdminSessionGroups on _AdminSession {
           'group.policy.set',
           'group.releaseKey.set',
           'group.release.publish',
+          'group.pin.set',
         }.contains(op) &&
         !await _passwordProven(id, op, m, typed: op == 'group.member.remove')) {
       return;
@@ -2381,6 +2508,27 @@ extension _AdminSessionGroups on _AdminSession {
             connection.send({'op': 'ok', 'id': id, 'version': version});
           } on TomSecretsReleaseException catch (e) {
             malformed(e.message, 'release');
+          }
+        // [D] A group grant's pin written by hand (protocol.md 6.31).
+        case 'group.pin.set':
+          final grantId = m['grantId'];
+          final state = m['state'];
+          final remove = m['remove'] == true;
+          if (grantId is! String ||
+              (!remove && state is! String) ||
+              (state != null && state is! String)) {
+            return malformed('a pin names its grantId and state', 'pin');
+          }
+          try {
+            final version = await service.setGroupPin(
+              group! as String,
+              grantId: grantId,
+              state: state as String?,
+              remove: remove,
+            );
+            connection.send({'op': 'ok', 'id': id, 'version': version});
+          } on ArgumentError catch (e) {
+            malformed('${e.message}', 'pin');
           }
         // [D] A release statement published for the group (protocol.md
         // 6.31).

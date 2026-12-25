@@ -68,6 +68,10 @@ TomSecretsGrantReader tomSecretsHostKeysGrantReader(
 abstract interface class TomSecretsGroupMemberHost {
   /// The group it is a member of, or null.
   String? get memberGroup;
+
+  /// The pinned state the group's approvers wrote for the group's grant
+  /// [grantId] (protocol.md 6.31), or null.
+  String? groupPin(String grantId);
 }
 
 /// **[D]** A service that takes release statements (protocol.md 6.31): a
@@ -294,7 +298,14 @@ final class _Waiting {
     this.browser = false,
     this.passkey = false,
     this.passkeyCreate,
+    this.pinned,
   });
+
+  /// **[D]** A server group member's request (protocol.md 6.31): the pinned
+  /// state of each file of the program as measured
+  /// (`<sha256>[ folder:<sha256>]` by path), which an approver writes as the group grant's pin
+  /// when it answers "for every member".
+  final Map<String, String>? pinned;
 
   final String approvalId;
   final TomSecretsAccessBatch batch;
@@ -375,6 +386,7 @@ final class _Waiting {
     // The asking device's security profile (protocol.md 6.12), which the
     // prompt shows.
     'profile': profile,
+    'pinned': ?pinned,
   };
 
   /// Whether the client asked for a client token.
@@ -669,6 +681,42 @@ final class TomSecretsApprovals
   ];
 
   // ── The allow list ──────────────────────────────────────────────────────
+
+  /// **[D]** On a server group member: the pinned state of each file a
+  /// grant of [identity] may pin (its executable, script, `tsm run`'s
+  /// command, `tsm get`'s caller), by path; null elsewhere and for a pod.
+  Map<String, String>? _measuredPins(TomSecretsIdentity identity) {
+    final s = service;
+    if (s is! TomSecretsGroupMemberHost ||
+        (s as TomSecretsGroupMemberHost).memberGroup == null ||
+        identity.pod != null) {
+      return null;
+    }
+    final out = <String, String>{};
+    for (final file in {
+      identity.exe,
+      ?identity.script,
+      ?identity.command,
+      ?identity.caller,
+    }) {
+      final state = tomSecretsPinnedState(
+        file,
+        hashes,
+        canWrite: canWriteFolder,
+      );
+      if (state != null) out[file] = state;
+    }
+    return out.isEmpty ? null : out;
+  }
+
+  /// **[D]** Whether [g] is the grant of this member's group
+  /// (`group:<group>`), not one of its own.
+  bool _isGroupGrant(TomSecretsGrant g) {
+    final s = service;
+    if (s is! TomSecretsGroupMemberHost) return false;
+    final group = (s as TomSecretsGroupMemberHost).memberGroup;
+    return group != null && g.object['host'] == tomSecretsGroupHost(group);
+  }
 
   /// Whether a signed object naming [host] is this host's: its own, or
   /// (a member of a server group) the group's `group:<group>`.
@@ -1152,7 +1200,26 @@ final class TomSecretsApprovals
       hashes,
       canWrite: canWriteFolder,
     );
-    final recorded = service.trust.pins[g.id];
+    // A group's grant on a member (protocol.md 6.31): the pin its approvers
+    // wrote into the group's key file, so a fresh member trusts nothing at
+    // its first use.
+    final groupGrant = _isGroupGrant(g);
+    final groupPin = groupGrant
+        ? (service as TomSecretsGroupMemberHost).groupPin(g.id)
+        : null;
+    final local = service.trust.pins[g.id];
+    if (groupPin != null && current != null && local != groupPin) {
+      final byGroup = pin.check(recorded: groupPin, current: current);
+      if (byGroup.accepted && byGroup.record == null) return true;
+    }
+    final recorded = local ?? groupPin;
+    if (recorded == null &&
+        groupGrant &&
+        service.securityProfileId == TomSecretsSecurityProfile.production.id) {
+      // No approver wrote its pin: asked, never trusted at first use (a
+      // development profile keeps first use).
+      return false;
+    }
     if (relaxations.contains(TomSecretsDevelopmentRelaxation.folderPin) &&
         recorded != null &&
         current != null) {
@@ -1530,6 +1597,7 @@ final class TomSecretsApprovals
       browser: browser,
       passkey: passkey,
       passkeyCreate: passkeyCreate,
+      pinned: _measuredPins(identity),
     );
     _waiting[approvalId] = waiting;
     var limit = connected
@@ -2164,7 +2232,56 @@ final class TomSecretsApprovals
           : a.grantHost != null
           ? 'hash'
           : a.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
+      // A group grant's pin is the member's measured state of the file it
+      // names, written into the group's key file (protocol.md 6.31); a
+      // grant the group holds already for it gets the pin, not a twin.
+      final pinned = request['pinned'];
+      final pinState = a.grantHost != null && pin == 'hash' && pinned is Map
+          ? pinned[_pinnedFile(subject, identity)]
+          : null;
+      final pins = group is TomSecretsHostKeysGrants && group.keys.isGroup
+          ? group
+          : null;
+      final writer = service.trust.device;
       for (final secret in secrets) {
+        if (pinState is String && pins != null && a.decision != 'never') {
+          final decision = a.decision == 'confirm' ? 'confirm' : 'allow';
+          final twin = group
+              .read(a.grantHost!, TomSecretsSignedKind.grant)
+              .where(
+                (o) =>
+                    o['host'] == a.grantHost &&
+                    o['subject'] == subject &&
+                    o['secret'] == secret &&
+                    o['decision'] == decision &&
+                    o['pin'] == 'hash',
+              )
+              .firstOrNull;
+          if (twin != null) {
+            pins.setPin(
+              '${twin['id']}',
+              pinState,
+              by: writer,
+              at: service.now,
+            );
+            continue;
+          }
+          final grant = await addGrant({
+            'host': a.grantHost!,
+            'subject': subject,
+            'secret': secret,
+            'decision': decision,
+            'pin': pin,
+            if (a.unit) 'unit': ?identity.unit,
+          }, into: group);
+          pins.setPin(
+            '${grant['id']}',
+            pinState,
+            by: writer,
+            at: service.now,
+          );
+          continue;
+        }
         await addGrant({
           'host': a.grantHost ?? host,
           'subject': subject,
@@ -2838,7 +2955,12 @@ final class TomSecretsApprovals
   bool? _pinHoldsNow(Map<String, Object?> g) {
     final pin = g['pin'];
     if (pin == null || pin == 'off') return null;
-    final recorded = service.trust.pins[g['id']];
+    final s = service;
+    final recorded =
+        service.trust.pins[g['id']] ??
+        (s is TomSecretsGroupMemberHost
+            ? (s as TomSecretsGroupMemberHost).groupPin('${g['id']}')
+            : null);
     if (recorded == null) return null;
     final subject = g['subject'] as String? ?? '';
     final programs = tomSecretsGrantPrograms(subject);

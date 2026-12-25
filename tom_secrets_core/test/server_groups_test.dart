@@ -741,4 +741,61 @@ void main() {
     expect(groups.remove('web-api'), isTrue);
     expect(groups.list(), isEmpty);
   });
+  test('the pins of the group\'s grants: one per grant, the newer write '
+      'winning in a merge, a removal kept; the store writes them only into '
+      'a group\'s file', () {
+    const a =
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const b =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final t1 = DateTime.utc(2026, 12, 25, 10);
+    final t2 = t1.add(const Duration(minutes: 5));
+    final group = TomSecretsHostKeys.group('web-api');
+    final first = group.withPin('g-1', a, by: 'mbp', at: t1);
+    expect(first.pinOf('g-1'), a);
+    expect(first.pinOf('g-2'), isNull);
+    final second = first.withPin('g-1', '$a folder:$b', by: 'bomber', at: t2);
+    expect(second.pins.where((p) => p['grant'] == 'g-1'), hasLength(1));
+    // Either order: the newer write wins.
+    expect(tomSecretsMergeHostKeys(first, second).pinOf('g-1'), '$a folder:$b');
+    expect(tomSecretsMergeHostKeys(second, first).pinOf('g-1'), '$a folder:$b');
+    // A removal is a write: a merge with the older pin keeps it removed.
+    final removed = second.withPin(
+      'g-1',
+      null,
+      by: 'mbp',
+      at: t2.add(const Duration(minutes: 1)),
+    );
+    expect(removed.pinOf('g-1'), isNull);
+    expect(tomSecretsMergeHostKeys(removed, first).pinOf('g-1'), isNull);
+    // A signer's entry (no grant) is kept as it is.
+    final signer = TomSecretsHostKeys(
+      host: tomSecretsGroupHost('web-api'),
+      pins: const [
+        {'signer': 'macos-dr:anchor apple generic'},
+      ],
+    );
+    expect(
+      tomSecretsMergeHostKeys(signer, first).pins,
+      containsAll([
+        {'signer': 'macos-dr:anchor apple generic'},
+      ]),
+    );
+    // The grant store: a pin into a group's file, never a server's own.
+    final store = TomSecretsHostKeysGrants(group)
+      ..setPin('g-3', b, by: 'mbp', at: t1);
+    expect(store.changed, isTrue);
+    expect(store.keys.pinOf('g-3'), b);
+    final same = TomSecretsHostKeysGrants(store.keys)
+      ..setPin('g-3', b, by: 'bomber', at: t2);
+    expect(same.changed, isFalse, reason: 'the same state is no write');
+    expect(
+      () => TomSecretsHostKeysGrants(
+        TomSecretsHostKeys(host: 'srv'),
+      ).setPin('g-1', a, by: 'mbp', at: t1),
+      throwsStateError,
+    );
+    expect(tomSecretsGroupPinPattern.hasMatch('$a folder:$b'), isTrue);
+    expect(tomSecretsGroupPinPattern.hasMatch('A$a'), isFalse);
+  });
 }

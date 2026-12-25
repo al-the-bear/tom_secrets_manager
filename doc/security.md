@@ -3032,7 +3032,7 @@ secrets.
 | --- | --- | --- | --- | --- |
 | state volume | the state, as before | can read the volume (the state is sealed to the device key where the platform offers one) | — | the default |
 | sealed state (KMS) | the state | can unwrap it with the instance role | — | only with an E4 policy |
-| cattle re-enrolled by policy | its secrets | as E4 | — | old records removed on join |
+| cattle re-enrolled by policy | its secrets | as E4 | — | old records removed after `staleAfter`; pins and versions from the group file, none at first use |
 | release statements | — | — | can bring a program of its scope onto the group's grants, until the key is removed or expires | scope narrowly; every statement taken is audited |
 | signer grants | — | — | the signer's key works as a release key for everything it signs | Sigstore entries are public and checked |
 | approving by hand | — | — | — | a person per new version |
@@ -3054,6 +3054,24 @@ takes is audited as `release`, and the approvers' alerts see the new
 hash as a first use. Removing the key from the group stops all its
 statements at the members' next refresh. Builds already carried keep
 their pins.
+
+**Members as cattle.** A member a policy admitted may be replaced by a
+new instance at any time, and nobody pins a member: clients pin the
+group's approver keys, grants name the group, and the new instance takes
+the pins of the group's grants and the vault versions seen from the group
+key file. It never trusts a program at its first use: on the `production`
+profile a group grant whose pin no approver wrote asks, and the answer
+"for every member" writes the program's measured state (as the member
+published it with its request) into the group key file. So a fresh
+instance that is handed a changed program, or an older vault, refuses it
+like the member it replaced would have. What an attacker who can start a
+machine under the policy gets is what E4 already gives it: the group's
+secrets, from then on. The approvers show the old member replaced by the
+new one rather than an audit that stopped (no lag alert), and the new
+member's audit starts at its enrollment record, which the alerts report;
+a first use of a program the group's grants served on the old member is
+not alerted again on the new one. A member declared compromised is never
+treated as replaced.
 
 **State that survives an image.** A state volume keeps the device's keys
 where they were, so it adds nothing to protect: the volume is as sensitive

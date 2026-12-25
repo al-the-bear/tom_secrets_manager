@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.97.0
+
+- **[D]** Members as cattle (protocol.md 6.28, 6.31): a group grant's pin
+  is the one its approvers wrote into the group key file; on the
+  `production` profile a member records none at a group grant's first use
+  and asks, publishing the program's measured state (`pinned`) with its
+  request, which an answer "for every member" writes as the pin (a twin
+  grant gets the pin instead). `group.pin.set` writes or removes one by
+  hand; `groups.list` names the pins. A member raises the versions its
+  vault set checks with to the group file's `versionsSeen` each time it
+  reads it, so a fresh member refuses an older vault from its first open
+  (the versions went only into the device container before). `audit.hosts`
+  names a member replaced as cattle (`replacedBy`, its lag alert
+  withheld) and the member that replaced it (`replaces`), and
+  `audit_alert` raises no lag for it.
+
 ## 0.96.0
 
 - **[D]** Sealed state (protocol.md 6.31, `sealed_state.dart`): a server

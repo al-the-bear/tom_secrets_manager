@@ -71,7 +71,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.96.0';
+const String tomSecretsServiceVersion = '0.97.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -592,6 +592,20 @@ final class TomSecretsService
   @override
   String? get memberGroup =>
       serverMode ? tomSecretsGroupOfKeyFile(hostKeysLocator ?? '') : null;
+
+  /// **[D]** The members replaced as cattle, read last at `at`
+  /// (`memberReplacements`).
+  ({
+    DateTime at,
+    ({Map<String, String> replacedBy, Map<String, String> replaces}) value,
+  })?
+  _replacements;
+
+  /// **[D]** The pin the approvers wrote into the group's key file for its
+  /// grant [grantId] (protocol.md 6.31), or null.
+  @override
+  String? groupPin(String grantId) =>
+      memberGroup == null ? null : _hostKeys?.pinOf(grantId);
 
   /// The grant host this server's key file is for: its own name, or a
   /// member's group's `group:<group>`.
@@ -3539,7 +3553,15 @@ final class TomSecretsService
     // made it a member is done.
     if (keys.isGroup) {
       if (keys.versionsSeen.isNotEmpty) {
+        // Into the versions the vault set checks with, not only the device
+        // container: a store opened (or held) older than the group saw is
+        // `rolled_back` from its first open.
+        var raised = false;
+        for (final MapEntry(:key, :value) in keys.versionsSeen.entries) {
+          raised = _vaults.knownVersions.see(key, value) || raised;
+        }
         await _device?.seeVersions(keys.versionsSeen);
+        if (raised) _vaults.checkVersions();
       }
       await _enrollmentDone(keys);
     }
@@ -10018,10 +10040,19 @@ final class TomSecretsService
   Future<void> _auditAlerts() async {
     final inbox = _auditInbox;
     if (inbox == null || isLocked) return;
+    Map<String, String>? replaced;
     for (final h in trust.hosts) {
       if (h.host == host) continue;
       final state = await inbox.state(h.host, since: now);
-      final alert = state.alert(now, lagAfter: await _auditLagOf(h.host));
+      var alert = state.alert(now, lagAfter: await _auditLagOf(h.host));
+      // A group member replaced as cattle (protocol.md 6.28): its audit
+      // ends, no gap.
+      if (alert?.kind == TomSecretsAuditAlertKind.lag &&
+          (replaced ??= (await memberReplacements()).replacedBy).containsKey(
+            h.host,
+          )) {
+        alert = null;
+      }
       final kind = alert?.kind.wireName;
       if (kind == _auditAlerted[h.host]) continue;
       if (kind == null) {
@@ -10056,11 +10087,17 @@ final class TomSecretsService
         if (h.host != host) h.host,
       ...await inbox.hosts(),
     }.toList()..sort();
+    final replacements = await memberReplacements();
     return [
       for (final name in names)
         await () async {
           final state = await inbox.state(name, since: now);
-          final alert = state.alert(now, lagAfter: await _auditLagOf(name));
+          var alert = state.alert(now, lagAfter: await _auditLagOf(name));
+          final replacedBy = replacements.replacedBy[name];
+          if (alert?.kind == TomSecretsAuditAlertKind.lag &&
+              replacedBy != null) {
+            alert = null;
+          }
           final hardening = _hostHardening[name] ??= await () async {
             final records = await inbox.query(
               name,
@@ -10078,6 +10115,10 @@ final class TomSecretsService
               'alert': {'kind': alert.kind.wireName, 'message': alert.message},
             // What the server lacked at its last unlock (tsm_vuln28).
             if (hardening.isNotEmpty) 'hardening': hardening,
+            // A member as cattle (protocol.md 6.28): who took its place,
+            // and whom a new member replaced.
+            'replacedBy': ?replacedBy,
+            'replaces': ?replacements.replaces[name],
           };
         }(),
     ];
@@ -16558,6 +16599,7 @@ final class _AdminSession {
           'group.policy.set' ||
           'group.releaseKey.set' ||
           'group.release.publish' ||
+          'group.pin.set' ||
           'group.member.token.set' ||
           'group.control.move':
         await _groupRequest(id, op, m);

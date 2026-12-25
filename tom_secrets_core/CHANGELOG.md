@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.9
+
+- **[D]** The pins of a server group's grants (protocol.md 6.28, 6.31):
+  `TomSecretsHostKeys.pinOf` and `withPin` (one entry per grant `{grant,
+  state | removed, by, at}`), `TomSecretsHostKeysGrants.setPin` (a group's
+  file only), `tomSecretsGroupPinEntries`, `tomSecretsGroupPinState`,
+  `tomSecretsSetGroupPin`, `tomSecretsGroupPinPattern`; a merge keeps the
+  newer write of each grant's pin (a removal included) and the signers'
+  entries as they are.
+
 ## 0.6.8
 
 - **[D]** Release keys and release statements (protocol.md 6.31,
