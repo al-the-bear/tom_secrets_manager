@@ -443,8 +443,10 @@ void main() {
       }, 'the member read the key file the server named and served');
       expect(m.service.hostKeysLocator, bundle.keyFile);
       expect(
-        File('${m.demo.dir}/data/bootstrap.yaml').readAsStringSync(),
-        contains(bundle.keyFile),
+        (await TomSecretsBootstrap.read(
+          '${m.demo.dir}/data/bootstrap.yaml',
+        )).hostKeys,
+        bundle.keyFile,
       );
       expect(File('${m.demo.dir}/data/enrollment.json').existsSync(), false);
     }, skip: tsmRelayDir == null ? 'TSM_RELAY_DIR is not set' : false);

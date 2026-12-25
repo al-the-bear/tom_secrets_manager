@@ -2171,6 +2171,10 @@ final class TomSecretsService
             'version': tomSecretsServiceVersion,
             'language': 'dart',
           },
+          // Why: on TCP (Windows) the client endpoint takes a hello only
+          // with the client token, and this session is answered by it.
+          if (config.runtime.transport == TomSecretsTransport.tcp)
+            'token': clientToken,
         }),
       )
       ..add(tomSecretsJsonFrame({...request, 'id': 1}));

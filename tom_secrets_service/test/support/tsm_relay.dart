@@ -156,9 +156,10 @@ ${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? 
   }
 
   Future<void> stop({bool keepStorage = false}) async {
-    process.kill();
-    await process.exitCode;
-    if (!keepStorage) await storage.delete(recursive: true);
+    await _killTree(process);
+    if (!keepStorage && storage.existsSync()) {
+      await storage.delete(recursive: true);
+    }
   }
 
   /// The server stopped and started again on its port with its storage
@@ -176,13 +177,21 @@ ${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? 
   /// what devices see.
   Future<TsmRelay> fork() async {
     final copy = await Directory.systemTemp.createTemp('tsm_relay_fork');
-    final result = await Process.run('cp', [
-      '-R',
-      '${storage.path}/data',
-      '${copy.path}/data',
-    ]);
-    if (result.exitCode != 0) throw StateError('${result.stderr}');
+    await _copyTree(Directory('${storage.path}/data'), '${copy.path}/data');
     return start(storage: copy);
+  }
+
+  /// [from] copied to [to] file by file (no `cp` on Windows).
+  static Future<void> _copyTree(Directory from, String to) async {
+    await Directory(to).create(recursive: true);
+    await for (final e in from.list(followLinks: false)) {
+      final name = e.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
+      if (e is Directory) {
+        await _copyTree(e, '$to/$name');
+      } else if (e is File) {
+        await e.copy('$to/$name');
+      }
+    }
   }
 }
 
@@ -226,4 +235,16 @@ final class FakeGitHubBridge {
 
   /// Stops it.
   Future<void> stop() => _server.close(force: true);
+}
+
+/// Stops [process] and every process it started: on Windows `dart run`
+/// runs the program in a child of its own, which a kill of the launcher
+/// leaves running (with its port and its files).
+Future<void> _killTree(Process process) async {
+  if (Platform.isWindows) {
+    await Process.run('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
+  } else {
+    process.kill();
+  }
+  await process.exitCode;
 }

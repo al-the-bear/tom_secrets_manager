@@ -198,9 +198,13 @@ extendedKeyUsage=critical,codeSigning
       '-keyout', '$base.key', '-out', '$base.crt', '-days', '2',
       '-config', '$base.cnf', '-extensions', 'v3',
     ]);
+    // SHA-1 and 3DES, which `security import` reads: OpenSSL 4's defaults
+    // (PBMAC1) fail its MAC check.
     await _run('openssl', [
       'pkcs12', '-export', '-inkey', '$base.key', '-in', '$base.crt', //
-      '-out', '$base.p12', '-passout', 'pass:demo',
+      '-out', '$base.p12', '-passout', 'pass:demo', //
+      '-certpbe', 'PBE-SHA1-3DES', '-keypbe', 'PBE-SHA1-3DES', //
+      '-macalg', 'sha1',
     ]);
     await _run('security', [
       'import', '$base.p12', '-k', keychain, '-P', 'demo', //

@@ -2,6 +2,10 @@
 
 ## 0.100.0
 
+- The gateway's and the CSI provider's client sessions inside the service
+  greet the client endpoint with its client token where it runs on TCP
+  (Windows), which refused them before (`bad_token`).
+
 - **[D]** Service upgrades (protocol.md 6.31, 6.32): the data directory's
   `state.json` (`state_versions.dart`): a newer state stops the start
   (`state_version`, exit 10), an older one is migrated forward with its

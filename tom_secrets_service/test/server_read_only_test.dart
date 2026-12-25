@@ -145,8 +145,7 @@ void main() {
   Map<String, String> repository() => {
     for (final f in Directory(demoA.dir).listSync(recursive: true))
       if (f is File &&
-          !f.path.contains('/data/') &&
-          !f.path.contains('/run/') &&
+          !RegExp(r'[/\\](data|run)[/\\]').hasMatch(f.path) &&
           !f.path.endsWith('.tmp'))
         f.path: crypto.sha256.convert(f.readAsBytesSync()).toString(),
   };
