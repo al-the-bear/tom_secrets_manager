@@ -324,7 +324,23 @@ void main() {
       [for (final m in members) (m as Map)['device']],
       ['web-api-a', 'web-api-b'],
     );
-    offset = Duration.zero;
+    // A week later: web-api-b still reports, web-api-a is cleaned up by
+    // the policy's agent (removed and revoked) and still shows replaced.
+    offset = const Duration(days: 8);
+    await b.service.auditNow();
+    await mbp.readMailboxes();
+    final after =
+        (await adminA.request('group.members', {'group': _group}))['members']!
+            as List;
+    expect(
+      {for (final m in after) (m as Map)['device']: m['state']},
+      {'web-api-a': 'removed', 'web-api-b': 'active'},
+    );
+    final cleaned = {for (final h in await mbp.auditHosts()) '${h['host']}': h};
+    expect(cleaned['web-api-a']!['replacedBy'], 'web-api-b');
+    expect(cleaned['web-api-a']!['alert'], isNull);
+    // web-api-b, unaffected, serves on.
+    expect(await get(b.demo), 'demo-api-token');
 
     // ── versions from the group file ─────────────────────────────────────
     // The group file says a newer version of `team` was seen than its file

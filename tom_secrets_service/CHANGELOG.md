@@ -14,7 +14,9 @@
   (the versions went only into the device container before). `audit.hosts`
   names a member replaced as cattle (`replacedBy`, its lag alert
   withheld) and the member that replaced it (`replaces`), and
-  `audit_alert` raises no lag for it.
+  `audit_alert` raises no lag for it. The cleanup of members a policy
+  admitted runs after the mailboxes are read, so an audit batch waiting in
+  a mailbox keeps its member.
 
 ## 0.96.0
 

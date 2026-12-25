@@ -9464,36 +9464,37 @@ final class TomSecretsService
     // writable group's control location (protocol.md 6.27).
     await _readStoreEnrollments();
     await _readControlEnrollments();
-    // Members a policy admitted that left (protocol.md 6.27).
-    await cleanStaleMembers();
     final relays = {
       for (final h in servers) ...?_hostMailRelays[h],
       // The groups' relays: their members' mail and enrollment requests.
       ...await _groupMailRelays(),
     };
-    if (relays.isEmpty) return;
-    final pair = await _selfSlot();
-    if (pair == null) return;
-    final me = await tomSecretsSlotMemberKey(pair);
-    try {
-      for (final relay in relays) {
-        try {
-          final r = await linkRelay(relay);
-          for (final entry in await r.list(me)) {
-            await _takeMail(r, me, entry.itemId);
+    final pair = relays.isEmpty ? null : await _selfSlot();
+    if (pair != null) {
+      final me = await tomSecretsSlotMemberKey(pair);
+      try {
+        for (final relay in relays) {
+          try {
+            final r = await linkRelay(relay);
+            for (final entry in await r.list(me)) {
+              await _takeMail(r, me, entry.itemId);
+            }
+          } on Object catch (e) {
+            log.info('mailbox_read_failed', {
+              'relay': relay,
+              'error': e.runtimeType.toString(),
+            });
           }
-        } on Object catch (e) {
-          log.info('mailbox_read_failed', {
-            'relay': relay,
-            'error': e.runtimeType.toString(),
-          });
         }
+      } finally {
+        me.dispose();
+        pair.dispose();
+        _scheduleMailboxReads();
       }
-    } finally {
-      me.dispose();
-      pair.dispose();
-      _scheduleMailboxReads();
     }
+    // Members a policy admitted that left (protocol.md 6.27), after their
+    // mail: an audit batch waiting in a mailbox shows a member alive.
+    await cleanStaleMembers();
   }
 
   /// Takes the item [itemId] of this device's mailbox on [relay] and
