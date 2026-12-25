@@ -69,7 +69,7 @@ import 'vault_set.dart';
 part 'service_groups.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.94.0';
+const String tomSecretsServiceVersion = '0.95.0';
 
 /// The label of the key the device settings container is opened with in
 /// server mode (protocol.md 6.11), derived from the service's identity key.
@@ -576,7 +576,8 @@ final class TomSecretsService
         TomSecretsApprovalHost,
         TomSecretsAgentHost,
         TomSecretsRemoteAdminHost,
-        TomSecretsGroupMemberHost {
+        TomSecretsGroupMemberHost,
+        TomSecretsReleaseHost {
   TomSecretsService._(this.config) : _adminKey = config.adminKey;
 
   /// **[D]** Server mode as a member of a server group (protocol.md 6.28):
@@ -2993,7 +2994,84 @@ final class TomSecretsService
       return await _fetchHostKeysOnce();
     } finally {
       _hostStateChanged();
+      await _loadReleases();
     }
+  }
+
+  /// **[D]** The release statements taken from this member's group
+  /// (protocol.md 6.31), newest first; none outside a group.
+  List<TomSecretsRelease> _releases = const [];
+
+  /// The texts of the statement files read, by path and revision, so a
+  /// refresh reads only new ones.
+  final Map<String, (String, String)> _releaseTexts = {};
+
+  @override
+  List<TomSecretsRelease> get releases => _releases;
+
+  /// Reads the group's release folder in its control location
+  /// (`releases/<group>/`) and takes the statements its key file's release
+  /// keys accept (protocol.md 6.31); a refused one is logged and audited
+  /// once (`release_refused`). A key removed from the key file stops its
+  /// statements at once. A folder that cannot be read keeps the
+  /// statements taken.
+  Future<void> _loadReleases() async {
+    final group = memberGroup;
+    final keys = TomSecretsReleaseKey.listOf(_hostKeys?.releaseKeys ?? []);
+    if (group == null || keys.isEmpty || hostKeysLocator == null) {
+      _releases = const [];
+      _releaseTexts.clear();
+      return;
+    }
+    final anchor =
+        '${tomSecretsControlOfKeyFile(hostKeysLocator!)}/enroll.tsmx';
+    final Map<String, String> files;
+    try {
+      files = await _vaults.opener.listBeside(
+        anchor,
+        tomSecretsReleasesFolder(group),
+      );
+    } on Object catch (e) {
+      log.info('releases_unreadable', {'error': e.runtimeType.toString()});
+      return;
+    }
+    _releaseTexts.removeWhere((path, _) => !files.containsKey(path));
+    final fresh = <String>{};
+    for (final MapEntry(key: path, value: revision) in files.entries) {
+      if (!path.endsWith('.json')) continue;
+      if (_releaseTexts[path]?.$1 == revision) continue;
+      try {
+        final got = await _vaults.opener.readBeside(anchor, path);
+        if (got == null) continue;
+        _releaseTexts[path] = (revision, utf8.decode(got.bytes));
+        fresh.add(path);
+      } on Object catch (e) {
+        log.info('release_unreadable', {
+          'path': path,
+          'error': e.runtimeType.toString(),
+        });
+      }
+    }
+    final freshTexts = {for (final p in fresh) _releaseTexts[p]!.$2};
+    _releases = await TomSecretsRelease.acceptAll(
+      [for (final t in _releaseTexts.values) t.$2],
+      keys,
+      now: now,
+      refused: (id, e) {
+        log.info('release_refused', {'release': id, 'reason': e.reason});
+        // Audited when first read, not at every refresh.
+        if (!freshTexts.any((t) => id == null || t.contains('"$id"'))) return;
+        auditAdd(
+          TomSecretsAuditRecord(
+            time: now,
+            host: config.host,
+            identity: const {'kind': 'release'},
+            refs: ['release: ${id ?? '?'}'],
+            outcome: 'release_refused:${e.reason}',
+          ),
+        );
+      },
+    );
   }
 
   Future<bool> _fetchHostKeysOnce() async {
@@ -16418,6 +16496,8 @@ final class _AdminSession {
           'group.enrollments' ||
           'group.enroll.answer' ||
           'group.policy.set' ||
+          'group.releaseKey.set' ||
+          'group.release.publish' ||
           'group.member.token.set' ||
           'group.control.move':
         await _groupRequest(id, op, m);

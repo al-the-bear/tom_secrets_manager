@@ -874,6 +874,7 @@ final class TomSecretsHostKeys {
     List<TomSecretsEnrollTokenRecord>? tokens,
     Map<String, int>? versionsSeen,
     Object? policy = _keepMember,
+    List<Map<String, Object?>>? releaseKeys,
   }) => TomSecretsHostKeys(
     host: host,
     version: version ?? this.version,
@@ -894,7 +895,7 @@ final class TomSecretsHostKeys {
     policy: identical(policy, _keepMember)
         ? this.policy
         : policy as Map<String, Object?>?,
-    releaseKeys: releaseKeys,
+    releaseKeys: releaseKeys ?? this.releaseKeys,
   );
 
   /// **[D]** This group's content with [member] added (or replaced).
@@ -953,6 +954,23 @@ final class TomSecretsHostKeys {
   /// none).
   TomSecretsHostKeys withPolicy(Map<String, Object?>? policy) =>
       _copy(policy: policy);
+
+  /// **[D]** This group's content with the release key [entry] added
+  /// (replacing one of its `keyId`), or with [removeKeyId] removed
+  /// (protocol.md 6.31).
+  TomSecretsHostKeys withReleaseKey({
+    Map<String, Object?>? entry,
+    String? removeKeyId,
+  }) {
+    final drop = removeKeyId ?? entry?['keyId'];
+    return _copy(
+      releaseKeys: [
+        for (final k in releaseKeys)
+          if (k['keyId'] != drop) k,
+        ?entry,
+      ],
+    );
+  }
 
   /// This content with the server section [server].
   TomSecretsHostKeys withServer(TomSecretsHostKeysServer? server) =>

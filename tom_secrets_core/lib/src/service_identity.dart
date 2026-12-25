@@ -18,13 +18,18 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:tom_core_kernel/tom_core_kernel.dart'
     show TomServerIdentitySigningKey;
 import 'package:tom_core_pqc/tom_core_pqc.dart';
 import 'package:tom_crypto/tom_crypto.dart' show TomHkdf;
+import 'package:tom_secrets_age/tom_secrets_age.dart'
+    show TomSecretsApproverKey;
 import 'package:tom_secrets_client/admin.dart';
+
+import 'releases.dart';
 
 /// The file of the service's identity key in its data directory.
 const String tomSecretsServiceIdentityFile = tomSecretsServiceIdentityFileName;
@@ -62,12 +67,18 @@ final class TomSecretsPqcIdentityCrypto implements TomSecretsIdentityCrypto {
 }
 
 /// One request of the identity helper mode answered: `verify`
-/// (`{publicKey, message, signature, context}` → `{valid}`) or
-/// `encapsulate` (`{publicKey}` → `{ciphertext, sharedSecret}`), everything
-/// in base64; anything else is `{error}`.
+/// (`{publicKey, message, signature, context}` → `{valid}`),
+/// `encapsulate` (`{publicKey}` → `{ciphertext, sharedSecret}`), and for
+/// `tsm release` (protocol.md 6.31) `release.keygen` (→ `{key {ed25519,
+/// mlDsa65} (the seeds, the release key's secret), publicKey, keyId}`) and
+/// `release.sign` (`{key, statement {id, program, platform, version, hash,
+/// previousHash?, scope?, released}}` → `{statement}`, signed); bytes in
+/// base64. [more] answers further ops (null: unsupported); anything else is
+/// `{error}`.
 Future<Map<String, Object?>> tomSecretsIdentityHelperAnswer(
-  Object? request,
-) async {
+  Object? request, {
+  Future<Map<String, Object?>?> Function(Map<Object?, Object?> request)? more,
+}) async {
   const crypto = TomSecretsPqcIdentityCrypto();
   try {
     if (request is! Map) return {'error': 'malformed'};
@@ -88,8 +99,39 @@ Future<Map<String, Object?>> tomSecretsIdentityHelperAnswer(
           'ciphertext': base64.encode(sealed.ciphertext),
           'sharedSecret': base64.encode(sealed.sharedSecret),
         };
+      case 'release.keygen':
+        final random = Random.secure();
+        List<int> seed() => [for (var i = 0; i < 32; i++) random.nextInt(256)];
+        final ed = seed();
+        final ml = seed();
+        final key = await TomSecretsApproverKey.fromSeeds(ed, ml);
+        return {
+          'key': {'ed25519': base64.encode(ed), 'mlDsa65': base64.encode(ml)},
+          'publicKey': key.publicKey.toJson(),
+          'keyId': key.keyId,
+        };
+      case 'release.sign':
+        final seeds = (request['key']! as Map).cast<String, Object?>();
+        final key = await TomSecretsApproverKey.fromSeeds(
+          base64.decode(seeds['ed25519']! as String),
+          base64.decode(seeds['mlDsa65']! as String),
+        );
+        final s = (request['statement']! as Map).cast<String, Object?>();
+        return {
+          'statement': await TomSecretsRelease.sign(
+            key,
+            id: s['id']! as String,
+            program: s['program']! as String,
+            platform: s['platform']! as String,
+            version: s['version']! as String,
+            hash: s['hash']! as String,
+            previousHash: s['previousHash'] as String?,
+            scope: s['scope'] as String?,
+            released: DateTime.parse(s['released']! as String),
+          ),
+        };
       default:
-        return {'error': 'unsupported'};
+        return await more?.call(request) ?? {'error': 'unsupported'};
     }
   } on Object catch (e) {
     return {'error': e.runtimeType.toString()};

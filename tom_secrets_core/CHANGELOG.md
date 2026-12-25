@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.8
+
+- **[D]** Release keys and release statements (protocol.md 6.31,
+  `releases.dart`): `TomSecretsReleaseKey` (a group key file's
+  `releaseKeys` entry, the program patterns it may speak for, its
+  expiry), `TomSecretsRelease` (`tsm-release-v1`: `accept` checks the
+  signature of a key of the group, its scope and expiry; `carries` says
+  whether a statement carries a recorded pin to the program as it is now,
+  the folder's digest required where the folder is pinned; `sign`,
+  `acceptAll`), `tomSecretsProgramMatches` (`*` within a path segment,
+  `**` across), `tomSecretsReleasePlatform`, `tomSecretsReleasesFolder`.
+  `TomSecretsHostKeys.withReleaseKey` adds or removes a key. The helper
+  mode answers `release.keygen` and `release.sign` (for `tsm release`)
+  and passes other ops to its caller (`more`).
+
 ## 0.6.7
 
 - **[D]** The approvers' member statement (protocol.md 6.28): every group key

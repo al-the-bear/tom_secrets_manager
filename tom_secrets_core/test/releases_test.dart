@@ -1,0 +1,286 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// **[D]** Release keys and statements (protocol.md 6.31): a statement of
+/// a group's release key carries a pinned grant to a new program version
+/// only inside the key's scope, before it expires, for the version it
+/// names; demo keys only.
+library;
+
+import 'dart:convert';
+
+import 'package:test/test.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart';
+
+void main() {
+  late TomSecretsApproverKey pipeline;
+  late TomSecretsApproverKey other;
+  final now = DateTime.utc(2026, 12, 25, 10);
+  final v1 = 'a' * 64;
+  final v2 = 'b' * 64;
+  final folder2 = 'c' * 64;
+
+  setUpAll(() async {
+    pipeline = await TomSecretsApproverKey.fromSeeds(
+      List.filled(32, 11),
+      List.filled(32, 12),
+    );
+    other = await TomSecretsApproverKey.fromSeeds(
+      List.filled(32, 13),
+      List.filled(32, 14),
+    );
+  });
+
+  TomSecretsReleaseKey keyOf(
+    TomSecretsApproverKey k, {
+    List<String> programs = const ['/opt/web-api/**'],
+    DateTime? expires,
+  }) => TomSecretsReleaseKey(
+    key: k.publicKey,
+    programs: programs,
+    expires: expires,
+  );
+
+  Future<Map<String, Object?>> statement({
+    TomSecretsApproverKey? by,
+    String program = '/opt/web-api/bin/server',
+    String? previousHash,
+    String? hash,
+    DateTime? released,
+  }) => TomSecretsRelease.sign(
+    by ?? pipeline,
+    id: 'rel-2-0-0-linux-x64',
+    program: program,
+    platform: 'linux-x64',
+    version: '2.0.0',
+    hash: hash ?? v2,
+    previousHash: previousHash ?? v1,
+    scope: 'group:web-api',
+    released: released ?? now.subtract(const Duration(minutes: 1)),
+  );
+
+  test('the release key\'s entry reads back as written', () {
+    final key = keyOf(pipeline, expires: DateTime.utc(2027, 6, 1));
+    final back = TomSecretsReleaseKey.fromJson(
+      (jsonDecode(jsonEncode(key.toJson())) as Map).cast(),
+    );
+    expect(back.keyId, key.keyId);
+    expect(back.programs, ['/opt/web-api/**']);
+    expect(back.expires, DateTime.utc(2027, 6, 1));
+    // An entry whose keyId is not its key's, or that names no program.
+    expect(
+      () => TomSecretsReleaseKey.fromJson({...key.toJson(), 'keyId': '0' * 32}),
+      throwsA(isA<TomSecretsReleaseException>()),
+    );
+    expect(
+      TomSecretsReleaseKey.listOf([
+        key.toJson(),
+        {
+          ...key.toJson(),
+          'scope': {'programs': <String>[]},
+        },
+        'nothing',
+      ]),
+      hasLength(1),
+    );
+  });
+
+  test('a statement of the group\'s key, in scope: taken, and it carries '
+      'the pin of the version it follows to the new one', () async {
+    final r = await TomSecretsRelease.accept(await statement(), [
+      keyOf(pipeline),
+    ], now: now);
+    expect(r.version, '2.0.0');
+    expect(r.key.keyId, pipeline.keyId);
+    bool carries({String recorded = '', String current = '', String? path}) =>
+        r.carries(
+          path: path ?? '/opt/web-api/bin/server',
+          platform: 'linux-x64',
+          recorded: recorded,
+          current: current,
+        );
+    expect(carries(recorded: v1, current: v2), isTrue);
+    // Another version before it, another new hash, another program,
+    // another platform: not carried.
+    expect(carries(recorded: 'd' * 64, current: v2), isFalse);
+    expect(carries(recorded: v1, current: 'e' * 64), isFalse);
+    expect(
+      carries(recorded: v1, current: v2, path: '/opt/web-api/bin/other'),
+      isFalse,
+    );
+    expect(
+      r.carries(
+        path: '/opt/web-api/bin/server',
+        platform: 'macos-arm64',
+        recorded: v1,
+        current: v2,
+      ),
+      isFalse,
+    );
+    // A pin of the folder too (a folder the user can write): the file's
+    // hash alone does not carry it.
+    expect(carries(recorded: v1, current: '$v2 folder:$folder2'), isFalse);
+  });
+
+  test('a statement naming the folder carries a pin with the folder', () async {
+    final r = await TomSecretsRelease.accept(
+      await statement(hash: '$v2 folder:$folder2'),
+      [keyOf(pipeline)],
+      now: now,
+    );
+    expect(
+      r.carries(
+        path: '/opt/web-api/bin/server',
+        platform: 'linux-x64',
+        recorded: '$v1 folder:${'f' * 64}',
+        current: '$v2 folder:$folder2',
+      ),
+      isTrue,
+    );
+  });
+
+  test('refused: outside the scope, another key, an expired key, a changed '
+      'statement, released in the future', () async {
+    Future<String> reason(
+      Map<String, Object?> s,
+      List<TomSecretsReleaseKey> keys,
+    ) async {
+      try {
+        await TomSecretsRelease.accept(s, keys, now: now);
+        return 'taken';
+      } on TomSecretsReleaseException catch (e) {
+        return e.reason;
+      }
+    }
+
+    expect(
+      await reason(await statement(program: '/usr/bin/sshd'), [
+        keyOf(pipeline),
+      ]),
+      'release_scope',
+    );
+    expect(
+      await reason(await statement(by: other), [keyOf(pipeline)]),
+      'unknown_key',
+    );
+    // Another key claiming to be the registered one.
+    final forged = {
+      ...await statement(by: other),
+      'releaseKey': pipeline.keyId,
+    };
+    expect(await reason(forged, [keyOf(pipeline)]), 'signature');
+    expect(
+      await reason(await statement(), [
+        keyOf(pipeline, expires: now.subtract(const Duration(days: 1))),
+      ]),
+      'expired',
+    );
+    final changed = {...await statement(), 'hash': 'f' * 64};
+    expect(await reason(changed, [keyOf(pipeline)]), 'signature');
+    expect(
+      await reason(
+        await statement(released: now.add(const Duration(days: 1))),
+        [keyOf(pipeline)],
+      ),
+      'not_yet',
+    );
+    expect(await reason({'id': 'x'}, [keyOf(pipeline)]), 'format');
+  });
+
+  test(
+    'acceptAll: the taken ones newest first, the refused reported',
+    () async {
+      final refused = <String>[];
+      final taken = await TomSecretsRelease.acceptAll(
+        [
+          jsonEncode(await statement()),
+          jsonEncode(await statement(program: '/usr/bin/sshd')),
+          'not json',
+        ],
+        [keyOf(pipeline)],
+        now: now,
+        refused: (id, e) => refused.add(e.reason),
+      );
+      expect(taken, hasLength(1));
+      expect(refused, ['release_scope', 'format']);
+    },
+  );
+
+  test('program patterns: * within a segment, ** across', () {
+    expect(tomSecretsProgramMatches('/opt/app/*', '/opt/app/server'), isTrue);
+    expect(
+      tomSecretsProgramMatches('/opt/app/*', '/opt/app/bin/server'),
+      isFalse,
+    );
+    expect(
+      tomSecretsProgramMatches('/opt/app/**', '/opt/app/bin/server'),
+      isTrue,
+    );
+    expect(
+      tomSecretsProgramMatches('/opt/app/server', '/opt/app/server'),
+      isTrue,
+    );
+    expect(
+      tomSecretsProgramMatches('/opt/app.server', '/opt/appXserver'),
+      isFalse,
+    );
+  });
+
+  test('the release key and the group key file', () {
+    final content = TomSecretsHostKeys(
+      host: 'group:web-api',
+      version: 1,
+      writer: 'mbp',
+      written: now,
+    );
+    final key = keyOf(pipeline);
+    final added = content.withReleaseKey(entry: key.toJson());
+    expect(
+      TomSecretsReleaseKey.listOf(added.releaseKeys).single.keyId,
+      pipeline.keyId,
+    );
+    expect(
+      added.withReleaseKey(removeKeyId: pipeline.keyId).releaseKeys,
+      isEmpty,
+    );
+    expect(
+      tomSecretsReleaseFilePath('web-api', 'r1'),
+      'releases/web-api/r1.json',
+    );
+    expect(tomSecretsReleasePlatform(), matches(r'^(linux|macos|windows)-'));
+  });
+
+  test('the helper mode makes a release key and signs with it (tsm '
+      'release, which links no post-quantum code)', () async {
+    final made = await tomSecretsIdentityHelperAnswer({'op': 'release.keygen'});
+    final key = TomSecretsReleaseKey(
+      key: TomSecretsApproverPublicKey.fromJson(
+        (made['publicKey']! as Map).cast(),
+      ),
+      programs: const ['/opt/web-api/**'],
+    );
+    expect(key.keyId, made['keyId']);
+    final signed = await tomSecretsIdentityHelperAnswer({
+      'op': 'release.sign',
+      'key': made['key'],
+      'statement': {
+        'id': 'r9',
+        'program': '/opt/web-api/bin/server',
+        'platform': 'linux-x64',
+        'version': '9.0.0',
+        'hash': v2,
+        'released': now.toIso8601String(),
+      },
+    });
+    final r = await TomSecretsRelease.accept(
+      (signed['statement']! as Map).cast(),
+      [key],
+      now: now,
+    );
+    expect(r.previousHash, isNull);
+    expect(
+      await tomSecretsIdentityHelperAnswer({'op': 'release.sign'}),
+      contains('error'),
+    );
+  });
+}

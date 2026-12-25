@@ -59,6 +59,7 @@ export 'src/password_generator.dart';
 export 'src/primary.dart';
 export 'src/keychain_stores.dart';
 export 'src/relay.dart';
+export 'src/releases.dart';
 
 // The age format and the member keys (no vault format), re-exported.
 export 'package:tom_secrets_age/tom_secrets_age.dart';

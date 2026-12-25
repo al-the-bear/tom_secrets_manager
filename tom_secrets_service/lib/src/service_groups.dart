@@ -287,7 +287,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
   // ── The admin requests ──────────────────────────────────────────────────
 
   /// `groups.list`: every group with its member count, control location,
-  /// vaults and policy.
+  /// vaults, policy and release keys.
   Future<List<Map<String, Object?>>> groupsList() async {
     final out = <Map<String, Object?>>[];
     for (final g in _groups().list()) {
@@ -308,6 +308,17 @@ extension TomSecretsServiceGroups on TomSecretsService {
           for (final v in keys?.served ?? const <TomSecretsVaultKeys>[]) v.name,
         ],
         'policy': ?keys?.policy?['id'],
+        // Its release keys (protocol.md 6.31): id, programs, expiry.
+        if (keys != null && keys.releaseKeys.isNotEmpty)
+          'releaseKeys': [
+            for (final k in TomSecretsReleaseKey.listOf(keys.releaseKeys))
+              {
+                'keyId': k.keyId,
+                'programs': k.programs,
+                'expires': ?k.expires?.toIso8601String(),
+                'addedBy': ?k.addedBy,
+              },
+          ],
         'layout': ?g.layout?.wireName,
         'readOnly': g.readOnly,
         // The tsm server machines post their requests to (6.27).
@@ -1060,6 +1071,125 @@ extension TomSecretsServiceGroups on TomSecretsService {
       'rules': policy?.rules.length ?? 0,
     });
     return (version: written.version, id: policy?.id);
+  }
+
+  /// **[D]** `group.releaseKey.set` (protocol.md 6.31): the release key
+  /// [keyId] ([key], the pipeline's public half) registered for [group]
+  /// with the program patterns it may speak for ([programs]) until
+  /// [expires], or with [remove] taken out (its statements stop counting at
+  /// the members' next refresh). Answers the key file's version. Throws
+  /// [TomSecretsReleaseException] (`format`) for a key that cannot be.
+  Future<int> setGroupReleaseKey(
+    String group, {
+    required String keyId,
+    Map<String, Object?>? key,
+    List<String> programs = const [],
+    DateTime? expires,
+    bool remove = false,
+  }) async {
+    _groupRecord(group);
+    Map<String, Object?>? entry;
+    if (!remove) {
+      if (key == null) {
+        throw const TomSecretsReleaseException(
+          'format',
+          'a release key names its public key',
+        );
+      }
+      final release = TomSecretsReleaseKey.fromJson({
+        'keyId': keyId,
+        'key': key,
+        'scope': {
+          'programs': programs,
+          'expires': ?expires?.toUtc().toIso8601String(),
+        },
+        'added': now.toUtc().toIso8601String(),
+        'addedBy': trust.device,
+      });
+      entry = release.toJson();
+    }
+    final written = await updateGroupKeys(
+      group,
+      (k) async => remove
+          ? k.withReleaseKey(removeKeyId: keyId)
+          : k.withReleaseKey(entry: entry),
+    );
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'group: $group',
+          'releaseKey: $keyId',
+          for (final p in programs) 'program: $p',
+        ],
+        outcome: remove ? 'release_key_removed' : 'release_key',
+      ),
+    );
+    log.info('group_release_key', {
+      'group': group,
+      'keyId': keyId,
+      'removed': remove,
+    });
+    return written.version;
+  }
+
+  /// **[D]** `group.release.publish` (protocol.md 6.31): the release
+  /// statement [statement] checked against [group]'s release keys and
+  /// written into its control location (`releases/<group>/<id>.json`),
+  /// where the members read it. Answers its path. Throws
+  /// [TomSecretsReleaseException] for one the group's keys refuse.
+  Future<String> publishGroupRelease(
+    String group,
+    Map<String, Object?> statement,
+  ) async {
+    _groupRecord(group);
+    final keys = TomSecretsReleaseKey.listOf(
+      (await _readGroupKeysOf(group))?.keys.releaseKeys ?? const [],
+    );
+    final release = await TomSecretsRelease.accept(statement, keys, now: now);
+    if (!RegExp(r'^[A-Za-z0-9._-]{1,128}$').hasMatch(release.id)) {
+      throw const TomSecretsReleaseException(
+        'format',
+        'a release id is letters, digits, ".", "_" and "-"',
+      );
+    }
+    final path = tomSecretsReleaseFilePath(group, release.id);
+    final root = _groupControlRoot(group);
+    final existing = await _vaults.listBesidePrimary(
+      tomSecretsReleasesFolder(group),
+      root: root,
+    );
+    await _serial(
+      () => _vaults.writeBesidePrimaryOver(
+        path,
+        Uint8List.fromList(utf8.encode('${jsonEncode(statement)}\n')),
+        baseRevision: existing[path],
+        root: root,
+      ),
+    );
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'group: $group',
+          'program: ${release.program}',
+          'version: ${release.version}',
+          'release: ${release.id}',
+          'releaseKey: ${release.key.keyId}',
+        ],
+        outcome: 'release_published',
+      ),
+    );
+    log.info('group_release_published', {
+      'group': group,
+      'release': release.id,
+      'version': release.version,
+    });
+    return path;
   }
 
   /// **[D]** Removes the members a policy admitted that have gone unseen
@@ -1936,7 +2066,8 @@ Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
 /// 6.28): `groups.list`, `group.create`, `group.vaults.set`,
 /// `group.members`, `group.member.remove`, `group.token.create`,
 /// `group.bundle`, `group.enrollments`, `group.enroll.answer`,
-/// `group.member.token.set`, `group.control.move`, `group.policy.set`.
+/// `group.member.token.set`, `group.control.move`, `group.policy.set`,
+/// `group.releaseKey.set`, `group.release.publish`.
 extension _AdminSessionGroups on _AdminSession {
   Future<void> _groupRequest(int id, String op, Map<String, Object?> m) async {
     final service = this.service;
@@ -1969,6 +2100,8 @@ extension _AdminSessionGroups on _AdminSession {
           'group.member.remove',
           'group.control.move',
           'group.policy.set',
+          'group.releaseKey.set',
+          'group.release.publish',
         }.contains(op) &&
         !await _passwordProven(id, op, m, typed: op == 'group.member.remove')) {
       return;
@@ -2208,6 +2341,55 @@ extension _AdminSessionGroups on _AdminSession {
             });
           } on TomSecretsEnrollmentException catch (e) {
             malformed(e.message, 'enroll_policy');
+          }
+        // [D] A release key of the group (protocol.md 6.31).
+        case 'group.releaseKey.set':
+          final keyId = m['keyId'];
+          final key = m['key'];
+          final scope = m['scope'];
+          if (keyId is! String ||
+              (key != null && key is! Map) ||
+              (scope != null && scope is! Map)) {
+            return malformed('a release key names its keyId', 'release');
+          }
+          final programs = (scope as Map?)?['programs'];
+          final expires = scope?['expires'];
+          if ((programs != null && programs is! List) ||
+              (expires != null && DateTime.tryParse('$expires') == null)) {
+            return malformed('scope {programs, expires}', 'release');
+          }
+          try {
+            final version = await service.setGroupReleaseKey(
+              group! as String,
+              keyId: keyId,
+              key: (key as Map?)?.cast<String, Object?>(),
+              programs: [for (final p in programs as List? ?? const []) '$p'],
+              expires: expires == null ? null : DateTime.parse('$expires'),
+              remove: m['remove'] == true,
+            );
+            connection.send({'op': 'ok', 'id': id, 'version': version});
+          } on TomSecretsReleaseException catch (e) {
+            malformed(e.message, 'release');
+          }
+        // [D] A release statement published for the group (protocol.md
+        // 6.31).
+        case 'group.release.publish':
+          final statement = m['release'];
+          if (statement is! Map) {
+            return malformed('the release is an object', 'release');
+          }
+          try {
+            final path = await service.publishGroupRelease(
+              group! as String,
+              statement.cast<String, Object?>(),
+            );
+            connection.send({'op': 'ok', 'id': id, 'path': path});
+          } on TomSecretsReleaseException catch (e) {
+            connection.sendError(id, 'denied', e.message, {
+              'reason': e.reason == 'release_scope'
+                  ? 'release_scope'
+                  : 'release_${e.reason}',
+            });
           }
         // [D] The group's key file moved (protocol.md 6.28).
         case 'group.control.move':

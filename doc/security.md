@@ -3038,6 +3038,23 @@ secrets.
 | approving by hand | — | — | — | a person per new version |
 | TPM seal to a signed PCR policy | — | — | the PCR policy's signing key lets a changed boot chain unseal | the TPM alone protects only against copying the disk |
 
+**Release keys.** A release key is a secret of the program's pipeline,
+not of a person. Whoever holds it can sign a statement that a new build
+is the next version of a program its scope names. A member takes it only
+for a grant that already exists, pinned to the build before, on its own
+platform. The new build then gets what that grant gave, and nothing
+else: no new grant, no wider one, no other program. Without the key, a
+changed program file asks as before. With it, an attacker who can also
+put a file at the program's path (root on the member, or write access to
+the program's folder) gets that grant's secrets. Where the user can write
+the program's folder, the statement must name the folder's digest as
+well, so a library planted beside a signed build is not carried. Keep
+the scope as narrow as the deployed paths. Every statement a member
+takes is audited as `release`, and the approvers' alerts see the new
+hash as a first use. Removing the key from the group stops all its
+statements at the members' next refresh. Builds already carried keep
+their pins.
+
 ## The threat model
 
 **Protected against:**

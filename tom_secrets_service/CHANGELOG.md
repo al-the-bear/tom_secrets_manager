@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.95.0
+
+- **[D]** Release statements (protocol.md 6.31): a group member reads its
+  group's `releases/<group>/` at each refresh of its key file and takes
+  the statements its release keys accept (a refused one logged and
+  audited, `release_refused:<reason>`). When a pinned grant's program
+  changed, a statement naming the recorded build and the program as it is
+  now carries the grant: the new state is recorded, the value served, and
+  the change audited (`release`). `group.releaseKey.set` registers or
+  removes a release key in the group key file; `group.release.publish`
+  checks a statement against the group's keys and writes it into the
+  control location; `groups.list` names each group's release keys. The
+  helper mode answers `release.hash` (the pinned state of a build, its
+  folder too with `withFolder`).
+
 ## 0.94.0
 
 - **[D]** The network gateway (L-B, protocol.md 6.30): a member in server

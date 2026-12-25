@@ -70,6 +70,14 @@ abstract interface class TomSecretsGroupMemberHost {
   String? get memberGroup;
 }
 
+/// **[D]** A service that takes release statements (protocol.md 6.31): a
+/// server group member, the statements of its group's release keys.
+abstract interface class TomSecretsReleaseHost {
+  /// The release statements taken (checked against the group's release
+  /// keys when read), newest first.
+  List<TomSecretsRelease> get releases;
+}
+
 /// What the approvals need from the service.
 abstract interface class TomSecretsApprovalHost {
   /// This host's name.
@@ -1179,7 +1187,70 @@ final class TomSecretsApprovals
       service.trust.pins[g.id] = check.record!;
       await service.writeTrust();
     }
+    if (!check.accepted &&
+        current != null &&
+        await _takeRelease(g, identity, recorded: recorded, current: current)) {
+      return true;
+    }
     return check.accepted;
+  }
+
+  /// **[D]** A pinned grant whose program changed, carried to the new
+  /// version by a release statement of the group's release keys
+  /// (protocol.md 6.31): the statement's program and platform this one, in
+  /// its key's scope, naming the recorded version (when it names one) and
+  /// the program as it is now. The new state is recorded as the grant's pin
+  /// and audited (`release`); nothing else of the grant changes. Whether
+  /// one carried it.
+  Future<bool> _takeRelease(
+    TomSecretsGrant g,
+    TomSecretsIdentity identity, {
+    required String recorded,
+    required String current,
+  }) async {
+    final s = service;
+    if (s is! TomSecretsReleaseHost) return false;
+    final releases = (s as TomSecretsReleaseHost).releases;
+    if (releases.isEmpty) return false;
+    final path = _pinnedFile(g.subject, identity);
+    final platform = tomSecretsReleasePlatform();
+    final now = service.now;
+    for (final r in releases) {
+      if (r.key.expiredAt(now)) continue;
+      if (!r.carries(
+        path: path,
+        platform: platform,
+        recorded: recorded,
+        current: current,
+      )) {
+        continue;
+      }
+      service.trust.pins[g.id] = current;
+      await service.writeTrust();
+      service.log.info('release_taken', {
+        'grantId': g.id,
+        'release': r.id,
+        'version': r.version,
+        'releaseKey': r.key.keyId,
+      });
+      service.audit?.add(
+        TomSecretsAuditRecord(
+          time: now,
+          host: service.host,
+          identity: identity.toJson(),
+          refs: [
+            'program: $path',
+            'version: ${r.version}',
+            'release: ${r.id}',
+            'releaseKey: ${r.key.keyId}',
+          ],
+          outcome: 'release',
+          grantId: g.id,
+        ),
+      );
+      return true;
+    }
+    return false;
   }
 
   // ── Deciding a request ──────────────────────────────────────────────────

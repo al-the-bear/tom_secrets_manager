@@ -131,7 +131,9 @@ Future<void> main() async {
           request = null;
         }
         stdout.writeln(
-          jsonEncode(await tomSecretsIdentityHelperAnswer(request)),
+          jsonEncode(
+            await tomSecretsIdentityHelperAnswer(request, more: _releaseHash),
+          ),
         );
         await stdout.flush();
       }
@@ -479,4 +481,22 @@ final class _FirstLine {
     // Until someone reads the rest.
     if (!_rest.hasListener) _subscription.pause();
   }
+}
+
+/// `release.hash` of the helper mode (`tsm release sign --file`,
+/// protocol.md 6.31): the pinned state of `{file}` as a member records it
+/// (7.3), its SHA-256, with `withFolder` its folder's digest too
+/// (`<sha256> folder:<sha256>`, for a program the user can write beside).
+Future<Map<String, Object?>?> _releaseHash(Map<Object?, Object?> r) async {
+  if (r['op'] != 'release.hash') return null;
+  final file = r['file'];
+  if (file is! String) return {'error': 'malformed'};
+  final state = tomSecretsPinnedState(
+    File(file).absolute.path,
+    TomSecretsFileHashes(),
+    canWrite: (_) => r['withFolder'] == true,
+  );
+  return state == null
+      ? {'error': 'unreadable'}
+      : {'hash': state, 'path': File(file).absolute.path};
 }

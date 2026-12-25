@@ -1,0 +1,400 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// **[D]** Release keys and release statements (protocol.md 6.31): how a
+/// pinned grant follows its program to a new version without a prompt.
+///
+/// An approver registers a **release key** for a server group in its key
+/// file (`releaseKeys`: `{keyId, key, scope {programs, expires?}, added,
+/// addedBy}`). The key is an approver-key pair (9.2) kept by the program's
+/// release pipeline. It signs **release statements** (`tsm-release-v1`,
+/// 9.4): `{id, scope, program, platform, version, previousHash?, hash,
+/// released, releaseKey}`, published into the group's control location
+/// (`releases/<group>/<id>.json`).
+///
+/// A member takes a statement only when it verifies under a release key of
+/// its group, the key's scope covers the statement's program and has not
+/// expired, and the statement is released (not in the future). It then
+/// accepts the program file at `hash` for a grant whose recorded pin names
+/// `previousHash` (or, without one, any recorded pin of that program):
+/// never a new grant, never a wider one, never another program.
+library;
+
+import 'dart:convert';
+import 'dart:ffi' show Abi;
+import 'dart:io';
+
+import 'package:tom_secrets_age/tom_secrets_age.dart';
+
+/// The folder of a group's release statements in its control location.
+String tomSecretsReleasesFolder(String group) => 'releases/$group';
+
+/// The file of release statement [id] of [group].
+String tomSecretsReleaseFilePath(String group, String id) =>
+    '${tomSecretsReleasesFolder(group)}/$id.json';
+
+/// The most statements a member takes from a group's folder (the newest
+/// by `released`).
+const int tomSecretsReleasesKept = 256;
+
+/// The platform names of a release statement: `<os>-<arch>`, e.g.
+/// `linux-x64`, `macos-arm64`, `windows-x64`.
+String tomSecretsReleasePlatform() {
+  final os = Platform.isMacOS
+      ? 'macos'
+      : Platform.isWindows
+      ? 'windows'
+      : 'linux';
+  final abi = Abi.current().toString();
+  final arch = abi.endsWith('arm64')
+      ? 'arm64'
+      : abi.endsWith('x64')
+      ? 'x64'
+      : abi.split('_').last;
+  return '$os-$arch';
+}
+
+/// Why a release key or statement is refused.
+final class TomSecretsReleaseException implements Exception {
+  /// A refusal: [reason] is `format`, `unknown_key`, `signature`,
+  /// `release_scope`, `expired` or `not_yet`.
+  const TomSecretsReleaseException(this.reason, this.message);
+
+  /// The reason.
+  final String reason;
+
+  /// What happened.
+  final String message;
+
+  @override
+  String toString() => 'release refused ($reason): $message';
+}
+
+/// Whether [path] (a program's absolute path, `/` separated) matches
+/// [pattern]: `*` matches within one path segment, `**` across segments,
+/// anything else literally. Windows paths are compared with `/` and in
+/// lower case.
+bool tomSecretsProgramMatches(String pattern, String path) {
+  String norm(String s) {
+    final slashed = s.replaceAll(r'\', '/');
+    return Platform.isWindows ? slashed.toLowerCase() : slashed;
+  }
+
+  final p = norm(pattern);
+  final regex = StringBuffer('^');
+  for (var i = 0; i < p.length; i++) {
+    final c = p[i];
+    if (c == '*') {
+      if (i + 1 < p.length && p[i + 1] == '*') {
+        regex.write('.*');
+        i++;
+      } else {
+        regex.write('[^/]*');
+      }
+    } else {
+      regex.write(RegExp.escape(c));
+    }
+  }
+  regex.write(r'$');
+  return RegExp(regex.toString()).hasMatch(norm(path));
+}
+
+/// A group's release key: what it may speak for.
+final class TomSecretsReleaseKey {
+  /// A key: its public half, the programs it may speak for, until when.
+  TomSecretsReleaseKey({
+    required this.key,
+    required this.programs,
+    this.expires,
+    this.added,
+    this.addedBy,
+  });
+
+  /// The key pair's public half.
+  final TomSecretsApproverPublicKey key;
+
+  /// The program path patterns it may speak for
+  /// ([tomSecretsProgramMatches]).
+  final List<String> programs;
+
+  /// When it stops counting, or null.
+  final DateTime? expires;
+
+  /// When an approver registered it, and which device.
+  final DateTime? added;
+
+  /// The device that registered it.
+  final String? addedBy;
+
+  /// Its key id.
+  String get keyId => key.keyId;
+
+  /// Whether it covers the program [path].
+  bool covers(String path) =>
+      programs.any((p) => tomSecretsProgramMatches(p, path));
+
+  /// Whether it has expired at [now].
+  bool expiredAt(DateTime now) => expires != null && !now.isBefore(expires!);
+
+  /// The entry of the group key file's `releaseKeys`.
+  Map<String, Object?> toJson() => {
+    'keyId': keyId,
+    'key': key.toJson(),
+    'scope': {
+      'programs': programs,
+      'expires': ?expires?.toUtc().toIso8601String(),
+    },
+    'added': ?added?.toUtc().toIso8601String(),
+    'addedBy': ?addedBy,
+  };
+
+  /// From [toJson]. Throws [TomSecretsReleaseException] (`format`) for an
+  /// entry that is no key or whose `keyId` is not its key's.
+  factory TomSecretsReleaseKey.fromJson(Map<String, Object?> json) {
+    try {
+      final key = TomSecretsApproverPublicKey.fromJson(
+        (json['key']! as Map).cast(),
+      );
+      if (json['keyId'] != key.keyId) {
+        throw const FormatException('keyId');
+      }
+      final scope = (json['scope'] as Map? ?? const {}).cast<String, Object?>();
+      final programs = [
+        for (final p in scope['programs'] as List? ?? const [])
+          if (p is String && p.isNotEmpty) p,
+      ];
+      if (programs.isEmpty) throw const FormatException('programs');
+      final expires = scope['expires'];
+      final added = json['added'];
+      return TomSecretsReleaseKey(
+        key: key,
+        programs: programs,
+        expires: expires == null ? null : DateTime.parse('$expires').toUtc(),
+        added: added == null ? null : DateTime.parse('$added').toUtc(),
+        addedBy: json['addedBy'] as String?,
+      );
+    } on TomSecretsReleaseException {
+      rethrow;
+    } on Object catch (e) {
+      throw TomSecretsReleaseException('format', 'not a release key: $e');
+    }
+  }
+
+  /// The keys of a group key file's `releaseKeys` that read; the others
+  /// are left out.
+  static List<TomSecretsReleaseKey> listOf(Iterable<Object?> entries) => [
+    for (final e in entries)
+      if (e is Map) ?_tryKey(e.cast()),
+  ];
+
+  static TomSecretsReleaseKey? _tryKey(Map<String, Object?> json) {
+    try {
+      return TomSecretsReleaseKey.fromJson(json);
+    } on TomSecretsReleaseException {
+      return null;
+    }
+  }
+}
+
+/// A taken release statement (`tsm-release-v1`).
+final class TomSecretsRelease {
+  TomSecretsRelease._(this.json, this.key);
+
+  /// The statement as signed.
+  final Map<String, Object?> json;
+
+  /// The release key that signed it.
+  final TomSecretsReleaseKey key;
+
+  /// Its id.
+  String get id => json['id']! as String;
+
+  /// The program it is for: its path (or a pattern the key's scope covers).
+  String get program => json['program']! as String;
+
+  /// The platform (`<os>-<arch>`, [tomSecretsReleasePlatform]).
+  String get platform => json['platform']! as String;
+
+  /// The version, as the pipeline names it.
+  String get version => json['version']! as String;
+
+  /// The pinned state of the version it follows, or null (any).
+  String? get previousHash => json['previousHash'] as String?;
+
+  /// The pinned state of the new version: the program file's SHA-256, or
+  /// `<sha256> folder:<sha256>` with its folder (protocol.md 7.3).
+  String get hash => json['hash']! as String;
+
+  /// When it was released.
+  DateTime get released => DateTime.parse(json['released']! as String);
+
+  /// Whether it carries a pin recorded as [recorded] over to [current], for
+  /// the program at [path] on [platform]: the program and platform its own
+  /// and covered by its key's scope, its `previousHash` (when named) the
+  /// recorded file's, and its `hash` the current state: the whole state
+  /// (`<file> folder:<folder>`) when the current one pins the folder too,
+  /// else the file's hash.
+  bool carries({
+    required String path,
+    required String platform,
+    required String recorded,
+    required String current,
+  }) {
+    String file(String state) => state.split(' folder:').first;
+    if (platform != this.platform) return false;
+    if (!key.covers(path)) return false;
+    if (program != path && !tomSecretsProgramMatches(program, path)) {
+      return false;
+    }
+    final previous = previousHash;
+    if (previous != null &&
+        previous != recorded &&
+        file(previous) != file(recorded)) {
+      return false;
+    }
+    if (current.contains(' folder:')) return hash == current;
+    return file(hash) == current;
+  }
+
+  /// The statement [json] checked against a group's [keys] at [now]:
+  /// signed by one of them with both algorithms, its program in that key's
+  /// scope, the key not expired, the statement released. Throws
+  /// [TomSecretsReleaseException].
+  static Future<TomSecretsRelease> accept(
+    Map<String, Object?> json,
+    Iterable<TomSecretsReleaseKey> keys, {
+    required DateTime now,
+  }) async {
+    for (final name in const [
+      'id',
+      'program',
+      'platform',
+      'version',
+      'hash',
+      'released',
+      'releaseKey',
+    ]) {
+      final v = json[name];
+      if (v is! String || v.isEmpty) {
+        throw TomSecretsReleaseException('format', 'no $name');
+      }
+    }
+    if (json['previousHash'] != null && json['previousHash'] is! String) {
+      throw const TomSecretsReleaseException('format', 'previousHash');
+    }
+    if (!RegExp(
+      r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$',
+    ).hasMatch(json['hash']! as String)) {
+      throw const TomSecretsReleaseException('format', 'hash');
+    }
+    final released = DateTime.tryParse(json['released']! as String);
+    if (released == null) {
+      throw const TomSecretsReleaseException('format', 'released');
+    }
+    final key = keys.where((k) => k.keyId == json['releaseKey']).firstOrNull;
+    if (key == null) {
+      throw const TomSecretsReleaseException(
+        'unknown_key',
+        'no release key of the group signed it',
+      );
+    }
+    if (await tomSecretsWorkloadSignedBy(
+          TomSecretsWorkloadLabels.release,
+          json,
+          [key.key],
+        ) ==
+        null) {
+      throw const TomSecretsReleaseException(
+        'signature',
+        'the release key\'s signatures do not hold',
+      );
+    }
+    if (key.expiredAt(now)) {
+      throw const TomSecretsReleaseException(
+        'expired',
+        'the release key has expired',
+      );
+    }
+    final program = json['program']! as String;
+    // The statement's program must lie inside the key's scope: a pattern
+    // only when every path it names does (a pattern the scope names, or a
+    // path a scope pattern matches).
+    if (!key.programs.contains(program) && !key.covers(program)) {
+      throw TomSecretsReleaseException(
+        'release_scope',
+        'the release key may not speak for $program',
+      );
+    }
+    final scope = json['scope'];
+    if (scope != null && scope is! String) {
+      throw const TomSecretsReleaseException('format', 'scope');
+    }
+    if (released.isAfter(now.add(const Duration(minutes: 5)))) {
+      throw const TomSecretsReleaseException(
+        'not_yet',
+        'released in the future',
+      );
+    }
+    return TomSecretsRelease._(Map.unmodifiable(json), key);
+  }
+
+  /// A statement signed by [releaseKey] (the pipeline's): [program] (a
+  /// path, or a pattern its scope covers) on [platform] at [version], the
+  /// new [hash] and, optionally, the [previousHash] it follows. [scope] is
+  /// the group (`group:<group>`) or host it is meant for, informative.
+  static Future<Map<String, Object?>> sign(
+    TomSecretsApproverKey releaseKey, {
+    required String id,
+    required String program,
+    required String platform,
+    required String version,
+    required String hash,
+    String? previousHash,
+    String? scope,
+    required DateTime released,
+  }) => tomSecretsSignWorkload(releaseKey, TomSecretsWorkloadLabels.release, {
+    'id': id,
+    'scope': ?scope,
+    'program': program,
+    'platform': platform,
+    'version': version,
+    'previousHash': ?previousHash,
+    'hash': hash,
+    'released': released.toUtc().toIso8601String(),
+    'releaseKey': releaseKey.keyId,
+  });
+
+  /// The statements of [texts] (the files of a group's release folder)
+  /// that [keys] accept at [now], newest first, at most
+  /// [tomSecretsReleasesKept]; each refused one is handed to [refused] with
+  /// its reason.
+  static Future<List<TomSecretsRelease>> acceptAll(
+    Iterable<String> texts,
+    Iterable<TomSecretsReleaseKey> keys, {
+    required DateTime now,
+    void Function(String? id, TomSecretsReleaseException e)? refused,
+  }) async {
+    final taken = <TomSecretsRelease>[];
+    for (final text in texts) {
+      Map<String, Object?> json;
+      try {
+        json = (jsonDecode(text) as Map).cast();
+      } on Object {
+        refused?.call(
+          null,
+          const TomSecretsReleaseException('format', 'not JSON'),
+        );
+        continue;
+      }
+      try {
+        taken.add(await accept(json, keys, now: now));
+      } on TomSecretsReleaseException catch (e) {
+        refused?.call(json['id'] as String?, e);
+      }
+    }
+    taken.sort((a, b) => b.released.compareTo(a.released));
+    return taken.length > tomSecretsReleasesKept
+        ? taken.sublist(0, tomSecretsReleasesKept)
+        : taken;
+  }
+}
