@@ -51,6 +51,63 @@ final class TomSecretsSigstoreFixture {
     'rekor': [rekorPem],
   };
 
+  /// The trust root in Sigstore's `trusted_root.json` form: the Fulcio
+  /// root as a certificate authority valid from [fulcioFrom] (to
+  /// [fulcioUntil]), the Rekor key as an ECDSA P-256 log key valid from
+  /// [rekorFrom] (to [rekorUntil]), and an Ed25519 log key beside it, which
+  /// a reader leaves out.
+  Map<String, Object?> trustedRootJson({
+    DateTime? fulcioFrom,
+    DateTime? fulcioUntil,
+    DateTime? rekorFrom,
+    DateTime? rekorUntil,
+  }) {
+    Map<String, String> window(DateTime? from, DateTime? until) => {
+      'start': (from ?? DateTime.utc(2020)).toUtc().toIso8601String(),
+      if (until != null) 'end': until.toUtc().toIso8601String(),
+    };
+    return {
+      'mediaType': 'application/vnd.dev.sigstore.trustedroot+json;version=0.1',
+      'tlogs': [
+        {
+          'baseUrl': 'https://rekor.example',
+          'hashAlgorithm': 'SHA2_256',
+          'publicKey': {
+            'rawBytes': base64.encode(_spki(_rekor)),
+            'keyDetails': 'PKIX_ECDSA_P256_SHA_256',
+            'validFor': window(rekorFrom, rekorUntil),
+          },
+          'logId': {
+            'keyId': base64.encode(crypto.sha256.convert(_spki(_rekor)).bytes),
+          },
+        },
+        {
+          'baseUrl': 'https://log2.example',
+          'hashAlgorithm': 'SHA2_256',
+          'publicKey': {
+            'rawBytes': base64.encode(List.filled(44, 7)),
+            'keyDetails': 'PKIX_ED25519',
+            'validFor': window(null, null),
+          },
+        },
+      ],
+      'certificateAuthorities': [
+        {
+          'subject': {'organization': 'tsm', 'commonName': 'tsm test fulcio'},
+          'uri': 'https://fulcio.example',
+          'certChain': {
+            'certificates': [
+              {'rawBytes': base64.encode(_rootCert)},
+            ],
+          },
+          'validFor': window(fulcioFrom, fulcioUntil),
+        },
+      ],
+      'ctlogs': <Object?>[],
+      'timestampAuthorities': <Object?>[],
+    };
+  }
+
   /// The trust root.
   TomSecretsSigstoreTrustRoot get trustRoot =>
       TomSecretsSigstoreTrustRoot.fromJson(trustRootJson);

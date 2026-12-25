@@ -148,6 +148,10 @@ signed, by `tool/publish_node_image.sh` (a person's step).
 | `nodeService.csi.audience` | the audience of the pods' tokens the driver requests for the provider | `tsm-csi` |
 | `nodeService.csi.issuer` | empty: the tokens are checked by the TokenReview API; else the cluster's service-account issuer, whose key set checks them without API access | — |
 | `nodeService.csi.apiServerPort` | the API server's port behind the `kubernetes` Service, opened in the NetworkPolicy for TokenReview | `6443` |
+| `nodeService.sigstore.trustRoot` | the Sigstore trust root image signatures are verified against (grants by image signature): Sigstore's `trusted_root.json`, or `{"fulcio": [PEM], "rekor": [PEM]}` of a private Sigstore, as text; written into a ConfigMap, mounted and named in `TSM_SIGSTORE_TRUST_ROOT` | — (no `signer` grant holds) |
+| `nodeService.sigstore.existingConfigMap` | instead: a ConfigMap of your own holding it under the key `trusted_root.json` | — |
+| `nodeService.sigstore.insecureRegistries` | registries (`host:port`) the signatures are fetched from over plain HTTP, `TSM_SIGSTORE_INSECURE_REGISTRIES` | — |
+| `nodeService.sigstore.registryPorts` | TCP ports of registries besides 443, opened in the NetworkPolicy | — |
 
 The DaemonSet updates one node at a time (`maxUnavailable: 1`), is ready
 once the service is unlocked, and removes the pods' socket before it stops.
@@ -164,8 +168,10 @@ after a restart or an update.
 - It needs no Kubernetes API access otherwise, and the pods' service
   accounts need none for tsm.
 - Its NetworkPolicy allows no ingress (it listens on no port) and egress
-  to DNS, TCP 443 (GitHub, the group's tsm server, the relays), the
-  kubelet's 10250 and, for TokenReview, the API server's port.
+  to DNS, TCP 443 (GitHub, the group's tsm server, the relays, the
+  registries the image signatures are fetched from), the kubelet's 10250,
+  for TokenReview the API server's port, and the registries' other ports
+  (`nodeService.sigstore.registryPorts`).
 
 ## A pod that uses it
 
@@ -201,8 +207,12 @@ tsm allow demo-host "k8s prod/web/web-api signer https://github.com/acme/web-api
 ```
 
 The node service needs a trust root: `TSM_SIGSTORE_TRUST_ROOT` names a
-JSON file `{"fulcio": [PEM, ...], "rekor": [PEM, ...]}` with Fulcio's
-root certificates and Rekor's public keys. At each request of a pod it
+JSON file, the chart's `nodeService.sigstore.trustRoot`. It is either
+Sigstore's own `trusted_root.json` (its certificate authorities and
+transparency logs, each used within its `validFor` window; log keys of
+another kind than ECDSA are left out) or `{"fulcio": [PEM, ...], "rekor":
+[PEM, ...]}` with a private Sigstore's Fulcio certificates and Rekor keys.
+At each request of a pod it
 fetches the image's cosign signature from the registry by the image's
 digest (`<repository>:sha256-<hex>.sig`) and verifies it offline: the
 certificate chain, the signature over the digest, the Rekor entry and the
@@ -212,6 +222,30 @@ identity signed, or no one, is refused (`image`) without a prompt. A
 cluster's own registry over plain HTTP is named in
 `TSM_SIGSTORE_INSECURE_REGISTRIES`. The approval prompt of a pod whose
 image verifies offers "Any image signed by `<identity>`".
+
+**The public-good instance's root.** Nothing is bundled: the operator
+gives the node service the `trusted_root.json` a TUF client verified
+against Sigstore's root of trust, and takes it again by hand when Sigstore
+rotates a key (it announces rotations ahead; a new Fulcio or Rekor key is
+added beside the old one, so a root taken after the announcement verifies
+both). With cosign:
+
+```sh
+cosign initialize   # verifies the TUF repository against its root of trust
+kubectl -n tsm create configmap tsm-sigstore \
+  --from-file=trusted_root.json="$(ls ~/.sigstore/root/*/targets/trusted_root.json)" \
+  --dry-run=client -o yaml | kubectl apply -f -
+helm upgrade tsm ./tom-secrets-server --reuse-values \
+  --set nodeService.sigstore.existingConfigMap=tsm-sigstore
+```
+
+A node service reads the file at its start: restart the DaemonSet after
+replacing it (`kubectl -n tsm rollout restart ds/tsm-tom-secrets-server-node`).
+Why it is not read through TUF at the start: the node service would then
+reach Sigstore's TUF repository at every start and carry a TUF client in
+the process that holds the cluster's secrets, and a node could not start
+while the repository is unreachable; a root that changes only by an
+operator's step is one less thing to trust at run time.
 
 ## The CSI provider (K-B)
 

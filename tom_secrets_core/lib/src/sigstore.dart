@@ -42,16 +42,32 @@ final class TomSecretsSigstoreException implements Exception {
   String toString() => 'sigstore refused ($reason): $message';
 }
 
-/// **[D]** The trust root: Fulcio's root certificates and Rekor's public
-/// keys (PEM), as a node service is configured with them
-/// (`TSM_SIGSTORE_TRUST_ROOT`: `{fulcio: [PEM], rekor: [PEM]}`).
+/// **[D]** The trust root: Fulcio's certificates and Rekor's public keys,
+/// each usable within its validity window, as a node service is configured
+/// with them (`TSM_SIGSTORE_TRUST_ROOT`): either `{fulcio: [PEM], rekor:
+/// [PEM]}`, or Sigstore's own `trusted_root.json` (media type
+/// `application/vnd.dev.sigstore.trustedroot+json`), whose certificate
+/// authorities and transparency logs are read with their `validFor`
+/// windows; keys of another kind than ECDSA (a log's Ed25519 key) are left
+/// out.
 final class TomSecretsSigstoreTrustRoot {
-  /// The roots [fulcio] (certificates) and [rekor] (public keys), PEM.
+  /// The roots [fulcio] (certificates) and [rekor] (public keys), PEM,
+  /// valid at any time.
   TomSecretsSigstoreTrustRoot({
     required List<String> fulcio,
     required List<String> rekor,
-  }) : _fulcio = [for (final p in fulcio) ..._pemBlocks(p)],
-       _rekor = [for (final p in rekor) ..._pemBlocks(p)] {
+  }) : this._(
+         [
+           for (final p in fulcio)
+             for (final d in _pemBlocks(p)) (der: d, from: null, until: null),
+         ],
+         [
+           for (final p in rekor)
+             for (final d in _pemBlocks(p)) (der: d, from: null, until: null),
+         ],
+       );
+
+  TomSecretsSigstoreTrustRoot._(this._fulcio, this._rekor) {
     if (_fulcio.isEmpty || _rekor.isEmpty) {
       throw const TomSecretsSigstoreException(
         'trust_root',
@@ -60,16 +76,80 @@ final class TomSecretsSigstoreTrustRoot {
     }
   }
 
-  /// From its JSON (`{fulcio: [PEM], rekor: [PEM]}`).
-  factory TomSecretsSigstoreTrustRoot.fromJson(Map<String, Object?> json) =>
-      TomSecretsSigstoreTrustRoot(
-        fulcio: [for (final p in json['fulcio'] as List? ?? const []) '$p'],
-        rekor: [for (final p in json['rekor'] as List? ?? const []) '$p'],
-      );
+  /// From its JSON: `{fulcio: [PEM], rekor: [PEM]}` or Sigstore's
+  /// `trusted_root.json`.
+  factory TomSecretsSigstoreTrustRoot.fromJson(Map<String, Object?> json) {
+    if (json.containsKey('certificateAuthorities') ||
+        json.containsKey('tlogs')) {
+      return TomSecretsSigstoreTrustRoot._sigstore(json);
+    }
+    return TomSecretsSigstoreTrustRoot(
+      fulcio: [for (final p in json['fulcio'] as List? ?? const []) '$p'],
+      rekor: [for (final p in json['rekor'] as List? ?? const []) '$p'],
+    );
+  }
 
-  final List<Uint8List> _fulcio;
-  final List<Uint8List> _rekor;
+  factory TomSecretsSigstoreTrustRoot._sigstore(Map<String, Object?> json) {
+    DateTime? time(Object? v) => v is String ? DateTime.parse(v).toUtc() : null;
+    Uint8List raw(Object? v) {
+      if (v is! String) {
+        throw const TomSecretsSigstoreException(
+          'trust_root',
+          'a trusted root entry has no rawBytes',
+        );
+      }
+      return base64.decode(v);
+    }
+
+    final fulcio = <_Anchor>[];
+    for (final ca
+        in (json['certificateAuthorities'] as List? ?? const []).cast<Map>()) {
+      final window = ca['validFor'] as Map? ?? const {};
+      for (final c
+          in ((ca['certChain'] as Map?)?['certificates'] as List? ?? const [])
+              .cast<Map>()) {
+        fulcio.add((
+          der: raw(c['rawBytes']),
+          from: time(window['start']),
+          until: time(window['end']),
+        ));
+      }
+    }
+    final rekor = <_Anchor>[];
+    for (final log in (json['tlogs'] as List? ?? const []).cast<Map>()) {
+      final key = log['publicKey'] as Map? ?? const {};
+      final details = '${key['keyDetails'] ?? ''}';
+      if (!details.contains('ECDSA')) continue;
+      final window = key['validFor'] as Map? ?? const {};
+      rekor.add((
+        der: raw(key['rawBytes']),
+        from: time(window['start']),
+        until: time(window['end']),
+      ));
+    }
+    return TomSecretsSigstoreTrustRoot._(fulcio, rekor);
+  }
+
+  final List<_Anchor> _fulcio;
+  final List<_Anchor> _rekor;
+
+  List<_Anchor> _fulcioAt(DateTime t) => [
+    for (final a in _fulcio)
+      if (_validAt(a, t)) a,
+  ];
+
+  List<_Anchor> _rekorAt(DateTime t) => [
+    for (final a in _rekor)
+      if (_validAt(a, t)) a,
+  ];
 }
+
+/// A certificate or key of the trust root and its validity window.
+typedef _Anchor = ({Uint8List der, DateTime? from, DateTime? until});
+
+bool _validAt(_Anchor a, DateTime t) =>
+    (a.from == null || !t.isBefore(a.from!)) &&
+    (a.until == null || !t.isAfter(a.until!));
 
 /// **[D]** A cosign signature of an image, as its `.sig` artifact holds it.
 final class TomSecretsCosignSignature {
@@ -149,18 +229,20 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
     }),
   );
   final setBytes = _b64(set, 'the signed entry timestamp');
-  if (!root._rekor.any(
-    (k) => _verifyEcdsa(_SpkiKey.parse(k), signed, setBytes),
-  )) {
+  final at = DateTime.fromMillisecondsSinceEpoch(
+    integrated * 1000,
+    isUtc: true,
+  );
+  // A key counts within its window (a rotated log key signs nothing after
+  // its end).
+  if (!root
+      ._rekorAt(at)
+      .any((k) => _verifyEcdsa(_SpkiKey.parse(k.der), signed, setBytes))) {
     throw const TomSecretsSigstoreException(
       'rekor',
       'no Rekor key of the trust root signed the entry',
     );
   }
-  final at = DateTime.fromMillisecondsSinceEpoch(
-    integrated * 1000,
-    isUtc: true,
-  );
   // The entry binds this signature, payload and certificate.
   final sigBytes = _b64(signature.signature, 'the signature');
   final Map entry;
@@ -197,13 +279,14 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
       );
     }
   }
+  final anchors = root._fulcioAt(at);
   for (var i = 0; i < chain.length; i++) {
     final c = chain[i];
     final parents = i + 1 < chain.length
         ? [chain[i + 1]]
-        : [for (final r in root._fulcio) _Cert.parse(r)];
+        : [for (final r in anchors) _Cert.parse(r.der)];
     final anchored =
-        i + 1 >= chain.length && root._fulcio.any((r) => _same(r, c.der));
+        i + 1 >= chain.length && anchors.any((r) => _same(r.der, c.der));
     if (anchored) break;
     if (!parents.any(
       (p) => _verifyEcdsa(p.key, c.tbs, c.signature, sha: c.sha),

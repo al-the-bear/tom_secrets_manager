@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.12
+
+- **[D]** `TomSecretsSigstoreTrustRoot.fromJson` also reads Sigstore's
+  own `trusted_root.json` (`application/vnd.dev.sigstore.trustedroot+json`):
+  its certificate authorities and ECDSA log keys, each used only within
+  its `validFor` window (a log key of another kind is left out); the
+  fixture's `trustedRootJson` writes one. Checked live against the
+  public-good instance.
+
 ## 0.6.11
 
 - **[D]** Sigstore image signatures verified offline (protocol.md 6.31,

@@ -160,8 +160,8 @@ final class TomSecretsImageSignatures {
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
-  /// From the environment: `TSM_SIGSTORE_TRUST_ROOT` (a JSON file
-  /// `{fulcio, rekor}`) and `TSM_SIGSTORE_INSECURE_REGISTRIES`
+  /// From the environment: `TSM_SIGSTORE_TRUST_ROOT` (a JSON file,
+  /// Sigstore's `trusted_root.json` or `{fulcio, rekor}`) and `TSM_SIGSTORE_INSECURE_REGISTRIES`
   /// (comma-separated `host[:port]`). Null without a trust root.
   static TomSecretsImageSignatures? fromEnvironment(
     Map<String, String> env, {

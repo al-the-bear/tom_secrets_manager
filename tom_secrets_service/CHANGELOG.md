@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.99.1
+
+- **[D]** The Sigstore trust root (`TSM_SIGSTORE_TRUST_ROOT`) may be
+  Sigstore's `trusted_root.json`; `test/sigstore_live_test.dart` verifies
+  a published image's signature against the public-good instance
+  (`TSM_LIVE_SIGSTORE=1`); the kind check signs and pushes cosign
+  signatures into a registry beside the cluster (`test/support/oci_signatures.dart`).
+
 ## 0.99.0
 
 - **[D]** Pods granted by image signature (protocol.md 6.29, 6.31, 7.3):

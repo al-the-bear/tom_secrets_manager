@@ -3099,7 +3099,17 @@ root: whoever controls that workflow, or a Fulcio or Rekor key of the
 trust root, gets the grant's secrets for every pod of the account. The
 registry is not trusted: a signature it serves holds only when it
 verifies, and a registry that hides it makes the pod refused, never
-served. Without a trust root such a grant never holds.
+served. Without a trust root such a grant never holds. For the public-good
+instance the trust root is Sigstore's `trusted_root.json` as a TUF client
+verified it against Sigstore's root of trust; the node service never
+fetches it itself and carries no TUF client, so it trusts what the
+operator placed in its ConfigMap, and whoever can change that ConfigMap
+can name a Fulcio of their own (as whoever can change the DaemonSet can
+already run another image). Each key and certificate counts only within
+its `validFor` window, so a retired Rekor key signs no entry after its end.
+A root taken before a rotation keeps verifying old signatures and refuses
+new ones until it is taken again: the failure is a refusal, never a
+signature accepted.
 
 **A version approved ahead.** `grants.prepare` records the next version's
 pinned state before the deploy; its first request is served without a

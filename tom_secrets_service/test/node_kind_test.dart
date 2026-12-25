@@ -16,12 +16,18 @@
 /// node service is the Secrets Store CSI driver's provider (K-B): a pod of a
 /// granted service account mounts the value as a file, a pod of another is
 /// refused, and the driver's rotation brings a changed value into the
-/// mount; the DaemonSet's pod stops on SIGTERM. The CSI driver comes from
+/// mount; **[D]** with a registry beside the cluster
+/// (TSM_NODE_KIND_REGISTRY, the node image pushed under four tags), images
+/// signed by a test Sigstore (its trust root given to the chart): one
+/// grant by signer serves both images its identity signed, and refuses
+/// the one another identity signed and the unsigned one (`image`); the
+/// DaemonSet's pod stops on SIGTERM. The CSI driver comes from
 /// its chart (CSI_DRIVER_CHART_VERSION, default below). Demo data only.
 ///
 /// Skipped unless TSM_NODE_KIND_IMAGE is set (with KUBECONFIG,
 /// TSM_NODE_KIND_OTHER_IMAGE, TSM_NODE_KIND_SHARE, TSM_NODE_KIND_CHART and
-/// HELM_IMAGE).
+/// HELM_IMAGE; TSM_NODE_KIND_REGISTRY, the registry as this machine reaches
+/// it, and TSM_NODE_KIND_CLUSTER_REGISTRY, as the cluster does).
 @TestOn('vm')
 @Timeout(Duration(minutes: 20))
 library;
@@ -29,11 +35,14 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import 'package:tom_core_storage/settings.dart' show TomInMemorySecretStore;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_client/admin.dart';
+import 'package:tom_secrets_core/sigstore_testing.dart';
 
+import 'support/oci_signatures.dart';
 import 'support/setup.dart';
 
 const _group = 'kind-nodes';
@@ -42,6 +51,11 @@ const _namespace = 'tsm';
 const _apps = 'apps';
 const _secret = 'team/Api/Token';
 const _csiDriverChart = '1.6.2';
+const _signer =
+    'https://github.com/acme/web-api/.github/workflows/release.yml'
+    '@refs/heads/main';
+const _otherSigner = 'mailto:mallory@example.com';
+const _oidcIssuer = 'https://token.actions.githubusercontent.com';
 
 final _env = Platform.environment;
 final _image = _env['TSM_NODE_KIND_IMAGE'];
@@ -57,6 +71,9 @@ void main() {
       final chart = _env['TSM_NODE_KIND_CHART']!;
       final helmImage = _env['HELM_IMAGE'] ?? 'alpine/helm:3.16.4';
       final work = share.createTempSync('work');
+      final registry = _env['TSM_NODE_KIND_REGISTRY'];
+      final clusterRegistry = _env['TSM_NODE_KIND_CLUSTER_REGISTRY'];
+      final sigstore = TomSecretsSigstoreFixture.create('kind');
 
       Future<String> run(
         String executable,
@@ -223,7 +240,11 @@ nodeService:
       hostPath: {path: "${share.path}", type: Directory}
   extraVolumeMounts:
     - {name: share, mountPath: "${share.path}"}
-''');
+${registry == null ? '' : '''  sigstore:
+    trustRoot: ${jsonEncode(jsonEncode(sigstore.trustedRootJson()))}
+    insecureRegistries: ["$clusterRegistry"]
+    registryPorts: [${clusterRegistry!.split(':').last}]
+'''}''');
       final rendered = await run('docker', [
         'run',
         '--rm',
@@ -326,8 +347,9 @@ nodeService:
       var asked = 0;
       Future<({String phase, String log, String imageId})> ask(
         String sa,
-        String withImage,
-      ) async {
+        String withImage, {
+        String pull = 'Never',
+      }) async {
         final name = '$sa-${++asked}';
         await apply('''
 apiVersion: v1
@@ -339,7 +361,7 @@ spec:
   containers:
     - name: ask
       image: $withImage
-      imagePullPolicy: Never
+      imagePullPolicy: $pull
       command: [tsm, get, "$_secret", --no-wait]
       env:
         - {name: TSM_NODE_SERVICE, value: "1"}
@@ -403,6 +425,62 @@ spec:
       expect(changed.phase, 'Failed', reason: changed.log);
       expect(changed.log, contains('image'), reason: changed.log);
       expect(changed.log, isNot(contains('demo-api-token')));
+
+      // ── [D] Grants by image signature ───────────────────────────────
+      // The node image under four tags of the registry: a and b signed by
+      // the granted identity, c by another, d not at all.
+      if (registry != null) {
+        final client = http.Client();
+        addTearDown(client.close);
+        final oci = TomSecretsTestRegistry(
+          Uri.parse('http://$registry'),
+          client,
+        );
+        final digests = {
+          for (final tag in ['a', 'b', 'c', 'd'])
+            tag: await oci.digest('tsm-node', tag),
+        };
+        expect(digests.values.toSet(), hasLength(4));
+        for (final (tag, identity) in [
+          ('a', _signer),
+          ('b', _signer),
+          ('c', _otherSigner),
+        ]) {
+          await oci.pushSignature(
+            'tsm-node',
+            digests[tag]!,
+            sigstore.sign(
+              digest: digests[tag]!,
+              identity: identity,
+              issuer: _oidcIssuer,
+              reference: '$clusterRegistry/tsm-node',
+            ),
+          );
+        }
+        await kubectl(['-n', _apps, 'create', 'serviceaccount', 'signed']);
+        await allow('k8s $_cluster/$_apps/signed signer $_signer|$_oidcIssuer');
+        await reload();
+        for (final tag in ['a', 'b']) {
+          final served = await ask(
+            'signed',
+            '$clusterRegistry/tsm-node:$tag',
+            pull: 'IfNotPresent',
+          );
+          expect(served.phase, 'Succeeded', reason: '$tag: ${served.log}');
+          expect(served.log.trim(), 'demo-api-token');
+          expect(served.imageId, contains(digests[tag]!));
+        }
+        for (final tag in ['c', 'd']) {
+          final refused = await ask(
+            'signed',
+            '$clusterRegistry/tsm-node:$tag',
+            pull: 'IfNotPresent',
+          );
+          expect(refused.phase, 'Failed', reason: '$tag: ${refused.log}');
+          expect(refused.log, contains('image'), reason: refused.log);
+          expect(refused.log, isNot(contains('demo-api-token')));
+        }
+      }
 
       // ── K-B: the CSI provider ───────────────────────────────────────
       await kubectl([

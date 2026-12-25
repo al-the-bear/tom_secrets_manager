@@ -126,6 +126,45 @@ void main() {
     );
   });
 
+  test('Sigstore\'s trusted_root.json is read with its windows', () {
+    final now = DateTime.now().toUtc();
+    final s = fixture.sign(digest: digest, identity: identity, issuer: issuer);
+    TomSecretsSigstoreTrustRoot root(Map<String, Object?> json) =>
+        TomSecretsSigstoreTrustRoot.fromJson(json);
+    expect(
+      tomSecretsVerifyCosign(
+        s,
+        digest: digest,
+        root: root(fixture.trustedRootJson()),
+      ).identity,
+      identity,
+    );
+    // A log key whose window ended before the entry signs nothing.
+    expect(
+      () => tomSecretsVerifyCosign(
+        s,
+        digest: digest,
+        root: root(
+          fixture.trustedRootJson(
+            rekorUntil: now.subtract(const Duration(days: 1)),
+          ),
+        ),
+      ),
+      refused('rekor'),
+    );
+    // A certificate authority not yet valid at the entry's time.
+    expect(
+      () => tomSecretsVerifyCosign(
+        s,
+        digest: digest,
+        root: root(
+          fixture.trustedRootJson(fulcioFrom: now.add(const Duration(days: 1))),
+        ),
+      ),
+      refused('chain'),
+    );
+  });
+
   test('a trust root without Rekor keys is refused', () {
     expect(
       () => TomSecretsSigstoreTrustRoot(fulcio: [fixture.fulcioPem], rekor: []),
