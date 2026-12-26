@@ -16,6 +16,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_core_sync/tom_core_sync.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'realm_uid.dart';
 import 'vault_version.dart';
 
 /// The custom-data key of an entry's open conflicts.
@@ -408,8 +409,10 @@ final class _Snapshot {
     }
     final meta = {
       for (final e in file.body.meta.customData.entries)
-        // The version is not merged per key: the merge takes the higher.
-        if (e.key != tomSecretsVersionKey) e.key: _Attr(e.key, e.value),
+        // The version is not merged per key: the merge takes the higher;
+        // the realm uid is never changed or dropped (protocol.md 6.15).
+        if (e.key != tomSecretsVersionKey && e.key != tomSecretsRealmUidKey)
+          e.key: _Attr(e.key, e.value),
     };
     return _Snapshot(entries, groups, meta);
   }
@@ -619,9 +622,16 @@ void _apply({
   // Meta custom data.
   final custom = ours.body.meta.customData;
   for (final key in custom.keys.toList()) {
-    if (key != tomSecretsVersionKey && !meta.containsKey(key)) {
+    if (key != tomSecretsVersionKey &&
+        key != tomSecretsRealmUidKey &&
+        !meta.containsKey(key)) {
       custom.remove(key);
     }
+  }
+  // The realm uid: ours as it is; the other side's when ours has none.
+  if (!custom.containsKey(tomSecretsRealmUidKey)) {
+    final uid = theirs.body.meta.customData[tomSecretsRealmUidKey];
+    if (uid != null) custom[tomSecretsRealmUidKey] = uid;
   }
   for (final MapEntry(:key, :value) in meta.entries) {
     if (custom[key] != value.value) custom[key] = value.value;

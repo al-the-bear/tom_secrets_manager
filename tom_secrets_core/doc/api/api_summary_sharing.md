@@ -253,12 +253,14 @@ A device's trust material.
 | `pins` | `Map<String, String>` | The SHA-256 recorded for each pinned grant of this host (grant id → hex): a grant's signed members carry no hash, and the host keeps it here, out of the synced vault, so no one who can write the vault can move a pin. |
 | `clientTokens` | `Map<String, TomSecretsClientTokenRecord>` | The client tokens of this host's `exe-token` grants (token id → record): only the token's hash, never the token. |
 | `linkKeyPending` | `List<TomSecretsRecordedHost>` | The hosts the current link key has not reached yet while the previous one is in use. |
+| `realm` | `String?` | **[D]** The uid of the realm this trust material is of (protocol.md 6.15), or null for a legacy realm: recorded once (from the primary's `tsm.realm` at its first unlock, or from the pairing or enrollment that set the device up) and authoritative from then on. |
 
 #### Methods
 
 | Method | Return Type | Description |
 | --- | --- | --- |
 | `recordPeer({device, tokenKey, at, approverKey, approverLinkKey, hostLinkKey, hostAddress, link, peerIsGiver})` | `void` | Records what a pairing with the peer `device` gave: it approves for this host with `approverKey` (reached over the approval link with `approverLinkKey`), and this device approves for it as a host with `hostLinkKey` at `hostAddress`; `tokenKey` is the approval-token key both sides derived. **[C]** With `link` (the relay server and link id the pairing agreed on) each record keeps the relay and its channel; `peerIsGiver` tells which side gave the pairing. |
+| `recordRealm(uid, {legacyKnown})` | `bool` | **[D]** Records `uid` as this realm's uid when none is recorded yet and `legacyKnown` is false (a realm others knew as legacy stays one); whether it changed anything. A uid other than the recorded one throws `StateError`. |
 | `stampKeyDates(now)` | `bool` | Gives every key without a recorded date the date `now`: trust material written before the dates were kept counts its keys' age from then. Whether anything changed (the caller writes the trust back). |
 | `takeUp(other)` | `void` | Takes `other`'s state (the same device's material as another service of the user wrote it) into this object, so whoever holds it sees it. |
 | `clientTokenIdOf(hash)` | `String?` | The token id whose hash is `hash` (hex), or null. |
@@ -267,7 +269,7 @@ A device's trust material.
 | `setSlotSecret(secret, now)` | `bool` | **[C]** Takes `secret` (32 bytes, the keychain's copy) as this device's slot secret, dated `now` when it is new; whether it changed. |
 | `slotKey()` | `Future<TomSecretsSlotKeyPair>` | **[C]** This device's slot key pair (`ensureSlotKey` first). |
 | `linkKey()` | `Future<TomLinkKey>` | This device's approval-link key pair. |
-| `rotateApproverKey({now})` | `Future<Map<String, Object?>>` | Rotates this device's approver key pair: a new hybrid pair (Ed25519 + ML-DSA-65) replaces it from `now` on, and the key-change statement (9.4, `tsm-keychange-v1`) is answered, signed by the old and the new pair with both algorithms (four signatures). |
+| `rotateApproverKey({now, realm})` | `Future<Map<String, Object?>>` | Rotates this device's approver key pair: a new hybrid pair (Ed25519 + ML-DSA-65) replaces it from `now` on, and the key-change statement (9.4, `tsm-keychange-v1`) is answered, signed by the old and the new pair with both algorithms (four signatures), in the realm `realm` (a uid; null: a legacy realm, protocol.md 6.15). |
 | `rotateLinkKey({now, migration})` | `void` | Rotates this device's approval-link key pair: a new pair from `now` on; the previous one stays in use for every recorded host until the new key reached it (`markLinkKeyDelivered`) or `migration` is over. |
 | `linkKeyFor(host, {now})` | `Future<TomLinkKey>` | The link key pair this device connects to `host` with at `now`: the current one, or the previous one while the new one has not reached that host and the migration period lasts. |
 | `previousLinkKey({now})` | `Future<TomLinkKey?>` | The previous link key pair while the migration period lasts at `now` (an approver that still holds it is answered under it), else null. |
@@ -428,8 +430,8 @@ An established approval link: JSON messages both ways, encrypted per direction, 
 
 | Method | Return Type | Description |
 | --- | --- | --- |
-| `initiate(channel, {me, hostKey, device, random, timeout})` | `Future<TomSecretsLinkSession>` | The approver's side: the handshake with the host recorded as `hostKey`, sending `device` (this approver's device id); then `ready`. Throws `TomSecretsLinkException` when the host is not the recorded one. |
-| `respond(channel, {me, approvers, host, previousMe, random, timeout})` | `Future<TomSecretsLinkSession>` | The host's side: reads message 1 from one of the `approvers` (a device id with a recorded link key; a device may appear twice, its previous key during the migration period), answers as `host`, and waits for `ready`. |
+| `initiate(channel, {me, hostKey, device, random, timeout, realm})` | `Future<TomSecretsLinkSession>` | The approver's side: the handshake with the host recorded as `hostKey`, sending `device` (this approver's device id); then `ready`. Throws `TomSecretsLinkException` when the host is not the recorded one. **[D]** `realm` (a uid) binds the handshake to that realm (`tomSecretsLinkRealmPrologue`, protocol.md 9.7): a host of another realm, or a legacy one, cannot complete it. |
+| `respond(channel, {me, approvers, host, previousMe, random, timeout, realm})` | `Future<TomSecretsLinkSession>` | The host's side: reads message 1 from one of the `approvers` (a device id with a recorded link key; a device may appear twice, its previous key during the migration period), answers as `host`, and waits for `ready`. **[D]** `realm` as on `initiate`. |
 
 #### Properties
 
@@ -589,7 +591,7 @@ A device's public keys for the approvals: its approver key pair (null when it is
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsPairingPeerKeys({linkKey, approverKey, linkAddress, linkRelay, linkId, serviceKey})` | const | The keys. |
+| `TomSecretsPairingPeerKeys({linkKey, approverKey, linkAddress, linkRelay, linkId, serviceKey, slotKey, realm})` | const | The keys. |
 | `TomSecretsPairingPeerKeys.fromJson(json)` | factory | From `toJson`. |
 
 #### Properties
@@ -603,6 +605,7 @@ A device's public keys for the approvals: its approver key pair (null when it is
 | `linkRelay` | `String?` | **[C]** The relay server its approval link may also go through (`tsm:<url>`), or null; `fromJson` drops a relay or link id that cannot be used (an older peer names none). |
 | `linkId` | `String?` | **[C]** The random link id (128 bits, base64url) of that relay link. |
 | `slotKey` | `String?` | **[C]** The device's slot public key (base64): format-2 vault files get a slot for it; the giving side records it with the device. |
+| `realm` | `String?` | **[D]** The uid of the realm the giving device pairs into (protocol.md 6.15, 9.8), or null for a legacy realm; the receiving device records it in its trust material. |
 
 #### Methods
 
@@ -1891,6 +1894,7 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 
 | Function | Signature | Description |
 | --- | --- | --- |
+| `tomSecretsLinkRealmPrologue` | `Uint8List? tomSecretsLinkRealmPrologue(String? realm)` | **[D]** The bytes the approval link's handshake hashes after the static keys in the realm `realm` (a uid, protocol.md 6.15, 9.7): `lps("tsm-realm:" + uid)`; null for a legacy realm. |
 | `tomSecretsClientTokenId` | `String tomSecretsClientTokenId(String hash)` | A client token's id: the first 16 bytes, in lower-case hex, of its `hash`; the approving device derives it from the token, and the host checks the grant's `exe-token <path> <tokenId>` against the token it is sent. |
 | `tomSecretsClientTokenHash` | `String tomSecretsClientTokenHash(List<int> token)` | A client token's hash: SHA-256(lps("tsm-client-token-v1") \|\| token), hex. |
 | `tomSecretsRequestDigest` | `Uint8List tomSecretsRequestDigest(Map<String, Object?> identity, List<String> refs)` | The request digest (9.5): what the waiting request is, from the identity's `kind`, `exe`, `interpreter`, `script`, `cwd`, `uid` and `args` and the references in canonical form. |

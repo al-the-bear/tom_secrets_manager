@@ -193,12 +193,13 @@ Future<Map<String, Object?>> tomSecretsSignAuditHead({
   required String hash,
   required DateTime time,
   required TomSecretsApproverKey key,
+  String? realm,
 }) => key.signObject(TomSecretsSignedLabels.auditHead, {
   'host': host,
   'seq': '$seq',
   'hash': hash,
   'time': time.toUtc().toIso8601String(),
-});
+}, realm: realm);
 
 /// [object] as a head of [host]'s chain when [key] (the host's approver
 /// key) signed it with both algorithms; null otherwise.
@@ -206,6 +207,7 @@ Future<TomSecretsAuditHead?> tomSecretsVerifyAuditHead(
   Map<String, Object?> object, {
   required String host,
   required TomSecretsApproverPublicKey key,
+  String? realm,
 }) async {
   final head = TomSecretsAuditHead.parse(object);
   if (head == null || head.host != host) return null;
@@ -213,6 +215,7 @@ Future<TomSecretsAuditHead?> tomSecretsVerifyAuditHead(
     TomSecretsSignedLabels.auditHead,
     object,
     [key],
+    realm: realm,
   );
   return accepted == null ? null : head;
 }
@@ -288,6 +291,7 @@ Future<TomSecretsAuditVerification> tomSecretsVerifyAuditChain(
   required TomSecretsApproverPublicKey? hostKey,
   int signedSeq = 0,
   DateTime? signedTime,
+  String? realm,
 }) async {
   final accepted = <TomSecretsAuditEntry>[];
   final hashes = <int, String>{afterSeq: afterHash};
@@ -322,6 +326,7 @@ Future<TomSecretsAuditVerification> tomSecretsVerifyAuditChain(
         object,
         host: host,
         key: hostKey,
+        realm: realm,
       );
       if (head == null) {
         final at = TomSecretsAuditHead.parse(object)?.seq ?? seq;

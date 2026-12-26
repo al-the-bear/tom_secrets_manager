@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.14
+
+- **[D]** Realm uids (protocol.md 6.15): a new primary gets one in its meta
+  (`tsm.realm`, `tomSecretsGiveRealmUid`; the First run, the GitHub primary
+  location and an invitation's new primary), `tomSecretsRealmUidOf` reads
+  it, and a merge never changes or drops it. The trust material records
+  the uid once (`TomSecretsTrust.realm`, `recordRealm`). The pairing hands
+  the giver's uid to the new device (`TomSecretsPairingPeerKeys.realm`) and
+  an enrollment bundle hands it to an enrolling machine (`realmUid`).
+- Every realm-bound object core signs or checks takes `realm`: waiting
+  requests, server and group key files, enrollment policies, device
+  changes and revocations (`tomSecretsSlotDeviceSet`), security profiles,
+  audit heads and chains, key-change statements (`rotateApproverKey`).
+- The approval link takes `realm` (`TomSecretsLinkSession.initiate` /
+  `respond`): `lps("tsm-realm:" + uid)` hashed after the static keys
+  (`tomSecretsLinkRealmPrologue`), so a link of one realm never completes
+  in another. Takes `tom_secrets_age` 0.5.5 and `tom_secure_link` 0.2.2.
+
 ## 0.6.13
 
 - Takes `tom_secrets_client` 0.4.0 and parses references without its

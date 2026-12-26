@@ -89,12 +89,13 @@ Future<Map<String, Object?>> tomSecretsApproveDeviceChange(
   required String approver,
   required TomSecretsApproverKey key,
   required TomSecretsDeviceChangeBy by,
+  String? realm,
 }) => key.signObject(TomSecretsSignedLabels.deviceChange, {
   for (final f in tomSecretsSignedFields[TomSecretsSignedLabels.deviceChange]!)
     if (change[f] != null) f: change[f],
   'approver': approver,
   'by': by.name,
-});
+}, realm: realm);
 
 /// **[C]** Why [change] (approved) is not accepted, or null when it is:
 /// the signer [signerKey] (the approver key the checking side holds for
@@ -105,6 +106,7 @@ Future<Map<String, Object?>> tomSecretsApproveDeviceChange(
 Future<String?> tomSecretsDeviceChangeProblem(
   Map<String, Object?> change, {
   required TomSecretsApproverPublicKey? signerKey,
+  String? realm,
 }) async {
   final action = TomSecretsDeviceChangeAction.of(change['action'] as String?);
   final by = TomSecretsDeviceChangeBy.of(change['by'] as String?);
@@ -129,6 +131,7 @@ Future<String?> tomSecretsDeviceChangeProblem(
     TomSecretsSignedLabels.deviceChange,
     change,
     [signerKey],
+    realm: realm,
   );
   return accepted == null ? 'the signatures do not verify' : null;
 }
@@ -140,8 +143,9 @@ Future<String?> tomSecretsDeviceChangeProblem(
 /// records by device). A revocation nobody approved takes nothing away.
 Future<String?> tomSecretsRevocationProblem(
   TomSecretsDeviceRecord record,
-  Map<String, TomSecretsDeviceRecord> byDevice,
-) async {
+  Map<String, TomSecretsDeviceRecord> byDevice, {
+  String? realm,
+}) async {
   final revocation = record.revocation;
   if (revocation == null) return 'no approval';
   if (revocation['device'] != record.device ||
@@ -154,6 +158,7 @@ Future<String?> tomSecretsRevocationProblem(
     signerKey: signer == null
         ? null
         : TomSecretsApproverPublicKey.fromJson(signer),
+    realm: realm,
   );
 }
 
@@ -164,8 +169,12 @@ Future<String?> tomSecretsRevocationProblem(
 Future<List<TomSecretsSlotPublicKey>> tomSecretsSlotDevices(
   List<TomSecretsDeviceRecord> records, {
   List<String>? unapproved,
-}) async =>
-    (await tomSecretsSlotDeviceSet(records, unapproved: unapproved)).devices;
+  String? realm,
+}) async => (await tomSecretsSlotDeviceSet(
+  records,
+  unapproved: unapproved,
+  realm: realm,
+)).devices;
 
 /// **[C]** Who a format-2 write gives a slot, from the device [records] of
 /// the primary (protocol.md 6.6): every device with a slot key whose record
@@ -185,6 +194,7 @@ Future<
 tomSecretsSlotDeviceSet(
   List<TomSecretsDeviceRecord> records, {
   List<String>? unapproved,
+  String? realm,
 }) async {
   final byDevice = {for (final r in records) r.device: r};
   final devices = <TomSecretsSlotPublicKey>[];
@@ -199,7 +209,10 @@ tomSecretsSlotDeviceSet(
       continue;
     }
     if (r.isRevoked) {
-      if (await tomSecretsRevocationProblem(r, byDevice) == null) continue;
+      if (await tomSecretsRevocationProblem(r, byDevice, realm: realm) ==
+          null) {
+        continue;
+      }
       unapproved?.add(r.device);
     }
     if (r.serverMode) {

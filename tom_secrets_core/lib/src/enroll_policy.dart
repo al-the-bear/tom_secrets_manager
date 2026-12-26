@@ -342,6 +342,7 @@ final class TomSecretsEnrollPolicy {
     bool autoscaling = false,
     Duration staleAfter = defaultStaleAfter,
     Random? random,
+    String? realm,
   }) async {
     if (rules.isEmpty) {
       throw const TomSecretsEnrollmentException(
@@ -388,6 +389,7 @@ final class TomSecretsEnrollPolicy {
       signer,
       TomSecretsWorkloadLabels.enrollPolicy,
       object,
+      realm: realm,
     );
     return TomSecretsEnrollPolicy._(signed, rules);
   }
@@ -398,12 +400,14 @@ final class TomSecretsEnrollPolicy {
   static Future<TomSecretsEnrollPolicy> verify(
     Map<String, Object?> json, {
     required Iterable<TomSecretsApproverPublicKey> trusted,
+    String? realm,
   }) async {
     final policy = fromJson(json);
     if (await tomSecretsWorkloadSignedBy(
           TomSecretsWorkloadLabels.enrollPolicy,
           json,
           trusted,
+          realm: realm,
         ) ==
         null) {
       throw const TomSecretsEnrollmentException(

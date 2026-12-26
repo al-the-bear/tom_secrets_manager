@@ -160,6 +160,7 @@ final class TomSecretsPairingPeerKeys {
     this.linkId,
     this.serviceKey,
     this.slotKey,
+    this.realm,
   });
 
   /// From [toJson].
@@ -178,6 +179,10 @@ final class TomSecretsPairingPeerKeys {
             : json['linkId'] as String,
         serviceKey: _serviceKey(json['serviceKey']),
         slotKey: _slotKey(json['slotKey']),
+        realm: switch (json['realm']) {
+          final String uid when tomSecretsRealmUidPattern.hasMatch(uid) => uid,
+          _ => null,
+        },
       );
 
   /// **[C]** A peer's slot public key when it is one that can be read
@@ -247,9 +252,16 @@ final class TomSecretsPairingPeerKeys {
   /// files get a slot for it. The giving side records it with the device.
   final String? slotKey;
 
+  /// **[D]** The uid of the realm the giving device pairs into (protocol.md
+  /// 6.15, 9.8), or null for a legacy realm: the receiving device records it
+  /// in its trust material and binds every realm-bound object and approval
+  /// link to it.
+  final String? realm;
+
   /// The JSON.
   Map<String, Object?> toJson() => {
     'linkKey': linkKey.toJson(),
+    'realm': ?realm,
     'serviceKey': ?serviceKey,
     'slotKey': ?slotKey,
     if (approverKey != null) 'approverKey': approverKey!.toJson(),

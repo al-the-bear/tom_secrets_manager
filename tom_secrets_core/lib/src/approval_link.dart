@@ -16,7 +16,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:tom_secrets_age/tom_secrets_age.dart'
+    show tomSecretsRealmMemberPrefix;
 import 'package:tom_secure_link/tom_secure_link.dart';
+
+/// The bytes the approval link's handshake hashes after the static keys
+/// in the realm [realm] (a uid, protocol.md 6.15, 9.7): `lps("tsm-realm:"
+/// + uid)`; null for a legacy realm.
+Uint8List? tomSecretsLinkRealmPrologue(String? realm) =>
+    realm == null ? null : tomLps('$tomSecretsRealmMemberPrefix$realm');
 
 /// The protocol name hashed into the handshake.
 const String tomSecretsLinkProtocolName =
@@ -143,6 +151,8 @@ final class TomSecretsLinkSession {
 
   /// The approver's side: the handshake with the host recorded as
   /// [hostKey], sending [device] (this approver's device id); then `ready`.
+  /// [realm] is the uid of the realm the link is of (protocol.md 6.15, 9.7;
+  /// null: a legacy realm): a host of another realm cannot complete it.
   /// Throws [TomSecretsLinkException] when the host is not the recorded one.
   static Future<TomSecretsLinkSession> initiate(
     TomLinkChannel channel, {
@@ -151,6 +161,7 @@ final class TomSecretsLinkSession {
     required String device,
     TomLinkRandom random = const TomSystemLinkRandom(),
     Duration timeout = const Duration(seconds: 15),
+    String? realm,
   }) async {
     final frames = TomLinkFrameReader(channel);
     try {
@@ -159,6 +170,7 @@ final class TomSecretsLinkSession {
         hostKey,
         protocolName: tomSecretsLinkProtocolName,
         random: random,
+        prologue: tomSecretsLinkRealmPrologue(realm),
       );
       channel.send(
         tomLinkFrame(
@@ -204,6 +216,7 @@ final class TomSecretsLinkSession {
   /// during the migration period), answers as [host], and waits for `ready`. Throws
   /// [TomSecretsLinkException] for an unknown peer, a device id that is not
   /// the one paired with the key, or anything that does not decrypt.
+  /// [realm] as on [initiate].
   static Future<TomSecretsLinkSession> respond(
     TomLinkChannel channel, {
     required TomLinkKey me,
@@ -212,6 +225,7 @@ final class TomSecretsLinkSession {
     TomLinkKey? previousMe,
     TomLinkRandom random = const TomSystemLinkRandom(),
     Duration timeout = const Duration(seconds: 15),
+    String? realm,
   }) async {
     final frames = TomLinkFrameReader(channel);
     try {
@@ -234,6 +248,7 @@ final class TomSecretsLinkSession {
           key,
           protocolName: tomSecretsLinkProtocolName,
           random: random,
+          prologue: tomSecretsLinkRealmPrologue(realm),
         );
         final Uint8List payload;
         try {

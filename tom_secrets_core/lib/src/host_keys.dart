@@ -1308,6 +1308,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
   required TomSecretsSlotPublicKey serverSlot,
   required DateTime written,
   int? stateVersion,
+  String? realm,
 }) async {
   if (content.isGroup) {
     throw ArgumentError.value(
@@ -1334,6 +1335,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
   final signed = await signer.signObject(
     TomSecretsSignedLabels.hostKeys,
     object,
+    realm: realm,
   );
   final bytes = Uint8List.fromList(utf8.encode(jsonEncode(signed)));
   if (bytes.length > tomSecretsHostKeysMaxBytes) {
@@ -1366,6 +1368,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
   required TomSecretsApproverKey signer,
   required DateTime written,
   int? stateVersion,
+  String? realm,
 }) async {
   final group = content.group;
   if (group == null) {
@@ -1399,6 +1402,7 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(
     signer,
     TomSecretsWorkloadLabels.groupKeys,
     object,
+    realm: realm,
   );
   // The member statement (6.28): the members the approvers vouch for, signed
   // on its own, so a member can show it without the file's secrets.
@@ -1477,6 +1481,7 @@ Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
   required TomSecretsSlotKeyPair secret,
   required Iterable<TomSecretsApproverPublicKey> trusted,
   int versionSeen = 0,
+  String? realm,
 }) async {
   final object = await _openObject(
     file,
@@ -1494,6 +1499,7 @@ Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(
         TomSecretsWorkloadLabels.groupKeys,
         object,
         trusted,
+        realm: realm,
       ) ==
       null) {
     throw TomSecretsHostKeysException(
@@ -1642,6 +1648,7 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
   required TomSecretsSlotKeyPair secret,
   required Iterable<TomSecretsApproverPublicKey> trusted,
   int versionSeen = 0,
+  String? realm,
 }) async {
   // A group's grant host (`group:<g>`): its key file is the group's.
   if (tomSecretsGroupOfHost(host) case final group?) {
@@ -1651,6 +1658,7 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
       secret: secret,
       trusted: trusted,
       versionSeen: versionSeen,
+      realm: realm,
     );
   }
   if (file.length > tomSecretsHostKeysMaxBytes + 64 * 1024) {
@@ -1692,6 +1700,7 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
         TomSecretsSignedLabels.hostKeys,
         object,
         trusted,
+        realm: realm,
       ) ==
       null) {
     throw TomSecretsHostKeysException(

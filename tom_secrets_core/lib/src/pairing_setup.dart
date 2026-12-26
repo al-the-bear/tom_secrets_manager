@@ -245,6 +245,9 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
           keysFor: keysFor,
           server: server,
         );
+  // The realm it was paired into (protocol.md 6.15, 9.8): a new machine's
+  // trust material takes the giver's realm uid before anything is signed.
+  trust.recordRealm(received.bundle.giverKeys.realm);
   return TomSecretsPairingReceipt._(received, trust, Map.of(ownTokens), sent);
 }
 

@@ -17,6 +17,7 @@ import 'package:tom_core_storage/tom_core_storage.dart';
 import 'package:tom_github_api/tom_github_api.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 
+import 'realm_uid.dart';
 import 'device_records.dart';
 import 'first_run.dart';
 import 'locator.dart';
@@ -215,6 +216,8 @@ final class TomSecretsGitHubPrimaryLocation {
       'primary',
       argon2: argon2,
     );
+    // A realm made from now on has a uid (protocol.md 6.15).
+    tomSecretsGiveRealmUid(file);
     if (deviceRecord != null) TomSecretsDeviceRecords(file).put(deviceRecord);
     try {
       final unit = await TomSecretsVaultUnit.create(

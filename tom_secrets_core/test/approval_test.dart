@@ -115,8 +115,10 @@ void main() {
       for (final a in (v['accepted']! as List).cast<Map>()) {
         final label = a['label']! as String;
         final object = (a['object']! as Map).cast<String, Object?>();
+        // A case of a realm with a uid (protocol.md 6.15).
+        final realm = a['realm'] as String?;
         expect(
-          _hex(tomSecretsSignedBytes(label, object)),
+          _hex(tomSecretsSignedBytes(label, object, realm: realm)),
           a['signedBytesHex'],
           reason: '${a['name']}',
         );
@@ -124,11 +126,12 @@ void main() {
           final newKey = await tomSecretsAcceptKeyChange(
             object,
             recorded.single,
+            realm: realm,
           );
           expect(newKey?.keyId, publicOf('approverRotated').keyId);
         } else {
           expect(
-            await tomSecretsAcceptedBy(label, object, recorded),
+            await tomSecretsAcceptedBy(label, object, recorded, realm: realm),
             isNotNull,
             reason: '${a['name']}',
           );
@@ -141,15 +144,20 @@ void main() {
       for (final r in (v['rejected']! as List).cast<Map>()) {
         final label = r['label']! as String;
         final object = (r['object']! as Map).cast<String, Object?>();
+        final realm = r['realm'] as String?;
         if (label == TomSecretsSignedLabels.keyChange) {
           expect(
-            await tomSecretsAcceptKeyChange(object, recorded.single),
+            await tomSecretsAcceptKeyChange(
+              object,
+              recorded.single,
+              realm: realm,
+            ),
             isNull,
             reason: '${r['name']}',
           );
         } else {
           expect(
-            await tomSecretsAcceptedBy(label, object, recorded),
+            await tomSecretsAcceptedBy(label, object, recorded, realm: realm),
             isNull,
             reason: '${r['name']}',
           );
@@ -358,6 +366,48 @@ void main() {
         () => reader.decrypt(frame),
         throwsA(isA<TomSecureLinkException>()),
       );
+    });
+
+    test('a link of one realm does not handshake in another, nor with a '
+        'legacy side; the same realm does (protocol.md 6.15, 9.7)', () async {
+      final approver = await keyOf('approver');
+      final host = await keyOf('host');
+      final a = tomSecretsNewRealmUid();
+      final b = tomSecretsNewRealmUid();
+      Future<bool> handshake(String? approverRealm, String? hostRealm) async {
+        final (left, right) = _Pipe.pair();
+        final hostSide = TomSecretsLinkSession.respond(
+          right,
+          me: host,
+          approvers: [(device: 'mbp', key: approver.publicKey)],
+          host: 'bigbeast',
+          realm: hostRealm,
+          timeout: const Duration(seconds: 2),
+        ).then<Object?>((s) => s, onError: (Object e) => e);
+        final approverSide = await TomSecretsLinkSession.initiate(
+          left,
+          me: approver,
+          hostKey: host.publicKey,
+          device: 'mbp',
+          realm: approverRealm,
+          timeout: const Duration(seconds: 2),
+        ).then<Object?>((s) => s, onError: (Object e) => e);
+        final hostResult = await hostSide;
+        final ok =
+            approverSide is TomSecretsLinkSession &&
+            hostResult is TomSecretsLinkSession;
+        if (approverSide is TomSecretsLinkSession) await approverSide.close();
+        if (hostResult is TomSecretsLinkSession) await hostResult.close();
+        return ok;
+      }
+
+      expect(await handshake(a, a), isTrue);
+      expect(await handshake(null, null), isTrue);
+      expect(await handshake(a, b), isFalse);
+      expect(await handshake(a, null), isFalse);
+      expect(await handshake(null, a), isFalse);
+      expect(tomSecretsLinkRealmPrologue(null), isNull);
+      expect(tomSecretsLinkRealmPrologue(a), [...tomLps('tsm-realm:$a')]);
     });
 
     test('after a rotation of the host\'s link key, an approver that '

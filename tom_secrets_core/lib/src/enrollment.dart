@@ -427,10 +427,16 @@ final class TomSecretsEnrollmentBundle {
     this.readToken,
     this.store,
     this.writable = false,
+    this.realmUid,
   });
 
   /// The group.
   final String group;
+
+  /// **[D]** The uid of the realm whose approvers run the group (protocol.md
+  /// 6.15), or null for a legacy realm: the machine records it and checks
+  /// its group key file in that realm.
+  final String? realmUid;
 
   /// The locator of the group key file.
   final String keyFile;
@@ -459,6 +465,7 @@ final class TomSecretsEnrollmentBundle {
     'version': 1,
     'group': group,
     'keyFile': keyFile,
+    'realmUid': ?realmUid,
     'approvers': [
       for (final a in approvers)
         {
@@ -540,6 +547,11 @@ final class TomSecretsEnrollmentBundle {
           _ => bad('store names server, identity, client and realm'),
         },
         writable: json['writable'] == true,
+        realmUid: switch (json['realmUid']) {
+          null => null,
+          final String uid when tomSecretsRealmUidPattern.hasMatch(uid) => uid,
+          _ => bad('realmUid is no realm uid'),
+        },
       );
     } on TomSecretsEnrollmentException {
       rethrow;

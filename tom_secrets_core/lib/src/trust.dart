@@ -211,6 +211,7 @@ final class TomSecretsTrust {
     Map<String, TomSecretsClientTokenRecord>? clientTokens,
     Uint8List? slotSecret,
     this.slotKeySince,
+    this.realm,
   }) : pins = pins ?? {},
        nextPins = nextPins ?? {},
        _slotSecret = slotSecret,
@@ -250,6 +251,7 @@ final class TomSecretsTrust {
       ..addAll(other.clientTokens);
     _slotSecret = other._slotSecret;
     slotKeySince = other.slotKeySince;
+    realm = other.realm;
   }
 
   /// New trust material for [device]: fresh key pairs (created [now],
@@ -310,10 +312,32 @@ final class TomSecretsTrust {
     },
     slotSecret: json['slotSecret'] == null ? null : _b64(json['slotSecret']),
     slotKeySince: _time(json['slotKeySince']),
+    realm: json['realm'] as String?,
   );
 
   /// This device's id (its approver identity at pairing).
   final String device;
+
+  /// The uid of the realm this trust material is of (protocol.md 6.15), or
+  /// null for a legacy realm: recorded once, from the primary's `tsm.realm`
+  /// at its first unlock or from the pairing that set a server up, and
+  /// authoritative from then on (every realm-bound object this device signs
+  /// or checks, and its approval links, are bound to it).
+  String? realm;
+
+  /// Records [uid] as this realm's uid when none is recorded yet; whether it
+  /// changed anything. A legacy realm stays one: a uid is only taken while
+  /// [legacyKnown] is false (no object was signed before it). Throws
+  /// [StateError] for a uid other than the one recorded.
+  bool recordRealm(String? uid, {bool legacyKnown = false}) {
+    if (uid == null || uid == realm) return false;
+    if (realm != null) {
+      throw StateError('the realm uid is $realm, the primary says $uid');
+    }
+    if (legacyKnown) return false;
+    realm = uid;
+    return true;
+  }
 
   /// Ed25519 seed (32) || ML-DSA-65 seed (32).
   Uint8List _approverSeeds;
@@ -531,7 +555,10 @@ final class TomSecretsTrust {
   /// that recorded the old key accepts the new one from it
   /// (`tomSecretsAcceptKeyChange`). The caller writes the trust back, and
   /// re-signs what the old key signed.
-  Future<Map<String, Object?>> rotateApproverKey({DateTime? now}) async {
+  Future<Map<String, Object?>> rotateApproverKey({
+    DateTime? now,
+    String? realm,
+  }) async {
     final at = (now ?? DateTime.now()).toUtc();
     final old = await approverKey();
     final seeds = _random(64);
@@ -550,6 +577,7 @@ final class TomSecretsTrust {
     final bytes = tomSecretsSignedBytes(
       TomSecretsSignedLabels.keyChange,
       statement,
+      realm: realm,
     );
     final signatures = [
       ...await old.sign(TomSecretsSignedLabels.keyChange, bytes),
@@ -703,6 +731,7 @@ final class TomSecretsTrust {
     },
     'slotSecret': ?(_slotSecret == null ? null : base64.encode(_slotSecret!)),
     'slotKeySince': ?_iso(slotKeySince),
+    'realm': ?realm,
   };
 
   @override

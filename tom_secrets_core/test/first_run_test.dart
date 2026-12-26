@@ -154,6 +154,8 @@ void main() {
         TomSecretsMetadata.read(file).keysDue,
         DateTime.utc(2028, 11, 14, 10),
       );
+      // A realm made from now on has a uid (protocol.md 6.15).
+      expect(tomSecretsRealmUidOf(file), matches(tomSecretsRealmUidPattern));
       await expectLater(
         tomSecretsDecodeStored(
           locator.text,

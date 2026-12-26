@@ -93,6 +93,7 @@ export 'src/trust.dart';
 export 'src/url_match.dart';
 export 'src/vault_merge.dart';
 export 'src/vault_sync.dart';
+export 'src/realm_uid.dart';
 export 'src/vault_version.dart';
 export 'src/waiting_requests.dart';
 

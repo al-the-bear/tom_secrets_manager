@@ -648,6 +648,7 @@ What a compaction did.
 | `tomSecretsCompactionConfigPath` | `String` | The configuration's path in a vault repository. |
 | `tomSecretsTokenExpirationHeader` | `String` | The header GitHub answers a token with an expiry with. |
 | `tomSecretsVersionKey` | `String` | The meta custom-data key of a vault's version, `tsm.version` (protocol.md 6.8). |
+| `tomSecretsRealmUidKey` | `String` | The meta custom-data key of a primary's realm uid, `tsm.realm` (protocol.md 6.15); a merge never changes or drops it. |
 
 ### Functions
 
@@ -660,6 +661,8 @@ What a compaction did.
 | `tomSecretsVaultVersionOf` | `int tomSecretsVaultVersionOf(KdbxFile file)` | The version of `file`: 0 for a file written before versions were kept. |
 | `tomSecretsSetVaultVersion` | `void tomSecretsSetVaultVersion(KdbxFile file, int version)` | Sets `file`'s version (a merge's, the higher of its sides). |
 | `tomSecretsBumpVaultVersion` | `int tomSecretsBumpVaultVersion(KdbxFile file, {int atLeast = 0})` | Raises `file`'s version by one, to above `atLeast` when that is higher: what every write does. |
+| `tomSecretsRealmUidOf` | `String? tomSecretsRealmUidOf(KdbxFile primary)` | The realm uid `primary` carries, or null for a legacy realm (or a value that is no uid). |
+| `tomSecretsGiveRealmUid` | `String tomSecretsGiveRealmUid(KdbxFile primary)` | Gives the new primary `primary` a fresh realm uid and answers it; a primary that has one throws `StateError` (a uid is never replaced). The First run, the GitHub primary location and an invitation's new primary call it. |
 | `tomSecretsSaveVersioned` | `Future<Uint8List> tomSecretsSaveVersioned(KdbxFile file)` | `file`'s bytes as written, its version raised first. `tomSecretsEncodeStored` and the cycle's writes use it. |
 | `tomSecretsBlobId` | `String tomSecretsBlobId(List<int> bytes)` | The git blob id of `bytes`: SHA-1 over `blob <length>\0` and the bytes, the id the remote's tree names the file by. |
 | `tomSecretsClassifyMove` | `Future<TomSecretsBranchMove> tomSecretsClassifyMove(TomSecretsCommitReader reader, {required String path, required String baseBlob, required String head, String? baseHead, int maxCommits = 100})` | How the branch moved from the base to `head`: the history behind `head` is walked (newest first, every parent) until a commit whose file at `path` is `baseBlob` is found, or every path ends at a root commit, or `maxCommits` commits were read. |

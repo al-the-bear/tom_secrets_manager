@@ -40,6 +40,7 @@ import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_client/admin.dart'
     show TomSecretsDataDirectoryException, tomSecretsPrepareDataDirectory;
 
+import 'realm_uid.dart';
 import 'device_settings.dart';
 import 'enrollment.dart' show TomSecretsEnrollmentBundle;
 import 'github_primary_location.dart';
@@ -528,7 +529,9 @@ final class TomSecretsFirstRun {
     }
     await _privateDataDirectory();
     final now = _clock();
-    final trust = TomSecretsTrust.create(device, now: now);
+    final trust = TomSecretsTrust.create(device, now: now)
+      // The realm of the group's approvers (protocol.md 6.15).
+      ..recordRealm(bundle.realmUid);
     for (final a in bundle.approvers) {
       trust.recordPeer(
         device: a.device,
@@ -649,6 +652,8 @@ final class TomSecretsFirstRun {
       if (setup.create) {
         await primary.checkAbsent();
         file = tomSecretsNewVault(credentials, 'primary', argon2: argon2);
+        // A realm made from now on has a uid (protocol.md 6.15).
+        tomSecretsGiveRealmUid(file);
         if (setup.keyFile != null || setup.repositoryKey != null) {
           keysDue = tomSecretsKeysDue(
             _clock(),

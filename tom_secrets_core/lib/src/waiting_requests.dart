@@ -105,11 +105,12 @@ Future<Map<String, Object?>> tomSecretsSignWaiting({
   required List<Map<String, Object?>> requests,
   required DateTime published,
   required TomSecretsApproverKey signer,
+  String? realm,
 }) => signer.signObject(TomSecretsSignedLabels.waiting, {
   'host': host,
   'published': published.toUtc().toIso8601String(),
   'requests': jsonEncode(_withinLimits(requests)),
-});
+}, realm: realm);
 
 /// The file of [host]'s waiting [requests] at [published]: signed with the
 /// host's own approver key [signer] and encrypted to [readers] (the slot
@@ -121,6 +122,7 @@ Future<Uint8List> tomSecretsSealWaiting({
   required DateTime published,
   required TomSecretsApproverKey signer,
   required List<TomSecretsSlotPublicKey> readers,
+  String? realm,
 }) async {
   if (readers.isEmpty) {
     throw ArgumentError.value(readers, 'readers', 'no reader');
@@ -130,6 +132,7 @@ Future<Uint8List> tomSecretsSealWaiting({
     requests: requests,
     published: published,
     signer: signer,
+    realm: realm,
   );
   return tomSecretsOuterEncryptDevices(
     Uint8List.fromList(utf8.encode(jsonEncode(signed))),
@@ -147,6 +150,7 @@ Future<TomSecretsWaitingList> tomSecretsOpenWaiting(
   required String host,
   required TomSecretsSlotKeyPair secret,
   required TomSecretsApproverPublicKey hostKey,
+  String? realm,
 }) async {
   final Uint8List content;
   try {
@@ -170,7 +174,12 @@ Future<TomSecretsWaitingList> tomSecretsOpenWaiting(
   } on Object {
     throw const TomSecretsWaitingException('malformed', 'no JSON object');
   }
-  return tomSecretsVerifyWaiting(object, host: host, hostKey: hostKey);
+  return tomSecretsVerifyWaiting(
+    object,
+    host: host,
+    hostKey: hostKey,
+    realm: realm,
+  );
 }
 
 /// [host]'s waiting requests from the signed object [object]
@@ -181,11 +190,12 @@ Future<TomSecretsWaitingList> tomSecretsVerifyWaiting(
   Map<String, Object?> object, {
   required String host,
   required TomSecretsApproverPublicKey hostKey,
+  String? realm,
 }) async {
   if (object['host'] != host ||
       await tomSecretsAcceptedBy(TomSecretsSignedLabels.waiting, object, [
             hostKey,
-          ]) ==
+          ], realm: realm) ==
           null) {
     throw TomSecretsWaitingException(
       'unsigned',

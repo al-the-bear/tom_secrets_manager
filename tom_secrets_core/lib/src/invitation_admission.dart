@@ -23,6 +23,7 @@ import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityWordList;
 import 'package:tom_secure_link/tom_secure_link.dart' show tomLinkFrame;
 
+import 'realm_uid.dart';
 import 'new_vault.dart';
 import 'outer.dart' show TomSecretsSlotKeyPair;
 import 'primary.dart' show tomSecretsProductGroup;
@@ -474,6 +475,8 @@ Future<TomSecretsInvitedRealm> tomSecretsWriteInvitedPrimary(
     'primary',
     argon2: argon2,
   );
+  // A realm made from now on has a uid (protocol.md 6.15).
+  tomSecretsGiveRealmUid(file);
   _keepDeviceKeys(file, admission);
   final bytes = await tomSecretsSaveVersioned(file);
   final version = tomSecretsVaultVersionOf(file);

@@ -237,12 +237,13 @@ Future<Map<String, Object?>> tomSecretsSignSecurityProfile({
   required String approver,
   required TomSecretsApproverKey key,
   required DateTime set,
+  String? realm,
 }) => key.signObject(TomSecretsSignedLabels.securityProfile, {
   'device': device,
   'profile': profile.id,
   'approver': approver,
   'set': set.toUtc().toIso8601String(),
-});
+}, realm: realm);
 
 /// Whether [object] is a security-profile statement (by its members).
 bool tomSecretsIsSecurityProfileStatement(Map<String, Object?> object) =>
@@ -265,8 +266,9 @@ typedef TomSecretsVerifiedProfile = ({
 Future<TomSecretsVerifiedProfile?> tomSecretsVerifySecurityProfile(
   String device,
   Iterable<Map<String, Object?>> statements,
-  TomSecretsApproverPublicKey? Function(String approver) keyOf,
-) async {
+  TomSecretsApproverPublicKey? Function(String approver) keyOf, {
+  String? realm,
+}) async {
   TomSecretsVerifiedProfile? best;
   for (final s in statements) {
     if (!tomSecretsIsSecurityProfileStatement(s) || s['device'] != device) {
@@ -282,6 +284,7 @@ Future<TomSecretsVerifiedProfile?> tomSecretsVerifySecurityProfile(
       TomSecretsSignedLabels.securityProfile,
       s,
       [key],
+      realm: realm,
     );
     if (accepted == null) continue;
     if (best == null || set.isAfter(best.set)) {
@@ -297,8 +300,9 @@ Future<TomSecretsVerifiedProfile?> tomSecretsVerifySecurityProfile(
 /// verifies.
 Future<TomSecretsVerifiedProfile?> tomSecretsRecordedSecurityProfile(
   String device,
-  List<TomSecretsDeviceRecord> records,
-) {
+  List<TomSecretsDeviceRecord> records, {
+  String? realm,
+}) {
   final byDevice = {for (final r in records) r.device: r};
   final statement = byDevice[device]?.securityProfile;
   return tomSecretsVerifySecurityProfile(device, [?statement], (approver) {
@@ -310,5 +314,5 @@ Future<TomSecretsVerifiedProfile?> tomSecretsRecordedSecurityProfile(
     } on Object {
       return null;
     }
-  });
+  }, realm: realm);
 }
