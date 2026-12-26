@@ -511,6 +511,37 @@ realms:
   stays a legacy realm. Every device of a realm with a uid needs this
   service version or a later one.
 
+### Adding, removing and moving realms
+
+The admin requests below (protocol.md 6.15) change the device's realms
+while the service runs and write `bootstrap.yaml`, keeping its other lines
+and comments. Their master passwords, tokens and invitation links are
+sealed under the connection's bundle key (the app and `tsm` do that).
+
+- **`realm.add`** adds an existing `file:` or `github:` primary as a
+  further realm: its engine starts, the master password unlocks it, and it
+  is served at once. A wrong password, a name that is taken or not a realm
+  name, or a primary another realm has leaves nothing behind.
+- **`realm.create`** writes a new empty primary with a new realm uid
+  (refused where a file is) and adds it so.
+- **`realm.remove`** forgets a further realm after its own master
+  password: its keychain items, its folder and its offline cache go, its
+  primary stays where it is. The default realm cannot be removed.
+- **`realm.rename`** gives a further realm another local name; references
+  with the old name answer `not_found`, reason `realm`. It is locked
+  afterwards.
+- **`realm.default`** makes a further realm the default. Every realm is
+  locked, both realms' states are copied to
+  `<data>/realm-default-backup/<time>/` and swapped (the new default's
+  state becomes the data directory's), each keeping its keychain items, and
+  the service stops: start it again. It refuses a device settings container
+  outside the data directory, and an entry of the data directory it does
+  not know.
+- **`invite.redeem`** redeems a tsm server's invitation into a new realm
+  (protocol.md 6.19); **`invite.admission`** and **`invite.import`** do it
+  by files for a server this device cannot reach (6.23). `address` names
+  where the server is reached when not at its public URL (a VPN).
+
 ## Server mode
 
 A server can run without the primary vault: its `bootstrap.yaml` names its
@@ -794,7 +825,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.104.0",
+    "service": "0.105.0",
     "protocol": 1,
     "features": [
       "binary",

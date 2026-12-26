@@ -174,10 +174,17 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     this.readMirror,
     this.writeMirror,
     this.knownVersion,
+    this.reachFor,
   }) : _useCache = useCache ?? _never,
        _clock = clock ?? DateTime.now,
        _http = http,
        book = book ?? TomSecretsHeadBook();
+
+  /// **[D]** The address a server whose public URL is the given origin is
+  /// reached at, when this device reaches it elsewhere (a VPN, protocol.md
+  /// 6.22 R2; an invitation redeemed with an address); null: at its public
+  /// URL.
+  final Uri? Function(Uri origin)? reachFor;
 
   /// **[D]** What this device knows of the realms' head logs (protocol.md
   /// 6.21): the tree heads it verified, the heads it saw and handed over,
@@ -274,7 +281,15 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     Uint8List identity,
   ) async {
     if (!vault.tunnel && !vault.e2e) {
-      return TomSecretsStoreClient(vault.address, identity, http: _http);
+      // [D] Reached at another address than its public URL (a VPN, R2):
+      // the challenge is still checked for the public URL.
+      final reach = reachFor?.call(vault.address);
+      return TomSecretsStoreClient(
+        reach ?? vault.address,
+        identity,
+        origin: reach == null ? null : vault.address,
+        http: _http,
+      );
     }
     // R3 (protocol.md 6.22): through the server's tunnel, end to end to
     // its link key; the relay's naming of the server is checked first.

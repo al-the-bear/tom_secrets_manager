@@ -21,8 +21,8 @@
 /// the realm's primary by the answer's reach.
 ///
 /// A device that has a primary already is refused before anything is
-/// sent: realms beside the primary come with realms on devices
-/// (tsm_next9), and the app's "Add a realm" then adds it.
+/// sent: the running service redeems an invitation into a realm beside its
+/// primary (`invite.redeem`, protocol.md 6.15).
 library;
 
 import 'dart:async';
@@ -67,8 +67,9 @@ Future<int> tomSecretsRunInvitationMode(
   if (File(bootstrap).existsSync()) {
     error(
       'has_primary',
-      'This device has a primary already ($bootstrap): the app\'s "Add a '
-          'realm" adds an invited realm beside it.',
+      'This device has a primary already ($bootstrap): the running '
+          'service redeems the invitation into a realm beside it '
+          '(invite.redeem).',
     );
     return 7;
   }
@@ -212,7 +213,12 @@ Future<int> tomSecretsRunInvitationMode(
         error('write', e.message, reason: e.reason);
         return 7;
       }
-      final record = _record(handover.dataDirectory, admission, realm, clock);
+      final record = tomSecretsRecordInvitedRealm(
+        handover.dataDirectory,
+        admission,
+        realm,
+        clock,
+      );
       tomSecretsForgetPendingAdmission(handover.dataDirectory, invitation!);
       answer({'status': 'created', 'locator': realm.locator, 'record': record});
       return 0;
@@ -343,14 +349,19 @@ Future<int> _redeem(
     error('write', e.message, reason: e.reason);
     return 7;
   }
-  final record = _record(handover.dataDirectory, admission, realm, clock);
+  final record = tomSecretsRecordInvitedRealm(
+    handover.dataDirectory,
+    admission,
+    realm,
+    clock,
+  );
   answer({'status': 'created', 'locator': realm.locator, 'record': record});
   return 0;
 }
 
 /// Adds the realm to `invited-realms.json` in [dataDirectory]; answers the
 /// file's path.
-String _record(
+String tomSecretsRecordInvitedRealm(
   String dataDirectory,
   TomSecretsInvitationAdmission admission,
   TomSecretsInvitedRealm realm,

@@ -33,9 +33,11 @@ final class TsmRelay {
   String get address => 'http://127.0.0.1:$port';
 
   /// Starts it; [githubApi] the GitHub API its `github` realms reach;
-  /// [port] and [storage] those of a server started again.
+  /// [port] and [storage] those of a server started again; [publicUrl]
+  /// its public URL (invitations need one).
   static Future<TsmRelay> start({
     String? githubApi,
+    String? publicUrl,
     int? watchSeconds,
     int? port,
     Directory? storage,
@@ -56,7 +58,7 @@ store:
 ${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? '' : '  watchSeconds: $watchSeconds\n'}relay:
   mode: open
   storage: ${storage.path}/data
-  dos:
+${publicUrl == null ? '' : '  publicUrl: $publicUrl\n'}  dos:
     perSecond: 1000
     perMinute: 100000
     perDay: 1000000

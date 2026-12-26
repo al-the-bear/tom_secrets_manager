@@ -59,7 +59,7 @@ void main() {
     );
     expect(code, 7);
     expect(answers.single['code'], 'has_primary');
-    expect('${answers.single['message']}', contains('Add a realm'));
+    expect('${answers.single['message']}', contains('invite.redeem'));
   });
 
   test('a handover that is no invitation link is refused', () async {

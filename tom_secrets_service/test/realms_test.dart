@@ -488,7 +488,7 @@ void main() {
     });
 
     test('a further realm\'s keychain items move from its name to its uid '
-        'once the uid is known', () async {
+        'as soon as the uid is known', () async {
       final keychain = _Keychain();
       demo = await Demo.create(deviceKey: TomSecretsDeviceKeyMode.keychain);
       workPrimary = await _addWorkRealm(
@@ -500,8 +500,13 @@ void main() {
       await a.unlock(primaryPassword);
       await a.request('unlock', {'realm': 'work', 'password': _workPassword});
       const container = 'tsm.device-settings.demo-host';
-      // The container key was written before the unlock knew the uid.
-      expect(keychain.items, contains('tsm.realm.work.$container'));
+      // The container key was written before the unlock knew the uid, and
+      // moved to the uid's name once it did.
+      expect(keychain.items, contains('tsm.realm.$_workUid.$container'));
+      expect(
+        keychain.items.keys.where((k) => k.startsWith('tsm.realm.work.')),
+        isEmpty,
+      );
       // The default realm keeps today's names.
       expect(keychain.items, contains(container));
       await service.stop();
@@ -523,12 +528,56 @@ void main() {
       expect(await k.read('a'), 'secret-a');
       k.uid = _workUid;
       expect(await k.read('a'), 'secret-a');
-      expect(inner.items, {'tsm.realm.$_workUid.a': 'secret-a'});
+      Map<String, String> items() => {
+        for (final MapEntry(:key, :value) in inner.items.entries)
+          if (!key.endsWith(TomSecretsRealmKeychain.indexHandle)) key: value,
+      };
+      expect(items(), {'tsm.realm.$_workUid.a': 'secret-a'});
       await k.write('b', 'secret-b');
       expect(inner.items['tsm.realm.$_workUid.b'], 'secret-b');
       inner.items['tsm.realm.work.b'] = 'stale';
       await k.delete('b');
-      expect(inner.items.keys, ['tsm.realm.$_workUid.a']);
+      expect(items().keys, ['tsm.realm.$_workUid.a']);
+      expect(await k.handles(), {'a'});
+      await k.deleteAll();
+      expect(inner.items, isEmpty);
+    });
+
+    test('the realm keychain keeps an index of its handles: a write and a '
+        'read add, a delete takes off; moveFallback moves every item kept '
+        'under the name; a named prefix stays', () async {
+      final inner = _Keychain();
+      final byName = TomSecretsRealmKeychain(inner, 'work');
+      await byName.write('a', '1');
+      await byName.write('b', '2');
+      expect(
+        inner.items['tsm.realm.work.${TomSecretsRealmKeychain.indexHandle}'],
+        '["a","b"]',
+      );
+      byName.uid = _workUid;
+      await byName.moveFallback();
+      expect(
+        inner.items.keys.where((k) => k.startsWith('tsm.realm.work.')),
+        isEmpty,
+      );
+      expect(await byName.handles(), {'a', 'b'});
+      expect(await byName.read('b'), '2');
+      // The default realm's view: today's names, indexed.
+      final bare = TomSecretsRealmKeychain.named(inner, 'default', '');
+      inner.items['tsm.old'] = 'kept before the index';
+      expect(await bare.read('tsm.old'), 'kept before the index');
+      await bare.write('tsm.new', 'x');
+      expect(await bare.handles(), {'tsm.old', 'tsm.new'});
+      await bare.delete('tsm.old');
+      expect(inner.items.containsKey('tsm.old'), isFalse);
+      expect(await bare.handles(), {'tsm.new'});
+      // A named prefix does not follow a uid.
+      final named = TomSecretsRealmKeychain.named(
+        inner,
+        'job',
+        'tsm.realm.work.',
+      )..uid = _workUid;
+      expect(named.prefix, 'tsm.realm.work.');
     });
   });
 
@@ -593,6 +642,80 @@ void main() {
       expect(s.serverMode, isTrue);
       expect(s.hostKeys, 'github:lab/control/hosts/a.tsmx');
       expect(s.realms.single.hostKeys, 'github:acme/control/hosts/a.tsmx');
+    });
+
+    test('the editors keep every other line: a realm added, renamed, made '
+        'the default and back, removed', () {
+      const original =
+          '# The device.\n'
+          'primary: file:/v/primary.kdbx   # its own\n'
+          'device_key: keychain\n'
+          'realms:\n'
+          '  # The office.\n'
+          '  - name: work\n'
+          '    primary: file:/v/work.kdbx\n'
+          '\n'
+          '# The end.\n';
+      TomSecretsBootstrap read(String yaml) =>
+          TomSecretsBootstrap.parse(yaml, dataDirectory: '/d');
+      final added = tomSecretsBootstrapWithRealm(
+        original,
+        const TomSecretsRealmEntry(name: 'home', primary: 'file:/v/home.kdbx'),
+      );
+      expect(added, contains('# The office.\n  - name: work\n'));
+      expect(
+        added,
+        contains(
+          '    primary: file:/v/work.kdbx\n  - name: home\n'
+          '    primary: "file:/v/home.kdbx"\n\n# The end.\n',
+        ),
+      );
+      expect([for (final r in read(added).realms) r.name], ['work', 'home']);
+      final renamed = tomSecretsBootstrapRenamingRealm(added, 'home', 'house');
+      expect([for (final r in read(renamed).realms) r.name], ['work', 'house']);
+      expect(renamed, startsWith('# The device.\n'));
+      final moved = tomSecretsBootstrapWithDefaultRealm(
+        renamed,
+        'house',
+        formerName: 'default',
+      );
+      final m = read(moved);
+      expect(m.realm, 'house');
+      expect(m.primary, 'file:/v/home.kdbx');
+      expect([for (final r in m.realms) r.name], ['work', 'default']);
+      expect(moved, contains('# The end.\n'));
+      expect(moved, contains('device_key: keychain\n'));
+      final back = tomSecretsBootstrapWithDefaultRealm(
+        moved,
+        'default',
+        formerName: 'house',
+      );
+      expect(read(back).realm, 'default');
+      expect(read(back).primary, 'file:/v/primary.kdbx');
+      final removed = tomSecretsBootstrapWithoutRealm(back, 'house');
+      expect([for (final r in read(removed).realms) r.name], ['work']);
+      // Without realms: the list is made at the end, and goes again.
+      const plain = 'primary: file:/a\n';
+      final one = tomSecretsBootstrapWithRealm(
+        plain,
+        const TomSecretsRealmEntry(name: 'w', primary: 'file:/b'),
+      );
+      expect(
+        one,
+        'primary: file:/a\nrealms:\n  - name: w\n    primary: "file:/b"\n',
+      );
+      expect(tomSecretsBootstrapWithoutRealm(one, 'w'), plain);
+      expect(
+        () => tomSecretsBootstrapWithoutRealm(plain, 'w'),
+        throwsFormatException,
+      );
+      expect(
+        () => tomSecretsBootstrapWithRealm(
+          'primary: file:/a\nrealms: []\n',
+          const TomSecretsRealmEntry(name: 'w', primary: 'file:/b'),
+        ),
+        throwsFormatException,
+      );
     });
 
     test('refused: a name twice, a bad name, an unknown default, a default '

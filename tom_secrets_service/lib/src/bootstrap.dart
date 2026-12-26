@@ -107,6 +107,245 @@ String tomSecretsBootstrapWithHostKeys(String yaml, String hostKeys) {
   return yaml.replaceFirst(line, 'host_keys: ${jsonEncode(hostKeys)}');
 }
 
+/// The lines of the top-level block list [key] in [lines]: the index of its
+/// `key:` line and the index after its last line, or null when [lines] has
+/// no such key. Throws [FormatException] for a list written in flow style.
+({int start, int end})? _blockOf(List<String> lines, String key) {
+  final head = RegExp('^${RegExp.escape(key)}:\\s*(#.*)?\$');
+  for (var i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('$key:')) continue;
+    if (!head.hasMatch(lines[i])) {
+      throw FormatException(
+        'bootstrap.yaml writes $key in a form the service does not edit',
+      );
+    }
+    var end = i + 1;
+    for (var j = i + 1; j < lines.length; j++) {
+      final line = lines[j];
+      if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
+      if (line.startsWith(' ') || line.startsWith('-')) {
+        end = j + 1;
+        continue;
+      }
+      break;
+    }
+    return (start: i, end: end);
+  }
+  return null;
+}
+
+/// The items of the block [block] in [lines]: each item's first and
+/// after-last line and its `name`.
+List<({int start, int end, String? name})> _itemsOf(
+  List<String> lines,
+  ({int start, int end}) block,
+) {
+  final starts = <int>[];
+  final item = RegExp(r'^(\s*)-\s');
+  int? indent;
+  for (var i = block.start + 1; i < block.end; i++) {
+    final m = item.firstMatch(lines[i]);
+    if (m == null) continue;
+    indent ??= m.group(1)!.length;
+    if (m.group(1)!.length == indent) starts.add(i);
+  }
+  final name = RegExp(r'''^\s*(?:-\s+)?name:\s*["']?([a-z][a-z0-9_-]*)["']?''');
+  final items = <({int start, int end, String? name})>[];
+  for (var k = 0; k < starts.length; k++) {
+    final end = k + 1 < starts.length ? starts[k + 1] : block.end;
+    String? found;
+    for (var i = starts[k]; i < end && found == null; i++) {
+      found = name.firstMatch(lines[i])?.group(1);
+    }
+    items.add((start: starts[k], end: end, name: found));
+  }
+  return items;
+}
+
+/// The index after [item]'s last line that is neither blank nor a comment.
+int _lastContent(
+  List<String> lines,
+  ({int start, int end, String? name}) item,
+) {
+  var at = item.end;
+  while (at > item.start + 1 &&
+      (lines[at - 1].trim().isEmpty ||
+          lines[at - 1].trimLeft().startsWith('#'))) {
+    at--;
+  }
+  return at;
+}
+
+String _joined(List<String> lines) =>
+    lines.isEmpty ? '' : '${lines.join('\n')}\n';
+
+List<String> _linesOf(String yaml) {
+  final lines = yaml.split('\n');
+  if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+  return lines;
+}
+
+List<String> _itemLines(TomSecretsRealmEntry entry) => [
+  '  - name: ${entry.name}',
+  if (entry.primary case final p?) '    primary: ${jsonEncode(p)}',
+  if (entry.hostKeys case final h?) '    host_keys: ${jsonEncode(h)}',
+];
+
+/// The list keys a further realm may be written under (protocol.md 6.15).
+const List<String> _realmLists = ['realms', 'primaries', 'host_keys'];
+
+/// [yaml] (a `bootstrap.yaml`) with the further realm [entry] added to its
+/// `realms:` list, which is made at the end when there is none (protocol.md
+/// 6.15); every other line, comments included, stays as it is. Throws
+/// [FormatException] for a `realms:` list the service does not edit (flow
+/// style).
+String tomSecretsBootstrapWithRealm(String yaml, TomSecretsRealmEntry entry) {
+  final lines = _linesOf(yaml);
+  final block = _blockOf(lines, 'realms');
+  if (block == null) {
+    return _joined([...lines, 'realms:', ..._itemLines(entry)]);
+  }
+  final items = _itemsOf(lines, block);
+  final at = items.isEmpty ? block.start + 1 : _lastContent(lines, items.last);
+  lines.insertAll(at, _itemLines(entry));
+  return _joined(lines);
+}
+
+/// [yaml] without the further realm [name] (its item of `realms:`,
+/// `primaries:` or a `host_keys:` list, and a `default_realm:` naming it);
+/// a list left empty goes too. Throws [FormatException] when [yaml] lists
+/// no realm of that name.
+String tomSecretsBootstrapWithoutRealm(String yaml, String name) {
+  final lines = _linesOf(yaml);
+  for (final key in _realmLists) {
+    final block = _blockOf(lines, key);
+    if (block == null) continue;
+    final items = _itemsOf(lines, block);
+    final item = items.where((i) => i.name == name).firstOrNull;
+    if (item == null) continue;
+    lines.removeRange(item.start, _lastContent(lines, item));
+    if (items.length == 1) lines.removeAt(block.start);
+    final named = RegExp(
+      '^default_realm:\\s*["\']?${RegExp.escape(name)}["\']?\\s*(#.*)?\$',
+    );
+    lines.removeWhere(named.hasMatch);
+    return _joined(lines);
+  }
+  throw FormatException('bootstrap.yaml lists no realm $name');
+}
+
+/// [yaml] with the further realm [from] named [to] (its item's `name:` and
+/// a `default_realm:` naming it); every other line stays. Throws
+/// [FormatException] when [yaml] lists no realm [from].
+String tomSecretsBootstrapRenamingRealm(String yaml, String from, String to) {
+  final lines = _linesOf(yaml);
+  final name = RegExp(
+    '^(\\s*(?:-\\s+)?name:\\s*)(["\']?)${RegExp.escape(from)}\\2(\\s*(#.*)?)\$',
+  );
+  final named = RegExp(
+    '^default_realm:\\s*(["\']?)${RegExp.escape(from)}\\1(\\s*(#.*)?)\$',
+  );
+  for (final key in _realmLists) {
+    final block = _blockOf(lines, key);
+    if (block == null) continue;
+    final item = _itemsOf(
+      lines,
+      block,
+    ).where((i) => i.name == from).firstOrNull;
+    if (item == null) continue;
+    for (var i = item.start; i < item.end; i++) {
+      final m = name.firstMatch(lines[i]);
+      if (m == null) continue;
+      lines[i] = '${m.group(1)}$to${m.group(3)}';
+      for (var j = 0; j < lines.length; j++) {
+        final d = named.firstMatch(lines[j]);
+        if (d != null) lines[j] = 'default_realm: $to${d.group(2)}';
+      }
+      return _joined(lines);
+    }
+  }
+  throw FormatException('bootstrap.yaml lists no realm $from');
+}
+
+/// [yaml] with the realm [name] the device's default (protocol.md 6.15):
+/// the realm of a top-level `primary:` (or `host_keys:`) becomes the item
+/// [formerName] of `realms:`; the realm [name] is marked `default: true`
+/// (named by `default_realm:` when it is listed elsewhere), every other
+/// mark and `default_realm:` goes; every other line stays. Throws
+/// [FormatException] when [yaml] lists no realm [name].
+String tomSecretsBootstrapWithDefaultRealm(
+  String yaml,
+  String name, {
+  required String formerName,
+}) {
+  final marks = RegExp(r'^\s+default:\s*(true|false)\s*(#.*)?$');
+  var lines = _linesOf(yaml)
+      .where((l) => !l.startsWith('default_realm:') && !marks.hasMatch(l))
+      .toList();
+  final top = RegExp(r'^(primary|host_keys):\s*(\S.*)$');
+  final at = lines.indexWhere(top.hasMatch);
+  if (at >= 0) {
+    final m = top.firstMatch(lines[at])!;
+    final value = '${(loadYaml('v: ${m.group(2)}') as YamlMap)['v']}';
+    lines.removeAt(at);
+    lines = _linesOf(
+      tomSecretsBootstrapWithRealm(
+        _joined(lines),
+        m.group(1) == 'primary'
+            ? TomSecretsRealmEntry(name: formerName, primary: value)
+            : TomSecretsRealmEntry(name: formerName, hostKeys: value),
+      ),
+    );
+  }
+  for (final key in _realmLists) {
+    final block = _blockOf(lines, key);
+    if (block == null) continue;
+    final item = _itemsOf(
+      lines,
+      block,
+    ).where((i) => i.name == name).firstOrNull;
+    if (item == null) continue;
+    if (key != 'realms') return _joined([...lines, 'default_realm: $name']);
+    final indent = RegExp(r'^(\s*)').firstMatch(lines[item.start])!.group(1)!;
+    lines.insert(item.start + 1, '$indent  default: true');
+    return _joined(lines);
+  }
+  throw FormatException('bootstrap.yaml lists no realm $name');
+}
+
+/// The text of a bootstrap file for [bootstrap] and its realms, for a
+/// device whose bootstrap was given without a file (an embedded service,
+/// tests): its primary (or key file), the settings that differ from the
+/// defaults, and the further realms.
+String tomSecretsBootstrapText(TomSecretsBootstrap bootstrap) {
+  final sep = Platform.pathSeparator;
+  final data = bootstrap.dataDirectory;
+  return _joined([
+    if (bootstrap.primary case final p?) 'primary: ${jsonEncode(p)}',
+    if (bootstrap.hostKeys case final h?) 'host_keys: ${jsonEncode(h)}',
+    if (bootstrap.cacheDirectory != '$data${sep}cache')
+      'cache_dir: ${jsonEncode(bootstrap.cacheDirectory)}',
+    if (bootstrap.runtimeDirectory case final r?)
+      'runtime_dir: ${jsonEncode(r)}',
+    if (bootstrap.deviceKey != TomSecretsDeviceKeyMode.auto)
+      'device_key: ${bootstrap.deviceKey.name}',
+    if (bootstrap.deviceContainer != '$data${sep}device-settings.kdbx')
+      'device_container: ${jsonEncode(bootstrap.deviceContainer)}',
+    if (bootstrap.host case final h?) 'host: ${jsonEncode(h)}',
+    if (bootstrap.logLevel != TomSecretsLogLevel.info)
+      'log_level: ${bootstrap.logLevel.name}',
+    if (bootstrap.identityKeyInFile) 'identity_key: file',
+    if (bootstrap.adminExecutables.isNotEmpty) ...[
+      'admin_executables:',
+      for (final e in bootstrap.adminExecutables) '  - ${jsonEncode(e)}',
+    ],
+    if (bootstrap.realms.isNotEmpty) ...[
+      'realms:',
+      for (final r in bootstrap.realms) ..._itemLines(r),
+    ],
+  ]);
+}
+
 /// The bootstrap file.
 final class TomSecretsBootstrap {
   /// A bootstrap of [primary], or of the server key file [hostKeys] (server

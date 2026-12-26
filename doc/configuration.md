@@ -78,7 +78,8 @@ way.
 | `state.json` | **[D]** the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
 | `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
-| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself, and `realm-uid`, its realm uid once an unlock read it; no `bootstrap.yaml`, identity key or endpoint of its own | the service's engine of that realm |
+| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself; `realm-uid`, its realm uid once an unlock read it; `keychain-names`, the prefix of its keychain items when it is not the one its place gives (written when the default realm moves and before a realm without a uid is renamed; empty for today's names); `server-reach.json`, the address its tsm server is reached at when not at its public URL (an invitation redeemed with an address); no `bootstrap.yaml`, identity key or endpoint of its own; no secret in these files | the service's engine of that realm; `realm.add`, `realm.create`, `realm.rename`, `realm.default`, `invite.*` |
+| `realm-default-backup/<time>/` | **[D]** the realm states copied before the default realm moved (`realm.default`, protocol.md 6.15): `root/` the data directory's, `<name>/` the new default's folder; kept until removed by hand | the service, at `realm.default` |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 | `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
 
@@ -303,12 +304,23 @@ settings among them), trust material, audit log, state manifest and
 `service.log`, and its offline cache in `<cache_dir>/realms/<name>/`; its
 uid, once an unlock read it from the primary, in `realm-uid` (no secret).
 Its keychain items are named `tsm.realm.<uid>.<handle>`, by its local
-name (`tsm.realm.<name>.<handle>`) until its uid is known; an item under
-the name is moved to the uid's name the first time it is read after. The
-default realm keeps today's names. The device's identity key is the
-default realm's, one per device. Unlock a realm with
-the admin request `unlock {realm, password}`; references name it with a
-prefix (`work:team/Api/Token`, `tsm --realm work`).
+name (`tsm.realm.<name>.<handle>`) until its uid is known; every item under
+the name moves to the uid's name as soon as the uid is known. The default
+realm keeps today's names. Each realm's items are listed in an index item
+of its own (`tsm.realm-index` under its prefix), so a removed realm's
+items go with it. The device's identity key is the default realm's, one
+per device. Unlock a realm with the admin request `unlock {realm,
+password}`; references name it with a prefix (`work:team/Api/Token`, `tsm
+--realm work`).
+
+The service edits `bootstrap.yaml` itself for the realm requests
+(protocol.md 6.15), line by line, every other line and comment kept:
+`realm.add` and `realm.create` add an item to `realms:` (making the list
+at the end when there is none), `realm.remove` takes it out,
+`realm.rename` renames it, and `realm.default` lists every realm under
+`realms:` with the new default marked `default: true` (the former
+`primary:` becomes the item of its realm). A list written in flow style
+(`realms: [...]`) is not edited: the request is refused.
 
 ## Vault locators
 

@@ -52,6 +52,7 @@ import 'link_client.dart';
 import 'link_server.dart';
 import 'lock_policy.dart';
 import 'operations.dart';
+import 'invitation_mode.dart' show tomSecretsRecordInvitedRealm;
 import 'log.dart';
 import 'state_versions.dart';
 import 'logged_keychain.dart';
@@ -74,9 +75,10 @@ import 'vault_set.dart';
 
 part 'service_groups.dart';
 part 'service_sealed_state.dart';
+part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.104.0';
+const String tomSecretsServiceVersion = '0.105.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -380,12 +382,27 @@ final class TomSecretsServiceConfig {
 
   final TomSecretStore? _keychain;
 
+  /// **[D]** The OS keychain as this realm sees it (protocol.md 6.15): a
+  /// further realm's engine is handed its own; the default realm keeps
+  /// today's names (or those its data directory's
+  /// `tomSecretsRealmKeychainNamesFile` names), indexed so its items can be
+  /// moved and removed with it. Null where no keychain is available.
+  late final TomSecretsRealmKeychain? realmKeychain = switch (_keychain) {
+    null => null,
+    final TomSecretsRealmKeychain own => own,
+    final store => TomSecretsRealmKeychain.named(
+      store,
+      bootstrap.realm,
+      tomSecretsReadRealmKeychainNames(bootstrap.dataDirectory) ?? '',
+    ),
+  };
+
   /// The OS keychain, or null where none is available; every write and
   /// delete is in the operational log (tsm_do16b), never a value.
-  late final TomSecretStore? keychain = _keychain == null
+  late final TomSecretStore? keychain = realmKeychain == null
       ? null
       : TomSecretsLoggedKeychain(
-          _keychain,
+          realmKeychain!,
           log,
           name: _keychain is TomDesktopSecretStore ? _keychain.service : null,
         );
@@ -1204,8 +1221,33 @@ final class TomSecretsService
           writeMirror: (mirror, bytes, version) =>
               _github!.writeMirror(mirror, bytes, version: version),
           knownVersion: (locator) => _vaults.knownVersions.of(locator),
+          reachFor: _tsmReach,
         )
       : null;
+
+  /// **[D]** The file in a realm's data directory naming the addresses its
+  /// tsm servers are reached at when not at their public URLs (protocol.md
+  /// 6.22 R2): `{<public origin>: <address>}`, written when an invitation
+  /// is redeemed with an address. No secret.
+  static const String serverReachFile = 'server-reach.json';
+
+  /// **[D]** The address the server of public URL [origin] is reached at
+  /// on this device ([serverReachFile]), or null.
+  Uri? _tsmReach(Uri origin) {
+    final file = File(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+      '$serverReachFile',
+    );
+    if (!file.existsSync()) return null;
+    try {
+      final map = jsonDecode(file.readAsStringSync());
+      final key = origin.toString().replaceFirst(RegExp(r'/$'), '');
+      final reach = map is Map ? map[key] : null;
+      return reach is String ? Uri.parse(reach) : null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   // --- subscriptions to tsm server realms (protocol.md 6.17) --------------
 
@@ -1770,8 +1812,9 @@ final class TomSecretsService
       if (!await file.exists() || await file.readAsString() != recorded) {
         await file.writeAsString(recorded);
       }
-      if (config._keychain case final TomSecretsRealmKeychain k) {
-        k.uid = recorded;
+      if (config.realmKeychain case final keychain?) {
+        keychain.uid = recorded;
+        await keychain.moveFallback();
       }
     }
     return changed;
@@ -1782,41 +1825,50 @@ final class TomSecretsService
   /// the device's identity key; it binds nothing.
   Future<void> _launchRealmEngines() async {
     for (final entry in config.bootstrap.realms) {
-      final bootstrap = config.bootstrap.forRealm(entry);
-      final keychain = config._keychain;
-      // Its uid as an earlier unlock recorded it (protocol.md 6.15): its
-      // keychain names are the uid's from then on.
-      final uidFile = File(
-        '${bootstrap.dataDirectory}${Platform.pathSeparator}$realmUidFile',
-      );
-      final text = await uidFile.exists()
-          ? (await uidFile.readAsString()).trim()
-          : null;
-      final known = text != null && tomSecretsRealmUidPattern.hasMatch(text)
-          ? text
-          : null;
-      final engine = await TomSecretsService.launch(
-        config.forRealm(
-          bootstrap: bootstrap,
-          keychain: keychain == null
-              ? null
-              : TomSecretsRealmKeychain(
-                  keychain,
-                  entry.name,
-                  uid: known,
-                ),
-          log: TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
-          identityKey: _identityKey,
-          startedAt: startedAt,
-        ),
-      );
-      engine._realmHost = this;
-      _realmEngines[entry.name] = engine;
-      log.info('realm_engine', {
-        'realm': entry.name,
-        'serverMode': bootstrap.serverMode,
-      });
+      _realmEngines[entry.name] = await _startRealmEngine(entry);
     }
+  }
+
+  /// **[D]** Starts the engine of the further realm [entry] (protocol.md
+  /// 6.15): its data directory below this one's, its keychain names (those
+  /// its data directory names, else its uid's as an earlier unlock
+  /// recorded it, else its name's), its log, the device's identity key.
+  Future<TomSecretsService> _startRealmEngine(
+    TomSecretsRealmEntry entry,
+  ) async {
+    final bootstrap = config.bootstrap.forRealm(entry);
+    final keychain = config._keychain is TomSecretsRealmKeychain
+        ? (config._keychain as TomSecretsRealmKeychain).inner
+        : config._keychain;
+    final uidFile = File(
+      '${bootstrap.dataDirectory}${Platform.pathSeparator}$realmUidFile',
+    );
+    final text = await uidFile.exists()
+        ? (await uidFile.readAsString()).trim()
+        : null;
+    final known = text != null && tomSecretsRealmUidPattern.hasMatch(text)
+        ? text
+        : null;
+    final named = tomSecretsReadRealmKeychainNames(bootstrap.dataDirectory);
+    final engine = await TomSecretsService.launch(
+      config.forRealm(
+        bootstrap: bootstrap,
+        keychain: keychain == null
+            ? null
+            : named != null
+            ? TomSecretsRealmKeychain.named(keychain, entry.name, named)
+            : TomSecretsRealmKeychain(keychain, entry.name, uid: known),
+        log: TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
+        identityKey: _identityKey,
+        startedAt: startedAt,
+      ),
+    );
+    engine._realmHost = this;
+    log.info('realm_engine', {
+      'realm': entry.name,
+      'serverMode': bootstrap.serverMode,
+    });
+    return engine;
   }
 
   /// **[D]** The realms of this device (`realm.list`, `status.realms`):
@@ -1825,6 +1877,9 @@ final class TomSecretsService
     for (final service in [this, ..._realmEngines.values])
       {
         'name': service.realmName,
+        // Its uid as recorded (an engine's known from its folder before its
+        // unlock); none for a legacy realm.
+        'uid': ?(service.realmUid ?? service.config.realmKeychain?.uid),
         'kind': service._realmKind,
         'locator': service.serverMode
             ? (service.config.bootstrap.hostKeys ?? '')
@@ -13344,6 +13399,14 @@ final class _AdminSession {
     'lock',
     'stop',
     'realm.list',
+    'realm.add',
+    'realm.create',
+    'realm.remove',
+    'realm.rename',
+    'realm.default',
+    'invite.redeem',
+    'invite.admission',
+    'invite.import',
   };
 
   /// **[D]** The admin requests whose `realm` is a tsm server's realm id
@@ -16258,6 +16321,15 @@ final class _AdminSession {
           'id': id,
           ...service.statusReport(),
         });
+      case 'realm.add' ||
+          'realm.create' ||
+          'realm.remove' ||
+          'realm.rename' ||
+          'realm.default' ||
+          'invite.redeem' ||
+          'invite.admission' ||
+          'invite.import':
+        await _deviceRealmRequest(id, op, m);
       case 'realm.list':
         connection.send({
           'op': 'realms',

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.105.0
+
+- **[D]** The realm requests (protocol.md 6.15): `realm.add` (an existing
+  `file:` or `github:` primary as a further realm, served at once),
+  `realm.create` (a new primary with a new realm uid), `realm.remove` (its
+  keychain items, folder and cache deleted after its master password, the
+  primary kept), `realm.rename`, `realm.default` (every realm locked, the
+  states copied to `realm-default-backup/<time>/` and swapped, each realm
+  keeping its keychain names; the service stops to be started again) and
+  `invite.redeem`, `invite.admission`, `invite.import` (an invitation of a
+  tsm server into a further realm). Their secrets are sealed under the
+  bundle key; `bootstrap.yaml` is edited line by line, its comments kept
+  (`tomSecretsBootstrapWithRealm`, `...WithoutRealm`, `...RenamingRealm`,
+  `...WithDefaultRealm`, `tomSecretsBootstrapText`). The event
+  `realms_changed`.
+- Each realm's keychain view (`TomSecretsRealmKeychain`, the default
+  realm's too: `TomSecretsServiceConfig.realmKeychain`) keeps an index of
+  its handles (`tsm.realm-index`), lists and deletes them all
+  (`handles`, `deleteAll`), and moves every item kept under a further
+  realm's name to its uid's as soon as the uid is known (`moveFallback`);
+  a realm's folder may name its prefix (`keychain-names`).
+- An invited realm reached at an address other than its server's public
+  URL keeps it (`server-reach.json`): the tsm opener connects there and
+  checks the challenge for the public URL (`TomSecretsTsmOpener.reachFor`).
+- `tomSecretsRecordInvitedRealm` (the invitation mode's record of a realm).
+- Takes `tom_secrets_client` 0.4.1.
+
 ## 0.104.0
 
 - **[D]** Realm uids (protocol.md 6.15): the service records its realm's
