@@ -166,7 +166,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     bool Function()? useCache,
     this.slots,
     DateTime Function()? clock,
-    HttpClient? http,
+    this._http,
     TomSecretsHeadBook? book,
     this.saveBook,
     this.onSplitView,
@@ -177,7 +177,6 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     this.reachFor,
   }) : _useCache = useCache ?? _never,
        _clock = clock ?? DateTime.now,
-       _http = http,
        book = book ?? TomSecretsHeadBook();
 
   /// **[D]** The address a server whose public URL is the given origin is

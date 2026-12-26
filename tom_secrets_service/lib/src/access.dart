@@ -233,8 +233,8 @@ final class TomSecretsCoverage {
   const TomSecretsCoverage({
     required this.covers,
     required this.hasAllowGrant,
-    bool Function(String store, String uuid)? named,
-  }) : _named = named;
+    this._named,
+  });
 
   /// Nothing covered, no grant.
   static final TomSecretsCoverage none = TomSecretsCoverage(

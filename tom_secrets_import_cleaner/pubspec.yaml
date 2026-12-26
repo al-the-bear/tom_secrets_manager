@@ -10,7 +10,7 @@ repository: https://github.com/al-the-bear/tom_secrets_manager
 publish_to: none
 
 environment:
-  sdk: ^3.10.0
+  sdk: ^3.14.0
 
 executables:
   tsm_import_cleaner: tsm_import_cleaner

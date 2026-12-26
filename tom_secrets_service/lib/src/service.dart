@@ -150,7 +150,7 @@ final class TomSecretsServiceConfig {
     DateTime Function()? clock,
     TomSecretsIdleSource? idleSource,
     Future<List<String>> Function()? localAddresses,
-    TomSecretStore? keychain,
+    this._keychain,
     this.policy,
     String? host,
     this.lockCheckInterval = const Duration(seconds: 15),
@@ -170,7 +170,7 @@ final class TomSecretsServiceConfig {
     this.csi,
     this.gateway,
     this.metricsListen,
-    TomSecretsPeerMeasurer? podMeasurer,
+    this._podMeasurer,
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
     this.approverLinkRetry = const Duration(seconds: 5),
@@ -197,12 +197,10 @@ final class TomSecretsServiceConfig {
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
-       _podMeasurer = podMeasurer,
        idleSource = idleSource ?? tomSecretsSystemIdleSource(),
        localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
-       log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
-       _keychain = keychain;
+       log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel);
 
   /// **[D]** Whether this service is a further realm's engine (protocol.md
   /// 6.15): run inside the default realm's service, which owns the

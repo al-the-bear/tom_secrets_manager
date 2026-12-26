@@ -52,23 +52,20 @@ final class TomSecretsGitHubOpener
   /// An opener committing as [device], asking [tokens] for each repository's
   /// token, keeping the offline cache under [cacheDirectory] while
   /// [useCache] answers true (null: no cache), reaching GitHub at [baseUrl]
-  /// through [httpClient] (null: its own).
+  /// through [_httpClient] (null: its own).
   TomSecretsGitHubOpener({
     required this.device,
     required this.tokens,
     this.cacheDirectory,
     bool Function()? useCache,
     this.baseUrl = 'https://api.github.com',
-    http.Client? httpClient,
+    this._httpClient,
     DateTime Function()? clock,
-    TomSecretsGitRemoteFor? remoteFor,
-    TomSecretsCommitReaderFor? readerFor,
+    this._remoteFor,
+    this._readerFor,
     this.slots,
   }) : _useCache = useCache ?? _always,
-       _httpClient = httpClient,
-       _clock = clock ?? DateTime.now,
-       _remoteFor = remoteFor,
-       _readerFor = readerFor;
+       _clock = clock ?? DateTime.now;
 
   final TomSecretsGitRemoteFor? _remoteFor;
   final TomSecretsCommitReaderFor? _readerFor;
