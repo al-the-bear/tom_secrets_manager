@@ -688,6 +688,7 @@ for `tsm uninstall`).
 | `TSM_STATE_EPHEMERAL` | the node image's entrypoint | **[D]** `1`: a state that goes with the pod is meant (members as cattle, sealed state); `tsm doctor --state --ephemeral` | — (set by the chart for the sidecar, the gateway and the sync controller) |
 | `TSM_STATE_SEAL_TO`, `TSM_STATE_STORE` | the node image's entrypoint | **[D]** seal the state under that KMS key into that store once started (`tsm state seal`), where the group allows it | — |
 | `TSM_INSTALL_DIR` | the app, `tsm`, the service's admin check | another folder for the service installed on its own (tests) | the OS's (above) |
+| `TSM_REALM` | `tsm` | **[D]** the realm every reference of a call is read in (protocol.md 4.8), as `--realm` gives it; `--realm` wins | — (each reference as written) |
 | `TSM_SERVICE` | `tsm`, the app | the service executable to start, and one an admin expects to answer on the admin endpoint (protocol.md 6.0) | `tom_secrets_service` beside `tsm` or in the app's `tsm/bin` |
 | `TSM_LOGIN_ITEM` | the desktop app | `off`: a development run; no login item is registered, an old one is removed | on |
 | `TSM_RELAY_CONFIG` | the relay server | its configuration file | `config=` argument, else `./relay.yaml` |
