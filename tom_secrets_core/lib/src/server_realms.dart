@@ -23,6 +23,16 @@ import 'primary.dart' show tomSecretsProductGroup;
 /// The group below the product group the adopted realms' records go to.
 const String tomSecretsServerRealmsGroup = 'server-realms';
 
+/// **[D]** The keychain handle of the list of the repositories (or server
+/// realms) a device keeps a record of ([tomSecretsServerRealmHandle]), a
+/// JSON list.
+const String tomSecretsServerRealmsIndexHandle = 'tsm.server-realms';
+
+/// **[D]** The file in a data directory naming the addresses its tsm servers
+/// are reached at when not at their public addresses (protocol.md 6.22 R2):
+/// `{<public address>: <address>}`. No secret.
+const String tomSecretsServerReachFile = 'server-reach.json';
+
 /// The keychain handle of the record a device that uses the server keeps
 /// for [repository] (`owner/name`).
 String tomSecretsServerRealmHandle(String repository) =>

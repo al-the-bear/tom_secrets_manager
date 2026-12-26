@@ -961,6 +961,61 @@ final class TomSecretsStoreClient {
     'issued': _time(DateTime.now()),
   });
 
+  /// **[D]** The client's admin list and the realm's device lists (one
+  /// [vault]'s, or every vault's): `{admins, lists[]}`, each list the signed
+  /// object `tsm-store-devices-v1` with its `version` and `devices`
+  /// (protocol.md 6.17).
+  Future<Map<String, Object?>> deviceLists(
+    TomSecretsStoreClientSession session, {
+    String? vault,
+  }) => _request(
+    'POST',
+    address.replace(path: '/v1/store/ops'),
+    body: {
+      'op': 'store.devices',
+      'client': session.client,
+      'realm': session.realm,
+      'vault': ?vault,
+    },
+    token: session.token,
+    http: _http,
+  );
+
+  /// **[D]** Sets the client's admin list to [admins] (`{device,
+  /// approverKey, approverKeyId}` each) at [version], signed by the
+  /// session's device as a current client admin (`tsm-store-admins-v1`,
+  /// protocol.md 6.17).
+  Future<Map<String, Object?>> setAdmins(
+    TomSecretsStoreClientSession session, {
+    required List<Map<String, Object?>> admins,
+    required int version,
+  }) async {
+    final list = await tomSecretsSignStoreObject(
+      session.key,
+      TomSecretsStoreLabels.admins,
+      {
+        'server': server,
+        'client': session.client,
+        'version': '$version',
+        'admins': admins,
+        'writer': session.device,
+        'issued': _time(DateTime.now()),
+      },
+    );
+    return _request(
+      'POST',
+      address.replace(path: '/v1/store/ops'),
+      body: {
+        'op': 'store.admins.set',
+        'client': session.client,
+        'realm': session.realm,
+        'admins': list,
+      },
+      token: session.token,
+      http: _http,
+    );
+  }
+
   /// Sets [vault]'s device list to [devices] at [version], signed by the
   /// session's device as a client admin.
   Future<void> setDevices(

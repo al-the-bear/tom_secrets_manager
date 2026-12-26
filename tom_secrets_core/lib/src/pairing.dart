@@ -161,6 +161,9 @@ final class TomSecretsPairingPeerKeys {
     this.serviceKey,
     this.slotKey,
     this.realm,
+    this.realmName,
+    this.serverRealm,
+    this.storeKeys,
   });
 
   /// From [toJson].
@@ -183,7 +186,15 @@ final class TomSecretsPairingPeerKeys {
           final String uid when tomSecretsRealmUidPattern.hasMatch(uid) => uid,
           _ => null,
         },
+        realmName: switch (json['realmName']) {
+          final String name when _realmName.hasMatch(name) => name,
+          _ => null,
+        },
+        serverRealm: TomSecretsPairingServerRealm.tryParse(json['serverRealm']),
+        storeKeys: TomSecretsPairingStoreKeys.tryParse(json['storeKeys']),
       );
+
+  static final RegExp _realmName = RegExp(r'^[a-z][a-z0-9_-]{0,63}$');
 
   /// **[C]** A peer's slot public key when it is one that can be read
   /// (base64 of 1,216 bytes); anything else is none (an older peer).
@@ -258,16 +269,157 @@ final class TomSecretsPairingPeerKeys {
   /// link to it.
   final String? realm;
 
+  /// **[D]** The giving device's local name of the realm it pairs into
+  /// (protocol.md 6.15, 9.8): the receiving device proposes it as its own
+  /// local name for the realm. Null from an older peer.
+  final String? realmName;
+
+  /// **[D]** The tsm server realm the giving device's realm lives in
+  /// (protocol.md 6.15, 9.8): the receiving device pins the server's
+  /// identity key from it and answers with [storeKeys]. Null for a realm
+  /// whose primary is a `github:` or `file:` vault.
+  final TomSecretsPairingServerRealm? serverRealm;
+
+  /// **[D]** The receiving device's own keys for a server realm (protocol.md
+  /// 9.8): the giving device, a client admin, lists them in the realm's
+  /// device lists. Null when the giver's realm is no server realm.
+  final TomSecretsPairingStoreKeys? storeKeys;
+
   /// The JSON.
   Map<String, Object?> toJson() => {
     'linkKey': linkKey.toJson(),
     'realm': ?realm,
+    'realmName': ?realmName,
+    'serverRealm': ?serverRealm?.toJson(),
+    'storeKeys': ?storeKeys?.toJson(),
     'serviceKey': ?serviceKey,
     'slotKey': ?slotKey,
     if (approverKey != null) 'approverKey': approverKey!.toJson(),
     'linkAddress': ?linkAddress,
     'linkRelay': ?linkRelay,
     'linkId': ?linkId,
+  };
+}
+
+/// **[D]** The tsm server realm a giving device's realm lives in
+/// (protocol.md 6.15, 9.8): the server's public [address] (the origin its
+/// `tsm:` locators name and it signs challenges for), its identity key
+/// [identity] (base64), the [client] and the client's [realm]; [reach] the
+/// address the giving device reaches it at when not at its public address
+/// (a VPN, protocol.md 6.22 R2), which the receiving device takes too.
+final class TomSecretsPairingServerRealm {
+  /// The server realm.
+  const TomSecretsPairingServerRealm({
+    required this.address,
+    required this.identity,
+    required this.client,
+    required this.realm,
+    this.reach,
+  });
+
+  /// From its JSON, or null when [json] is none or cannot be read (an
+  /// older peer).
+  static TomSecretsPairingServerRealm? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final address = json['address'];
+    final identity = json['identity'];
+    final client = json['client'];
+    final realm = json['realm'];
+    final reach = json['reach'];
+    final id = RegExp(r'^[a-z0-9][a-z0-9-]{2,31}$');
+    if (address is! String ||
+        identity is! String ||
+        client is! String ||
+        realm is! String ||
+        (reach != null && reach is! String) ||
+        !id.hasMatch(client) ||
+        !id.hasMatch(realm)) {
+      return null;
+    }
+    try {
+      if (base64.decode(identity).length != tomSecretsIdentityKeyLength) {
+        return null;
+      }
+    } on FormatException {
+      return null;
+    }
+    final uri = Uri.tryParse(address);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+    return TomSecretsPairingServerRealm(
+      address: address.replaceFirst(RegExp(r'/$'), ''),
+      identity: identity,
+      client: client,
+      realm: realm,
+      reach: reach as String?,
+    );
+  }
+
+  /// The server's public address, `https://<host>[:<port>]` (also
+  /// `tunnel+https://<relay>/<server>` or `e2e+https://<host>`).
+  final String address;
+
+  /// The server's identity key, base64.
+  final String identity;
+
+  /// The client on the server.
+  final String client;
+
+  /// The client's realm.
+  final String realm;
+
+  /// Where the giving device reaches the server when not at [address].
+  final String? reach;
+
+  /// `tsm:<address>/<client>/<realm>`: the realm's locator without a path.
+  String get realmLocator => 'tsm:$address/$client/$realm';
+
+  /// The JSON.
+  Map<String, Object?> toJson() => {
+    'address': address,
+    'identity': identity,
+    'client': client,
+    'realm': realm,
+    'reach': ?reach,
+  };
+}
+
+/// **[D]** A receiving device's public keys for a server realm (protocol.md
+/// 9.8): its [approverKey], which signs its store requests, and its slot
+/// key [slotKey] (base64), listed in the realm's device lists.
+final class TomSecretsPairingStoreKeys {
+  /// The keys.
+  const TomSecretsPairingStoreKeys({
+    required this.approverKey,
+    required this.slotKey,
+  });
+
+  /// From its JSON, or null when [json] is none or cannot be read.
+  static TomSecretsPairingStoreKeys? tryParse(Object? json) {
+    if (json is! Map || json['approverKey'] is! Map) return null;
+    final slot = TomSecretsPairingPeerKeys._slotKey(json['slotKey']);
+    if (slot == null) return null;
+    try {
+      return TomSecretsPairingStoreKeys(
+        approverKey: TomSecretsApproverPublicKey.fromJson(
+          (json['approverKey']! as Map).cast(),
+        ),
+        slotKey: slot,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// The approver public key.
+  final TomSecretsApproverPublicKey approverKey;
+
+  /// The slot public key, base64.
+  final String slotKey;
+
+  /// The JSON.
+  Map<String, Object?> toJson() => {
+    'approverKey': approverKey.toJson(),
+    'slotKey': slotKey,
   };
 }
 

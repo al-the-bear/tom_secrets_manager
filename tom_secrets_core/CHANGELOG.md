@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.15
+
+- **[D]** Pairing into a realm (protocol.md 6.15, 9.8): the giving
+  device's keys name its local name of the realm (`realmName`) and, for a
+  realm on a tsm server, the server realm (`serverRealm`:
+  `TomSecretsPairingServerRealm`, the public address, identity key, client,
+  realm and the address the giver reaches it at). The receiving machine
+  answers such a realm with keys of its own for the store (`storeKeys`,
+  `TomSecretsPairingStoreKeys`; `TomSecretsPairingReceipt.storeDevice` and
+  `serverRealmRecord`), and a bundle whose primary is on a tsm server sets
+  it up only with the server realm named.
+- `TomSecretsFirstRun.runPaired` sets a machine up from a primary on a tsm
+  server: the server realm's record kept in the keychain
+  (`tomSecretsServerRealmsIndexHandle`), the reach in
+  `tomSecretsServerReachFile`, the primary read through the server with the
+  machine's own store keys (the device key not in the vault).
+- `TomSecretsStoreClient.deviceLists` and `setAdmins` (the client's admin
+  list, `tsm-store-admins-v1`); `TomSecretsRealmDeviceKeys.approverSeeds`.
+
 ## 0.6.14
 
 - **[D]** Realm uids (protocol.md 6.15): a new primary gets one in its meta

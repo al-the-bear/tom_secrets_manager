@@ -37,6 +37,8 @@ import 'package:tom_core_storage/settings.dart';
 import 'package:tom_core_storage/tom_core_storage.dart';
 import 'package:tom_github_api/tom_github_api.dart';
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
+import 'package:tom_secrets_age/tom_secrets_age.dart'
+    show TomSecretsApproverKey;
 import 'package:tom_secrets_client/admin.dart'
     show TomSecretsDataDirectoryException, tomSecretsPrepareDataDirectory;
 
@@ -51,6 +53,8 @@ import 'new_vault.dart';
 import 'outer.dart';
 import 'pairing.dart';
 import 'pairing_setup.dart';
+import 'server_realms.dart';
+import 'store_client.dart';
 import 'stored_vault.dart';
 import 'trust.dart';
 import 'vault_sync.dart';
@@ -426,6 +430,8 @@ final class TomSecretsFirstRun {
             TomSecretsPairingToken(repository: key, token: value),
       ],
       vaultVersions: receipt.bundle.vaultVersions,
+      serverRealm: receipt.serverRealmRecord,
+      reach: receipt.bundle.giverKeys.serverRealm?.reach,
     );
   }
 
@@ -570,6 +576,8 @@ final class TomSecretsFirstRun {
     List<TomSecretsPairingVault> further = const [],
     List<TomSecretsPairingToken> tokens = const [],
     Map<String, int> vaultVersions = const {},
+    TomSecretsServerRealm? serverRealm,
+    String? reach,
   }) async {
     if (File(bootstrapPath).existsSync()) {
       throw TomSecretsFirstRunException(
@@ -607,7 +615,8 @@ final class TomSecretsFirstRun {
         tokens.isNotEmpty ||
         setup.keyFile != null ||
         setup.repositoryKey != null ||
-        locator is TomSecretsGitHubLocator;
+        locator is TomSecretsGitHubLocator ||
+        locator is TomSecretsTsmLocator;
     if (keysToKeep && store == null) {
       throw TomSecretsFirstRunException(
         TomSecretsFirstRunProblem.keychainNeeded,
@@ -640,12 +649,24 @@ final class TomSecretsFirstRun {
         TomSecretsFirstRunProblem.inconsistent,
         'git: vaults are not offered as the primary in phase A.',
       ),
+      // [D] Joined by pairing (protocol.md 9.8): opened with this
+      // machine's own store keys, which the giver listed.
+      TomSecretsTsmLocator() when !setup.create && serverRealm != null =>
+        _TsmPrimary(locator, outerKey, setup.cipher, serverRealm, reach),
       TomSecretsTsmLocator() => throw TomSecretsFirstRunException(
         TomSecretsFirstRunProblem.inconsistent,
         'A primary on a tsm server is made by an invitation (tsm invite); '
         'a tsm: vault is added beside a primary.',
       ),
     };
+    if (primary is _TsmPrimary &&
+        setup.deviceKey == TomSecretsDeviceKeyMode.vault) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.inconsistent,
+        'A primary on a tsm server keeps no device key (device_key: vault): '
+        'choose the keychain or a key file.',
+      );
+    }
     try {
       DateTime? keysDue;
       final KdbxFile file;
@@ -662,6 +683,28 @@ final class TomSecretsFirstRun {
           TomSecretsMetadata(keysDue: keysDue).writeTo(file);
         }
       } else {
+        // The record the server realm is reached with, before the primary
+        // is fetched through it (protocol.md 9.8).
+        if (serverRealm != null && primary is _TsmPrimary) {
+          await store!.write(
+            tomSecretsServerRealmHandle(serverRealm.repository),
+            jsonEncode(serverRealm.toJson()),
+          );
+          await store.write(
+            tomSecretsServerRealmsIndexHandle,
+            jsonEncode([serverRealm.repository]),
+          );
+          if (reach != null) {
+            await File(
+              '$dataDirectory${Platform.pathSeparator}'
+              '$tomSecretsServerReachFile',
+            ).writeAsString(
+              jsonEncode({
+                serverRealm.address: reach.replaceFirst(RegExp(r'/$'), ''),
+              }),
+            );
+          }
+        }
         file = await primary.open(credentials);
       }
 
@@ -1045,6 +1088,73 @@ final class _GitHubPrimary extends _Primary {
     if (unit != null) unawaited(unit.dispose());
     _storage.close();
   }
+}
+
+/// **[D]** A primary on a tsm server, joined by pairing (protocol.md 9.8):
+/// read through the server realm's record (this machine's own store keys);
+/// never written by the first run.
+final class _TsmPrimary extends _Primary {
+  _TsmPrimary(
+    TomSecretsTsmLocator super.locator,
+    super.outerKey,
+    super.cipher,
+    this.record,
+    this.reach,
+  );
+
+  final TomSecretsServerRealm record;
+  final String? reach;
+
+  @override
+  Future<void> checkAbsent() async {}
+
+  @override
+  Future<KdbxFile> open(Credentials credentials) async {
+    final vault = locator as TomSecretsTsmLocator;
+    final origin = Uri.parse(record.address);
+    final store = TomSecretsStoreClient(
+      reach == null ? origin : Uri.parse(reach!),
+      base64.decode(record.serverIdentity),
+      origin: origin,
+    );
+    final Uint8List stored;
+    try {
+      final seeds = base64.decode(record.realmKey);
+      final session = await store.open(
+        client: record.client,
+        realm: record.realm,
+        device: record.realmDevice,
+        key: await TomSecretsApproverKey.fromSeeds(
+          seeds.sublist(0, 32),
+          seeds.sublist(32),
+        ),
+      );
+      final heads = await store.heads(session, vaults: [vault.path]);
+      final blob = heads[vault.path]?['blob'];
+      if (blob is! String) {
+        throw TomSecretsFirstRunException(
+          TomSecretsFirstRunProblem.primaryNotFound,
+          'There is no ${vault.path} in ${record.client}/${record.realm}.',
+        );
+      }
+      stored = await store.fetch(session, blob);
+    } on TomSecretsStoreClientException catch (e) {
+      throw TomSecretsFirstRunException(
+        TomSecretsFirstRunProblem.unreachable,
+        'The tsm server refused or could not be reached: ${e.message}',
+      );
+    }
+    return decode(stored, credentials);
+  }
+
+  @override
+  Future<void> create(KdbxFile file) => throw StateError('not created here');
+
+  @override
+  Future<void> save(KdbxFile file) => throw TomSecretsFirstRunException(
+    TomSecretsFirstRunProblem.inconsistent,
+    'The first run writes no primary on a tsm server.',
+  );
 }
 
 /// Passes requests to [_inner] and keeps the token expiry GitHub reports.

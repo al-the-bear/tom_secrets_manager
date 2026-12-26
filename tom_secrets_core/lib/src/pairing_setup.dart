@@ -11,6 +11,7 @@
 /// password.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_client/admin.dart'
@@ -18,10 +19,12 @@ import 'package:tom_secrets_client/admin.dart'
 
 import 'enrollment.dart' show tomSecretsGroupOfKeyFile;
 import 'host_keys.dart' show tomSecretsHostKeysPath;
+import 'invitation_admission.dart' show TomSecretsRealmDeviceKeys;
 import 'locator.dart';
 import 'pairing.dart';
 import 'relay.dart';
 import 'relay_link.dart';
+import 'server_realms.dart';
 import 'trust.dart';
 
 /// A pairing received by a machine being set up, held in memory until the
@@ -33,7 +36,31 @@ final class TomSecretsPairingReceipt {
     this.trust, [
     this.ownTokens = const {},
     this.ownKeys,
+    this.storeDevice,
   ]);
+
+  /// **[D]** This machine's own keys for the giver's server realm
+  /// (protocol.md 9.8), whose public halves it answered with; null when the
+  /// giver's realm is no server realm.
+  final TomSecretsRealmDeviceKeys? storeDevice;
+
+  /// **[D]** The record this machine reaches the giver's server realm with
+  /// (its address, client, realm, the pinned identity key and this
+  /// machine's own store keys), or null when the realm is no server realm.
+  TomSecretsServerRealm? get serverRealmRecord {
+    final realm = bundle.giverKeys.serverRealm;
+    final keys = storeDevice;
+    if (realm == null || keys == null) return null;
+    return TomSecretsServerRealm(
+      repository: '${realm.client}/${realm.realm}',
+      address: realm.address,
+      client: realm.client,
+      realm: realm.realm,
+      serverIdentity: realm.identity,
+      realmDevice: trust.device,
+      realmKey: base64.encode(keys.approverSeeds),
+    );
+  }
 
   /// **[C]** The public keys this machine answered with (its relay link
   /// among them), or null.
@@ -99,6 +126,15 @@ String? tomSecretsPairingSetupProblem(
     locator = TomSecretsVaultLocator.parse(primary.locator);
   } on TomSecretsLocatorException catch (e) {
     return 'the primary\'s location cannot be read: ${e.message}';
+  }
+  // A primary on a tsm server (protocol.md 9.8): the giver names its server
+  // realm, whose identity key this machine pins from the bundle.
+  if (locator is TomSecretsTsmLocator) {
+    final realm = bundle.giverKeys.serverRealm;
+    if (realm == null || realm.realmLocator != locator.repositoryIdentity) {
+      return 'the primary is on a tsm server, and the bundle names no '
+          'server realm of it: pair from a newer device';
+    }
   }
   if (locator case TomSecretsGitHubLocator(:final repositorySlug)
       when !bundle.tokens.any((t) => t.repository == repositorySlug) &&
@@ -196,6 +232,7 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
     }
   }
   final trust = TomSecretsTrust.create(device, now: now);
+  TomSecretsRealmDeviceKeys? storeDevice;
   Future<TomSecretsPairingPeerKeys> keysFor(
     String _,
     TomSecretsPairingBundle bundle,
@@ -211,6 +248,11 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
             ownTokens: ownTokens.keys.toSet(),
           );
     if (problem != null) throw TomSecretsPairingRefusal(problem);
+    // A server realm (protocol.md 9.8): keys of this machine's own for the
+    // store, which the giver lists in the realm's device lists.
+    if (bundle.giverKeys.serverRealm != null && !server) {
+      storeDevice = await TomSecretsRealmDeviceKeys.generate();
+    }
     return sent = TomSecretsPairingPeerKeys(
       linkKey: (await trust.linkKey()).publicKey,
       approverKey: (await trust.approverKey()).publicKey,
@@ -225,6 +267,13 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
       serviceKey: serviceKey,
       // Format-2 vault files get a slot for this machine.
       slotKey: (await trust.slotKey()).publicKey.toBase64(),
+      storeKeys: switch (storeDevice) {
+        final keys? => TomSecretsPairingStoreKeys(
+          approverKey: keys.approver.publicKey,
+          slotKey: keys.slot.publicKey.toBase64(),
+        ),
+        null => null,
+      },
     );
   }
 
@@ -248,7 +297,13 @@ Future<TomSecretsPairingReceipt> tomSecretsReceivePairingForSetup({
   // The realm it was paired into (protocol.md 6.15, 9.8): a new machine's
   // trust material takes the giver's realm uid before anything is signed.
   trust.recordRealm(received.bundle.giverKeys.realm);
-  return TomSecretsPairingReceipt._(received, trust, Map.of(ownTokens), sent);
+  return TomSecretsPairingReceipt._(
+    received,
+    trust,
+    Map.of(ownTokens),
+    sent,
+    storeDevice,
+  );
 }
 
 /// Splits `host:port` (an IPv6 address in brackets: `[fd00::1]:47900`) as

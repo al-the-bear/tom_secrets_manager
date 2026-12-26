@@ -27,6 +27,8 @@
   - [TomSecretsPairingReceived](#tomsecretspairingreceived)
   - [TomSecretsPairingGiven](#tomsecretspairinggiven)
   - [TomSecretsPairingWindow](#tomsecretspairingwindow)
+  - [TomSecretsPairingServerRealm](#tomsecretspairingserverrealm)
+  - [TomSecretsPairingStoreKeys](#tomsecretspairingstorekeys)
   - [TomSecretsPairingReceipt](#tomsecretspairingreceipt)
   - [TomSecretsRemoteAdminDevicePaired](#tomsecretsremoteadmindevicepaired)
   - [TomSecretsRemoteAdminServicePaired](#tomsecretsremoteadminservicepaired)
@@ -591,7 +593,7 @@ A device's public keys for the approvals: its approver key pair (null when it is
 
 | Constructor | Kind | Description |
 | --- | --- | --- |
-| `TomSecretsPairingPeerKeys({linkKey, approverKey, linkAddress, linkRelay, linkId, serviceKey, slotKey, realm})` | const | The keys. |
+| `TomSecretsPairingPeerKeys({linkKey, approverKey, linkAddress, linkRelay, linkId, serviceKey, slotKey, realm, realmName, serverRealm, storeKeys})` | const | The keys. |
 | `TomSecretsPairingPeerKeys.fromJson(json)` | factory | From `toJson`. |
 
 #### Properties
@@ -606,6 +608,9 @@ A device's public keys for the approvals: its approver key pair (null when it is
 | `linkId` | `String?` | **[C]** The random link id (128 bits, base64url) of that relay link. |
 | `slotKey` | `String?` | **[C]** The device's slot public key (base64): format-2 vault files get a slot for it; the giving side records it with the device. |
 | `realm` | `String?` | **[D]** The uid of the realm the giving device pairs into (protocol.md 6.15, 9.8), or null for a legacy realm; the receiving device records it in its trust material. |
+| `realmName` | `String?` | **[D]** The giving device's local name of the realm it pairs into: the receiving device proposes it as its own. |
+| `serverRealm` | `TomSecretsPairingServerRealm?` | **[D]** The tsm server realm the giving device's realm lives in (its public address, identity key, client, realm, the address the giver reaches it at); null for a `github:` or `file:` primary. |
+| `storeKeys` | `TomSecretsPairingStoreKeys?` | **[D]** The receiving device's own keys for a server realm (approver key, slot key), which the giver lists in the realm's device lists. |
 
 #### Methods
 
@@ -772,6 +777,24 @@ The giving side's pairing window: it listens on the addresses given (the LAN and
 
 ---
 
+### TomSecretsPairingServerRealm
+
+**[D]** The tsm server realm a giving device's realm lives in (protocol.md 6.15, 9.8).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsPairingServerRealm({address, identity, client, realm, reach})` | const | The server realm. |
+| `tryParse(json)` | `static TomSecretsPairingServerRealm?` | From its JSON, or null when it cannot be read. |
+| `address`, `identity`, `client`, `realm`, `reach` | `String` / `String?` | The server's public address, its identity key (base64), the client and its realm, where the giver reaches the server when not at `address`. |
+| `realmLocator` | `String` | `tsm:<address>/<client>/<realm>`. |
+| `toJson()` | `Map<String, Object?>` | The JSON. |
+
+### TomSecretsPairingStoreKeys
+
+**[D]** A receiving device's public keys for a server realm: `approverKey` (`TomSecretsApproverPublicKey`) and `slotKey` (base64); `tryParse(json)`, `toJson()`.
+
 ### TomSecretsPairingReceipt
 
 A pairing received by a machine being set up, held in memory until the setup: the bundle, the approval-token key, and this machine's fresh trust material (whose public keys the giving side recorded).
@@ -790,6 +813,8 @@ A pairing received by a machine being set up, held in memory until the setup: th
 | `ownKeys` | `TomSecretsPairingPeerKeys?` | **[C]** The public keys this machine answered with (its relay link among them). |
 | `link` | `({String relay, String linkId})?` | **[C]** The relay link the two sides agreed on (`tomSecretsPairingLink`), or null. |
 | `ownTokens` | `Map<String, String>` | The GitHub tokens this machine brought itself, by `owner/name` (a pairing through GitHub). |
+| `storeDevice` | `TomSecretsRealmDeviceKeys?` | **[D]** This machine's own keys for the giver's server realm, whose public halves it answered with; null otherwise. |
+| `serverRealmRecord` | `TomSecretsServerRealm?` | **[D]** The record this machine reaches the giver's server realm with (the pinned identity key and its own store keys), or null. |
 
 #### Methods
 

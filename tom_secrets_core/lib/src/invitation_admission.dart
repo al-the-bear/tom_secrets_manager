@@ -225,6 +225,11 @@ final class TomSecretsRealmDeviceKeys {
   /// The slot key: format-2 vaults of the realm get a slot for it.
   final TomSecretsSlotKeyPair slot;
 
+  /// The approver key's seeds (Ed25519, then ML-DSA-65, 32 bytes each): a
+  /// server realm's record (`TomSecretsServerRealm.realmKey`) keeps them.
+  Uint8List get approverSeeds =>
+      Uint8List.fromList([..._ed25519Seed, ..._mlDsaSeed]);
+
   /// The secret halves as JSON, kept only inside the realm's primary.
   Map<String, Object?> toSecretJson() => {
     'ed25519Seed': base64.encode(_ed25519Seed),
