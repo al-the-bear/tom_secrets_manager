@@ -123,6 +123,11 @@ alerted), `told` the alerts already notified (kept 30 days), `decision`
 read again from the held audit at every start. Deleting it starts
 watching anew, from the records held then.
 
+**[D]** With several realms (protocol.md 6.15) the app watches every
+unlocked realm on its own: `alerts.json` is the default realm's (the one
+`tsm alerts` reads), a further realm's state is `alerts.<realm>.json`
+beside it, in the same form.
+
 ### The runtime directory
 
 | OS | Path |
