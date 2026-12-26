@@ -30,8 +30,12 @@ typedef TomSecretsAuditTaken = ({
 /// The hosts' audit chains this device holds, in [directory] under [key].
 final class TomSecretsAuditInbox {
   /// An inbox in [directory] (`<data>/audit-hosts`) under [key] (32 bytes).
-  TomSecretsAuditInbox(this.directory, List<int> key)
+  TomSecretsAuditInbox(this.directory, List<int> key, {this.realm})
     : _key = SecretKey(List<int>.from(key));
+
+  /// **[D]** The uid of the realm the hosts' heads are checked in
+  /// (protocol.md 6.15), or null: a legacy realm.
+  final String? Function()? realm;
 
   /// The directory.
   final String directory;
@@ -139,6 +143,7 @@ final class TomSecretsAuditInbox {
       hostKey: hostKey,
       signedSeq: state.signedSeq,
       signedTime: state.signedTime,
+      realm: realm?.call(),
     );
     await Directory(_dir(host)).create(recursive: true);
     if (v.accepted.isNotEmpty) {
@@ -158,6 +163,7 @@ final class TomSecretsAuditInbox {
           h,
           host: host,
           key: hostKey,
+          realm: realm?.call(),
         );
         if (head != null && head.seq <= v.seq && head.seq > afterSeq - 1) {
           taken.add(h);
@@ -271,6 +277,7 @@ final class TomSecretsAuditInbox {
           : first.prev,
       heads: heads,
       hostKey: hostKey,
+      realm: realm?.call(),
     );
   }
 

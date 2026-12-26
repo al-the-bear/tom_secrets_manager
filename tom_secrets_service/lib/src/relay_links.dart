@@ -231,6 +231,7 @@ final class _Waiting {
             (device: device, key: recorded.previousLinkKey!),
         ],
         host: owner.host,
+        realm: owner.trust.realm,
       );
       owner.approvals.addLinkSession(session, linkKey: me.publicKey);
       _pause = Duration.zero;

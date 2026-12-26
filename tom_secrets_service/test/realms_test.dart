@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:tom_core_storage/settings.dart' show TomSecretStore;
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
@@ -35,9 +36,17 @@ import 'support/setup.dart';
 const _workPassword = 'work-demo-pw';
 const _workTeamPassword = 'work-team-demo-pw';
 
+/// The realm uid of the `work` primary ([_addWorkRealm]): the default
+/// realm's demo primary is a legacy one.
+late String _workUid;
+
 /// Adds the realm `work` to [demo]: its primary and its `team` vault in
-/// `<dir>/work/`, the same names as the default realm's, other values.
-Future<String> _addWorkRealm(Demo demo) async {
+/// `<dir>/work/`, the same names as the default realm's, other values; the
+/// primary carries a realm uid (protocol.md 6.15).
+Future<String> _addWorkRealm(
+  Demo demo, {
+  TomSecretsDeviceKeyMode? deviceKey,
+}) async {
   final dir = Directory('${demo.dir}/work')..createSync();
   final team = tomSecretsNewVault(
     Credentials(ProtectedValue.fromString(_workTeamPassword)),
@@ -52,6 +61,7 @@ Future<String> _addWorkRealm(Demo demo) async {
     argon2: testArgon2,
   );
   addDemoEntry(primary, ['Db'], 'Main', 'work-db-pw');
+  _workUid = tomSecretsGiveRealmUid(primary);
   TomSecretsPrimaryVaults(primary).put(
     TomSecretsVaultKeys(
       name: 'team',
@@ -64,10 +74,25 @@ Future<String> _addWorkRealm(Demo demo) async {
   demo.bootstrap = TomSecretsBootstrap(
     primary: demo.bootstrap.primary,
     dataDirectory: demo.bootstrap.dataDirectory,
-    deviceKey: demo.bootstrap.deviceKey,
+    deviceKey: deviceKey ?? demo.bootstrap.deviceKey,
     realms: [TomSecretsRealmEntry(name: 'work', primary: 'file:$path')],
   );
   return path;
+}
+
+/// A keychain whose items the test reads.
+final class _Keychain implements TomSecretStore {
+  final Map<String, String> items = {};
+
+  @override
+  Future<String?> read(String handle) async => items[handle];
+
+  @override
+  Future<void> write(String handle, String secret) async =>
+      items[handle] = secret;
+
+  @override
+  Future<void> delete(String handle) async => items.remove(handle);
 }
 
 Matcher _fails(TomSecretsErrorKind kind, [String? reason]) => throwsA(
@@ -392,6 +417,118 @@ void main() {
         'realm': 'work',
       });
       await expectLater(copiedAnswer, _fails(TomSecretsErrorKind.denied));
+    });
+  });
+
+  group('realm uids (protocol.md 6.15)', () {
+    test('the uid is recorded from the primary at the unlock; the default '
+        'legacy realm has none; a grant is signed in its realm', () async {
+      service = await demo.start(transport: transport, policy: null);
+      final a = await admin();
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      await a.request('subscribe');
+      final work = service.realmEngines['work']!;
+      expect(service.realmUid, isNull);
+      expect(work.realmUid, _workUid);
+      expect(work.trust.realm, _workUid);
+      expect(
+        File(
+          '${work.config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+          'realm-uid',
+        ).readAsStringSync(),
+        _workUid,
+      );
+      // A lasting answer in the realm work: its grant is signed in it.
+      final c = await client();
+      final needed = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+      final answer = c.get('work:team/Api/Token');
+      final event = await needed;
+      await a.request('approve', {
+        'approvalId': event['approvalId'],
+        'decision': 'always',
+        'secret': 'ref',
+        'realm': 'work',
+      });
+      expect((await answer).text, 'work-api-token');
+      final key = [(await work.trust.approverKey()).publicKey];
+      await a.request('lock');
+      final file = await KdbxFormat().read(
+        await File(workPrimary).readAsBytes(),
+        Credentials(ProtectedValue.fromString(_workPassword)),
+      );
+      final grants = TomSecretsGrantsGroup(file);
+      final grant = grants
+          .read(grants.hosts.single, TomSecretsSignedKind.grant)
+          .single;
+      expect(
+        await tomSecretsAcceptedBy(
+          TomSecretsSignedLabels.grant,
+          grant,
+          key,
+          realm: _workUid,
+        ),
+        isNotNull,
+      );
+      expect(
+        await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, grant, key),
+        isNull,
+        reason: 'not as a legacy object',
+      );
+      expect(
+        await tomSecretsAcceptedBy(
+          TomSecretsSignedLabels.grant,
+          grant,
+          key,
+          realm: tomSecretsNewRealmUid(),
+        ),
+        isNull,
+        reason: 'not in another realm',
+      );
+    });
+
+    test('a further realm\'s keychain items move from its name to its uid '
+        'once the uid is known', () async {
+      final keychain = _Keychain();
+      demo = await Demo.create(deviceKey: TomSecretsDeviceKeyMode.keychain);
+      workPrimary = await _addWorkRealm(
+        demo,
+        deviceKey: TomSecretsDeviceKeyMode.keychain,
+      );
+      service = await demo.start(transport: transport, keychain: keychain);
+      var a = await admin();
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      const container = 'tsm.device-settings.demo-host';
+      // The container key was written before the unlock knew the uid.
+      expect(keychain.items, contains('tsm.realm.work.$container'));
+      // The default realm keeps today's names.
+      expect(keychain.items, contains(container));
+      await service.stop();
+      service = await demo.start(transport: transport, keychain: keychain);
+      a = await admin();
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      expect(service.realmEngines['work']!.isLocked, isFalse);
+      expect(keychain.items, contains('tsm.realm.$_workUid.$container'));
+      expect(
+        keychain.items.keys.where((k) => k.startsWith('tsm.realm.work.')),
+        isEmpty,
+      );
+    });
+
+    test('the realm keychain reads the uid\'s name, moves an item kept under '
+        'the local name, deletes both', () async {
+      final inner = _Keychain()..items['tsm.realm.work.a'] = 'secret-a';
+      final k = TomSecretsRealmKeychain(inner, 'work');
+      expect(await k.read('a'), 'secret-a');
+      k.uid = _workUid;
+      expect(await k.read('a'), 'secret-a');
+      expect(inner.items, {'tsm.realm.$_workUid.a': 'secret-a'});
+      await k.write('b', 'secret-b');
+      expect(inner.items['tsm.realm.$_workUid.b'], 'secret-b');
+      inner.items['tsm.realm.work.b'] = 'stale';
+      await k.delete('b');
+      expect(inner.items.keys, ['tsm.realm.$_workUid.a']);
     });
   });
 

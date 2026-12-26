@@ -18,19 +18,23 @@ import 'package:tom_secrets_client/tom_secrets_client.dart'
 /// The client feature of realms in references (protocol.md 4.8, 8).
 const String tomSecretsRealmsFeature = 'realms';
 
-/// The keychain handle prefix of the further realm [realm]: its handles
-/// are `tsm.realm.<realm>.<handle>`, apart from the default realm's (which
-/// keeps today's names, protocol.md 6.15).
-String tomSecretsRealmKeychainPrefix(String realm) => 'tsm.realm.$realm.';
+/// The keychain handle prefix of a further realm (protocol.md 6.15): its
+/// handles are `tsm.realm.<uid>.<handle>` once its [uid] is known, before
+/// that `tsm.realm.<name>.<handle>` by its local [name]. The default realm
+/// keeps today's names, with or without a uid.
+String tomSecretsRealmKeychainPrefix(String name, {String? uid}) =>
+    'tsm.realm.${uid ?? name}.';
 
 /// A further realm's view of the device's keychain: every handle under
 /// [tomSecretsRealmKeychainPrefix], so two realms never read or overwrite
-/// each other's keys.
+/// each other's keys. Once the realm's [uid] is known, an item still under
+/// the local name is moved to the uid's name the first time it is read, so
+/// a rename of the realm keeps its keys.
 final class TomSecretsRealmKeychain
     implements TomSecretStore, TomSecretStoreAvailability {
-  /// [inner] under the names of [realm].
-  TomSecretsRealmKeychain(this.inner, this.realm)
-    : _prefix = tomSecretsRealmKeychainPrefix(realm);
+  /// [inner] under the names of the realm [realm] (its local name), or of
+  /// its [uid] when known.
+  TomSecretsRealmKeychain(this.inner, this.realm, {this.uid});
 
   /// The device's keychain.
   final TomSecretStore inner;
@@ -38,17 +42,35 @@ final class TomSecretsRealmKeychain
   /// The realm's local name.
   final String realm;
 
-  final String _prefix;
+  /// The realm's uid, once its first unlock recorded it; null before.
+  String? uid;
+
+  String get _namePrefix => tomSecretsRealmKeychainPrefix(realm);
+
+  String get _prefix => tomSecretsRealmKeychainPrefix(realm, uid: uid);
 
   @override
-  Future<String?> read(String handle) => inner.read('$_prefix$handle');
+  Future<String?> read(String handle) async {
+    final value = await inner.read('$_prefix$handle');
+    if (value != null || uid == null) return value;
+    // Kept under the local name before the uid was known: moved now.
+    final old = await inner.read('$_namePrefix$handle');
+    if (old != null) {
+      await inner.write('$_prefix$handle', old);
+      await inner.delete('$_namePrefix$handle');
+    }
+    return old;
+  }
 
   @override
   Future<void> write(String handle, String secret) =>
       inner.write('$_prefix$handle', secret);
 
   @override
-  Future<void> delete(String handle) => inner.delete('$_prefix$handle');
+  Future<void> delete(String handle) async {
+    await inner.delete('$_prefix$handle');
+    if (uid != null) await inner.delete('$_namePrefix$handle');
+  }
 
   @override
   Future<bool> isAvailable() async {

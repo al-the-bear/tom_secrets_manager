@@ -2516,10 +2516,11 @@ and so are the realm's audit and the devices' subscriptions
 (`tom_secrets_relay` 0.21.0, `tom_secrets_age` 0.5.0, `tom_secrets_core`
 0.5.4, `tom_secrets_service` 0.79.0, `tom_secrets_client` 0.3.2, `tsm`
 0.2.70),
-and so are several realms on one device (`tom_secrets_service` 0.103.0,
-below); the realm uids in the signed bytes, the realm management requests
-and the rest of the deployment and workload parts are built as each
-section says. It says
+and so are several realms on one device (`tom_secrets_service` 0.103.0)
+with realm uids in the signed bytes and the approval link
+(`tom_secrets_service` 0.104.0, below); the realm management requests and
+the rest of the deployment and workload parts are built as each section
+says. It says
 what the design protects against, so the code is held to it.
 
 ### Realms on one device
@@ -2528,8 +2529,9 @@ Each further realm runs as an engine of its own inside the service
 (protocol.md 6.15): its own data directory `<data>/realms/<name>/`, device
 settings container, trust material (approver key, slot key, approval-link
 keys), audit chain, security profile and keychain names
-(`tsm.realm.<name>.<handle>`). The realms share the process, the
-endpoints and the device's identity key, nothing else.
+(`tsm.realm.<uid>.<handle>`, by its local name until its uid is known).
+The realms share the process, the endpoints and the device's identity
+key, nothing else.
 
 - **Nothing crosses realms.** A reference is resolved only in the stores
   of the realm it names, and decided only by that realm's grants. A grant,
@@ -2537,6 +2539,22 @@ endpoints and the device's identity key, nothing else.
   realm's approvers: copied into another realm's primary it is signed by
   keys that realm never recorded and does not count. Two realms holding
   the same store and key names answer each its own.
+- **The realm uid binds what is signed.** A realm made from now on carries
+  a uid in its primary (`tsm.realm`); each device records it once in its
+  trust material (from the primary, or from the pairing or enrollment that
+  set it up, so a server that never opens the primary has it too). Every
+  realm-bound object (grants, revocations, approval records, key changes,
+  device changes, waiting requests, key files, profiles, audit heads,
+  group key files, enrollment policies) is signed over its realm's uid,
+  and the approval link's handshake hashes it: an object or a link of one
+  realm fails in another even under the same key, and an object of a
+  legacy realm fails in a realm with a uid. A legacy realm keeps its bytes
+  unchanged and never gets a uid, so nothing signed before changes. Shares,
+  enrollment requests, group member statements, release statements and the
+  store's objects carry no uid: they are checked against keys outside the
+  realm (a person's member key, a machine not in the realm yet, the
+  approvers a function pins, a release key the realm-bound group key file
+  lists, a tsm server that never learns the uid).
 - **Unlocked one by one, locked together.** Each realm has its own master
   password, its own unlock and its own quick unlock; a realm left locked
   is not served while another is. The default realm's lock timer and every
@@ -2551,11 +2569,6 @@ endpoints and the device's identity key, nothing else.
   the values pass through the default realm's session decoded, as
   strings the process cannot wipe, before the merged answer is written.
   A program that wants each value wiped asks one realm per request.
-- **Not yet.** A realm made from now on is meant to carry a uid that goes
-  into the signed bytes of its objects and the approval link's prologue,
-  so one device's objects never verify in another realm even under the
-  same key (protocol.md 6.15); until then the separation rests on each
-  realm's own keys, which its engine makes apart from every other realm's.
 
 ### What the head log proves
 

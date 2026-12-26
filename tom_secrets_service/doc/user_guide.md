@@ -503,8 +503,13 @@ realms:
   `status` lists every realm (`realms`), as `realm.list` does.
 - **Its own state:** every further realm keeps its device settings, trust
   material, audit log and log in `<data>/realms/<name>/` and its keychain
-  items as `tsm.realm.<name>.<handle>`; the identity key is the device's
-  one.
+  items as `tsm.realm.<uid>.<handle>` (by its name until its uid is
+  known); the identity key is the device's one.
+- **Realm uids.** A primary made from now on carries a realm uid; what the
+  realm's devices sign for it, and its approval links, are bound to that
+  uid, so nothing of one realm counts in another. A primary made before
+  stays a legacy realm. Every device of a realm with a uid needs this
+  service version or a later one.
 
 ## Server mode
 
@@ -789,7 +794,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.103.0",
+    "service": "0.104.0",
     "protocol": 1,
     "features": [
       "binary",

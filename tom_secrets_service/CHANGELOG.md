@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.104.0
+
+- **[D]** Realm uids (protocol.md 6.15): the service records its realm's
+  uid in its trust material once, from the primary's `tsm.realm` at the
+  first unlock (or from the pairing or enrollment that set it up), and
+  `realmUid` is authoritative from then on. Every realm-bound object it
+  signs or checks is bound to it: grants, revocations, approval records,
+  key-change statements, device changes, waiting requests, server and
+  group key files, enrollment policies, security profiles, audit heads and
+  chains; and so is the approval link's handshake (address link, relay
+  link, deliveries). A legacy realm is unchanged.
+- `pair.identity` names the realm uid (`giverKeys.realm`), a group's
+  enrollment bundle `realmUid`.
+- A further realm's keychain items are named by its uid
+  (`tsm.realm.<uid>.<handle>`, the uid kept in `realms/<name>/realm-uid`),
+  an item still under its local name moved the first time it is read.
+- Takes `tom_secrets_core` 0.6.14 and `tom_secure_link` 0.2.2.
+
 ## 0.103.0
 
 - **[D]** Realms on a device (protocol.md 6.15): `bootstrap.yaml` names

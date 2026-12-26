@@ -844,7 +844,12 @@ final class TomSecretsApprovals
     final seen = <String>[];
     for (final r in read(service.host, TomSecretsSignedKind.revocation)) {
       if (_ours(r['host']) &&
-          await tomSecretsAcceptedBy(TomSecretsSignedLabels.revoke, r, keys) !=
+          await tomSecretsAcceptedBy(
+                TomSecretsSignedLabels.revoke,
+                r,
+                keys,
+                realm: service.trust.realm,
+              ) !=
               null) {
         final id = r['grantId']! as String;
         if (_revoked.add(id)) seen.add(id);
@@ -858,7 +863,12 @@ final class TomSecretsApprovals
     _grants.clear();
     for (final g in read(service.host, TomSecretsSignedKind.grant)) {
       final key = _ours(g['host'])
-          ? await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, g, keys)
+          ? await tomSecretsAcceptedBy(
+              TomSecretsSignedLabels.grant,
+              g,
+              keys,
+              realm: service.trust.realm,
+            )
           : null;
       if (key == null) {
         service.log.info('grant_ignored', {'grantId': g['id']});
@@ -900,6 +910,7 @@ final class TomSecretsApprovals
         final newKey = await tomSecretsAcceptKeyChange(
           statement,
           recorded.approverKey,
+          realm: service.trust.realm,
         );
         if (newKey == null) {
           service.log.info('keychange_ignored', {'device': recorded.device});
@@ -932,6 +943,7 @@ final class TomSecretsApprovals
             TomSecretsSignedLabels.approval,
             record,
             keys,
+            realm: service.trust.realm,
           ) ==
           null) {
         continue;
@@ -2396,7 +2408,7 @@ final class TomSecretsApprovals
           spec['expires'] ??
           created.add(tomSecretsGrantLifetime).toIso8601String(),
       'unit': ?tomSecretsGrantUnit(spec),
-    });
+    }, realm: service.trust.realm);
     if (held) {
       _pending
         ..removeWhere((p) => p.id == grant['id'])
@@ -2595,7 +2607,7 @@ final class TomSecretsApprovals
         },
         'approver': service.trust.device,
         'created': now.toIso8601String(),
-      }),
+      }, realm: service.trust.realm),
     );
   }
 
@@ -2623,7 +2635,11 @@ final class TomSecretsApprovals
           group.write(
             host,
             kind,
-            await key.signObject(kind.label, {...object}..remove('signatures')),
+            await key.signObject(
+              kind.label,
+              {...object}..remove('signatures'),
+              realm: service.trust.realm,
+            ),
           );
           count++;
         }
@@ -2753,7 +2769,7 @@ final class TomSecretsApprovals
     if (hostKey == null ||
         await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, grant, [
               TomSecretsApproverPublicKey.fromJson(hostKey),
-            ]) ==
+            ], realm: service.trust.realm) ==
             null) {
       service.log.info('held_grant_refused', {'host': host});
       return false;
@@ -2817,7 +2833,11 @@ final class TomSecretsApprovals
         store.write(
           host,
           TomSecretsSignedKind.grant,
-          await key.signObject(TomSecretsSignedLabels.grant, renewed),
+          await key.signObject(
+            TomSecretsSignedLabels.grant,
+            renewed,
+            realm: service.trust.realm,
+          ),
         );
         count++;
       }
@@ -2888,7 +2908,11 @@ final class TomSecretsApprovals
       group.write(
         service.host,
         TomSecretsSignedKind.grant,
-        await key.signObject(TomSecretsSignedLabels.grant, renewed),
+        await key.signObject(
+          TomSecretsSignedLabels.grant,
+          renewed,
+          realm: service.trust.realm,
+        ),
       );
     }
     service.log.info('grants_renewed', {'grants': due.length});
@@ -2924,7 +2948,7 @@ final class TomSecretsApprovals
           'grantId': grantId,
           'revoked': at,
           'approver': service.trust.device,
-        });
+        }, realm: service.trust.realm);
     // The servers' in their key files, one write each; the others in one
     // write of the primary.
     final byServer = <String, List<String>>{};
@@ -3054,6 +3078,7 @@ final class TomSecretsApprovals
         final signed = await key.signObject(
           TomSecretsSignedLabels.grant,
           rewritten,
+          realm: service.trust.realm,
         );
         store.write(host, TomSecretsSignedKind.grant, signed);
         out.add(signed);
@@ -3192,6 +3217,7 @@ final class TomSecretsApprovals
                   TomSecretsSignedLabels.grant,
                   g,
                   keys,
+                  realm: service.trust.realm,
                 ) !=
                 null,
             'kind': tomSecretsGrantKindOf(
@@ -3491,6 +3517,7 @@ final class TomSecretsApprovals
     final problem = await tomSecretsDeviceChangeProblem(
       signed,
       signerKey: service.trust.approver(peer)?.approverKey,
+      realm: service.trust.realm,
     );
     if (problem != null) return problem;
     _changes.remove(id);
@@ -3566,6 +3593,7 @@ final class TomSecretsApprovals
                   TomSecretsSignedLabels.grant,
                   grant,
                   await service.trust.grantKeys(),
+                  realm: service.trust.realm,
                 )
               : null;
           if (key == null) {
@@ -3636,6 +3664,7 @@ final class TomSecretsApprovals
                   TomSecretsSignedLabels.revoke,
                   revocation,
                   await service.trust.grantKeys(),
+                  realm: service.trust.realm,
                 )
               : null;
           if (key == null) {
@@ -3664,6 +3693,7 @@ final class TomSecretsApprovals
               : await tomSecretsAcceptKeyChange(
                   statement,
                   recorded.approverKey,
+                  realm: service.trust.realm,
                 );
           if (recorded == null || newKey == null) {
             await fail('denied', 'not accepted', 'refused');

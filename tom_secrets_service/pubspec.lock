@@ -669,10 +669,10 @@ packages:
     dependency: transitive
     description:
       name: tom_secrets_age
-      sha256: "300e03d6dfbaa97cc6df1edc12c8982eda2aa5e3f8df6a07cb10a123faf63c9d"
+      sha256: "3f840229f0f2a7d01a94d5082bb130a55a7598d9e7dbd3b89d645ba8b486d243"
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.4"
+    version: "0.5.5"
   tom_secrets_client:
     dependency: "direct main"
     description:
@@ -685,18 +685,18 @@ packages:
     dependency: "direct main"
     description:
       name: tom_secrets_core
-      sha256: "9176f48c2a53ea043e7ba76ac42794aba1fc2dfe2f20b7fb9a81d896e998fd72"
+      sha256: "55ad1d08a8cc5e14f5a952f82a0a2825122d323bc2523d6879ed24179fc7f4fb"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.13"
+    version: "0.6.14"
   tom_secure_link:
     dependency: "direct main"
     description:
       name: tom_secure_link
-      sha256: bc9f3bf30ff02ae71764afa38e7b3cae67f2ef21ecaab2671059ca0f566abe50
+      sha256: "97155a717e8377487880d8f44a479ee28ff0f3748360955652ac95d176db6738"
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.1"
+    version: "0.2.2"
   typed_data:
     dependency: transitive
     description:

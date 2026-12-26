@@ -64,6 +64,7 @@ Future<void> tomSecretsDeliverOverLink({
   required List<Map<String, Object?>> messages,
   Future<void> Function(TomLinkPublicKey key)? onHostLinkKey,
   Duration timeout = const Duration(seconds: 5),
+  String? realm,
 }) async {
   final at = address.lastIndexOf(':');
   final port = at < 0 ? null : int.tryParse(address.substring(at + 1));
@@ -93,6 +94,7 @@ Future<void> tomSecretsDeliverOverLink({
       me: me,
       hostKey: hostKey,
       device: device,
+      realm: realm,
     ).timeout(timeout);
     answers = StreamIterator(session.messages);
     var id = 0;

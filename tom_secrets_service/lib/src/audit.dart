@@ -131,8 +131,13 @@ final class TomSecretsAuditLog {
     this.requireAck,
     this.onEntries,
     DateTime Function()? now,
+    this.realm,
   }) : _key = SecretKey(List<int>.from(key)),
        _now = now ?? DateTime.now;
+
+  /// **[D]** The uid of the realm the chain's heads are signed in
+  /// (protocol.md 6.15, read at each head), or null: a legacy realm.
+  final String? Function()? realm;
 
   /// The directory (`<data>/audit`).
   final String directory;
@@ -307,6 +312,7 @@ final class TomSecretsAuditLog {
       hash: _hash,
       time: now,
       key: await key(),
+      realm: realm?.call(),
     );
     _signedSeq = _seq;
     _signedAt = now;

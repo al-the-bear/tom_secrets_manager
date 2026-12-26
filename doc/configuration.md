@@ -78,7 +78,7 @@ way.
 | `state.json` | **[D]** the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
 | `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
-| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself; no `bootstrap.yaml`, identity key or endpoint of its own | the service's engine of that realm |
+| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself, and `realm-uid`, its realm uid once an unlock read it; no `bootstrap.yaml`, identity key or endpoint of its own | the service's engine of that realm |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 | `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
 
@@ -300,9 +300,13 @@ primaries:
 Every further realm keeps its state in `<data>/realms/<name>/`: its own
 device settings container (its `servedStores`, `servePrimary` and lock
 settings among them), trust material, audit log, state manifest and
-`service.log`, and its offline cache in `<cache_dir>/realms/<name>/`. Its
-keychain items are named `tsm.realm.<name>.<handle>`. The device's
-identity key is the default realm's, one per device. Unlock a realm with
+`service.log`, and its offline cache in `<cache_dir>/realms/<name>/`; its
+uid, once an unlock read it from the primary, in `realm-uid` (no secret).
+Its keychain items are named `tsm.realm.<uid>.<handle>`, by its local
+name (`tsm.realm.<name>.<handle>`) until its uid is known; an item under
+the name is moved to the uid's name the first time it is read after. The
+default realm keeps today's names. The device's identity key is the
+default realm's, one per device. Unlock a realm with
 the admin request `unlock {realm, password}`; references name it with a
 prefix (`work:team/Api/Token`, `tsm --realm work`).
 

@@ -207,6 +207,7 @@ Future<int> tomSecretsRunEnrollMode(
     relays: bundle.relays,
     store: bundle.store,
     writable: bundle.writable,
+    realmUid: bundle.realmUid,
   );
   final file = File(
     '${firstRun.dataDirectory}${Platform.pathSeparator}'

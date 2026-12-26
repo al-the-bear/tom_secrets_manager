@@ -76,7 +76,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.103.0';
+const String tomSecretsServiceVersion = '0.104.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -1070,6 +1070,7 @@ final class TomSecretsService
     final set = await tomSecretsSlotDeviceSet(
       TomSecretsDeviceRecords(primary.file).list(),
       unapproved: unapproved,
+      realm: realmUid,
     );
     _slots
       ..devices = set.devices
@@ -1722,6 +1723,12 @@ final class TomSecretsService
   /// **[D]** This service's realm's local name (protocol.md 6.15).
   String get realmName => config.bootstrap.realm;
 
+  /// **[D]** The uid of this service's realm (protocol.md 6.15), as its
+  /// trust material recorded it, or null for a legacy realm (and while
+  /// locked): every realm-bound object this service signs or checks, and
+  /// its approval links, are bound to it.
+  String? get realmUid => _trust?.realm;
+
   /// **[D]** The further realms' engines by local name.
   Map<String, TomSecretsService> get realmEngines =>
       Map.unmodifiable(_realmEngines);
@@ -1732,6 +1739,44 @@ final class TomSecretsService
   TomSecretsService? realmService(String name) =>
       name == realmName ? this : _realmEngines[name];
 
+  /// **[D]** The file in a further realm's data directory naming its uid
+  /// (protocol.md 6.15): its keychain names are known from it before the
+  /// unlock. No secret.
+  static const String realmUidFile = 'realm-uid';
+
+  /// **[D]** Records [uid] (the primary's `tsm.realm`) in [trust] when it
+  /// holds none yet (a realm others knew as legacy stays one); whether the
+  /// trust changed. A primary naming another uid than the one recorded is
+  /// logged and changes nothing: the recorded uid stays authoritative. A
+  /// further realm's engine keeps the uid beside its state too
+  /// ([realmUidFile]), for its keychain names.
+  Future<bool> _recordRealmUid(TomSecretsTrust trust, String? uid) async {
+    var changed = false;
+    try {
+      changed = trust.recordRealm(
+        uid,
+        legacyKnown: trust.approvers.isNotEmpty || trust.hosts.isNotEmpty,
+      );
+    } on StateError {
+      log.info('realm_uid_mismatch', {'recorded': trust.realm, 'primary': uid});
+    }
+    if (changed) log.info('realm_uid', {'realm': realmName});
+    final recorded = trust.realm;
+    if (config.realmEngine && recorded != null) {
+      final file = File(
+        '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+        '$realmUidFile',
+      );
+      if (!await file.exists() || await file.readAsString() != recorded) {
+        await file.writeAsString(recorded);
+      }
+      if (config._keychain case final TomSecretsRealmKeychain k) {
+        k.uid = recorded;
+      }
+    }
+    return changed;
+  }
+
   /// **[D]** Starts an engine for every further realm of the bootstrap
   /// (protocol.md 6.15): its own data directory, keychain names and log,
   /// the device's identity key; it binds nothing.
@@ -1739,12 +1784,27 @@ final class TomSecretsService
     for (final entry in config.bootstrap.realms) {
       final bootstrap = config.bootstrap.forRealm(entry);
       final keychain = config._keychain;
+      // Its uid as an earlier unlock recorded it (protocol.md 6.15): its
+      // keychain names are the uid's from then on.
+      final uidFile = File(
+        '${bootstrap.dataDirectory}${Platform.pathSeparator}$realmUidFile',
+      );
+      final text = await uidFile.exists()
+          ? (await uidFile.readAsString()).trim()
+          : null;
+      final known = text != null && tomSecretsRealmUidPattern.hasMatch(text)
+          ? text
+          : null;
       final engine = await TomSecretsService.launch(
         config.forRealm(
           bootstrap: bootstrap,
           keychain: keychain == null
               ? null
-              : TomSecretsRealmKeychain(keychain, entry.name),
+              : TomSecretsRealmKeychain(
+                  keychain,
+                  entry.name,
+                  uid: known,
+                ),
           log: TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
           identityKey: _identityKey,
           startedAt: startedAt,
@@ -2774,6 +2834,11 @@ final class TomSecretsService
       // Trust material written before the key dates were kept counts its
       // keys' rotation age from this unlock.
       if (trust.stampKeyDates(now)) await _device!.writeTrust(trust);
+      // The realm's uid (protocol.md 6.15): recorded once, from the primary,
+      // before anything is signed or checked.
+      if (await _recordRealmUid(trust, tomSecretsRealmUidOf(primary.file))) {
+        await _device!.writeTrust(trust);
+      }
       // The slot key opens the format-2 vaults: taken before
       // they are opened.
       await _takeSlotKey(trust);
@@ -2858,11 +2923,13 @@ final class TomSecretsService
       requireAck: () =>
           !beside && (_trust?.approvers.any((a) => a.device != host) ?? false),
       onEntries: _auditEntriesCame,
+      realm: () => realmUid,
     );
     await audit.open();
     _auditInbox = TomSecretsAuditInbox(
       '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit-hosts',
       _trust!.auditKey,
+      realm: () => realmUid,
     );
     for (final r in _auditPending) {
       audit.add(r);
@@ -2994,17 +3061,23 @@ final class TomSecretsService
           config.host,
           keys.securityProfiles,
           (approver) => trust.approver(approver)?.approverKey,
+          realm: realmUid,
         );
       }
     } else if (_vaults.primary case final primary?) {
       final records = TomSecretsDeviceRecords(primary.file).list();
-      verified = await tomSecretsRecordedSecurityProfile(self, records);
+      verified = await tomSecretsRecordedSecurityProfile(
+        self,
+        records,
+        realm: realmUid,
+      );
       for (final r in records) {
         if (r.device == self || r.isRevoked) continue;
         final other =
             (await tomSecretsRecordedSecurityProfile(
               r.device,
               records,
+              realm: realmUid,
             ))?.profile ??
             TomSecretsSecurityProfile.production;
         final seen = _profilesSeen[r.device];
@@ -3118,6 +3191,7 @@ final class TomSecretsService
       approver: self,
       key: await trust.approverKey(),
       set: now,
+      realm: realmUid,
     );
     records.put(
       (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
@@ -3175,6 +3249,7 @@ final class TomSecretsService
         (await tomSecretsRecordedSecurityProfile(
           host,
           TomSecretsDeviceRecords(primary.file).list(),
+          realm: realmUid,
         ))?.profile ??
         TomSecretsSecurityProfile.production;
     for (final name in names) {
@@ -3753,6 +3828,7 @@ final class TomSecretsService
         requests: requests,
         published: now,
         signer: await trust.approverKey(),
+        realm: realmUid,
       );
       final mailed =
           _mailApprovers().isNotEmpty &&
@@ -3901,6 +3977,7 @@ final class TomSecretsService
       secret: slot,
       trusted: [for (final a in trust.approvers) a.approverKey],
       versionSeen: seen > held ? seen : held,
+      realm: realmUid,
     );
     try {
       try {
@@ -4020,6 +4097,7 @@ final class TomSecretsService
         final newKey = await tomSecretsAcceptKeyChange(
           statement,
           recorded.approverKey,
+          realm: realmUid,
         );
         if (newKey == null) continue;
         recorded
@@ -5673,6 +5751,7 @@ final class TomSecretsService
         secret: slot,
         trusted: trusted,
         versionSeen: _device?.knownVersions.of(_hostKeysSeen(host)) ?? 0,
+        realm: realmUid,
       );
       await _device?.seeVersions({_hostKeysSeen(host): keys.version});
       _noteMailRelays(host, keys);
@@ -5771,6 +5850,7 @@ final class TomSecretsService
         signer: await trust.approverKey(),
         serverSlot: serverSlot,
         written: now,
+        realm: realmUid,
       );
       try {
         await _atControl(
@@ -6319,6 +6399,7 @@ final class TomSecretsService
       signer: await trust.approverKey(),
       serverSlot: TomSecretsSlotPublicKey.fromBase64(slotText),
       written: now,
+      realm: realmUid,
     );
     try {
       await _serial(
@@ -6505,6 +6586,7 @@ final class TomSecretsService
         host: config.host,
         secret: slot,
         trusted: [for (final a in trust.approvers) a.approverKey],
+        realm: realmUid,
       );
     } on TomSecretsHostKeysException catch (e) {
       throw TomSecretsServerModeException(
@@ -7371,7 +7453,7 @@ final class TomSecretsService
       }
     }
     if (approver) {
-      statement = await trust.rotateApproverKey(now: now);
+      statement = await trust.rotateApproverKey(now: now, realm: realmUid);
       resigned = await approvals.resignAfterRotation(statement);
       _pendingStatement = statement;
       resigned += await _resignServerFiles(serverFiles, statement);
@@ -7425,6 +7507,7 @@ final class TomSecretsService
                 await key.signObject(
                   kind.label,
                   {...object}..remove('signatures'),
+                  realm: realmUid,
                 ),
               );
               here++;
@@ -7514,6 +7597,7 @@ final class TomSecretsService
                 'mlKem768': base64.encode(link.mlKem768),
               },
           ],
+          realm: realmUid,
         );
         if (sendStatement) _statementDelivered.add(host.host);
         if (!host.linkKeyDelivered) {
@@ -8713,6 +8797,8 @@ final class TomSecretsService
       linkId: relay == null ? null : tomSecretsNewLinkId(),
       serviceKey: base64.encode(identityKey),
       slotKey: (await trust.slotKey()).publicKey.toBase64(),
+      // The realm the new device pairs into (protocol.md 6.15, 9.8).
+      realm: trust.realm,
     );
   }
 
@@ -8938,6 +9024,7 @@ final class TomSecretsService
         approver: trust.device,
         key: await trust.approverKey(),
         by: TomSecretsDeviceChangeBy.masterPassword,
+        realm: realmUid,
       );
       await _applyDeviceChange(signed);
       return (changeId: changeId, done: true, approvers: const <String>[]);
@@ -9123,6 +9210,7 @@ final class TomSecretsService
     final profile = await tomSecretsRecordedSecurityProfile(
       device,
       TomSecretsDeviceRecords(primary.file).list(),
+      realm: realmUid,
     );
     return TomSecretsCompromiseReport(
       device: device,
@@ -9897,6 +9985,7 @@ final class TomSecretsService
         published: now,
         signer: await trust.approverKey(),
         readers: readers.keys,
+        realm: realmUid,
       );
       await _serial(() => _vaults.writeBesidePrimary(path, bytes));
       _waitingPublished = true;
@@ -10071,6 +10160,7 @@ final class TomSecretsService
           mail.waiting!,
           host: h,
           hostKey: hostKey,
+          realm: realmUid,
         );
         final had = _mailboxWaiting[h];
         // An older list sent before does not replace a newer one.
@@ -10198,6 +10288,7 @@ final class TomSecretsService
         host: watched,
         secret: pair,
         hostKey: TomSecretsApproverPublicKey.fromJson(hostKey),
+        realm: realmUid,
       );
     } on TomSecretsWaitingException catch (e) {
       throw TomSecretsSaveException('denied', e.message, reason: e.reason);
@@ -10580,6 +10671,7 @@ final class TomSecretsService
     final verified = await tomSecretsRecordedSecurityProfile(
       host,
       TomSecretsDeviceRecords(primary.file).list(),
+      realm: realmUid,
     );
     return (verified?.profile.isDevelopment ?? false)
         ? tomSecretsAuditLagDevelopment
@@ -14935,6 +15027,7 @@ final class _AdminSession {
                       (await tomSecretsRecordedSecurityProfile(
                         d.device,
                         devices,
+                        realm: service.realmUid,
                       ))?.profile.id ??
                       'production',
                 },

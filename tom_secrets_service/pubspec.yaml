@@ -3,7 +3,7 @@ description: >-
   The secrets service of the Tom Secrets Manager: a background process that
   holds one user's unlocked vaults and answers local clients, the manager
   app and tsm.
-version: 0.103.0
+version: 0.104.0
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
@@ -21,7 +21,7 @@ false_secrets:
 dependencies:
   # Vaults, stores, resolution, the vault cycle (the only way into KDBX goes
   # through the core and tom_kdbx_store).
-  tom_secrets_core: ^0.6.13
+  tom_secrets_core: ^0.6.14
   # Frames, the strict JSON, discovery and the reference grammar: one
   # implementation for the clients and the service (repository guideline).
   tom_secrets_client: ^0.4.0
@@ -38,7 +38,7 @@ dependencies:
   # Secrets held masked and read as bytes zeroed after use (memory hygiene).
   tom_crypto: ^1.5.0
   # The approval and admin links' Noise KK, link keys and channels.
-  tom_secure_link: ^0.2.0
+  tom_secure_link: ^0.2.2
   # HMAC-SHA256 of the admin challenge.
   crypto: ^3.0.6
   # XChaCha20-Poly1305 of the audit log's records.

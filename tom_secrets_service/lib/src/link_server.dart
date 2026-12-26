@@ -78,6 +78,7 @@ final class TomSecretsLinkServer {
           previousMe: previousMe,
           approvers: approvers,
           host: host,
+          realm: trust.realm,
         );
         approvals.addLinkSession(session, linkKey: me.publicKey);
       } on Object catch (e) {

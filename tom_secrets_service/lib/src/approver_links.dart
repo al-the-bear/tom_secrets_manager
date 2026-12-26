@@ -393,6 +393,7 @@ final class TomSecretsApproverLinks {
           approver: trust.device,
           key: await trust.approverKey(),
           by: TomSecretsDeviceChangeBy.device,
+          realm: trust.realm,
         ),
     });
   }
@@ -521,6 +522,7 @@ final class _HostLink {
         me: await trust.linkKeyFor(host, now: _service.now),
         hostKey: hostKey,
         device: trust.device,
+        realm: trust.realm,
       ).timeout(links.timeout);
       if (_stopped) {
         await s.close();

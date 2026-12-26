@@ -146,6 +146,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
               TomSecretsService._hostKeysSeen(tomSecretsGroupHost(group)),
             ) ??
             0,
+        realm: realmUid,
       );
       await _device?.seeVersions({
         TomSecretsService._hostKeysSeen(tomSecretsGroupHost(group)):
@@ -201,6 +202,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
         writer: trust.device,
         signer: await trust.approverKey(),
         written: now,
+        realm: realmUid,
       );
       try {
         await _serial(
@@ -676,6 +678,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
       writer: trust.device,
       signer: await trust.approverKey(),
       written: now,
+      realm: realmUid,
     );
     try {
       await _serial(
@@ -914,6 +917,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
       readToken: readToken,
       store: record.store,
       writable: !record.readOnly,
+      // The realm whose approvers run the group (protocol.md 6.15).
+      realmUid: realmUid,
     );
   }
 
@@ -1091,6 +1096,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return TomSecretsEnrollPolicy.verify(
       json,
       trusted: await _keyFileSigners(),
+      realm: realmUid,
     );
   }
 
@@ -1156,6 +1162,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
         staleAfter: staleAfter is int
             ? Duration(seconds: staleAfter)
             : TomSecretsEnrollPolicy.defaultStaleAfter,
+        realm: realmUid,
       );
     }
     // Sealed state for the group's members (protocol.md 6.31): offered
