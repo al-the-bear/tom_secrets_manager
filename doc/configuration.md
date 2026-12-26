@@ -1104,6 +1104,7 @@ Kept by the mobile app in its preferences.
 | `mobile.device` | set at setup | — | this device's name |
 | `mobile.tokenExpires` | — | JSON of `owner/repo` to date | the GitHub tokens' expiry, for the reminder two weeks ahead |
 | `mobile.vaultVersions` | — | JSON of locator to version | the highest version seen of each vault (protocol.md 6.8): no older file is taken as current |
+| `mobile.realms` | — | JSON `[{name}]` | **[D]** the phone's further realms (protocol.md 6.15), in the order they were added; each keeps its own preferences under `mobile.realm.<name>.` and its keychain items under `tsm.realm.<name>.` |
 | `mobile.headBook` | — | JSON | **[D]** what the phone knows of the tsm server realms' head logs (protocol.md 6.21): the tree heads verified, the heads seen, the split views found; no secret |
 
 A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
