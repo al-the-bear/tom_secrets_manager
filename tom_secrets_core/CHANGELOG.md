@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.16
+
+- **[D]** A machine joining a realm on a tsm server by pairing waits (up
+  to two minutes) for the giving device to list it in the realm's device
+  lists before it reads the primary (protocol.md 9.8): the giver lists it
+  once the pairing completed on its side.
+
 ## 0.6.15
 
 - **[D]** Pairing into a realm (protocol.md 6.15, 9.8): the giving

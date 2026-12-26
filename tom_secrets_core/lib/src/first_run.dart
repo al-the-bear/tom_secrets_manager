@@ -1105,6 +1105,11 @@ final class _TsmPrimary extends _Primary {
   final TomSecretsServerRealm record;
   final String? reach;
 
+  /// How long the first run waits for the giving device to list this
+  /// machine in the realm's device lists, and how often it asks.
+  static const Duration listingWait = Duration(minutes: 2);
+  static const Duration listingPoll = Duration(seconds: 2);
+
   @override
   Future<void> checkAbsent() async {}
 
@@ -1120,15 +1125,31 @@ final class _TsmPrimary extends _Primary {
     final Uint8List stored;
     try {
       final seeds = base64.decode(record.realmKey);
-      final session = await store.open(
-        client: record.client,
-        realm: record.realm,
-        device: record.realmDevice,
-        key: await TomSecretsApproverKey.fromSeeds(
-          seeds.sublist(0, 32),
-          seeds.sublist(32),
-        ),
+      final key = await TomSecretsApproverKey.fromSeeds(
+        seeds.sublist(0, 32),
+        seeds.sublist(32),
       );
+      // The giving device lists this machine's store keys once the pairing
+      // completed on its side (protocol.md 9.8): until then the server
+      // answers not_listed, and the first run waits for the listing.
+      final until = DateTime.now().add(listingWait);
+      TomSecretsStoreClientSession session;
+      while (true) {
+        try {
+          session = await store.open(
+            client: record.client,
+            realm: record.realm,
+            device: record.realmDevice,
+            key: key,
+          );
+          break;
+        } on TomSecretsStoreClientException catch (e) {
+          if (e.reason != 'not_listed' || DateTime.now().isAfter(until)) {
+            rethrow;
+          }
+          await Future<void>.delayed(listingPoll);
+        }
+      }
       final heads = await store.heads(session, vaults: [vault.path]);
       final blob = heads[vault.path]?['blob'];
       if (blob is! String) {
