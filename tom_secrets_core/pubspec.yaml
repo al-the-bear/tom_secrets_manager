@@ -24,7 +24,7 @@ dependencies:
   tom_core_sync: ^0.1.0
   # The reference grammar, one implementation for the clients, the core and
   # the service (repository guideline).
-  tom_secrets_client: ^0.3.0
+  tom_secrets_client: ^0.4.0
   # The shared configuration tsm.config.
   yaml: ^3.1.0
   # 1Password's 1PUX export (a ZIP) read in memory, without extracting it.
@@ -60,8 +60,7 @@ dependencies:
   tom_core_kernel: ^1.20.0
   # The age format and the member keys, without the vault format (shared
   # with the relay server, which must not reach KDBX).
-  tom_secrets_age:
-    path: ../tom_secrets_age
+  tom_secrets_age: ^0.5.4
   # The `.tsmx` key-slot envelope, the signed objects, SPAKE2 and the
   # Noise channels of pairing, the approval link and the admin link.
   tom_secure_link: ^0.2.1

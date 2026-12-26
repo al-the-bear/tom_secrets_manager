@@ -273,7 +273,7 @@ final class TomSecretsResolver {
   }) {
     final TomSecretReference parsed;
     try {
-      parsed = TomSecretReference.parse(reference);
+      parsed = TomSecretReference.parse(reference, realms: false);
     } on TomSecretsClientException catch (e) {
       throw TomSecretsResolveException(
         TomSecretsErrorKind.malformed,
@@ -343,7 +343,7 @@ final class TomSecretsResolver {
   }) {
     final TomSecretReference parsed;
     try {
-      parsed = TomSecretReference.parse(reference);
+      parsed = TomSecretReference.parse(reference, realms: false);
     } on TomSecretsClientException catch (e) {
       throw TomSecretsResolveException(
         TomSecretsErrorKind.malformed,

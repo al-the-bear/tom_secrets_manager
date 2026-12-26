@@ -31,7 +31,6 @@ const List<String> tomSecretsPromptDecisions = [
   'never',
 ];
 
-
 /// The request digest (9.5): what the waiting request is, from the
 /// identity's `kind`, `exe`, `interpreter`, `script`, `cwd`, `uid` and
 /// `args` (protocol.md 7.1) and the references in canonical form.
@@ -52,7 +51,8 @@ Uint8List tomSecretsRequestDigest(
     )
     ..add(
       tomLpList([
-        for (final ref in refs) TomSecretReference.parse(ref).canonical,
+        for (final ref in refs)
+          TomSecretReference.parse(ref, realms: false).canonical,
       ]),
     );
   return Uint8List.fromList(crypto.sha256.convert(data.toBytes()).bytes);

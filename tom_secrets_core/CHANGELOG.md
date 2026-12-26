@@ -2,6 +2,10 @@
 
 ## 0.6.13
 
+- Takes `tom_secrets_client` 0.4.0 and parses references without its
+  realm grammar (`realms: false`, protocol.md 4.8): the service does not
+  offer the feature `realms` yet, so a realm prefix stays `malformed` and
+  a `realm:` binding a dimension, as before.
 - **[D]** State versions (protocol.md 6.31, `state_version.dart`): the
   device settings container stamps its `state` fragment (container,
   trust) at each save and refuses one a newer service wrote; the store
