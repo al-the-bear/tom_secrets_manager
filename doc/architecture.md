@@ -640,6 +640,20 @@ flowchart LR
 - **The pairing mode.** `tomSecretsRunPairingMode` receives a pairing for
   `tsm pair`, which hands it a `TomSecretsPairingHandover`, so `tsm` links
   no core. Tests: `pairing_mode_test.dart`, `pairing_service_test.dart`.
+- **Realms.** A further realm of `bootstrap.yaml` (`realms:`,
+  `primaries:`, protocol.md 6.15) runs as an engine: a `TomSecretsService`
+  launched by the default realm's with `TomSecretsServiceConfig.forRealm`
+  (`realmEngine`, its own `TomSecretsBootstrap.forRealm` data directory,
+  `TomSecretsRealmKeychain` names, log, and the device's identity key),
+  which binds nothing. The default realm's client session routes a request
+  by its references' realm (`tomSecretsRealmOf`, `lib/src/realms.dart`) to
+  this client's relay session in the engine, whose frames are queued into
+  the client's connection (`TomSecretsConnection.sendFrame`); a `getMany`
+  across realms is collected per realm and merged. An admin request naming
+  a further realm goes to an admin session in the engine authenticated as
+  the admin is. An engine's events, prompts and approver checks go to the
+  default realm's subscribers with `realm` added; its lock follows the
+  default realm's. Test: `realms_test.dart`.
 - **Logs.** `TomSecretsLog` (`lib/src/log.dart`) is the operational log;
   `TomSecretsAuditLog` (`lib/src/audit.dart`) the encrypted audit log.
 - **Hardening.** `tomSecretsHardenProcess`, from `tom_secrets_client`'s

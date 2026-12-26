@@ -168,6 +168,17 @@ final class TomSecretsConnection {
     _tail = _tail.then((_) => _write(frame));
   }
 
+  /// Sends [frame], a frame another session encoded (a further realm's
+  /// answer, protocol.md 6.15), after the frames queued before it; [frame]
+  /// is this connection's from now on and zeroed once written.
+  void sendFrame(Uint8List frame) {
+    if (_closed) {
+      frame.fillRange(0, frame.length, 0);
+      return;
+    }
+    _tail = _tail.then((_) => _write(frame));
+  }
+
   Future<void> _tail = Future<void>.value();
 
   Future<void> _write(Uint8List frame) async {

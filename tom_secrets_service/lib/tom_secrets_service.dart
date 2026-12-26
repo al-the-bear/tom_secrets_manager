@@ -42,6 +42,7 @@ export 'src/invitation_mode.dart';
 export 'src/pairing_mode.dart';
 export 'src/peer_identity.dart';
 export 'src/rate_limits.dart';
+export 'src/realms.dart';
 export 'src/relay_links.dart';
 export 'src/remote_admin.dart';
 export 'src/sealed_state.dart';

@@ -60,6 +60,7 @@ import 'quick_unlock.dart';
 import 'relay_links.dart';
 import 'remote_admin.dart';
 import 'rate_limits.dart';
+import 'realms.dart';
 import 'sealed_state.dart';
 import 'secret_frame.dart';
 import 'service_keychain.dart' show tomSecretsFirstRunKeychainHandle;
@@ -75,7 +76,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.102.0';
+const String tomSecretsServiceVersion = '0.103.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -189,6 +190,8 @@ final class TomSecretsServiceConfig {
     this.inApp = false,
     this.serverModeIdentityFile = false,
     String? knownHostsFile,
+    this.realmEngine = false,
+    this.realmStartedAt,
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
@@ -198,6 +201,96 @@ final class TomSecretsServiceConfig {
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
        log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
        _keychain = keychain;
+
+  /// **[D]** Whether this service is a further realm's engine (protocol.md
+  /// 6.15): run inside the default realm's service, which owns the
+  /// endpoints, the runtime directory and the lock; it binds nothing and
+  /// is reached through the default realm's service.
+  final bool realmEngine;
+
+  /// **[D]** A further realm's engine: the start of the default realm's
+  /// service it runs inside (`TomSecretsService.startedAt`); null
+  /// otherwise.
+  final int? realmStartedAt;
+
+  /// **[D]** The configuration of a further realm's engine: [bootstrap]
+  /// its own (`TomSecretsBootstrap.forRealm`), [keychain] its own names,
+  /// [log] its own, [identityKey] the device's one identity key; no
+  /// endpoint, listener or agent of its own.
+  TomSecretsServiceConfig forRealm({
+    required TomSecretsBootstrap bootstrap,
+    required TomSecretStore? keychain,
+    required TomSecretsLog log,
+    required TomSecretsServiceIdentityKey identityKey,
+    required int startedAt,
+  }) => TomSecretsServiceConfig(
+    runtime: runtime,
+    bootstrap: bootstrap,
+    adminKey: adminKey,
+    opener: opener,
+    githubBaseUrl: githubBaseUrl,
+    githubWebUrl: githubWebUrl,
+    githubClient: githubClient,
+    stsEndpoint: stsEndpoint,
+    deriveClient: deriveClient,
+    workloadClient: workloadClient,
+    workloadEnvironment: workloadEnvironment,
+    auditTick: auditTick,
+    auditPushDelay: auditPushDelay,
+    auditRepoInterval: auditRepoInterval,
+    githubRemoteFor: githubRemoteFor,
+    githubReaderFor: githubReaderFor,
+    refreshTick: refreshTick,
+    enrollmentRetry: enrollmentRetry,
+    sealedStateInterval: sealedStateInterval,
+    clock: clock,
+    idleSource: idleSource,
+    localAddresses: localAddresses,
+    keychain: keychain,
+    policy: policy,
+    host: host,
+    lockCheckInterval: lockCheckInterval,
+    authDelay: authDelay,
+    remoteAdminLimits: remoteAdminLimits,
+    harden: harden,
+    serverHardening: serverHardening,
+    log: log,
+    peerMeasurer: peerMeasurer,
+    adminExecutables: adminExecutables,
+    browserHostExecutables: browserHostExecutables,
+    developmentBuild: developmentBuild,
+    helperExecutables: helperExecutables,
+    passkeyPluginExecutables: passkeyPluginExecutables,
+    groupClientSocket: null,
+    kubernetes: kubernetes,
+    csi: null,
+    gateway: null,
+    metricsListen: null,
+    podMeasurer: _podMeasurer,
+    lastUsedInterval: lastUsedInterval,
+    quickUnlockKdf: quickUnlockKdf,
+    approverLinkRetry: approverLinkRetry,
+    waitingRefresh: waitingRefresh,
+    waitingPublishDelay: waitingPublishDelay,
+    linkRelayFor: linkRelayFor,
+    rateLimits: rateLimits,
+    rateLimitClock: rateLimitClock,
+    sshAgent: false,
+    agentPipe: agentPipe,
+    identityStore: identityStore,
+    identityKey: identityKey,
+    codeSigning: codeSigning,
+    imageSignatures: imageSignatures,
+    stateVersions: stateVersions,
+    stateMigrations: stateMigrations,
+    versions: versions,
+    windowsSystem: windowsSystem,
+    inApp: false,
+    serverModeIdentityFile: serverModeIdentityFile,
+    knownHostsFile: knownHostsFile,
+    realmEngine: true,
+    realmStartedAt: startedAt,
+  );
 
   /// The runtime directory.
   final TomSecretsRuntime runtime;
@@ -614,6 +707,7 @@ const List<String> tomSecretsServiceFeatures = [
   'match',
   'propose',
   'passkey',
+  tomSecretsRealmsFeature,
 ];
 
 /// The size of a `getFile` chunk (protocol.md 2.5: at most 1 MiB less the
@@ -646,7 +740,10 @@ final class TomSecretsService
         TomSecretsRemoteAdminHost,
         TomSecretsGroupMemberHost,
         TomSecretsReleaseHost {
-  TomSecretsService._(this.config) : _adminKey = config.adminKey;
+  TomSecretsService._(this.config)
+    : _adminKey = config.adminKey,
+      startedAt =
+          config.realmStartedAt ?? DateTime.now().millisecondsSinceEpoch;
 
   /// **[D]** Server mode as a member of a server group (protocol.md 6.28):
   /// the group its key file names (`hosts/groups/<group>.tsmx`), else null.
@@ -700,11 +797,15 @@ final class TomSecretsService
       tightened = await _prepareDataDirectories(config.bootstrap);
     }
     final runtime = config.runtime;
-    await runtime.prepare();
-    if (config.inApp) {
-      await runtime.acquireInApp();
-    } else {
-      await runtime.acquire();
+    // A further realm's engine runs inside the default realm's service,
+    // which holds the runtime directory (protocol.md 6.15).
+    if (!config.realmEngine) {
+      await runtime.prepare();
+      if (config.inApp) {
+        await runtime.acquireInApp();
+      } else {
+        await runtime.acquire();
+      }
     }
     try {
       // Its state versions (protocol.md 6.31), before anything reads the
@@ -735,13 +836,20 @@ final class TomSecretsService
       } on Object catch (e) {
         config.log.error('github_app_unreadable', e);
       }
-      if (!config.inApp) {
+      // The further realms (protocol.md 6.15): an engine each, before the
+      // endpoints open, so a client finds every realm there.
+      if (!config.realmEngine) await service._launchRealmEngines();
+      if (!config.inApp && !config.realmEngine) {
         await runtime.removeStaleEndpoints();
         await service._bind();
         await service._startRemoteAdmin();
       }
     } on Object catch (e) {
       config.log.error('start_failed', e);
+      for (final engine in service._realmEngines.values) {
+        await engine.stop();
+      }
+      service._realmEngines.clear();
       await service._closeServers();
       await service._operationsServer?.close();
       service._operationsServer = null;
@@ -752,7 +860,12 @@ final class TomSecretsService
       'version': tomSecretsServiceVersion,
       'pid': pid,
       'platform': Platform.operatingSystem,
-      'transport': config.inApp ? 'in-app' : runtime.transport.name,
+      'transport': config.realmEngine
+          ? 'realm'
+          : config.inApp
+          ? 'in-app'
+          : runtime.transport.name,
+      'realm': config.bootstrap.realm,
       'host': config.host,
       // The OS keychain it writes (Windows, Linux): the user's own, or a
       // test's or scratch installation's name of its own (tsm_do16b).
@@ -833,7 +946,10 @@ final class TomSecretsService
   final TomSecretsServiceConfig config;
 
   /// The start time, milliseconds since the epoch.
-  final int startedAt = DateTime.now().millisecondsSinceEpoch;
+  ///
+  /// A further realm's engine takes its default realm's (protocol.md
+  /// 6.15): what an admin seals is bound to the start it was told.
+  final int startedAt;
 
   late TomSecretsServiceIdentityKey _identityKey;
 
@@ -1594,6 +1710,80 @@ final class TomSecretsService
     now: config.rateLimitClock,
   );
   final Set<_AdminSession> _admins = {};
+
+  /// **[D]** The further realms' engines by local name (protocol.md 6.15),
+  /// while running; empty on a device with one primary and in an engine.
+  final Map<String, TomSecretsService> _realmEngines = {};
+
+  /// **[D]** The default realm's service this engine runs inside, or null
+  /// (the default realm's service itself).
+  TomSecretsService? _realmHost;
+
+  /// **[D]** This service's realm's local name (protocol.md 6.15).
+  String get realmName => config.bootstrap.realm;
+
+  /// **[D]** The further realms' engines by local name.
+  Map<String, TomSecretsService> get realmEngines =>
+      Map.unmodifiable(_realmEngines);
+
+  /// **[D]** The service of the realm [name]: this one for its own realm,
+  /// an engine for a further realm, null for a realm the device does not
+  /// hold.
+  TomSecretsService? realmService(String name) =>
+      name == realmName ? this : _realmEngines[name];
+
+  /// **[D]** Starts an engine for every further realm of the bootstrap
+  /// (protocol.md 6.15): its own data directory, keychain names and log,
+  /// the device's identity key; it binds nothing.
+  Future<void> _launchRealmEngines() async {
+    for (final entry in config.bootstrap.realms) {
+      final bootstrap = config.bootstrap.forRealm(entry);
+      final keychain = config._keychain;
+      final engine = await TomSecretsService.launch(
+        config.forRealm(
+          bootstrap: bootstrap,
+          keychain: keychain == null
+              ? null
+              : TomSecretsRealmKeychain(keychain, entry.name),
+          log: TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel),
+          identityKey: _identityKey,
+          startedAt: startedAt,
+        ),
+      );
+      engine._realmHost = this;
+      _realmEngines[entry.name] = engine;
+      log.info('realm_engine', {
+        'realm': entry.name,
+        'serverMode': bootstrap.serverMode,
+      });
+    }
+  }
+
+  /// **[D]** The realms of this device (`realm.list`, `status.realms`):
+  /// each with its kind, locator, whether it is the default and locked.
+  List<Map<String, Object?>> realmsReport() => [
+    for (final service in [this, ..._realmEngines.values])
+      {
+        'name': service.realmName,
+        'kind': service._realmKind,
+        'locator': service.serverMode
+            ? (service.config.bootstrap.hostKeys ?? '')
+            : service._primaryLocator,
+        'default': identical(service, this),
+        'locked': service.isLocked,
+        'primary': service.config.bootstrap.primary ?? '',
+        if (service.serverMode) 'serverMode': true,
+      },
+  ];
+
+  String get _realmKind {
+    final locator = serverMode
+        ? (config.bootstrap.hostKeys ?? '')
+        : _primaryLocator;
+    final colon = locator.indexOf(':');
+    return colon < 0 ? 'file' : locator.substring(0, colon);
+  }
+
   int _authFailures = 0;
 
   /// The logins a browser prompt allowed `once` (protocol.md 5.5): by the
@@ -2302,6 +2492,7 @@ final class TomSecretsService
   /// lock, or an in-app service's lock.
   Future<void> _releaseRuntime() async {
     final runtime = config.runtime;
+    if (config.realmEngine) return;
     if (config.inApp) {
       await runtime.releaseInApp();
       return;
@@ -2482,7 +2673,11 @@ final class TomSecretsService
   @override
   bool askUnlock(TomSecretsIdentity identity) {
     if (!_hasSubscribers) return false;
-    _emit({'op': 'unlock_needed', 'identity': identity.toJson()});
+    _emit({
+      'op': 'unlock_needed',
+      'identity': identity.toJson(),
+      'realm': realmName,
+    });
     return true;
   }
 
@@ -2723,7 +2918,9 @@ final class TomSecretsService
   /// The timers of an unlocked service: the lock, the look at the other
   /// service, the refresh; then the unlock completes.
   void _startTimers() {
-    _lockTimer.start(settings.serviceLock);
+    // The lock modes hold for the device (protocol.md 6.15): the default
+    // realm's timer locks every realm.
+    if (!config.realmEngine) _lockTimer.start(settings.serviceLock);
     _deviceTimer = Timer.periodic(
       config.refreshTick,
       (_) => unawaited(_lookAtOtherService()),
@@ -4644,6 +4841,14 @@ final class TomSecretsService
   /// Locks: drops the vaults, the index, the device settings and every
   /// protected value the service holds; the admin key survives.
   Future<void> lock({String reason = 'admin'}) async {
+    // A lock locks every realm (protocol.md 6.15).
+    for (final engine in _realmEngines.values) {
+      try {
+        await engine.lock(reason: reason);
+      } on Object catch (e) {
+        log.error('realm_lock_failed', e, {'realm': engine.realmName});
+      }
+    }
     // "Lock completely" and a stop end the quick unlock; another lock keeps
     // it, unless the keys sealed are no longer the primary's (re-keyed).
     if (reason == 'completely' || reason == 'stop') {
@@ -4742,6 +4947,10 @@ final class TomSecretsService
     if (_stopping) return _done.future;
     _stopping = true;
     await lock(reason: 'stop');
+    for (final engine in [..._realmEngines.values]) {
+      await engine.stop();
+    }
+    _realmEngines.clear();
     await _remoteServer?.close();
     _remoteServer = null;
     await _closeServers();
@@ -4775,12 +4984,21 @@ final class TomSecretsService
     return !isLocked;
   }
 
-  bool get _hasSubscribers => _admins.any((a) => a.subscribed);
+  bool get _hasSubscribers =>
+      _realmHost?._hasSubscribers ?? _admins.any((a) => a.subscribed);
+
+  /// [event] of a further realm's engine, naming its realm (protocol.md
+  /// 6.15).
+  Map<String, Object?> _ofRealm(Map<String, Object?> event) => {
+    ...event,
+    'realm': realmName,
+  };
 
   /// Sends [event] to every subscribed manager app (not `tsm`); whether one
   /// got it (protocol.md 5.5 `propose`: with none attached the proposal is
   /// dropped).
   bool _emitToApps(Map<String, Object?> event) {
+    if (_realmHost case final host?) return host._emitToApps(_ofRealm(event));
     var sent = false;
     for (final a in _admins) {
       if (a.subscribed && a.isApp) {
@@ -4792,6 +5010,7 @@ final class TomSecretsService
   }
 
   void _emit(Map<String, Object?> event) {
+    if (_realmHost case final host?) return host._emit(_ofRealm(event));
     for (final a in _admins) {
       if (a.subscribed) a.connection.send(event);
     }
@@ -4818,7 +5037,7 @@ final class TomSecretsService
   /// service never listens.
   Future<void> _setRemoteAdmin(String? address) async {
     final state = _remoteState;
-    if (config.inApp || state == null) return;
+    if (config.inApp || config.realmEngine || state == null) return;
     if (state.listen != address) {
       state.listen = address;
       await state.save();
@@ -5009,6 +5228,10 @@ final class TomSecretsService
   /// The `statusReport` members.
   Map<String, Object?> statusReport() => {
     'locked': isLocked,
+    // [D] The realm reported and, from the default realm's service, every
+    // realm of the device (protocol.md 6.15).
+    'realm': realmName,
+    if (_realmHost == null) 'realms': realmsReport(),
     // The protocol's letters (DP-14): (a) never relock, (b) on idle, (c) on
     // idle or at the screen lock (part-os-unlock).
     'lockMode': switch (settings.serviceLock.mode) {
@@ -9510,7 +9733,7 @@ final class TomSecretsService
       // among them (the next unlock reads it before the settings).
       log.info('offline_cache_filled', {'files': await _fillOfflineCache()});
     }
-    _lockTimer.update(value.serviceLock);
+    if (!config.realmEngine) _lockTimer.update(value.serviceLock);
     if (old.remoteAdmin != value.remoteAdmin) {
       await _setRemoteAdmin(value.remoteAdmin);
     }
@@ -9538,7 +9761,9 @@ final class TomSecretsService
   }
 
   @override
-  bool get hasLocalApprover => _admins.any((a) => a.subscribed && a.isApprover);
+  bool get hasLocalApprover =>
+      _realmHost?.hasLocalApprover ??
+      _admins.any((a) => a.subscribed && a.isApprover);
 
   @override
   Future<bool> deliverToHost(String host, Map<String, Object?> message) =>
@@ -10480,6 +10705,9 @@ final class TomSecretsService
 
   @override
   void emitToApprovers(Map<String, Object?> event) {
+    if (_realmHost case final host?) {
+      return host.emitToApprovers(_ofRealm(event));
+    }
     for (final a in _admins) {
       if (a.subscribed && a.isApprover) a.connection.send(event);
     }
@@ -10807,14 +11035,37 @@ final class _ClientSession {
         () async => TomSecretsPeerMeasured(identity),
       );
 
+  /// **[D]** A session in the realm [service] (a further realm's engine,
+  /// or the default realm's service for its part of a request naming
+  /// several realms) for the client of [from] (protocol.md 6.15): its
+  /// identity, hello and client token taken over; nothing is sent before
+  /// its first request.
+  _ClientSession.relay(
+    TomSecretsService service,
+    TomSecretsByteChannel channel,
+    _ClientSession from,
+  ) : this._over(
+        service,
+        channel,
+        () async => TomSecretsPeerMeasured(from._identity!),
+        adopt: from,
+      );
+
   _ClientSession._over(
     this.service,
     TomSecretsByteChannel channel,
-    Future<TomSecretsPeerMeasurement> Function() measure,
-  ) {
+    Future<TomSecretsPeerMeasurement> Function() measure, {
+    _ClientSession? adopt,
+  }) : _relayed = adopt != null {
+    if (adopt != null) {
+      _greeted = true;
+      _features = adopt._features;
+      _client = adopt._client;
+      _clientTokenHash = adopt._clientTokenHash;
+    }
     // Measured once, when accepted (part-protocol); messages wait for it,
     // in the order they came.
-    final measured = _measure(measure());
+    final measured = _ready = _measure(measure());
     connection = TomSecretsConnection.channel(
       channel,
       onMessage: (m) => measured.then((ok) {
@@ -10829,10 +11080,37 @@ final class _ClientSession {
         service._clients.remove(this);
         final key = _admitted;
         if (key != null) service._rateLimits.release(key);
+        for (final relay in _relays.values) {
+          unawaited(relay.connection.close());
+        }
+        _relays.clear();
+        for (final done in _finished.values) {
+          if (!done.isCompleted) done.complete();
+        }
+        _finished.clear();
       },
     )..onSend = _answering;
     service._clients.add(this);
   }
+
+  /// **[D]** Whether this session serves a client of another session (a
+  /// realm's part of its requests, protocol.md 6.15): a refusal of the
+  /// client is told by that session, not here.
+  final bool _relayed;
+
+  /// **[D]** Whether the client was admitted.
+  late final Future<bool> _ready;
+
+  /// **[D]** The sessions of this client in the further realms it asked,
+  /// by realm.
+  final Map<String, _ClientSession> _relays = {};
+
+  /// **[D]** A relay session's requests still open, completed when
+  /// answered.
+  final Map<int, Completer<void>> _finished = {};
+
+  /// **[D]** The outcomes a relay session reported, for the metrics.
+  void Function(int id, String outcome)? _onFinished;
 
   /// **[D]** The outcome of each open request so far, for the metrics
   /// (protocol.md 6.32): `ok` once anything but an error answered it, an
@@ -10886,6 +11164,7 @@ final class _ClientSession {
         final key = _keyOf(identity);
         if (!service._rateLimits.admit(key)) {
           service.log.info('client_refused', {'reason': 'connections'});
+          if (_relayed) return false;
           connection.sendError(
             null,
             'rate_limited',
@@ -10917,6 +11196,7 @@ final class _ClientSession {
           'reason': reason,
           'detail': detail,
         });
+        if (_relayed) return false;
         // Answered at once and closed once its hello has come (or after 5
         // s): closed before that, the client's hello would meet a closed
         // socket and never read the answer.
@@ -11047,14 +11327,7 @@ final class _ClientSession {
       final Future<void> work = _stillThePeer(id).then(
         (ok) => !ok || !_browserExtensionAdmitted(id)
             ? null
-            : switch (op) {
-                'match' => _match(id, m),
-                'propose' => _propose(id, m),
-                'passkeys' => _passkeys(id, m),
-                'passkeyGet' => _passkeyGet(id, m),
-                'passkeyCreate' => _passkeyCreate(id, m),
-                _ => _request(id, op, m),
-              },
+            : _routed(id, op, m),
       );
       unawaited(
         work
@@ -11067,8 +11340,11 @@ final class _ClientSession {
               });
             })
             .whenComplete(() {
+              final outcome = _outcomes[id] ?? 'ok';
               _counted(id, op);
               _open.remove(id);
+              _onFinished?.call(id, outcome);
+              _finished.remove(id)?.complete();
             }),
       );
       return;
@@ -11079,6 +11355,184 @@ final class _ClientSession {
       'unknown op $op',
       {'op': op},
     );
+  }
+
+  /// Serves request [id] of [op] in this session's realm.
+  Future<void> _serve(int id, String op, Map<String, Object?> m) =>
+      switch (op) {
+        'match' => _match(id, m),
+        'propose' => _propose(id, m),
+        'passkeys' => _passkeys(id, m),
+        'passkeyGet' => _passkeyGet(id, m),
+        'passkeyCreate' => _passkeyCreate(id, m),
+        _ => _request(id, op, m),
+      };
+
+  /// **[D]** Serves request [id] of [op] in the realms its references name
+  /// (protocol.md 4.8, 6.15): a client that named the feature `realms`
+  /// reaches a further realm by a `<realm>:` prefix or a `realm:` binding;
+  /// every other request is the default realm's. A realm the device does
+  /// not hold is `not_found`, reason `realm`; a `getMany` naming several
+  /// realms is answered as one, each realm's part decided by that realm.
+  Future<void> _routed(int id, String op, Map<String, Object?> m) {
+    if (_relayed || !_features.contains(tomSecretsRealmsFeature)) {
+      return _serve(id, op, m);
+    }
+    final home = service.realmName;
+    if (op == 'get' || op == 'getFile') {
+      final ref = m['ref'];
+      if (ref is! String) return _serve(id, op, m);
+      final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
+      return _inRealm(id, op, {...m, 'ref': r.reference}, r.realm);
+    }
+    if (op == 'getMany') {
+      final refs = m['refs'];
+      if (refs is! List ||
+          refs.isEmpty ||
+          refs.length > 256 ||
+          refs.any((r) => r is! Map || r['ref'] is! String)) {
+        return _serve(id, op, m);
+      }
+      final parts = [
+        for (final r in refs)
+          () {
+            final item = (r as Map).cast<String, Object?>();
+            final at = tomSecretsRealmOf(
+              item['ref'] as String,
+              realms: true,
+              defaultRealm: home,
+            );
+            return (realm: at.realm, item: {...item, 'ref': at.reference});
+          }(),
+      ];
+      final realms = {for (final p in parts) p.realm};
+      if (realms.length == 1) {
+        return _inRealm(id, op, {
+          ...m,
+          'refs': [for (final p in parts) p.item],
+        }, realms.single);
+      }
+      return _acrossRealms(id, m, parts);
+    }
+    return _serve(id, op, m);
+  }
+
+  Map<String, Object?> _noRealm(String realm) => {
+    'op': 'error',
+    'kind': 'not_found',
+    'message': 'no realm $realm',
+    'details': {'reason': 'realm'},
+  };
+
+  /// **[D]** Serves request [id] in [realm]: here for this session's own,
+  /// through this client's session in a further realm's engine otherwise,
+  /// whose frames go to the client as they are.
+  Future<void> _inRealm(
+    int id,
+    String op,
+    Map<String, Object?> m,
+    String realm,
+  ) async {
+    final target = service.realmService(realm);
+    if (target == null) {
+      connection.send({..._noRealm(realm), 'id': id});
+      return;
+    }
+    if (identical(target, service)) return _serve(id, op, m);
+    final relay = _relays[realm] ??= _ClientSession.relay(
+      target,
+      _RelayByteChannel(connection),
+      this,
+    ).._onFinished = (rid, outcome) => _outcomes[rid] = outcome;
+    if (!await relay._ready) {
+      connection.sendError(id, 'denied', 'the client is refused', {
+        'reason': 'realm',
+      });
+      return;
+    }
+    final done = Completer<void>();
+    relay._finished[id] = done;
+    relay._message({...m, 'id': id});
+    if (!relay._open.contains(id)) {
+      relay._finished.remove(id);
+      return;
+    }
+    await done.future;
+  }
+
+  /// **[D]** A `getMany` naming several realms (protocol.md 6.15): each
+  /// realm's part decided in that realm, the results put back in the order
+  /// asked and sent as one answer. Unlike a request in one realm, its
+  /// values pass through this session decoded.
+  Future<void> _acrossRealms(
+    int id,
+    Map<String, Object?> m,
+    List<({String realm, Map<String, Object?> item})> parts,
+  ) async {
+    final results = List<Object?>.filled(parts.length, null);
+    final groups = <String, List<int>>{};
+    for (var i = 0; i < parts.length; i++) {
+      groups.putIfAbsent(parts[i].realm, () => []).add(i);
+    }
+    await Future.wait([
+      for (final MapEntry(key: realm, value: indices) in groups.entries)
+        () async {
+          final target = service.realmService(realm);
+          if (target == null) {
+            for (final i in indices) {
+              results[i] = _noRealm(realm);
+            }
+            return;
+          }
+          final answer = await _collect(target, id, {
+            ...m,
+            'id': id,
+            'refs': [for (final i in indices) parts[i].item],
+          });
+          final got = answer['op'] == 'values' ? answer['results'] : null;
+          for (var k = 0; k < indices.length; k++) {
+            results[indices[k]] = got is List && k < got.length
+                ? got[k]
+                : ({...answer}..remove('id'));
+          }
+        }(),
+    ]);
+    connection.send({'op': 'values', 'id': id, 'results': results});
+  }
+
+  /// **[D]** The answer of [request] in [target]'s realm for this client,
+  /// its progress passed on under [id].
+  Future<Map<String, Object?>> _collect(
+    TomSecretsService target,
+    int id,
+    Map<String, Object?> request,
+  ) async {
+    final answer = Completer<Map<String, Object?>>();
+    final session = _ClientSession.relay(
+      target,
+      _CollectingByteChannel((message) {
+        if (message['op'] == 'progress') {
+          connection.send({...message, 'id': id});
+        } else if (!answer.isCompleted) {
+          answer.complete(message);
+        }
+      }),
+      this,
+    );
+    try {
+      if (!await session._ready) {
+        return {
+          'op': 'error',
+          'kind': 'denied',
+          'message': 'the client is refused',
+          'details': {'reason': 'realm'},
+        };
+      }
+      session._message(request);
+      return await answer.future;
+    } finally {
+      unawaited(session.connection.close());
+    }
   }
 
   /// Whether the connection is still driven by the program measured at
@@ -11284,7 +11738,11 @@ final class _ClientSession {
       timeout = Duration(milliseconds: timeoutMs);
     }
     if (wait && service._hasSubscribers) {
-      service._emit({'op': 'unlock_needed', 'identity': _identity!.toJson()});
+      service._emit({
+        'op': 'unlock_needed',
+        'identity': _identity!.toJson(),
+        'realm': service.realmName,
+      });
       connection.send({'op': 'progress', 'id': id, 'pending': 'unlock'});
       if (await service.waitUnlocked(timeout)) return ready();
     }
@@ -12573,6 +13031,8 @@ final class _ClientSession {
         'value': TomSecretsSecretSlot.ofValue(value),
         'encoding': 'utf8',
         'entry': {
+          if (_features.contains(tomSecretsRealmsFeature))
+            'realm': service.realmName,
           'store': entry.store,
           'uuid': tomSecretsUuidHex(entry.entry.uuid),
           'source': storeStatus?.wireSource ?? 'github',
@@ -12664,6 +13124,8 @@ final class _ClientSession {
       'value': TomSecretsSecretSlot.ofValue(value),
       'encoding': value.isText ? 'utf8' : 'base64',
       'entry': {
+        if (_features.contains(tomSecretsRealmsFeature))
+          'realm': service.realmName,
         'store': entry.store,
         'uuid': tomSecretsUuidHex(entry.entry.uuid),
         'source': storeStatus?.wireSource ?? 'github',
@@ -12733,6 +13195,10 @@ final class _AdminSession {
       onMessage: (m) => unawaited(_message(m)),
       onClosed: () {
         service._admins.remove(this);
+        for (final session in _realmSessions.values) {
+          unawaited(session.connection.close());
+        }
+        _realmSessions.clear();
         _bundleKey?.fillRange(0, _bundleKey!.length, 0);
         _oneTime?.dispose();
         _oneTime = null;
@@ -12750,6 +13216,83 @@ final class _AdminSession {
       // the identity exchange (6.1) before it.
       'features': const [tomSecretsChunkedFeature, tomSecretsIdentityFeature],
     });
+  }
+
+  /// **[D]** A session in the further realm [service] (an engine) for the
+  /// admin of [from] (protocol.md 6.15): authenticated as [from] is, its
+  /// bundle key copied, its answers written into [from]'s connection.
+  _AdminSession.realm(this.service, _AdminSession from)
+    : remoteDevice = from.remoteDevice,
+      _remoteKey = from._remoteKey {
+    _identity = from._identity;
+    _measured = Future.value(
+      from._identity == null
+          ? const TomSecretsPeerRefused('realm')
+          : TomSecretsPeerMeasured(from._identity!),
+    );
+    authenticated = true;
+    claimed = from.claimed;
+    _usedAdminKey = from._usedAdminKey;
+    if (from._bundleKey case final key?) _bundleKey = Uint8List.fromList(key);
+    connection = TomSecretsConnection.channel(
+      _RelayByteChannel(from.connection),
+      onMessage: (_) {},
+      onClosed: () => _bundleKey?.fillRange(0, _bundleKey!.length, 0),
+    );
+    if (from.connection.chunked) connection.enableChunked();
+  }
+
+  /// **[D]** This admin's sessions in the further realms it addressed.
+  final Map<String, _AdminSession> _realmSessions = {};
+
+  /// **[D]** The admin requests that are the device's, whatever `realm`
+  /// they name (protocol.md 6.15): the lock locks every realm.
+  static const Set<String> _deviceOps = {
+    'subscribe',
+    'lock',
+    'stop',
+    'realm.list',
+  };
+
+  /// **[D]** The admin requests whose `realm` is a tsm server's realm id
+  /// (protocol.md 6.20), not a realm of this device: the default realm's.
+  static const Set<String> _serverRealmOps = {
+    'serverRealm.create',
+    'serverRealm.adopt',
+    'serverRealm.migrate',
+  };
+
+  /// **[D]** Answers request [id] in the realm its `realm` names, when that
+  /// is a further realm (through this admin's session in its engine); true
+  /// when it was answered so, false when it is this realm's.
+  Future<bool> _inRealm(int id, String op, Map<String, Object?> m) async {
+    final realm = m['realm'];
+    if (realm == null ||
+        _deviceOps.contains(op) ||
+        _serverRealmOps.contains(op) ||
+        op.startsWith('remote.')) {
+      return false;
+    }
+    if (realm is! String) {
+      connection.sendError(id, 'malformed', 'realm is a realm\'s name', {
+        'reason': 'realm',
+      });
+      return true;
+    }
+    final target = service.realmService(realm);
+    if (target == null) {
+      connection.sendError(id, 'not_found', 'no realm $realm', {
+        'reason': 'realm',
+      });
+      return true;
+    }
+    if (identical(target, service)) return false;
+    final session = _realmSessions[realm] ??= _AdminSession.realm(
+      target,
+      this,
+    );
+    await session._message({...m}..remove('realm'));
+    return true;
   }
 
   // The one-time key of this connection's identity exchange and the bytes
@@ -12914,6 +13457,8 @@ final class _AdminSession {
       return;
     }
     try {
+      // A further realm's request goes to its engine (protocol.md 6.15).
+      if (await _inRealm(id as int, op, m)) return;
       // What another service of this user wrote first (protocol.md 6.7):
       // a stat of the device container while nothing changed.
       try {
@@ -12922,7 +13467,7 @@ final class _AdminSession {
         service.log.error('device_take_up_failed', e);
       }
       final errors = connection.errorsSent;
-      await _request(id as int, op, m);
+      await _request(id, op, m);
       _auditAdmin(
         op,
         m,
@@ -15620,12 +16165,23 @@ final class _AdminSession {
           'id': id,
           ...service.statusReport(),
         });
+      case 'realm.list':
+        connection.send({
+          'op': 'realms',
+          'id': id,
+          'realms': service.realmsReport(),
+        });
       case 'subscribe':
         subscribed = true;
         connection.send({'op': 'ok', 'id': id});
         // A prompt that waits gets to an approver who attaches late.
         if (isApprover) {
-          for (final event in service.waitingPrompts) {
+          for (final event in [
+            ...service.waitingPrompts,
+            // [D] The further realms' prompts, naming their realm (6.15).
+            for (final engine in service._realmEngines.values)
+              for (final e in engine.waitingPrompts) engine._ofRealm(e),
+          ]) {
             connection.send(event);
           }
         }
@@ -17232,6 +17788,8 @@ final class TomSecretsPairsRotated {
 /// The admin requests a service in server mode answers (protocol.md 6.11);
 /// every other one needs the primary or a master password.
 const Set<String> _serverModeOps = {
+  // [D] The realms of the device (protocol.md 6.15).
+  'realm.list',
   // A sync controller is a group member in server mode (K-D).
   'sync.plan',
   // Sealed state is a group member's (protocol.md 6.31).
@@ -17360,6 +17918,72 @@ TomSecretsServerLayout _layoutArgument(
 
 /// **[D]** One side of an in-process byte channel: reads [input], writes
 /// into [output] (the CSI provider's session, K-B).
+/// **[D]** A further realm's client session writing into the client's own
+/// connection (protocol.md 6.15): each frame queued there as it is, after
+/// the frames before it; it reads nothing.
+final class _RelayByteChannel implements TomSecretsByteChannel {
+  _RelayByteChannel(this._to);
+
+  final TomSecretsConnection _to;
+  final StreamController<List<int>> _input = StreamController();
+
+  @override
+  Stream<List<int>> get input => _input.stream;
+
+  @override
+  void add(List<int> bytes) {
+    // A copy: the sender zeroes its frame once flushed; the client's
+    // connection zeroes the copy once written.
+    _to.sendFrame(Uint8List.fromList(bytes));
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void destroy() {
+    if (!_input.isClosed) unawaited(_input.close());
+  }
+}
+
+/// **[D]** A realm's part of a request naming several realms: every JSON
+/// frame decoded and handed to [onMessage]; it reads nothing.
+final class _CollectingByteChannel implements TomSecretsByteChannel {
+  _CollectingByteChannel(this.onMessage);
+
+  final void Function(Map<String, Object?> message) onMessage;
+  final TomSecretsFrameReader _reader = TomSecretsFrameReader(
+    maxPayload: tomSecretsMaxAnswerPayload,
+  );
+  final StreamController<List<int>> _input = StreamController();
+
+  @override
+  Stream<List<int>> get input => _input.stream;
+
+  @override
+  void add(List<int> bytes) {
+    final copy = Uint8List.fromList(bytes);
+    try {
+      for (final frame in _reader.add(copy)) {
+        if (frame.type == tomSecretsFrameJson) {
+          onMessage(tomSecretsDecodePayload(frame.payload));
+        }
+        frame.payload.fillRange(0, frame.payload.length, 0);
+      }
+    } finally {
+      copy.fillRange(0, copy.length, 0);
+    }
+  }
+
+  @override
+  Future<void> flush() async {}
+
+  @override
+  void destroy() {
+    if (!_input.isClosed) unawaited(_input.close());
+  }
+}
+
 final class _MemoryByteChannel implements TomSecretsByteChannel {
   _MemoryByteChannel(this.input, this.output);
 

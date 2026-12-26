@@ -2515,10 +2515,47 @@ of the server, end to end through `/v1/e2e` (`tom_secrets_relay` 0.18.0,
 and so are the realm's audit and the devices' subscriptions
 (`tom_secrets_relay` 0.21.0, `tom_secrets_age` 0.5.0, `tom_secrets_core`
 0.5.4, `tom_secrets_service` 0.79.0, `tom_secrets_client` 0.3.2, `tsm`
-0.2.70);
-realms on devices and the rest of the deployment and workload parts are
-specified and not built yet. It says
+0.2.70),
+and so are several realms on one device (`tom_secrets_service` 0.103.0,
+below); the realm uids in the signed bytes, the realm management requests
+and the rest of the deployment and workload parts are built as each
+section says. It says
 what the design protects against, so the code is held to it.
+
+### Realms on one device
+
+Each further realm runs as an engine of its own inside the service
+(protocol.md 6.15): its own data directory `<data>/realms/<name>/`, device
+settings container, trust material (approver key, slot key, approval-link
+keys), audit chain, security profile and keychain names
+(`tsm.realm.<name>.<handle>`). The realms share the process, the
+endpoints and the device's identity key, nothing else.
+
+- **Nothing crosses realms.** A reference is resolved only in the stores
+  of the realm it names, and decided only by that realm's grants. A grant,
+  approval record or key file signed in one realm is checked against that
+  realm's approvers: copied into another realm's primary it is signed by
+  keys that realm never recorded and does not count. Two realms holding
+  the same store and key names answer each its own.
+- **Unlocked one by one, locked together.** Each realm has its own master
+  password, its own unlock and its own quick unlock; a realm left locked
+  is not served while another is. The default realm's lock timer and every
+  lock (`lock`, the screen lock, "Lock completely", a stop) lock every
+  realm.
+- **The profile is per realm.** A development profile set by one realm's
+  approvers relaxes nothing in another realm.
+- **What crosses the process.** A request naming one realm is answered by
+  that realm's engine, its frames written from bytes into the client's
+  connection as for the default realm. A `getMany` naming several realms
+  is the exception: each realm's part is answered inside the service and
+  the values pass through the default realm's session decoded, as
+  strings the process cannot wipe, before the merged answer is written.
+  A program that wants each value wiped asks one realm per request.
+- **Not yet.** A realm made from now on is meant to carry a uid that goes
+  into the signed bytes of its objects and the approval link's prologue,
+  so one device's objects never verify in another realm even under the
+  same key (protocol.md 6.15); until then the separation rests on each
+  realm's own keys, which its engine makes apart from every other realm's.
 
 ### What the head log proves
 

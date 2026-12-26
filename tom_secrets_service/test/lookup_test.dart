@@ -124,8 +124,8 @@ void main() {
   }
 
   test(
-    'welcome offers binary, getFile, match, propose and passkey; getFile streams '
-    'an attachment in chunks with its name, size and sha256',
+    'welcome offers binary, getFile, match, propose, passkey and realms; '
+    'getFile streams an attachment in chunks with its name, size and sha256',
     () async {
       final service = await start();
       final raw = await RawClient.open(demo, transport);
@@ -136,6 +136,7 @@ void main() {
         'match',
         'propose',
         'passkey',
+        'realms',
       ]);
 
       final client = await TomSecretsClient.connect(

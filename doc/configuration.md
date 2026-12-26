@@ -78,6 +78,7 @@ way.
 | `state.json` | **[D]** the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
 | `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
+| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself; no `bootstrap.yaml`, identity key or endpoint of its own | the service's engine of that realm |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 | `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
 
@@ -241,6 +242,9 @@ value is a non-empty string, except `admin_executables`.
 | `log_level` | `info`, `debug` | `info` | the operational log's level |
 | `admin_executables` | list of paths | none | further executables that may administer the service |
 | `identity_key` | `store`, `file` | `store` | where the identity key's secret is kept: this platform's store (the macOS keychain, DPAPI on Windows; Linux has none) or the key file itself |
+| `realms` | list of `{name, primary \| host_keys, default?}` | none | further realms (protocol.md 6.15) |
+| `primaries` | list of `{name, locator}` | none | further realms by their primaries |
+| `default_realm` | realm name | `default` | the device's default realm |
 
 The device key modes: `keychain` refuses to start without a keychain;
 `vault` keeps the key in the primary's entry `@host:<host>/.tom-secrets/device`;
@@ -271,6 +275,36 @@ host: server1
 `tsm server switch` moves a server paired before server mode: it replaces
 `primary` with `host_keys` and removes `device_key`, keeping the other
 lines and the comments.
+
+**Realms.** A device may hold several primaries, each a realm with its own
+master password, stores, grants, approvals, audit and security profile
+(protocol.md 6.15). The realm of `primary:` is `default`. Further realms
+are listed under `realms:` or `primaries:` (in server mode `host_keys:`
+may be such a list of key files). A realm name is a lower-case letter,
+then lower-case letters, digits, `_` and `-`, at most 64 bytes, each named
+once. The realm of `primary:` stays the default while it is named, since
+its state is the data directory's own; without `primary:` the realm marked
+`default: true`, the one `default_realm:` names, or else the first is the
+default and its state is the data directory's.
+
+```yaml
+primary: github:example-org/vaults/primary.kdbx.tsmx
+realms:
+  - name: work
+    primary: github:acme/vault/primary.kdbx
+primaries:
+  - name: family
+    locator: file:/Users/me/vaults/family.kdbx
+```
+
+Every further realm keeps its state in `<data>/realms/<name>/`: its own
+device settings container (its `servedStores`, `servePrimary` and lock
+settings among them), trust material, audit log, state manifest and
+`service.log`, and its offline cache in `<cache_dir>/realms/<name>/`. Its
+keychain items are named `tsm.realm.<name>.<handle>`. The device's
+identity key is the default realm's, one per device. Unlock a realm with
+the admin request `unlock {realm, password}`; references name it with a
+prefix (`work:team/Api/Token`, `tsm --realm work`).
 
 ## Vault locators
 

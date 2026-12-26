@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.103.0
+
+- **[D]** Realms on a device (protocol.md 6.15): `bootstrap.yaml` names
+  further realms (`realms:` `{name, primary | host_keys, default?}`,
+  `primaries:` `{name, locator}`, `host_keys:` as such a list,
+  `default_realm:`); the realm of `primary:` is `default`. Each further
+  realm runs as an engine of its own (`TomSecretsServiceConfig.forRealm`):
+  its own data directory `<data>/realms/<name>/`, device settings, trust
+  material, grants, approvals, audit chain, security profile and keychain
+  names (`TomSecretsRealmKeychain`), the device's identity key; it binds
+  nothing.
+- A client that names the feature `realms` (now offered) reaches a realm
+  by a reference's prefix or `realm:` binding; a value names its realm
+  (`entry.realm`); a realm the device does not hold is `not_found`, reason
+  `realm`; a `getMany` across realms is decided per realm and answered as
+  one. Each realm is unlocked on its own (`unlock {realm, ...}`); a lock
+  locks every realm.
+- Admin requests take `realm` (the device's ones and `serverRealm.create`,
+  `.adopt`, `.migrate` excepted); `realm.list`; `status.realm` and, from
+  the default realm, `status.realms`; a further realm's events, prompts
+  and approver checks reach the default realm's subscribers with `realm`;
+  `unlock_needed` names its realm.
+
 ## 0.102.0
 
 - Takes `tom_secrets_client` 0.4.0 and `tom_secrets_core` 0.6.13 from

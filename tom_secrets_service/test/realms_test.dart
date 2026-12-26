@@ -1,0 +1,479 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// Realms on a device (protocol.md 6.15): the demo's primary is the realm
+/// `default`; a second primary, `work`, has the same store and key names
+/// (`primary/Db/Main`, `team/Api/Token`) with other values and its own
+/// master password, and runs as an engine of its own.
+///
+/// - The same names resolve in each realm on their own; an unknown realm
+///   is `not_found` (reason `realm`); a `getMany` across realms is answered
+///   as one, each realm deciding its part; a value names its realm.
+/// - Each realm is unlocked on its own; a locked realm is not served while
+///   the other is; a lock locks every realm.
+/// - A grant of one realm does not serve in the other; a grant copied from
+///   one realm's primary into the other's does not count there.
+/// - The security profile, the audit and the device settings are per
+///   realm; admin requests name the realm, events carry it.
+/// - A one-primary bootstrap is unchanged.
+///
+/// Demo data only.
+@TestOn('vm')
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+import 'package:tom_secrets_client/tom_secrets_client.dart';
+import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secrets_service/tom_secrets_service.dart';
+
+import 'support/setup.dart';
+
+const _workPassword = 'work-demo-pw';
+const _workTeamPassword = 'work-team-demo-pw';
+
+/// Adds the realm `work` to [demo]: its primary and its `team` vault in
+/// `<dir>/work/`, the same names as the default realm's, other values.
+Future<String> _addWorkRealm(Demo demo) async {
+  final dir = Directory('${demo.dir}/work')..createSync();
+  final team = tomSecretsNewVault(
+    Credentials(ProtectedValue.fromString(_workTeamPassword)),
+    'team',
+    argon2: testArgon2,
+  );
+  addDemoEntry(team, ['Api'], 'Token', 'work-api-token');
+  await File('${dir.path}/team.kdbx').writeAsBytes(await team.save());
+  final primary = tomSecretsNewVault(
+    Credentials(ProtectedValue.fromString(_workPassword)),
+    'primary',
+    argon2: testArgon2,
+  );
+  addDemoEntry(primary, ['Db'], 'Main', 'work-db-pw');
+  TomSecretsPrimaryVaults(primary).put(
+    TomSecretsVaultKeys(
+      name: 'team',
+      locator: 'file:${dir.path}/team.kdbx',
+      password: _workTeamPassword,
+    ),
+  );
+  final path = '${dir.path}/primary.kdbx';
+  await File(path).writeAsBytes(await primary.save());
+  demo.bootstrap = TomSecretsBootstrap(
+    primary: demo.bootstrap.primary,
+    dataDirectory: demo.bootstrap.dataDirectory,
+    deviceKey: demo.bootstrap.deviceKey,
+    realms: [TomSecretsRealmEntry(name: 'work', primary: 'file:$path')],
+  );
+  return path;
+}
+
+Matcher _fails(TomSecretsErrorKind kind, [String? reason]) => throwsA(
+  isA<TomSecretsClientException>()
+      .having((e) => e.kind, 'kind', kind)
+      .having((e) => e.reason, 'reason', reason ?? anything),
+);
+
+void main() {
+  final transport = Platform.isWindows
+      ? TomSecretsTransport.tcp
+      : TomSecretsTransport.unix;
+
+  late Demo demo;
+  late String workPrimary;
+  late TomSecretsService service;
+
+  setUp(() async {
+    demo = await Demo.create();
+    workPrimary = await _addWorkRealm(demo);
+  });
+
+  Future<TomSecretsAdminClient> admin() async {
+    final a = await TomSecretsAdminClient.connect(
+      demo.runtime(transport),
+      demo.adminKey,
+    );
+    addTearDown(a.close);
+    return a;
+  }
+
+  Future<TomSecretsClient> client() async {
+    final c = await TomSecretsClient.connect(
+      clientName: 'demo-realms',
+      environment: demo.clientEnvironment(),
+    );
+    addTearDown(c.close);
+    return c;
+  }
+
+  group('with every secret allowed', () {
+    late TomSecretsAdminClient a;
+
+    setUp(() async {
+      service = await demo.start(transport: transport);
+      a = await admin();
+    });
+
+    test('the realms: status and realm.list name both, the engine is its '
+        'own data directory; the client feature realms is offered', () async {
+      final realms = ((await a.request('realm.list'))['realms']! as List)
+          .cast<Map>();
+      expect([for (final r in realms) r['name']], ['default', 'work']);
+      expect(realms.first['default'], isTrue);
+      expect(realms.last['default'], isFalse);
+      expect(realms.last['locator'], 'file:$workPrimary');
+      expect(realms.last['kind'], 'file');
+      expect([for (final r in realms) r['locked']], [true, true]);
+      final status = await a.request('status');
+      expect(status['realm'], 'default');
+      expect((status['realms']! as List).length, 2);
+      final work = service.realmEngines['work']!;
+      expect(work.realmName, 'work');
+      expect(
+        work.config.bootstrap.dataDirectory,
+        '${demo.bootstrap.dataDirectory}${Platform.pathSeparator}realms'
+        '${Platform.pathSeparator}work',
+      );
+      final c = await client();
+      expect(c.welcome!.features, contains('realms'));
+    });
+
+    test('the same store and key names resolve in each realm on their own; '
+        'a value names its realm; an unknown realm is not_found', () async {
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      final c = await client();
+      final own = await c.get('primary/Db/Main');
+      expect(own.text, 'demo-db-pw');
+      expect(own.entry.realm, 'default');
+      final work = await c.get('work:primary/Db/Main');
+      expect(work.text, 'work-db-pw');
+      expect(work.entry.realm, 'work');
+      expect((await c.get('work:team/Api/Token')).text, 'work-api-token');
+      expect(
+        (await c.get('[realm:work]team/Api/Token')).text,
+        'work-api-token',
+      );
+      expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+      expect((await c.get('default:team/Api/Token')).text, 'demo-api-token');
+      await expectLater(
+        c.get('nowhere:team/Api/Token'),
+        _fails(TomSecretsErrorKind.notFound, 'realm'),
+      );
+      // One request across realms, each part decided by its realm.
+      final many = await c.getMany(const [
+        TomSecretRequest('work:team/Api/Token'),
+        TomSecretRequest('team/Api/Token'),
+        TomSecretRequest('work:primary/Db/Main'),
+      ]);
+      expect(
+        [for (final v in many) v.value!.text],
+        ['work-api-token', 'demo-api-token', 'work-db-pw'],
+      );
+      expect(
+        [for (final v in many) v.value!.entry.realm],
+        ['work', 'default', 'work'],
+      );
+    });
+
+    test('each realm is unlocked on its own: a locked realm is not served '
+        'while the other is; a lock locks every realm', () async {
+      await a.unlock(primaryPassword);
+      final c = await client();
+      expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+      await expectLater(
+        c.get('work:team/Api/Token', wait: false),
+        _fails(TomSecretsErrorKind.locked),
+      );
+      // The wrong password of the other realm opens nothing.
+      await expectLater(
+        a.request('unlock', {'realm': 'work', 'password': primaryPassword}),
+        throwsA(isA<TomSecretsAdminException>()),
+      );
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      expect((await c.get('work:team/Api/Token')).text, 'work-api-token');
+      expect(
+        [
+          for (final r in (await a.request('realm.list'))['realms']! as List)
+            (r as Map)['locked'],
+        ],
+        [false, false],
+      );
+      // The lock names a realm in vain: it locks every realm.
+      await a.request('lock', {'realm': 'work'});
+      expect(service.isLocked, isTrue);
+      expect(service.realmEngines['work']!.isLocked, isTrue);
+      await expectLater(
+        c.get('team/Api/Token', wait: false),
+        _fails(TomSecretsErrorKind.locked),
+      );
+      // Unlocking the other realm alone serves it alone.
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      expect((await c.get('work:team/Api/Token')).text, 'work-api-token');
+      await expectLater(
+        c.get('team/Api/Token', wait: false),
+        _fails(TomSecretsErrorKind.locked),
+      );
+    });
+
+    test('a request for a locked realm tells the subscribers which realm '
+        'waits; the unlock of that realm answers it', () async {
+      await a.unlock(primaryPassword);
+      await a.request('subscribe');
+      final needed = a.events.firstWhere((e) => e['op'] == 'unlock_needed');
+      final c = await client();
+      final answer = c.get('work:team/Api/Token');
+      expect((await needed)['realm'], 'work');
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      expect((await answer).text, 'work-api-token');
+    });
+
+    test('admin requests name the realm: status, the security profile and '
+        'the audit are per realm', () async {
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      final workStatus = await a.request('status', {'realm': 'work'});
+      expect(workStatus['realm'], 'work');
+      expect(workStatus.containsKey('realms'), isFalse);
+      await expectLater(
+        a.request('status', {'realm': 'nowhere'}),
+        throwsA(
+          isA<TomSecretsAdminException>()
+              .having((e) => e.kind, 'kind', 'not_found')
+              .having((e) => e.details['reason'], 'reason', 'realm'),
+        ),
+      );
+      // The profile of the realm work, set by its approver (this device).
+      final work = service.realmEngines['work']!;
+      await a.requestSealed(
+        'device.profile',
+        fields: {
+          'realm': 'work',
+          'device': work.trust.device,
+          'profile': 'dev-workstation',
+        },
+        sealed: {'password': utf8.encode(_workPassword)},
+      );
+      expect(work.securityProfile, TomSecretsSecurityProfile.devWorkstation);
+      expect(service.securityProfile, TomSecretsSecurityProfile.production);
+      expect(
+        ((await a.request('status'))['securityProfile']! as Map)['profile'],
+        'production',
+      );
+      expect(
+        ((await a.request('status', {'realm': 'work'}))['securityProfile']!
+            as Map)['profile'],
+        'dev-workstation',
+      );
+      // Each realm's audit its own: the profile change is work's alone,
+      // each realm records its own unlock.
+      List<Object?> outcomes(Map<String, Object?> answer) => [
+        for (final r in answer['records']! as List) (r as Map)['outcome'],
+      ];
+      final window = {
+        'from': DateTime.now()
+            .subtract(const Duration(hours: 1))
+            .toUtc()
+            .toIso8601String(),
+        'to': DateTime.now()
+            .add(const Duration(hours: 1))
+            .toUtc()
+            .toIso8601String(),
+      };
+      final workAudit = outcomes(
+        await a.request('audit.query', {...window, 'realm': 'work'}),
+      );
+      final ownAudit = outcomes(await a.request('audit.query', window));
+      expect(workAudit, containsAll(['unlock', 'security_profile']));
+      expect(ownAudit, contains('unlock'));
+      expect(ownAudit, isNot(contains('security_profile')));
+    });
+  });
+
+  group('with the approvals', () {
+    late TomSecretsAdminClient a;
+
+    setUp(() async {
+      service = await demo.start(transport: transport, policy: null);
+      a = await admin();
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      await a.request('subscribe');
+    });
+
+    Future<Map<String, Object?>> approve(
+      Future<Map<String, Object?>> needed, {
+      String? realm,
+    }) async {
+      final event = await needed;
+      await a.request('approve', {
+        'approvalId': event['approvalId'],
+        'decision': 'always',
+        'secret': 'ref',
+        'realm': ?realm,
+      });
+      return event;
+    }
+
+    test('a grant of one realm does not serve in the other; each realm '
+        'prompts for its own', () async {
+      final c = await client();
+      var needed = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+      final first = c.get('team/Api/Token');
+      final event = await approve(needed);
+      expect(event.containsKey('realm'), isFalse);
+      expect((await first).text, 'demo-api-token');
+      // Granted in the default realm: served again without a prompt.
+      expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+      // The same reference in the realm work asks its own approvers.
+      needed = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+      final other = c.get('work:team/Api/Token');
+      final workEvent = await approve(needed, realm: 'work');
+      expect(workEvent['realm'], 'work');
+      expect((await other).text, 'work-api-token');
+      // Each realm's grants are kept in its own primary.
+      Future<List<Map<String, Object?>>> grants(String? realm) async => [
+        for (final g
+            in (await a.request('grants.list', {'realm': ?realm}))['grants']!
+                as List)
+          (g as Map).cast<String, Object?>(),
+      ];
+      expect((await grants(null)).length, 1);
+      expect((await grants('work')).length, 1);
+      expect(
+        (await grants(null)).single['id'],
+        isNot((await grants('work')).single['id']),
+      );
+    });
+
+    test('a signed grant copied from one realm\'s primary into the other\'s '
+        'does not count there', () async {
+      final c = await client();
+      final needed = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+      final first = c.get('primary/Db/Main');
+      await approve(needed);
+      expect((await first).text, 'demo-db-pw');
+      await a.request('lock');
+      // The default realm's grants, as signed, into the work primary.
+      final from = await KdbxFormat().read(
+        await File(demo.primaryPath).readAsBytes(),
+        Credentials(ProtectedValue.fromString(primaryPassword)),
+      );
+      final to = await KdbxFormat().read(
+        await File(workPrimary).readAsBytes(),
+        Credentials(ProtectedValue.fromString(_workPassword)),
+      );
+      final source = TomSecretsGrantsGroup(from);
+      final target = TomSecretsGrantsGroup(to);
+      var copied = 0;
+      for (final host in source.hosts) {
+        for (final g in source.read(host, TomSecretsSignedKind.grant)) {
+          target.write(host, TomSecretsSignedKind.grant, g);
+          copied++;
+        }
+      }
+      expect(copied, 1);
+      await File(workPrimary).writeAsBytes(await to.save());
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      // Granted in the default realm: served there.
+      expect((await c.get('primary/Db/Main')).text, 'demo-db-pw');
+      // The copy in the realm work: its approvers never signed it.
+      final prompted = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+      final copiedAnswer = c.get('work:primary/Db/Main');
+      final event = await prompted;
+      expect(event['realm'], 'work');
+      await a.request('approve', {
+        'approvalId': event['approvalId'],
+        'decision': 'never',
+        'secret': 'ref',
+        'realm': 'work',
+      });
+      await expectLater(copiedAnswer, _fails(TomSecretsErrorKind.denied));
+    });
+  });
+
+  group('the bootstrap', () {
+    test('a one-primary bootstrap is the realm default alone', () {
+      final b = TomSecretsBootstrap.parse(
+        'primary: file:/v/primary.kdbx\n',
+        dataDirectory: '/d',
+      );
+      expect(b.realm, 'default');
+      expect(b.realms, isEmpty);
+      expect(b.primary, 'file:/v/primary.kdbx');
+    });
+
+    test('realms: and primaries: add realms; the realm of primary: is the '
+        'default', () {
+      final b = TomSecretsBootstrap.parse(
+        'primary: file:/v/primary.kdbx\n'
+        'realms:\n'
+        '  - name: work\n'
+        '    primary: github:acme/vault/primary.kdbx\n'
+        'primaries:\n'
+        '  - name: family\n'
+        '    locator: file:/v/family.kdbx\n',
+        dataDirectory: '/d',
+      );
+      expect(b.realm, 'default');
+      expect([for (final r in b.realms) r.name], ['work', 'family']);
+      expect(b.realms.first.primary, 'github:acme/vault/primary.kdbx');
+      final work = b.forRealm(b.realms.first);
+      expect(work.realm, 'work');
+      expect(work.primary, 'github:acme/vault/primary.kdbx');
+      final sep = Platform.pathSeparator;
+      expect(work.dataDirectory, '/d${sep}realms${sep}work');
+      expect(work.realms, isEmpty);
+    });
+
+    test('without primary: the realm marked default (or default_realm) is '
+        'the default; server key files as a list', () {
+      final b = TomSecretsBootstrap.parse(
+        'realms:\n'
+        '  - name: home\n'
+        '    primary: file:/v/home.kdbx\n'
+        '  - name: work\n'
+        '    primary: file:/v/work.kdbx\n'
+        '    default: true\n',
+        dataDirectory: '/d',
+      );
+      expect(b.realm, 'work');
+      expect(b.primary, 'file:/v/work.kdbx');
+      expect([for (final r in b.realms) r.name], ['home']);
+      final s = TomSecretsBootstrap.parse(
+        'host_keys:\n'
+        '  - name: ops\n'
+        '    locator: github:acme/control/hosts/a.tsmx\n'
+        '  - name: lab\n'
+        '    locator: github:lab/control/hosts/a.tsmx\n'
+        'default_realm: lab\n',
+        dataDirectory: '/d',
+      );
+      expect(s.realm, 'lab');
+      expect(s.serverMode, isTrue);
+      expect(s.hostKeys, 'github:lab/control/hosts/a.tsmx');
+      expect(s.realms.single.hostKeys, 'github:acme/control/hosts/a.tsmx');
+    });
+
+    test('refused: a name twice, a bad name, an unknown default, a default '
+        'other than the realm of primary:', () {
+      for (final yaml in [
+        'primary: file:/a\nrealms:\n  - name: default\n    primary: file:/b\n',
+        'primary: file:/a\nrealms:\n  - name: "a/b"\n    primary: file:/b\n',
+        'primary: file:/a\ndefault_realm: nowhere\n',
+        'primary: file:/a\nrealms:\n  - name: w\n    primary: file:/b\n'
+            'default_realm: w\n',
+        'realms:\n  - name: w\n',
+      ]) {
+        expect(
+          () => TomSecretsBootstrap.parse(yaml, dataDirectory: '/d'),
+          throwsFormatException,
+          reason: yaml,
+        );
+      }
+    });
+  });
+}

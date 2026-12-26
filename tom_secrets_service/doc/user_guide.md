@@ -22,6 +22,7 @@ tests, so they show what the service writes).
 - [Unlocking and the lock modes](#unlocking-and-the-lock-modes)
 - [The device settings](#the-device-settings)
 - [The vaults it serves](#the-vaults-it-serves)
+- [Several realms](#several-realms)
 - [Server mode](#server-mode)
 - [Its states](#its-states)
 - [The endpoints](#the-endpoints)
@@ -471,6 +472,40 @@ reminders' days, are in the configuration reference's
 `tsm status` shows each vault's state, where its copy comes from (`file`,
 `github`, `cache`) and how old it is.
 
+## Several realms
+
+One service may hold several primaries, each a **realm** with its own
+master password, vaults, grants, approvals, audit and security profile
+(protocol.md 6.15). The realm of `primary:` is `default`; further realms
+are listed in `bootstrap.yaml`:
+
+```yaml
+primary: github:example-org/vaults/primary.kdbx.tsmx
+realms:
+  - name: work
+    primary: github:acme/vault/primary.kdbx
+```
+
+- **Each realm is unlocked on its own:** the admin request
+  `unlock {realm: "work", password: ...}`. A realm left locked is not
+  served while the others are; a request for it waits for its unlock (the
+  app is told which realm, `unlock_needed` `realm`).
+- **A lock locks every realm,** whichever realm it names: the lock modes,
+  the screen lock and "Lock completely" are the device's.
+- **References name the realm:** `work:team/Api/Token`, or `tsm --realm
+  work get team/Api/Token`. An unqualified reference is the default
+  realm's; a realm the service does not hold is `not_found`, reason
+  `realm`. The same store and key names in two realms are two secrets.
+- **Grants and approvals are per realm.** A program granted in one realm
+  is asked again in another; a prompt names its realm.
+- **Admin requests name the realm** (`realm`, default the default realm):
+  `status {realm: "work"}` is that realm's state; the default realm's
+  `status` lists every realm (`realms`), as `realm.list` does.
+- **Its own state:** every further realm keeps its device settings, trust
+  material, audit log and log in `<data>/realms/<name>/` and its keychain
+  items as `tsm.realm.<name>.<handle>`; the identity key is the device's
+  one.
+
 ## Server mode
 
 A server can run without the primary vault: its `bootstrap.yaml` names its
@@ -736,6 +771,17 @@ $ tsm status --json
 {
   "op": "statusReport",
   "locked": false,
+  "realm": "default",
+  "realms": [
+    {
+      "name": "default",
+      "kind": "file",
+      "locator": "file:/home/demo/vaults/primary.kdbx",
+      "default": true,
+      "locked": false,
+      "primary": "file:/home/demo/vaults/primary.kdbx"
+    }
+  ],
   "lockMode": "b",
   "protocol": 1,
   "service": {
@@ -743,14 +789,15 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.102.0",
+    "service": "0.103.0",
     "protocol": 1,
     "features": [
       "binary",
       "getFile",
       "match",
       "propose",
-      "passkey"
+      "passkey",
+      "realms"
     ],
     "state": {
       "container": 1,
@@ -1068,7 +1115,7 @@ and client identities appear only with `log_level: debug` in
 <!-- transcript service-log -->
 ```text
 $ cat /home/demo/.local/share/tom-secrets-manager/service.log
-2026-11-24T09:00:00.000Z INFO start version=<version> pid=4242 platform=linux transport=unix host=demo-host
+2026-11-24T09:00:00.000Z INFO start version=<version> pid=4242 platform=linux transport=unix realm=default host=demo-host
 2026-11-24T09:00:00.000Z INFO admin_authed
 2026-11-24T09:00:00.000Z INFO unlock mode=primary stores=2 current=2 needsUnlock=0 unavailable=0
 2026-11-24T09:00:00.000Z INFO get outcome=value
