@@ -35,6 +35,7 @@ import 'identity.dart';
 import 'image_signatures.dart';
 import 'kubernetes.dart';
 import 'log.dart';
+import 'operations.dart' show TomSecretsServiceMetrics;
 import 'peer_identity.dart' show tomSecretsUserCanWrite;
 import 'settings_change.dart';
 
@@ -96,6 +97,9 @@ abstract interface class TomSecretsApprovalHost {
 
   /// The device settings (timeouts).
   TomSecretsDeviceSettings get settings;
+
+  /// **[D]** The metrics (protocol.md 6.32).
+  TomSecretsServiceMetrics get metrics;
 
   /// The device's trust material, while unlocked.
   TomSecretsTrust get trust;
@@ -1732,6 +1736,21 @@ final class TomSecretsApprovals
     if (audit == null) return;
     for (var i = 0; i < out.length; i++) {
       final d = out[i];
+      // The metrics (protocol.md 6.32): the outcome and what decided,
+      // never the reference.
+      service.metrics.approval(
+        switch (d) {
+          TomSecretsAccessAllowed() => 'allowed',
+          TomSecretsAccessDenied(:final kind, :final reason) =>
+            kind == 'denied' ? 'denied:$reason' : kind,
+        },
+        switch (d) {
+          TomSecretsAccessAllowed(approver: _?) => 'approver',
+          TomSecretsAccessAllowed(grantId: _?) ||
+          TomSecretsAccessDenied(grantId: _?) => 'grant',
+          _ => 'none',
+        },
+      );
       audit.add(
         TomSecretsAuditRecord(
           time: DateTime.now().toUtc(),

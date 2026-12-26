@@ -51,6 +51,7 @@ import 'kubernetes.dart';
 import 'link_client.dart';
 import 'link_server.dart';
 import 'lock_policy.dart';
+import 'operations.dart';
 import 'log.dart';
 import 'state_versions.dart';
 import 'logged_keychain.dart';
@@ -74,7 +75,7 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.101.0';
+const String tomSecretsServiceVersion = '0.102.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -165,6 +166,7 @@ final class TomSecretsServiceConfig {
     this.kubernetes,
     this.csi,
     this.gateway,
+    this.metricsListen,
     TomSecretsPeerMeasurer? podMeasurer,
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
@@ -379,6 +381,12 @@ final class TomSecretsServiceConfig {
   /// HTTPS address functions open sessions at with their platform identity;
   /// null: none.
   final TomSecretsGatewayConfig? gateway;
+
+  /// **[D]** The operations listener (protocol.md 6.32,
+  /// `TSM_METRICS_LISTEN`): plain HTTP serving `/health`, `/ready`,
+  /// `/v1/version` and `/metrics`; null: none (an in-app service never
+  /// listens).
+  final ({InternetAddress address, int port})? metricsListen;
 
   final TomSecretsPeerMeasurer? _podMeasurer;
 
@@ -735,6 +743,8 @@ final class TomSecretsService
     } on Object catch (e) {
       config.log.error('start_failed', e);
       await service._closeServers();
+      await service._operationsServer?.close();
+      service._operationsServer = null;
       await service._releaseRuntime();
       rethrow;
     }
@@ -1531,6 +1541,44 @@ final class TomSecretsService
   /// **[D]** The network gateway (L-B), when configured.
   TomSecretsGatewayServer? _gatewayServer;
 
+  /// **[D]** The operations listener (protocol.md 6.32); open until the
+  /// service stops, through a drain.
+  TomSecretsOperationsServer? _operationsServer;
+
+  /// The operations listener, or null.
+  TomSecretsOperationsServer? get operationsServer => _operationsServer;
+
+  /// The gateway's listener (L-B), or null.
+  TomSecretsGatewayServer? get gatewayServer => _gatewayServer;
+
+  /// **[D]** The service's metrics (protocol.md 6.32).
+  @override
+  late final TomSecretsServiceMetrics metrics = TomSecretsServiceMetrics(
+    unlocked: () => !isLocked,
+    keyFileAge: () => switch (_hostKeysCurrentAt) {
+      final at? when serverMode => now.difference(at),
+      _ => null,
+    },
+    version: tomSecretsServiceVersion,
+  );
+
+  /// Server mode: when the key file was last read or confirmed current.
+  DateTime? _hostKeysCurrentAt;
+
+  /// **[D]** Why the service does not serve (protocol.md 6.31, 6.32), or
+  /// null: `draining`, `locked`, in server mode `key_file:<state>` (its key
+  /// file not current) or `no_route` (no route for a waiting request).
+  String? get notReadyReason {
+    if (_draining || _stopping) return 'draining';
+    if (isLocked) return 'locked';
+    if (!serverMode) return null;
+    final state = _hostKeysState['state'];
+    if (state != 'current') return 'key_file:${state ?? 'unread'}';
+    final routes = controlStatus['routes'];
+    if (routes is List && routes.contains('no_route')) return 'no_route';
+    return null;
+  }
+
   /// The gateway's port, when it listens (for a test or a probe).
   int? get gatewayPort => _gatewayServer?.port;
 
@@ -1851,6 +1899,7 @@ final class TomSecretsService
       // The network gateway (L-B): asked for, so a start without it
       // refuses; it serves once the member's key file is read.
       _gatewayServer = await TomSecretsGatewayServer.bind(
+        operations: _OperationsHost(this),
         TomSecretsGateway(
           host: _GatewayHost(this),
           config: gateway,
@@ -1866,6 +1915,18 @@ final class TomSecretsService
         'address': gateway.address.address,
         'port': _gatewayServer!.port,
         'tls': _gatewayServer!.gateway.tls,
+      });
+    }
+    if (config.metricsListen case final listen? when !config.inApp) {
+      // Asked for, so a start without it refuses.
+      _operationsServer = await TomSecretsOperationsServer.bind(
+        listen.address,
+        listen.port,
+        _OperationsHost(this),
+      );
+      config.log.info('operations_listening', {
+        'address': _operationsServer!.address.address,
+        'port': _operationsServer!.port,
       });
     }
     if (config.groupClientSocket case final path?
@@ -3228,6 +3289,7 @@ final class TomSecretsService
         _hostKeysState = {..._hostKeysState, 'state': 'current'}
           ..remove('reason')
           ..remove('fetchedAt');
+        _hostKeysCurrentAt = now;
         return false;
       }
       final bytes = await _vaults.opener.read(locator);
@@ -3240,6 +3302,7 @@ final class TomSecretsService
         'version': _hostKeys!.version,
         'writer': ?_hostKeys!.writer,
       };
+      _hostKeysCurrentAt = now;
       if (_device != null && settings.offlineCache) {
         await _offlineCache.put(
           TomSecretsCachedVault(
@@ -4693,6 +4756,8 @@ final class TomSecretsService
       r.close();
     }
     _serverRelays.clear();
+    await _operationsServer?.close();
+    _operationsServer = null;
     await _releaseRuntime();
     log.info('stop');
     if (!_done.isCompleted) _done.complete();
@@ -4959,6 +5024,9 @@ final class TomSecretsService
       'state': tomSecretsStateStatus(manifest),
     // Server mode (protocol.md 6.11): the key file in place of a primary.
     'mode': serverMode ? 'server' : 'primary',
+    // Why it does not serve yet (protocol.md 6.31, 6.32): the rule of
+    // `tsm status --ready` and `/ready`.
+    'notReady': ?notReadyReason,
     // The security profile (protocol.md 6.12), read while unlocked.
     if (!isLocked) 'securityProfile': _profileReport,
     // This device's audit chain (protocol.md 7.7): how far it goes, is
@@ -9938,6 +10006,9 @@ final class TomSecretsService
   /// Adds [record] to the audit log, or keeps it until the log opens
   /// (while locked: a failed unlock); at most 1,000 are kept.
   void auditAdd(TomSecretsAuditRecord record) {
+    if (record.outcome.startsWith('enroll')) {
+      metrics.enrollment(record.outcome);
+    }
     final audit = _audit;
     if (audit != null) {
       audit.add(record);
@@ -10759,9 +10830,31 @@ final class _ClientSession {
         final key = _admitted;
         if (key != null) service._rateLimits.release(key);
       },
-    );
+    )..onSend = _answering;
     service._clients.add(this);
   }
+
+  /// **[D]** The outcome of each open request so far, for the metrics
+  /// (protocol.md 6.32): `ok` once anything but an error answered it, an
+  /// error's kind once one did (an error after progress wins).
+  final Map<int, String> _outcomes = {};
+
+  void _answering(Map<String, Object?> message) {
+    final id = message['id'];
+    if (id is! int || !_open.contains(id)) return;
+    if (message['op'] == 'error') {
+      // A second request under an open id is refused on its own.
+      final details = message['details'];
+      if (details is Map && details['reason'] == 'duplicate_id') return;
+      _outcomes[id] = '${message['kind']}';
+    } else {
+      _outcomes.putIfAbsent(id, () => 'ok');
+    }
+  }
+
+  /// Counts request [id] of [op] in the metrics, with its outcome.
+  void _counted(int id, String op) =>
+      service.metrics.request(op, _outcomes.remove(id) ?? 'ok');
 
   /// The identity key this connection counts under, once admitted.
   String? _admitted;
@@ -10941,6 +11034,7 @@ final class _ClientSession {
       final wait = service._rateLimits.take(_admitted!);
       if (wait != null) {
         _open.remove(id);
+        service.metrics.request(op, 'rate_limited');
         connection.sendError(id, 'rate_limited', 'too many requests', {
           'reason': 'requests',
           'retryAfterMs': wait.inMilliseconds < 1 ? 1 : wait.inMilliseconds,
@@ -10972,7 +11066,10 @@ final class _ClientSession {
                 'code': e.runtimeType.toString(),
               });
             })
-            .whenComplete(() => _open.remove(id)),
+            .whenComplete(() {
+              _counted(id, op);
+              _open.remove(id);
+            }),
       );
       return;
     }
@@ -17363,4 +17460,20 @@ final class _GatewayHost implements TomSecretsGatewayHost {
   @override
   void log(String event, Map<String, Object?> fields) =>
       _service.log.info(event, fields);
+}
+
+/// The operations endpoints' view of the service (protocol.md 6.32).
+final class _OperationsHost implements TomSecretsOperationsHost {
+  _OperationsHost(this.service);
+
+  final TomSecretsService service;
+
+  @override
+  String? get notReadyReason => service.notReadyReason;
+
+  @override
+  Map<String, Object?> get versionsReport => service.versionsReport;
+
+  @override
+  TomSecretsServiceMetrics? get metrics => service.metrics;
 }

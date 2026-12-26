@@ -34,6 +34,8 @@ import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart'
     show TomWorkloadReplayGuard;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
+import 'operations.dart';
+
 /// The paths of the gateway.
 abstract final class TomSecretsGatewayPaths {
   /// Opens a session.
@@ -47,14 +49,13 @@ abstract final class TomSecretsGatewayPaths {
 /// `gateway aws:<account>:<role>`, `gateway gcp:<project>:<email>`,
 /// `gateway azure:<tenant>:<objectId>`,
 /// `gateway k8s:<cluster>/<namespace>/<sa>`.
-bool tomSecretsIsGatewaySubject(String subject) =>
-    RegExp(
-      r'^gateway (aws:\d{12}:[\w+=,.@/-]+'
-      r'|gcp:[a-z][-a-z0-9]{4,28}[a-z0-9]:[^\s@]+@[^\s@]+'
-      r'|azure:[0-9a-f-]{36}:[0-9a-f-]{36}'
-      r'|k8s:[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?/'
-      r'[a-z0-9]([-.a-z0-9]*[a-z0-9])?)$',
-    ).hasMatch(subject);
+bool tomSecretsIsGatewaySubject(String subject) => RegExp(
+  r'^gateway (aws:\d{12}:[\w+=,.@/-]+'
+  r'|gcp:[a-z][-a-z0-9]{4,28}[a-z0-9]:[^\s@]+@[^\s@]+'
+  r'|azure:[0-9a-f-]{36}:[0-9a-f-]{36}'
+  r'|k8s:[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?/'
+  r'[a-z0-9]([-.a-z0-9]*[a-z0-9])?)$',
+).hasMatch(subject);
 
 /// The subject a verified platform identity [admission] maps to (protocol.md
 /// 6.30): `aws:<account>:<role>` (the role of an assumed-role ARN, else the
@@ -136,7 +137,10 @@ final class TomSecretsGatewayConfig {
     final address = InternetAddress.tryParse(
       host.startsWith('[') ? host.substring(1, host.length - 1) : host,
     );
-    if (colon < 0 || port == null || port < 0 || port > 65535 ||
+    if (colon < 0 ||
+        port == null ||
+        port < 0 ||
+        port > 65535 ||
         address == null) {
       throw FormatException('TSM_GATEWAY_LISTEN is host:port: $listen');
     }
@@ -207,10 +211,7 @@ final class TomSecretsGatewayRefusal implements Exception {
     'op': 'error',
     'kind': kind,
     'message': message,
-    'details': {
-      'reason': ?reason,
-      'retryAfterMs': ?retryAfter?.inMilliseconds,
-    },
+    'details': {'reason': ?reason, 'retryAfterMs': ?retryAfter?.inMilliseconds},
   };
 }
 
@@ -502,13 +503,22 @@ final class TomSecretsGatewayReplayGuard implements TomWorkloadReplayGuard {
 /// The gateway's HTTPS server: one TLS listener, HTTP/2 and HTTP/1.1 by
 /// ALPN, a JSON body in and out.
 final class TomSecretsGatewayServer {
-  TomSecretsGatewayServer._(this._socket, this.gateway, this._http);
+  TomSecretsGatewayServer._(
+    this._socket,
+    this.gateway,
+    this._http,
+    this.operations,
+  );
 
   final SecureServerSocket _socket;
   final HttpServer _http;
 
   /// The logic.
   final TomSecretsGateway gateway;
+
+  /// **[D]** What `/health`, `/ready` and `/v1/version` answer from
+  /// (protocol.md 6.32), or null: those paths are not served.
+  final TomSecretsOperationsHost? operations;
 
   /// The port bound.
   int get port => _socket.port;
@@ -518,8 +528,13 @@ final class TomSecretsGatewayServer {
 
   /// Binds [gateway]'s address with its certificate (a self-signed one when
   /// none is configured) and serves it; the certificate's hash is set on
-  /// [gateway].
-  static Future<TomSecretsGatewayServer> bind(TomSecretsGateway gateway) async {
+  /// [gateway]. With [operations] it answers `GET /health`, `/ready` and
+  /// `/v1/version` too (protocol.md 6.32; `/metrics` never: it is on the
+  /// operations listener).
+  static Future<TomSecretsGatewayServer> bind(
+    TomSecretsGateway gateway, {
+    TomSecretsOperationsHost? operations,
+  }) async {
     final config = gateway.config;
     var certificate = config.certificate;
     var key = config.privateKey;
@@ -540,12 +555,10 @@ final class TomSecretsGatewayServer {
     );
     final http1 = StreamController<Socket>();
     final http = HttpServer.listenOn(_SocketServer(http1.stream, socket));
-    final server = TomSecretsGatewayServer._(socket, gateway, http);
+    final server = TomSecretsGatewayServer._(socket, gateway, http, operations);
     http.listen(server._serveHttp1);
     socket.listen(
-      (s) => s.selectedProtocol == 'h2'
-          ? server._acceptHttp2(s)
-          : http1.add(s),
+      (s) => s.selectedProtocol == 'h2' ? server._acceptHttp2(s) : http1.add(s),
       onError: (Object _) {},
     );
     return server;
@@ -609,13 +622,31 @@ final class TomSecretsGatewayServer {
       gateway.host.log('gateway_error', {'error': '$e'});
       return (
         500,
-        const TomSecretsGatewayRefusal(500, 'internal', 'the gateway failed')
-            .toJson(),
+        const TomSecretsGatewayRefusal(
+          500,
+          'internal',
+          'the gateway failed',
+        ).toJson(),
       );
     }
   }
 
   Future<void> _serveHttp1(HttpRequest request) async {
+    if (await _operationsAnswer(request.method, request.uri.path)
+        case final op?) {
+      try {
+        request.response
+          ..statusCode = op.status
+          ..headers.set(HttpHeaders.contentTypeHeader, op.contentType);
+        if (request.method != 'HEAD') {
+          request.response.add(utf8.encode(op.body));
+        }
+        await request.response.close();
+      } on Object {
+        // The prober went away.
+      }
+      return;
+    }
     final body = BytesBuilder(copy: false);
     var size = 0;
     var tooLarge = false;
@@ -680,6 +711,22 @@ final class TomSecretsGatewayServer {
     } on Object {
       return;
     }
+    final method = headers[':method'] ?? '';
+    final path = Uri.parse(headers[':path'] ?? '/').path;
+    if (await _operationsAnswer(method, path) case final op?) {
+      try {
+        stream.sendHeaders([
+          Header.ascii(':status', '${op.status}'),
+          Header.ascii('content-type', op.contentType),
+        ], endStream: method == 'HEAD');
+        if (method != 'HEAD') {
+          stream.sendData(utf8.encode(op.body), endStream: true);
+        }
+      } on Object {
+        // The prober went away.
+      }
+      return;
+    }
     final (status, answer) = body.length > maxBody
         ? (
             413,
@@ -691,8 +738,8 @@ final class TomSecretsGatewayServer {
             ).toJson(),
           )
         : await _handle(
-            headers[':method'] ?? '',
-            Uri.parse(headers[':path'] ?? '/').path,
+            method,
+            path,
             headers['authorization'],
             body.takeBytes(),
             address,
@@ -707,6 +754,15 @@ final class TomSecretsGatewayServer {
     } on Object {
       // The function went away.
     }
+  }
+
+  Future<TomSecretsOperationsAnswer?> _operationsAnswer(
+    String method,
+    String path,
+  ) async {
+    final host = operations;
+    if (host == null || (method != 'GET' && method != 'HEAD')) return null;
+    return tomSecretsOperationsAnswer(host, method, path, withMetrics: false);
   }
 
   /// Stops listening; open requests finish.

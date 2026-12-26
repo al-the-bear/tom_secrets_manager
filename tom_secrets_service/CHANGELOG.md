@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.102.0
+
+- **[D]** Operations (protocol.md 6.32): `GET /health`, `/ready` and
+  `/v1/version` on the gateway's HTTPS listener (HTTP/1.1 and HTTP/2), and
+  with `/metrics` on the operations listener `TSM_METRICS_LISTEN`
+  (`host:port`, a bare port on loopback; off when unset; open through a
+  drain). `/ready` answers by `status.notReady` (new): `draining`,
+  `locked`, in server mode `key_file:<state>` or `no_route`. The metrics
+  (`TomSecretsServiceMetrics` over `tom_core_kernel`'s registry and
+  Prometheus text): requests by op and outcome, approvals by outcome,
+  reason and what decided, enrollments, the key file's age, unlocked, the
+  build; no secret, reference or program.
+
 ## 0.101.0
 
 - **[D]** The drain (protocol.md 6.31): on `SIGTERM` the service stops

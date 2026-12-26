@@ -530,7 +530,7 @@ packages:
     source: hosted
     version: "1.6.0"
   tom_core_kernel:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: tom_core_kernel
       sha256: "188160ac5257b4ccb950dff1d470639cf1626b390b22935e5c16db1852b33bfb"

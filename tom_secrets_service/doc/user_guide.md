@@ -29,6 +29,7 @@ tests, so they show what the service writes).
 - [The audit your approvers hold](#the-audit-your-approvers-hold)
 - [The approval link and relays](#the-approval-link-and-relays)
 - [Remote admin from the manager app](#remote-admin-from-the-manager-app)
+- [Health, readiness and metrics](#health-readiness-and-metrics)
 - [The logs](#the-logs)
 - [The identity key and the system install](#the-identity-key-and-the-system-install)
 - [Upgrading and moving it](#upgrading-and-moving-it)
@@ -742,7 +743,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.101.0",
+    "service": "0.102.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1007,6 +1008,53 @@ The service keeps its remote admin key and the paired devices in
 identity key. Each address may connect 10 times a minute and 60 times an
 hour; 5 failed handshakes within 10 minutes block it for an hour, then
 longer. `service.log` names every refusal (`remote_admin`).
+
+## Health, readiness and metrics
+
+For a load balancer, a probe or a monitoring system the service answers
+plain HTTP (protocol.md 6.32) on the address `TSM_METRICS_LISTEN` names
+(`host:port`; a bare port listens on loopback; unset, the default: no
+listener; the service in the manager app never listens):
+
+| Path | Answer |
+| --- | --- |
+| `GET /health` | `200 {"status":"alive"}` while the process runs |
+| `GET /ready` | `200 {"status":"ready"}`, else `503 {"status":"not_ready","reason":…}` |
+| `GET /v1/version` | `200 {"versions":{…}}`, as `status.versions` |
+| `GET /metrics` | the metrics in the Prometheus text format |
+
+`/ready` answers by the rule `tsm status --ready` answers by
+(`status.notReady`): `locked`; in server mode `key_file:<state>` while
+its key file is not read and current, or `no_route` when a read-only
+server has no way to put a waiting request in front of an approver (no
+approval link connected, no relay reachable); `draining` from a SIGTERM
+until it stops. The listener stays open through the drain, so a probe
+sees the service go not ready before it ends.
+
+The metrics are `tsm_service_requests_total` (client requests by `op`
+and `outcome`, `ok` or the error kind), `tsm_service_approvals_total`
+(access decisions by `outcome`, `reason` and `by`: `grant`, `approver`
+or `none`), `tsm_service_enrollments_total` (`outcome`, `reason`),
+`tsm_service_key_file_age_seconds` (server mode: since its key file was
+last read or confirmed current), `tsm_service_unlocked` (1 or 0) and
+`tsm_service_build_info` (`version`, `protocol`). No metric names a
+secret, a reference or a program.
+
+```text
+$ TSM_METRICS_LISTEN=9464 tsm start --unlock
+$ curl -s localhost:9464/ready
+{"status":"ready"}
+$ curl -s localhost:9464/metrics | grep requests
+# HELP tsm_service_requests_total Client requests answered, by op and outcome.
+# TYPE tsm_service_requests_total counter
+tsm_service_requests_total{op="get",outcome="ok"} 12
+tsm_service_requests_total{op="get",outcome="denied"} 1
+```
+
+A gateway (L-B) answers `/health`, `/ready` and `/v1/version` on its
+HTTPS listener too, never `/metrics`. The listener binds where it is told
+and asks for nothing: keep it on loopback, or let only the scrapers reach
+it (the Helm chart's `metrics.allowFrom`).
 
 ## The logs
 

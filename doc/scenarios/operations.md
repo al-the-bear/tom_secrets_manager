@@ -68,8 +68,8 @@ programs ride out the restart:
 ### The restart
 
 - **Retry, ready, drain** (`restart-retry`): Clients retry for their retry
-  window (10 s), readiness (tsm status --ready) after the unlock and the key
-  file's first read, a drain on SIGTERM.
+  window (10 s), readiness (tsm status --ready, or GET /ready) after the
+  unlock and the key file's first read, a drain on SIGTERM.
 
 ## Updating
 

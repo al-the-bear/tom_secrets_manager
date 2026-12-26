@@ -400,6 +400,8 @@ final class Demo {
     // Its CSI provider (K-B).
     TomSecretsCsiConfig? csi,
     TomSecretsGatewayConfig? gateway,
+    // The operations listener (protocol.md 6.32).
+    ({InternetAddress address, int port})? metricsListen,
     // How soon a member still enrolling fetches its key file again.
     Duration enrollmentRetry = const Duration(milliseconds: 200),
     // The state versions it runs as (protocol.md 6.31): an older or newer
@@ -475,6 +477,7 @@ final class Demo {
         kubernetes: kubernetes,
         csi: csi,
         gateway: gateway,
+        metricsListen: metricsListen,
         podMeasurer: podMeasurer,
       ),
     );

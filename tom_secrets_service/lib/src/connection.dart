@@ -125,6 +125,7 @@ final class TomSecretsConnection {
   /// buffer until it is written, so it cannot be wiped earlier.
   void send(Map<String, Object?> message) {
     if (_closed) return;
+    onSend?.call(message);
     final frame = tomSecretsSecretFrame(message);
     if (frame != null) {
       _tail = _tail.then((_) => _write(frame));
@@ -180,6 +181,10 @@ final class TomSecretsConnection {
       onFrameWritten?.call(frame);
     }
   }
+
+  /// Called with each message [send] sends, before it is framed (the
+  /// metrics read its op, id and error kind, never its values).
+  void Function(Map<String, Object?> message)? onSend;
 
   /// Called with each frame after it was written and zeroed (tests).
   void Function(Uint8List frame)? onFrameWritten;

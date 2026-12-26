@@ -92,6 +92,13 @@ TSM_GATEWAY_LISTEN=0.0.0.0:8443 TSM_GATEWAY_TRUST=/etc/tsm/gateway-trust.json \
   balancer serve one certificate from those two variables. A load balancer
   passes TCP through (an AWS internal NLB); it must not end TLS, since the
   function checks the certificate the member signed.
+- **Probes and monitoring:** `GET /health`, `/ready` and `/v1/version`
+  on the same HTTPS address (protocol.md 6.32), which a load balancer may
+  probe: `/ready` is `503` while the member is locked, its key file is not
+  current or it drains. `/metrics` (Prometheus text) is served only on the
+  operations listener, `TSM_METRICS_LISTEN` (loopback unless the address
+  says otherwise); see the operator's guide, [Health, readiness and
+  metrics][ops].
 - **Limits:** 100 sessions a minute per subject; 10 failed proofs a minute
   from one address block it for an hour; the calls as the client endpoint's
   token bucket. A replayed AWS proof (or GCP token) is refused; an Azure or
@@ -589,3 +596,5 @@ The entry fields and variables are in the
 `TSM_BUNDLE`, the cloud identities' variables); `tsm bundle` and `tsm sync`
 in the tsm guide:
 [tsm_user_guide.md](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md).
+
+[ops]: ../tom_secrets_service/doc/user_guide.md#health-readiness-and-metrics

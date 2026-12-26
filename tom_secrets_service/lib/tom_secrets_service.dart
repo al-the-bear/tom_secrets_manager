@@ -31,6 +31,7 @@ export 'src/key_expiry.dart';
 export 'src/csi_provider.dart';
 export 'src/gateway.dart';
 export 'src/kubernetes.dart';
+export 'src/operations.dart';
 export 'src/link_client.dart';
 export 'src/link_server.dart';
 export 'src/lock_policy.dart';

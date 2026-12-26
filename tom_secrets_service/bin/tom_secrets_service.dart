@@ -356,6 +356,9 @@ Future<void> main() async {
             : null,
         // The network gateway (L-B): off unless TSM_GATEWAY_LISTEN is set.
         gateway: TomSecretsGatewayConfig.fromEnvironment(Platform.environment),
+        // The operations listener (/health, /ready, /v1/version,
+        // /metrics): off unless TSM_METRICS_LISTEN is set.
+        metricsListen: tomSecretsMetricsListen(Platform.environment),
         // The identity key's secret: a system install's, read before the
         // group was dropped, else this platform's store (the macOS
         // keychain, DPAPI on Windows, the file on Linux).

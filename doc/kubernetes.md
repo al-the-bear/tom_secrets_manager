@@ -153,6 +153,8 @@ signed, by `tool/publish_node_image.sh` (a person's step).
 | `nodeService.sigstore.existingConfigMap` | instead: a ConfigMap of your own holding it under the key `trusted_root.json` | — |
 | `nodeService.sigstore.insecureRegistries` | registries (`host:port`) the signatures are fetched from over plain HTTP, `TSM_SIGSTORE_INSECURE_REGISTRIES` | — |
 | `nodeService.sigstore.registryPorts` | TCP ports of registries besides 443, opened in the NetworkPolicy | — |
+| `metrics.enabled`, `.port`, `.allowFrom` | the operations listener of the node service and the gateway (`TSM_METRICS_LISTEN`, protocol.md 6.32): `/health`, `/ready`, `/v1/version` and `/metrics` (Prometheus text) over plain HTTP on that port, its container port and NetworkPolicy ingress from `allowFrom` (any when empty); service images 0.102.0 and later | `false`, `9464`, — |
+| `gateway.readiness` | the gateway's readiness probe: `exec` (`tsm status --ready`, every image) or `https` (`GET /ready` on its HTTPS listener; service images 0.102.0 and later); both answer by the same rule | `exec` |
 
 The DaemonSet updates one node at a time (`maxUnavailable: 1`), is ready
 once the service is unlocked and its key file current (`tsm status
@@ -174,7 +176,8 @@ the update) gives its client a longer window. Its state stays on the node in
   `tokenreviews`, to check the pods' tokens the CSI driver passes.
 - It needs no Kubernetes API access otherwise, and the pods' service
   accounts need none for tsm.
-- Its NetworkPolicy allows no ingress (it listens on no port) and egress
+- Its NetworkPolicy allows no ingress (it listens on no port; with
+  `metrics.enabled` the metrics port from `metrics.allowFrom`) and egress
   to DNS, TCP 443 (GitHub, the group's tsm server, the relays, the
   registries the image signatures are fetched from), the kubelet's 10250,
   for TokenReview the API server's port, and the registries' other ports

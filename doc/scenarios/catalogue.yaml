@@ -221,8 +221,8 @@ options:
       name: Retry, ready, drain
       summary: >-
         Clients retry for their retry window (10 s), readiness (tsm status
-        --ready) after the unlock and the key file's first read, a drain on
-        SIGTERM.
+        --ready, or GET /ready) after the unlock and the key file's first
+        read, a drain on SIGTERM.
 
 questions:
   - id: purpose
