@@ -78,7 +78,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.105.0';
+const String tomSecretsServiceVersion = '0.106.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -8852,8 +8852,12 @@ final class TomSecretsService
       linkId: relay == null ? null : tomSecretsNewLinkId(),
       serviceKey: base64.encode(identityKey),
       slotKey: (await trust.slotKey()).publicKey.toBase64(),
-      // The realm the new device pairs into (protocol.md 6.15, 9.8).
+      // The realm the new device pairs into (protocol.md 6.15, 9.8): its
+      // uid, its local name here (a proposal for the new device's) and, on
+      // a tsm server, its server realm.
       realm: trust.realm,
+      realmName: realmName,
+      serverRealm: _pairingServerRealm,
     );
   }
 
@@ -9649,12 +9653,26 @@ final class TomSecretsService
       }
     }
     final rewritten = await rewriteSlotVaults();
+    // A server realm (protocol.md 9.8): the server refuses the device at
+    // once, its keys out of the realm's device lists.
+    var unlisted = 0;
+    if (action != TomSecretsDeviceChangeAction.slot) {
+      try {
+        unlisted = await _unlistStoreDevice(device);
+      } on Object catch (e) {
+        log.error('store_device_unlist_failed', e);
+      }
+    }
     log.info('device_changed', {
       'action': action.name,
       'by': signed['by'],
       'rewritten': rewritten.length,
     });
-    emit('done', {'approver': signed['approver'], 'rewritten': rewritten});
+    emit('done', {
+      'approver': signed['approver'],
+      'rewritten': rewritten,
+      if (unlisted > 0) 'storeLists': unlisted,
+    });
     if (plan != null) {
       await _finishCompromise(plan, grantsRevoked: grantsRevoked);
     }
@@ -13404,6 +13422,8 @@ final class _AdminSession {
     'realm.remove',
     'realm.rename',
     'realm.default',
+    'realm.pair',
+    'realm.leave',
     'invite.redeem',
     'invite.admission',
     'invite.import',
@@ -15074,6 +15094,34 @@ final class _AdminSession {
             serviceKey: r?['serviceKey'] as String?,
             slotKey: r?['slotKey'] as String?,
           );
+          // [D] A device paired into a realm on a tsm server (protocol.md
+          // 9.8): its own store keys into the realm's device lists, the
+          // admin list when the giver chose it.
+          final store = m['store'];
+          if (store != null) {
+            final keys = TomSecretsPairingStoreKeys.tryParse(store);
+            if (keys == null || (store as Map)['admin'] is! bool?) {
+              malformed('pair.record\'s store is {approverKey, slotKey, admin}');
+            }
+            try {
+              final lists = await service._listStoreDevice(
+                device,
+                keys,
+                admin: store['admin'] == true,
+              );
+              connection.send({'op': 'ok', 'id': id, 'storeLists': lists});
+            } on Object catch (e) {
+              service.log.error('store_device_list_failed', e);
+              connection.sendError(
+                id,
+                'unavailable',
+                'the device is paired, and the tsm server did not take it '
+                    'into the realm\'s device lists: $e',
+                {'reason': 'store'},
+              );
+            }
+            return;
+          }
           connection.send({'op': 'ok', 'id': id});
         case 'pair.list':
           final devices = service.pairedDevices;
@@ -16326,6 +16374,8 @@ final class _AdminSession {
           'realm.remove' ||
           'realm.rename' ||
           'realm.default' ||
+          'realm.pair' ||
+          'realm.leave' ||
           'invite.redeem' ||
           'invite.admission' ||
           'invite.import':

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.106.0
+
+- **[D]** Pairing into a realm (protocol.md 6.15, 9.8): `realm.pair`
+  receives a pairing into a further realm of a device set up already
+  (fresh trust material for the realm, set up in `realms/<name>/` as a
+  First run sets a device up, the realm added to `bootstrap.yaml`; named
+  as asked, else as the giver names it; a server's bundle makes a realm in
+  server mode, left locked until the giver wrote its key file); the
+  device's other realms are not touched. `pair.identity` names the realm's
+  local name and, for a realm on a tsm server, its server realm.
+- A realm on a tsm server: `pair.record`'s `store` writes the new device's
+  own store keys into every device list of the realm (and into the
+  client's admin list when the giver chose it); a revocation (also "This
+  device was compromised") takes them out, so the server refuses the device
+  at once (`device_change` `storeLists`).
+- `realm.leave`: the device's own revocation written into the realm for its
+  approvers to confirm, the device taken off a server realm's lists where
+  it may, then the realm forgotten here.
+- `TomSecretsTsmOpener.withRealmSession`. Takes `tom_secrets_core` 0.6.16
+  and `tom_secrets_client` 0.4.2.
+
 ## 0.105.0
 
 - **[D]** The realm requests (protocol.md 6.15): `realm.add` (an existing

@@ -537,6 +537,15 @@ sealed under the connection's bundle key (the app and `tsm` do that).
   the service stops: start it again. It refuses a device settings container
   outside the data directory, and an entry of the data directory it does
   not know.
+- **`realm.pair`** receives a pairing into a new realm (`tsm pair
+  <host:port> <code> --realm <name>`): fresh keys for the realm, that
+  realm's vaults only, its other realms untouched; a server's bundle makes
+  a realm in server mode, unlocked once the giver wrote its key file. A
+  realm on a tsm server joins this device to the giver's client: the giver
+  lists the device's own store keys there.
+- **`realm.leave`** leaves a further realm (its master password): this
+  device's revocation is written into the realm for its approvers to
+  confirm, and the realm is forgotten here.
 - **`invite.redeem`** redeems a tsm server's invitation into a new realm
   (protocol.md 6.19); **`invite.admission`** and **`invite.import`** do it
   by files for a server this device cannot reach (6.23). `address` names
@@ -825,7 +834,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.105.0",
+    "service": "0.106.0",
     "protocol": 1,
     "features": [
       "binary",

@@ -392,6 +392,27 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     }
   }
 
+  /// **[D]** Runs [body] with a session of the realm of the `tsm:` vault
+  /// [locator] under the vault's own key (as it is read), and, when that
+  /// key is no client admin, as this device ([admin]): a pairing lists the
+  /// new device in the realm's device lists, a revocation takes it out
+  /// (protocol.md 9.8). Store refusals are translated as for a vault.
+  Future<T> withRealmSession<T>(
+    String locator,
+    Future<T> Function(
+      TomSecretsStoreClient client,
+      TomSecretsStoreClientSession session,
+    )
+    body, {
+    bool asDevice = false,
+  }) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    if (!asDevice) return _with(vault, a.identity, a.device, a.key, body);
+    final me = await admin();
+    return _with(vault, a.identity, me.device, () async => me.key, body);
+  }
+
   /// **[D]** Runs [body] as this device, a client admin of the server
   /// [base] names (`tsm:<server>/<client>/<realm>`), on a store client that
   /// first proves the pinned [identity] (protocol.md 6.18, 6.20); store

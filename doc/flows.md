@@ -677,6 +677,66 @@ in the pairing.
 Fails as `tsm pair` does; exit 7 with `setup` for the missing system
 install, exit 6 with `refused` when a bundle of the wrong kind came.
 
+### Pairing into a realm
+
+A device that is set up already joins a further realm by pairing (protocol.md
+6.15, 9.8). Its other realms are not touched.
+
+1. On a device of that realm, the Pairing screen gives from the realm chosen:
+   every request of the pairing names it (`pair.identity`, `vaultKeys`,
+   `pair.record`), so the bundle carries that realm's vaults and keys only.
+   Its keys name the realm's uid and its local name there (`realmName`).
+2. The receiving device's service receives it (`realm.pair`, `tsm pair
+   <host:port> <code> --realm <name>`): the name given, else the giver's.
+   A name that is taken is refused before anything is received.
+3. It makes fresh trust material for the realm and sets the realm up in
+   `realms/<name>/` as a First run sets a device up: the primary opened
+   with the realm's master password, the keys in the keychain under the
+   realm's names, the giver recorded as approver and host.
+4. It starts the realm's engine, unlocks it and writes the realm into
+   `bootstrap.yaml` (`realms:`). A server's bundle (`--server`) makes a
+   realm in server mode instead, left locked until the giver wrote its key
+   file (`host.keys.set`); `tsm` fetches it for half a minute.
+5. The giving device keeps the new device in that realm (`pair.record`
+   naming the realm): its record goes into that realm's primary alone.
+
+Fails with `exists` (the name taken), `bad_password`, the exchange's
+failure, and a bundle this device cannot be set up from; nothing stays.
+
+### Pairing into a client's realm on a tsm server
+
+When the giver's realm lives on a tsm server, the pairing joins the new
+device to that client of the server (protocol.md 9.8).
+
+1. The giver's keys name the server realm: the server's public address, its
+   identity key, the client, the realm, and where the giver reaches the
+   server.
+2. The receiving device makes keys of its own for the store and answers
+   with them (`storeKeys`); it pins the server's identity key from the
+   bundle (the code proved it), keeps the server realm's record in the
+   keychain and reads the primary through the server, waiting up to two
+   minutes for the giver.
+3. The giving device, a client admin, writes the new device's keys into
+   every device list of the realm (`pair.record`'s `store`), into the
+   client's admin list too when it chose so (off by default). The server
+   then serves the new device as a device of that client. The owner is not
+   involved.
+4. Revoking the device in that realm takes its keys out of the device lists
+   and the admin list: the server refuses it at once.
+
+A device paired into realms of two clients has a key of its own in each:
+neither server learns of the other.
+
+### Leaving a realm
+
+`realm.leave` (the master password of the realm) writes the device's own
+revocation into the realm's primary, approved by the device alone: a
+revocation waiting for another device, which the realm's approvers see and
+confirm with a device change. On a server realm the device takes itself off
+the device lists where it may. Then the realm is forgotten here: its
+engine stopped, its keychain items, folder and cache deleted, its entry
+taken out of `bootstrap.yaml`.
+
 ### Moving a server into server mode
 
 A server paired before server mode unlocks the primary. It is moved by an

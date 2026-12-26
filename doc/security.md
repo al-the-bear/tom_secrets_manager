@@ -2727,11 +2727,25 @@ between them:
   realm. A program granted a secret of `acme` gets nothing of `family`.
 - **Separate unlocks.** Each realm opens with its own master password;
   one owner's password opens nothing of another's.
+- **Separate devices.** A device joins each realm by its own pairing:
+  each realm's owners decide about it on their own, its record is in that
+  realm's primary alone, and a revocation or "This device was compromised"
+  in one realm takes it out of that realm only. A realm's approvers reach
+  only that realm's engine: they cannot read or change another realm's
+  device settings, grants or vaults on the device. Leaving a realm deletes
+  its keys here and asks its approvers to revoke the record.
+- **Separate clients.** A device paired (or invited) into realms of
+  different clients of one tsm server has a key of its own in each realm:
+  the server sees unrelated device keys and links each to its own client
+  only. A revocation in a server realm takes the device's keys out of the
+  realm's device lists at once.
 - **What is shared:** the device itself (its service, its identity key,
   the user's account). Whoever controls the device while it is unlocked
   controls every realm open on it, as for one primary; a realm's owner
   who must not trust the other owners' devices does not join realms on
-  them.
+  them. The settings that are not per realm (the identity key, the remote
+  admin, the bootstrap, the app's preferences) are changed only by the
+  device's own user.
 
 ### A tsm server
 

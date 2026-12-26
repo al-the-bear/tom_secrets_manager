@@ -388,6 +388,24 @@ extension _RealmManagement on TomSecretsService {
   Future<void> _removeRealm(String name, String password) async {
     final engine = _engineOf(name, doing: 'removed');
     await _realmPasswordProven(engine, password);
+    await _forgetRealm(engine, name);
+  }
+
+  /// `realm.leave`: the further realm [name] left after its master password
+  /// [password] (protocol.md 6.15): the device's own revocation written
+  /// into the realm's primary for its approvers to confirm (and on a server
+  /// realm the device taken off the device lists where it may), then the
+  /// realm forgotten here as `realm.remove` does.
+  Future<void> _leaveRealm(String name, String password) async {
+    final engine = _engineOf(name, doing: 'left');
+    await _realmPasswordProven(engine, password);
+    await engine._requestOwnRevocation();
+    await _forgetRealm(engine, name);
+  }
+
+  /// Stops [engine] (the further realm [name]) and forgets it on this
+  /// device: its keychain items, folder and cache, its bootstrap entry.
+  Future<void> _forgetRealm(TomSecretsService engine, String name) async {
     final current = await _bootstrapText();
     final edited = _edited(
       () => tomSecretsBootstrapWithoutRealm(current, name),
@@ -401,6 +419,190 @@ extension _RealmManagement on TomSecretsService {
     await _writeBootstrap(edited);
     log.info('realm_removed', {'realm': name});
     _realmsChanged();
+  }
+
+  /// `realm.pair` (protocol.md 6.15, 9.8): receives a pairing into a
+  /// further realm of this device, through the giving device's window at
+  /// [address]:[port] or the [relay] (with this device's [relayToken] for a
+  /// GitHub relay); the realm named [name], else the giver's name for it
+  /// ([TomSecretsPairingPeerKeys.realmName]). Fresh trust material for the
+  /// realm, the realm's bundle only; set up in `realms/<name>/` as a First
+  /// run sets a device up (its primary opened with [password]; a server's
+  /// bundle in server mode, without one); then the engine started and
+  /// unlocked (a server realm left locked: its key file is written by the
+  /// giver after the pairing), the realm written into the bootstrap. Nothing stays when a
+  /// step fails; the other realms are not touched.
+  Future<
+    ({String name, TomSecretsService engine, TomSecretsPairingReceipt receipt})
+  >
+  _joinRealm({
+    String? name,
+    required TomSecretsPairingCode code,
+    String? address,
+    int? port,
+    TomSecretsRelayId? relay,
+    String? relayToken,
+    String? relayApi,
+    String? password,
+    String? approvalLink,
+    bool server = false,
+  }) async {
+    if (name != null) await _checkNewName(name);
+    final raw = config._keychain;
+    final linkRelay = relay?.kind == TomSecretsRelayKind.server
+        ? relay!.text
+        : null;
+    final TomSecretsPairingReceipt receipt;
+    try {
+      receipt = await tomSecretsReceivePairingForSetup(
+        address: relay == null ? address : null,
+        port: relay == null ? port : null,
+        relay: relay == null
+            ? null
+            : tomSecretsRelayFor(
+                relay,
+                token: relayToken,
+                device: config.host,
+                githubApi: relayApi,
+              ),
+        ownTokens: relay != null && tomSecretsRelayNeedsToken(relay)
+            ? {relay.address: relayToken!}
+            : const {},
+        code: code,
+        device: config.host,
+        linkAddress: approvalLink,
+        linkRelay: linkRelay,
+        serviceKey: base64.encode(identityKey),
+        server: server,
+      );
+    } on TomSecretsPairingException catch (e) {
+      throw _RealmRefused('unavailable', e.message, e.failure.name);
+    } on TomSecretsRelayException catch (e) {
+      throw _RealmRefused(
+        'unavailable',
+        'the relay ${e.relay} failed: ${e.message}',
+        'relay',
+      );
+    }
+    final chosen = name ?? receipt.bundle.giverKeys.realmName;
+    if (chosen == null) {
+      throw const _RealmRefused(
+        'malformed',
+        'the giving device names no realm: name it (name)',
+        'name',
+      );
+    }
+    if (name == null) await _checkNewName(chosen);
+    final folder = _realmFolder(chosen);
+    final keychain = raw == null ? null : TomSecretsRealmKeychain(raw, chosen);
+    final firstRun = TomSecretsFirstRun(
+      dataDirectory: folder,
+      keychain: keychain,
+      httpClient: config.githubClient,
+      githubBaseUrl: config.githubBaseUrl,
+      clock: config.clock,
+    );
+    Future<void> undo() async {
+      await keychain?.deleteAll();
+      await _deleteFolder(folder);
+      await _deleteFolder(_realmCache(chosen));
+    }
+
+    try {
+      if (receipt.server) {
+        final key = _identityKey.deriveKey(tomSecretsServerContainerLabel);
+        try {
+          await firstRun.runPairedServer(
+            receipt,
+            containerKey: base64Url.encode(key),
+            settings: TomSecretsDeviceSettings(approvalLink: approvalLink),
+          );
+        } finally {
+          key.fillRange(0, key.length, 0);
+        }
+      } else {
+        if (password == null) {
+          throw const _RealmRefused(
+            'malformed',
+            'the realm\'s master password is needed (password)',
+            'password',
+          );
+        }
+        await firstRun.runPaired(
+          receipt,
+          masterPassword: password,
+          settings: TomSecretsDeviceSettings(approvalLink: approvalLink),
+          deviceKey: config.bootstrap.deviceKey,
+        );
+      }
+      if (linkRelay != null &&
+          receipt.link != null &&
+          keychain != null &&
+          (relayToken ?? '').isNotEmpty) {
+        await keychain.write(
+          tomSecretsRelayTokenHandle(receipt.link!.relay),
+          relayToken!,
+        );
+      }
+    } on TomSecretsFirstRunException catch (e) {
+      await undo();
+      throw _RealmRefused(
+        e.problem == TomSecretsFirstRunProblem.wrongPassword
+            ? 'denied'
+            : 'unavailable',
+        e.message,
+        e.problem == TomSecretsFirstRunProblem.wrongPassword
+            ? 'bad_password'
+            : e.problem.name,
+      );
+    } on Object {
+      await undo();
+      rethrow;
+    }
+    // The realm's own bootstrap the first run wrote names its primary (or
+    // key file); the realm's entry lives in this device's bootstrap.
+    final written = File(firstRun.bootstrapPath);
+    final setUp = TomSecretsBootstrap.parse(
+      await written.readAsString(),
+      dataDirectory: folder,
+    );
+    await written.delete();
+    final entry = TomSecretsRealmEntry(
+      name: chosen,
+      primary: setUp.primary,
+      hostKeys: setUp.hostKeys,
+    );
+    final TomSecretsService engine;
+    try {
+      final current = await _bootstrapText();
+      final next = _edited(() => tomSecretsBootstrapWithRealm(current, entry));
+      _checkedBootstrap(next);
+      engine = await _startRealmEngine(entry);
+      try {
+        // A server realm stays locked: the giving device writes its key
+        // file after the pairing; `unlock {realm}` opens it then.
+        if (!receipt.server) {
+          await engine.unlockWithPassword(
+            TomSecretsHeldKeys.of(password: password!),
+          );
+        }
+        await _writeBootstrap(next);
+      } on Object {
+        await engine.stop();
+        rethrow;
+      }
+    } on Object {
+      await undo();
+      rethrow;
+    }
+    _realmEngines[chosen] = engine;
+    log.info('realm_paired', {
+      'realm': chosen,
+      'giver': receipt.giver,
+      'server': receipt.server,
+    });
+    _realmsChanged();
+    return (name: chosen, engine: engine, receipt: receipt);
   }
 
   /// Refuses [password] unless it is the master password of [engine]'s
@@ -859,6 +1061,13 @@ extension _RealmRequests on _AdminSession {
           // Started again, the service serves the new default as itself.
           await connection.close();
           await service.stop();
+        case 'realm.pair':
+          await _pairRealm(id, op, m);
+        case 'realm.leave':
+          final realm = _text(m, 'realm');
+          final password = (await _secret(op, m, 'password', required: true))!;
+          await service._leaveRealm(realm, password);
+          connection.send({'op': 'ok', 'id': id});
         case 'invite.redeem':
           await _redeemInvitation(id, op, m);
         case 'invite.admission':
@@ -946,6 +1155,92 @@ extension _RealmRequests on _AdminSession {
       repository: c['repository'] as String?,
       token: token,
     );
+  }
+
+  /// `realm.pair` (protocol.md 6.15, 9.8): the pairing received into a new
+  /// realm of this device; answers its name, the giver, the vaults the
+  /// bundle carried and, for a realm on a tsm server, its server.
+  Future<void> _pairRealm(int id, String op, Map<String, Object?> m) async {
+    final name = m['name'];
+    if (name != null && name is! String) {
+      throw const _RealmRefused('malformed', 'name is a realm name', 'name');
+    }
+    final TomSecretsPairingCode code;
+    try {
+      code = TomSecretsPairingCode.parse(
+        (await _secret(op, m, 'code', required: true))!,
+      );
+    } on FormatException catch (e) {
+      throw _RealmRefused('malformed', e.message, 'code');
+    }
+    final address = m['address'];
+    final port = m['port'];
+    final relayText = m['relay'];
+    if ((address != null && address is! String) ||
+        (port != null && port is! int) ||
+        (relayText != null && relayText is! String) ||
+        (relayText == null && (address == null || port == null))) {
+      throw const _RealmRefused(
+        'malformed',
+        'the giving device\'s address and port, or a relay',
+        'address',
+      );
+    }
+    TomSecretsRelayId? relay;
+    if (relayText != null) {
+      try {
+        relay = TomSecretsRelayId.parse(relayText as String);
+      } on FormatException catch (e) {
+        throw _RealmRefused('malformed', e.message, 'relay');
+      }
+    }
+    final relayToken = await _secret(op, m, 'relayToken');
+    if (relay != null &&
+        tomSecretsRelayNeedsToken(relay) &&
+        (relayToken ?? '').isEmpty) {
+      throw _RealmRefused(
+        'malformed',
+        'pairing through ${relay.text} needs this device\'s token for it',
+        'relayToken',
+      );
+    }
+    final link = m['approvalLink'];
+    if (link != null &&
+        (link is! String || tomSecretsApprovalLinkProblem(link) != null)) {
+      throw const _RealmRefused(
+        'malformed',
+        'approvalLink is an address and port this device listens on',
+        'approvalLink',
+      );
+    }
+    final joined = await service._joinRealm(
+      name: name as String?,
+      code: code,
+      address: address as String?,
+      port: port as int?,
+      relay: relay,
+      relayToken: relayToken,
+      relayApi: m['relayApi'] as String?,
+      password: await _secret(op, m, 'password'),
+      approvalLink: link as String?,
+      server: m['server'] == true,
+    );
+    final bundle = joined.receipt.bundle;
+    connection.send({
+      'op': 'ok',
+      'id': id,
+      'realm': joined.name,
+      'giver': joined.receipt.giver,
+      'vaults': [for (final v in bundle.vaults) v.name],
+      'uid': ?joined.engine.realmUid,
+      if (joined.receipt.server) 'serverMode': true,
+      if (bundle.giverKeys.serverRealm case final r?)
+        'serverRealm': {
+          'address': r.address,
+          'client': r.client,
+          'realm': r.realm,
+        },
+    });
   }
 
   /// `invite.redeem` (protocol.md 6.19): the redemption run here, the new
@@ -1160,6 +1455,222 @@ extension _RealmRequests on _AdminSession {
       connection.send({'op': 'ok', 'id': id, ...answer});
     } finally {
       await imported.admission.server.close();
+    }
+  }
+}
+
+/// **[D]** Pairing into a realm and leaving one (protocol.md 6.15, 9.8).
+extension _RealmPairing on TomSecretsService {
+  /// The record of the server realm this realm's primary lives in, or null
+  /// for a `github:` or `file:` primary.
+  TomSecretsServerRealm? get _primaryServerRealm {
+    final TomSecretsVaultLocator at;
+    try {
+      at = TomSecretsVaultLocator.parse(_primaryLocator);
+    } on TomSecretsLocatorException {
+      return null;
+    }
+    if (at is! TomSecretsTsmLocator) return null;
+    for (final r in [
+      ..._serverRealms.values,
+      if (_vaults.primary case final primary?)
+        ...TomSecretsServerRealms(primary.file).list(),
+    ]) {
+      if (r.realmLocator == at.repositoryIdentity) return r;
+    }
+    return null;
+  }
+
+  /// The server realm a pairing names (`pair.identity`): the server's
+  /// public address, its pinned identity key, the client and realm, and
+  /// where this device reaches it when not at its public address.
+  TomSecretsPairingServerRealm? get _pairingServerRealm {
+    final r = _primaryServerRealm;
+    if (r == null) return null;
+    return TomSecretsPairingServerRealm(
+      address: r.address,
+      identity: r.serverIdentity,
+      client: r.client,
+      realm: r.realm,
+      reach: _tsmReach(Uri.parse(r.address))?.toString(),
+    );
+  }
+
+  /// Runs [change] on the realm's device lists (and admin list) as a client
+  /// admin: under the realm's own key first, else as this device.
+  Future<T> _asStoreAdmin<T>(
+    Future<T> Function(
+      TomSecretsStoreClient client,
+      TomSecretsStoreClientSession session,
+    )
+    change,
+  ) async {
+    final tsm = _tsm;
+    if (tsm == null) throw StateError('this service opens no tsm: vaults');
+    try {
+      return await tsm.withRealmSession(_primaryLocator, change);
+    } on Object catch (first) {
+      log.info('store_admin_retry', {'reason': '$first'.split('\n').first});
+      return tsm.withRealmSession(_primaryLocator, change, asDevice: true);
+    }
+  }
+
+  /// Lists [device]'s own store keys [keys] in every device list of the
+  /// realm's server realm, and in the client's admin list when [admin]
+  /// (protocol.md 9.8): the server then serves it as a device of the same
+  /// client. Answers the device lists written; 0 for a realm that is no
+  /// server realm.
+  Future<int> _listStoreDevice(
+    String device,
+    TomSecretsPairingStoreKeys keys, {
+    required bool admin,
+  }) async {
+    if (_primaryServerRealm == null) return 0;
+    final entry = <String, Object?>{
+      'device': device,
+      'role': 'approver',
+      'access': 'write',
+      'approverKey': keys.approverKey.toJson(),
+      'approverKeyId': keys.approverKey.keyId,
+      'slotKey': keys.slotKey,
+      'slotKeyId': TomSecretsSlotPublicKey.fromBase64(keys.slotKey).keyIdHex,
+    };
+    final written = await _changeStoreLists(
+      (devices) => [
+        for (final d in devices)
+          if (d['device'] != device) d,
+        entry,
+      ],
+      admins: admin
+          ? (admins) => [
+              for (final a in admins)
+                if (a['device'] != device) a,
+              {
+                'device': device,
+                'approverKey': keys.approverKey.toJson(),
+                'approverKeyId': keys.approverKey.keyId,
+              },
+            ]
+          : null,
+    );
+    log.info('store_device_listed', {'lists': written, 'admin': admin});
+    return written;
+  }
+
+  /// Takes [device] out of every device list of the realm's server realm
+  /// and out of the client's admin list (a revocation, protocol.md 9.8):
+  /// the server refuses it from then on. Answers the device lists written.
+  Future<int> _unlistStoreDevice(String device) async {
+    if (_primaryServerRealm == null) return 0;
+    final written = await _changeStoreLists(
+      (devices) => [
+        for (final d in devices)
+          if (d['device'] != device) d,
+      ],
+      admins: (admins) {
+        final rest = [
+          for (final a in admins)
+            if (a['device'] != device) a,
+        ];
+        // An admin list never becomes empty (protocol.md 6.17).
+        return rest.isEmpty ? admins : rest;
+      },
+    );
+    log.info('store_device_unlisted', {'lists': written});
+    return written;
+  }
+
+  /// Writes every device list of the realm's server realm that [change]
+  /// changes (one version up), and the admin list that [admins] changes.
+  Future<int> _changeStoreLists(
+    List<Map<String, Object?>> Function(List<Map<String, Object?>> devices)
+    change, {
+    List<Map<String, Object?>> Function(List<Map<String, Object?>> admins)?
+    admins,
+  }) => _asStoreAdmin((client, session) async {
+    final got = await client.deviceLists(session);
+    String canonical(Object? v) => jsonEncode(v);
+    var written = 0;
+    for (final l in (got['lists'] as List? ?? const [])) {
+      if (l is! Map) continue;
+      final list = l.cast<String, Object?>();
+      final vault = list['vault'];
+      if (vault is! String) continue;
+      final devices = [
+        for (final d in (list['devices'] as List? ?? const []))
+          if (d is Map) d.cast<String, Object?>(),
+      ];
+      final next = change(devices);
+      if (canonical(next) == canonical(devices)) continue;
+      await client.setDevices(
+        session,
+        vault: vault,
+        devices: next,
+        version: (int.tryParse('${list['version']}') ?? 0) + 1,
+      );
+      written++;
+    }
+    if (admins != null) {
+      final held = (got['admins'] as Map?)?.cast<String, Object?>();
+      final list = [
+        for (final a in (held?['admins'] as List? ?? const []))
+          if (a is Map) a.cast<String, Object?>(),
+      ];
+      final next = admins(list);
+      if (canonical(next) != canonical(list)) {
+        await client.setAdmins(
+          session,
+          admins: next,
+          version: (int.tryParse('${held?['version']}') ?? 0) + 1,
+        );
+      }
+    }
+    return written;
+  });
+
+  /// `realm.leave` on this realm's engine (protocol.md 6.15): its own
+  /// revocation written into the realm's primary, approved by itself only,
+  /// so it is a revocation waiting for another device's approval (the
+  /// realm's approvers see it and revoke the record); on a server realm the
+  /// device then takes itself off the device lists where it may.
+  Future<void> _requestOwnRevocation() async {
+    final trust = _trust;
+    final primary = _vaults.primary;
+    if (trust == null || primary == null) return;
+    final self = trust.device;
+    // The record another device wrote after the pairing is read first.
+    try {
+      await refresh(force: true, primaryNow: true);
+    } on Object catch (e) {
+      log.info('realm_leave_refresh_failed', {
+        'reason': '$e'.split('\n').first,
+      });
+    }
+    final records = TomSecretsDeviceRecords((_vaults.primary ?? primary).file);
+    if (records.byDevice(self) != null) {
+      final approval = await tomSecretsApproveDeviceChange(
+        tomSecretsDeviceChange(
+          action: TomSecretsDeviceChangeAction.revoke,
+          device: self,
+          preparedBy: self,
+          created: now,
+        ),
+        approver: self,
+        key: await trust.approverKey(),
+        by: TomSecretsDeviceChangeBy.device,
+        realm: realmUid,
+      );
+      records.revoke(self, now, approval: approval);
+      await savePrimary();
+      log.info('realm_leave_requested', {'device': self});
+    }
+    try {
+      await _unlistStoreDevice(self);
+    } on Object catch (e) {
+      // Not a client admin: the approvers' revocation takes it off.
+      log.info('realm_leave_unlist_skipped', {
+        'reason': '$e'.split('\n').first,
+      });
     }
   }
 }
