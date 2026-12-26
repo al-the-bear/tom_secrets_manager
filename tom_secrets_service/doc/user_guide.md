@@ -113,7 +113,12 @@ key on its standard input, which the starter keeps in the keychain.
 
 A second start finds the service running and says `already running`. The
 service ends on `shutdown` (`tsm stop`, "Stop the service"), SIGTERM, or
-SIGHUP when the user logs out.
+SIGHUP when the user logs out. On SIGTERM it drains first: it stops taking
+connections and lets the requests open on its connections finish for up to
+10 seconds (a second SIGTERM stops it at once). The programs that asked it
+try their call again for their client library's retry window (10 seconds by
+default), so a service restarted in an update fails no request
+(protocol.md 6.31).
 
 The service executable exits with these codes when it cannot start:
 
@@ -737,7 +742,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.100.0",
+    "service": "0.101.0",
     "protocol": 1,
     "features": [
       "binary",

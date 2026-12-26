@@ -100,7 +100,11 @@ TSM_GATEWAY_LISTEN=0.0.0.0:8443 TSM_GATEWAY_TRUST=/etc/tsm/gateway-trust.json \
 - **In Kubernetes:** the chart's `gateway.enabled` (a Deployment enrolled by
   E4, a Service, the trust rules as `gateway.trust`, a NetworkPolicy);
   `deploy/cloud/aws/values-gateway-eks.yaml` puts it behind an internal NLB
-  for Lambda functions in the VPC.
+  for Lambda functions in the VPC. It updates one member at a time
+  (`maxSurge: 1`, `maxUnavailable: 0`): the new member is ready before the
+  old one stops; the old one's `preStop` waits 5 seconds until it left the
+  Service's endpoints, then its SIGTERM drains it (no new connection, open
+  requests finish for up to 10 seconds; protocol.md 6.31).
 
 ### The function's side
 
@@ -118,7 +122,11 @@ Its configuration holds no secret: `TSM_GATEWAY` (`https://…`),
 `approvers` of `tsm groups bundle <group>`), and where the platform cannot be
 guessed `TSM_GATEWAY_PROOF` (`aws-sts`, `gcp`, `azure`, `kubernetes`). Values
 are kept in the process with their versions, so a warm function asks once;
-`refresh: true` asks again.
+`refresh: true` asks again. A request whose connection the gateway refuses
+or drops (a member restarted) is tried again for the retry window (10
+seconds by default; protocol.md 6.31); the values held stay through it, and
+a session the restarted gateway forgot is opened again. Every function
+library does this, as every client library does for the secrets service.
 
 In Go, with the module
 `github.com/al-the-bear/tom_secrets_clients/clients/go/serverless` (the same

@@ -74,7 +74,10 @@ part 'service_groups.dart';
 part 'service_sealed_state.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.100.0';
+const String tomSecretsServiceVersion = '0.101.0';
+
+/// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
+const Duration tomSecretsDrainTime = Duration(seconds: 10);
 
 /// **[D]** The protocol version this service speaks (section 8): features
 /// carry additions; a group tolerates n and n-1 (protocol.md 6.31).
@@ -1587,6 +1590,12 @@ final class TomSecretsService
   Completer<void> _unlocked = Completer<void>();
   bool _stopping = false;
 
+  /// Whether [drain] began: nothing listens any more.
+  bool _draining = false;
+
+  /// Whether the listening endpoints are closed.
+  bool _serversClosed = false;
+
   /// Completes when the service has stopped.
   Future<void> get done => _done.future;
 
@@ -2257,6 +2266,8 @@ final class TomSecretsService
   }
 
   Future<void> _closeServers() async {
+    if (_serversClosed) return;
+    _serversClosed = true;
     await _clientServer?.close();
     await _csiServer?.close();
     _csiServer = null;
@@ -4632,6 +4643,35 @@ final class TomSecretsService
     log.info('lock', {'reason': reason});
     _emit({'op': 'locked'});
   }
+
+  /// **[D]** The drain (protocol.md 6.31), on `SIGTERM`: the service stops
+  /// taking connections (every endpoint closes; a client finds it not
+  /// running and tries again within its retry window), lets the requests
+  /// open on the connections it has finish for up to [within] (10 seconds),
+  /// then [stop]s. A second call while it drains stops at once.
+  Future<void> drain({Duration within = tomSecretsDrainTime}) async {
+    if (_stopping) return _done.future;
+    if (_draining) return stop();
+    _draining = true;
+    log.info('drain', {
+      'open': [
+        for (final c in _clients) c._open.length,
+      ].fold<int>(0, (a, b) => a + b),
+    });
+    await _remoteServer?.close();
+    _remoteServer = null;
+    await _closeServers();
+    final end = DateTime.now().add(within);
+    while (!_stopping &&
+        _clients.any((c) => c._open.isNotEmpty) &&
+        DateTime.now().isBefore(end)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    await stop();
+  }
+
+  /// Whether [drain] began.
+  bool get draining => _draining;
 
   /// Stops: locks, closes the endpoints, deletes the endpoint files and
   /// `service.json`, releases the lock.

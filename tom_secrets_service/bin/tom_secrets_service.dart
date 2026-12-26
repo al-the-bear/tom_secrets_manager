@@ -462,7 +462,9 @@ Future<void> main() async {
   final signals = <StreamSubscription<ProcessSignal>>[
     ProcessSignal.sigint.watch().listen((_) => unawaited(service.stop())),
     if (!Platform.isWindows) ...[
-      ProcessSignal.sigterm.watch().listen((_) => unawaited(service.stop())),
+      // The drain (protocol.md 6.31): no new connection, open requests
+      // finish for up to 10 seconds; a second SIGTERM stops at once.
+      ProcessSignal.sigterm.watch().listen((_) => unawaited(service.drain())),
       ProcessSignal.sighup.watch().listen((_) => unawaited(service.stop())),
     ],
   ];

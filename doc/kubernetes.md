@@ -109,10 +109,11 @@ on the first start it enrolls the node into its group
 (`TSM_ENROLL_PROOF=kubernetes`, the projected token,
 `TSM_ENROLL_BUNDLE_FILE`), then starts the service in server mode and
 unlocks it without a password, and waits while it runs.
-SIGTERM stops the service; the service ending by itself ends the
-container. The service's identity key is a file of root's in the node's
-`dataDir`: a service running as root keeps it there (root on the node
-reads anything the service holds), so server mode needs no system
+SIGTERM drains the service (protocol.md 6.31: no new connection, open
+requests finish for up to 10 seconds) and stops it; the service ending by
+itself ends the container. The service's identity key is a file of root's
+in the node's `dataDir`: a service running as root keeps it there (root on
+the node reads anything the service holds), so server mode needs no system
 install in the container. The readiness probe is `tsm status --ready`:
 ready once the service is unlocked and its key file current, so a node
 still enrolling is not ready. A machine holding no key file yet fetches it
@@ -154,9 +155,15 @@ signed, by `tool/publish_node_image.sh` (a person's step).
 | `nodeService.sigstore.registryPorts` | TCP ports of registries besides 443, opened in the NetworkPolicy | — |
 
 The DaemonSet updates one node at a time (`maxUnavailable: 1`), is ready
-once the service is unlocked, and removes the pods' socket before it stops.
-Its state stays on the node in `dataDir`, so a node does not enroll again
-after a restart or an update.
+once the service is unlocked and its key file current (`tsm status
+--ready`), and removes the pods' socket in its `preStop` before its SIGTERM
+drains the service; the pod has 30 seconds to end. Meanwhile the pods'
+clients find no service and try each call again for their retry window
+(10 seconds by default, `retryWindowMs` in every client library; protocol.md
+6.31), so an update of the node service fails no request that the new
+service answers within it. A pod that may wait longer (an image pulled at
+the update) gives its client a longer window. Its state stays on the node in
+`dataDir`, so a node does not enroll again after a restart or an update.
 
 ## RBAC and network
 

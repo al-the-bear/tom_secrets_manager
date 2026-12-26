@@ -80,8 +80,12 @@ starter's PID) and closes it; the key never touches a file. The service
 answers one JSON line on its standard output — `{"status":"ready",
 "identity":…}`, `{"status":"already_running"}` or
 `{"status":"error","code":…}` — and runs until `shutdown`, SIGTERM or
-SIGHUP (the user logs out). `identity` is the service's public identity
-key (below), which the starter pins.
+SIGHUP (the user logs out). On SIGTERM it drains first (protocol.md 6.31):
+it stops taking connections and lets the requests open on its connections
+finish for up to 10 seconds; a second SIGTERM stops it at once. A client
+finds it not running meanwhile and tries its call again for its retry
+window, so a restart fails no request. `identity` is the service's public
+identity key (below), which the starter pins.
 
 ```text
 tsm start --unlock

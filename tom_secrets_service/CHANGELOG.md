@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.101.0
+
+- **[D]** The drain (protocol.md 6.31): on `SIGTERM` the service stops
+  taking connections (every endpoint closes) and lets the requests open on
+  its connections finish for up to 10 seconds (`drain`,
+  `tomSecretsDrainTime`), then stops; a second `SIGTERM` stops it at once.
+  `SIGINT` and `SIGHUP` stop it at once as before.
+
 ## 0.100.0
 
 - The store heads' book (`store-heads.json`) is saved one write after
