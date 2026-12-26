@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.107.0
+
+- **[D]** Fills across realms (protocol.md 5.5, 5.8, 6.15): to a client
+  that named `realms`, `match` (without `pick`) and `passkeys` are answered
+  by the default realm and every unlocked further realm, each realm's
+  grants, approvals and system vaults deciding its part; each candidate
+  names its `realm`, a further realm's `entryId` prefixed `<realm>:`;
+  `passkeyGet` of such an entry id signs in its realm, the fill's
+  `getMany` already goes there.
+
 ## 0.106.0
 
 - **[D]** Pairing into a realm (protocol.md 6.15, 9.8): `realm.pair`

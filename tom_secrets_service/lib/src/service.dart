@@ -78,7 +78,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.106.0';
+const String tomSecretsServiceVersion = '0.107.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -11542,6 +11542,19 @@ final class _ClientSession {
       return _serve(id, op, m);
     }
     final home = service.realmName;
+    // [D] The browser's and the helpers' lookups (protocol.md 5.5, 5.8)
+    // name no realm: every unlocked realm answers, each candidate naming
+    // its realm. A helper's pick stays the default realm's (one prompt).
+    if ((op == 'match' && m['pick'] != true) || op == 'passkeys') {
+      return _acrossRealmsLookup(id, op, m);
+    }
+    if (op == 'passkeyGet') {
+      final at = tomSecretsEntryRealm(m['entryId'], defaultRealm: home);
+      if (at != null) {
+        return _inRealm(id, op, {...m, 'entryId': at.entryId}, at.realm);
+      }
+      return _serve(id, op, m);
+    }
     if (op == 'get' || op == 'getFile') {
       final ref = m['ref'];
       if (ref is! String) return _serve(id, op, m);
@@ -11578,6 +11591,54 @@ final class _ClientSession {
       return _acrossRealms(id, m, parts);
     }
     return _serve(id, op, m);
+  }
+
+  /// **[D]** A `match` or `passkeys` answered by every unlocked realm
+  /// (protocol.md 5.5, 5.8, 6.15): the default realm always (it waits for
+  /// its unlock as before), each further realm while it is unlocked; each
+  /// realm's grants, approvals and system vaults decide its own part. The
+  /// candidates come in the realms' order, each naming its `realm`, a
+  /// further realm's `entryId` prefixed `<realm>:` so its fill and
+  /// passkeyGet go to it. A further realm's refusal leaves its part out;
+  /// the default realm's refusal is the answer when no realm answered.
+  Future<void> _acrossRealmsLookup(
+    int id,
+    String op,
+    Map<String, Object?> m,
+  ) async {
+    final home = service.realmName;
+    final further = [
+      for (final MapEntry(key: name, value: engine)
+          in service._realmEngines.entries)
+        if (!engine.isLocked) (name: name, engine: engine),
+    ];
+    if (further.isEmpty) return _serve(id, op, m);
+    final realms = [(name: home, engine: service), ...further];
+    final answers = await Future.wait([
+      for (final r in realms) _collect(r.engine, id, {...m, 'id': id}),
+    ]);
+    final answerOp = op == 'match' ? 'matches' : 'passkeyCandidates';
+    final candidates = <Map<String, Object?>>[];
+    var answered = false;
+    for (var i = 0; i < realms.length; i++) {
+      final answer = answers[i];
+      if (answer['op'] != answerOp) continue;
+      answered = true;
+      final name = realms[i].name;
+      for (final c in (answer['candidates'] as List? ?? const [])) {
+        if (c is! Map) continue;
+        candidates.add({
+          ...c.cast<String, Object?>(),
+          if (name != home) 'entryId': '$name:${c['entryId']}',
+          'realm': name,
+        });
+      }
+    }
+    if (!answered) {
+      connection.send({...answers.first, 'id': id});
+      return;
+    }
+    connection.send({'op': answerOp, 'id': id, 'candidates': candidates});
   }
 
   Map<String, Object?> _noRealm(String realm) => {

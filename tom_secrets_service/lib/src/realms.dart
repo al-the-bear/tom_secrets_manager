@@ -273,3 +273,20 @@ final class TomSecretsRealmKeychain
     ).canonical,
   );
 }
+
+/// **[D]** The realm a lookup's [entryId] names (`<realm>:<store>/~<uuid>`,
+/// protocol.md 5.5, 5.8, 6.15) and the entry id to send that realm's
+/// engine; null for an entry id of the default realm ([defaultRealm], or
+/// none named) or one that is no entry id.
+({String realm, String entryId})? tomSecretsEntryRealm(
+  Object? entryId, {
+  required String defaultRealm,
+}) {
+  if (entryId is! String) return null;
+  final colon = entryId.indexOf(':');
+  final slash = entryId.indexOf('/');
+  if (colon <= 0 || (slash >= 0 && slash < colon)) return null;
+  final realm = entryId.substring(0, colon);
+  if (realm == defaultRealm) return null;
+  return (realm: realm, entryId: entryId.substring(colon + 1));
+}
