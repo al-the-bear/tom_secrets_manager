@@ -97,4 +97,159 @@ void main() {
     expect(bytes, expected.toBytes());
     expect(utf8.decode(bytes.sublist(4, 24)), 'tsm-store-request-v1');
   });
+
+  group('realms (protocol.md 6.15)', () {
+    final grant = {
+      'id': 'g1',
+      'host': 'mbp',
+      'subject': 'exe /usr/bin/demo',
+      'secret': 'ref primary/Db/Main',
+      'decision': 'allow',
+      'created': '2026-12-26T08:00:00Z',
+      'pin': 'off',
+      'approver': 'bomber',
+    };
+    final realmA = tomSecretsNewRealmUid();
+    final realmB = tomSecretsNewRealmUid();
+
+    test('a new realm uid is 26 characters of base32 lower case, random', () {
+      expect(realmA, matches(tomSecretsRealmUidPattern));
+      expect(realmB, matches(tomSecretsRealmUidPattern));
+      expect(realmA, isNot(realmB));
+    });
+
+    test('the signed bytes carry lps("tsm-realm:" + uid) after lps(L); a '
+        'legacy realm\'s are unchanged', () {
+      final legacy = tomSecretsSignedBytes(TomSecretsSignedLabels.grant, grant);
+      final inRealm = tomSecretsSignedBytes(
+        TomSecretsSignedLabels.grant,
+        grant,
+        realm: realmA,
+      );
+      final head = tomLps(TomSecretsSignedLabels.grant);
+      expect(
+        inRealm,
+        Uint8List.fromList([
+          ...head,
+          ...tomLps('tsm-realm:$realmA'),
+          ...legacy.sublist(head.length),
+        ]),
+      );
+      expect(
+        tomSecretsSignedBytes(TomSecretsSignedLabels.grant, grant, realm: null),
+        legacy,
+      );
+      expect(
+        () => tomSecretsSignedBytes(
+          TomSecretsSignedLabels.grant,
+          grant,
+          realm: 'Not-A-Uid',
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('the same object signed in two realms by one key verifies only in '
+        'its own; a legacy object only in a legacy realm', () async {
+      final k = await key(5);
+      final inA = await k.signObject(
+        TomSecretsSignedLabels.grant,
+        grant,
+        realm: realmA,
+      );
+      final inB = await k.signObject(
+        TomSecretsSignedLabels.grant,
+        grant,
+        realm: realmB,
+      );
+      final legacy = await k.signObject(TomSecretsSignedLabels.grant, grant);
+      Future<bool> ok(Map<String, Object?> o, String? realm) async =>
+          await tomSecretsAcceptedBy(TomSecretsSignedLabels.grant, o, [
+            k.publicKey,
+          ], realm: realm) !=
+          null;
+      expect(await ok(inA, realmA), isTrue);
+      expect(await ok(inA, realmB), isFalse);
+      expect(await ok(inA, null), isFalse);
+      expect(await ok(inB, realmB), isTrue);
+      expect(await ok(inB, realmA), isFalse);
+      expect(await ok(legacy, null), isTrue);
+      expect(await ok(legacy, realmA), isFalse);
+    });
+
+    test('a key-change statement and a group key file are realm-bound; a '
+        'store object and a release statement are not', () async {
+      final old = await key(7);
+      final fresh = await key(9);
+      final statement = {
+        'device': 'mbp',
+        'oldKeyId': old.keyId,
+        'newKeyId': fresh.keyId,
+        'newEd25519': base64.encode(fresh.publicKey.ed25519),
+        'newMlDsa65': base64.encode(fresh.publicKey.mlDsa65),
+        'time': '2026-12-26T08:00:00Z',
+      };
+      final bytes = tomSecretsSignedBytes(
+        TomSecretsSignedLabels.keyChange,
+        statement,
+        realm: realmA,
+      );
+      final signed = {
+        ...statement,
+        'signatures': [
+          ...await old.sign(TomSecretsSignedLabels.keyChange, bytes),
+          ...await fresh.sign(TomSecretsSignedLabels.keyChange, bytes),
+        ],
+      };
+      expect(
+        await tomSecretsAcceptKeyChange(signed, old.publicKey, realm: realmA),
+        isNotNull,
+      );
+      expect(
+        await tomSecretsAcceptKeyChange(signed, old.publicKey, realm: realmB),
+        isNull,
+      );
+      expect(await tomSecretsAcceptKeyChange(signed, old.publicKey), isNull);
+      final file = await tomSecretsSignWorkload(
+        old,
+        TomSecretsWorkloadLabels.groupKeys,
+        {'group': 'web', 'version': 3},
+        realm: realmA,
+      );
+      expect(
+        await tomSecretsWorkloadSignedBy(
+          TomSecretsWorkloadLabels.groupKeys,
+          file,
+          [old.publicKey],
+          realm: realmA,
+        ),
+        isNotNull,
+      );
+      expect(
+        await tomSecretsWorkloadSignedBy(
+          TomSecretsWorkloadLabels.groupKeys,
+          file,
+          [old.publicKey],
+          realm: realmB,
+        ),
+        isNull,
+      );
+      expect(
+        tomSecretsInRealm(
+          TomSecretsStoreLabels.write,
+          Uint8List.fromList([1, 2]),
+          realmA,
+        ),
+        [1, 2],
+      );
+      expect(
+        tomSecretsWorkloadSignedBytes(TomSecretsWorkloadLabels.release, {
+          'id': 'r',
+        }, realm: realmA),
+        tomSecretsWorkloadSignedBytes(TomSecretsWorkloadLabels.release, {
+          'id': 'r',
+        }),
+      );
+    });
+  });
 }

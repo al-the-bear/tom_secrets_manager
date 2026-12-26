@@ -116,32 +116,40 @@ String _member(Map<String, Object?> object, String name) {
   return '$value';
 }
 
-/// The signed bytes of the document [object] of [label]. Throws
-/// [ArgumentError] for a label that is no document's.
+/// The signed bytes of the document [object] of [label], in the realm
+/// [realm] (a uid) for a realm-bound document (protocol.md 6.15: a group
+/// key file and an enrollment policy). Throws [ArgumentError] for a label
+/// that is no document's.
 Uint8List tomSecretsWorkloadSignedBytes(
   String label,
-  Map<String, Object?> object,
-) {
+  Map<String, Object?> object, {
+  String? realm,
+}) {
   final fields =
       tomSecretsWorkloadFields[label] ??
       (throw ArgumentError.value(label, 'label', 'no document'));
-  return TomAdmission.signedBytes(label, [
-    for (final name in fields) _member(object, name),
-  ]);
+  return tomSecretsInRealm(
+    label,
+    TomAdmission.signedBytes(label, [
+      for (final name in fields) _member(object, name),
+    ]),
+    realm,
+  );
 }
 
 /// [object] (a document of [label]) with its `signatures` made by [key].
 Future<Map<String, Object?>> tomSecretsSignWorkload(
   TomSecretsApproverKey key,
   String label,
-  Map<String, Object?> object,
-) async {
+  Map<String, Object?> object, {
+  String? realm,
+}) async {
   final unsigned = {...object}..remove('signatures');
   return {
     ...unsigned,
     'signatures': await key.sign(
       label,
-      tomSecretsWorkloadSignedBytes(label, unsigned),
+      tomSecretsWorkloadSignedBytes(label, unsigned, realm: realm),
     ),
   };
 }
@@ -151,11 +159,12 @@ Future<Map<String, Object?>> tomSecretsSignWorkload(
 Future<TomSecretsApproverPublicKey?> tomSecretsWorkloadSignedBy(
   String label,
   Map<String, Object?> object,
-  Iterable<TomSecretsApproverPublicKey> trusted,
-) async {
+  Iterable<TomSecretsApproverPublicKey> trusted, {
+  String? realm,
+}) async {
   final Uint8List bytes;
   try {
-    bytes = tomSecretsWorkloadSignedBytes(label, object);
+    bytes = tomSecretsWorkloadSignedBytes(label, object, realm: realm);
   } on Object {
     return null;
   }
@@ -166,10 +175,14 @@ Future<TomSecretsApproverPublicKey?> tomSecretsWorkloadSignedBy(
   // A group key file written before `moved` was signed: accepted in that
   // form only while it names no pointer.
   if (label == TomSecretsWorkloadLabels.groupKeys && object['moved'] == null) {
-    final older = TomAdmission.signedBytes(label, [
-      for (final name in tomSecretsWorkloadFields[label]!)
-        if (name != 'moved') _member(object, name),
-    ]);
+    final older = tomSecretsInRealm(
+      label,
+      TomAdmission.signedBytes(label, [
+        for (final name in tomSecretsWorkloadFields[label]!)
+          if (name != 'moved') _member(object, name),
+      ]),
+      realm,
+    );
     for (final key in trusted) {
       if (await tomSecretsVerifiedBy(key, label, older, signatures)) {
         return key;

@@ -11,6 +11,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:tom_secure_link/tom_secure_link.dart';
@@ -67,6 +68,79 @@ abstract final class TomSecretsSignedLabels {
   /// The head of a device's audit chain (protocol.md 7.7): its sequence
   /// number and hash, signed by the device's own approver key.
   static const auditHead = 'tsm-audithead-v1';
+}
+
+/// The prefix of the realm member (protocol.md 6.15): in a realm with a
+/// uid every realm-bound object is signed over `lps(L) || lps("tsm-realm:"
+/// + uid) || members`.
+const String tomSecretsRealmMemberPrefix = 'tsm-realm:';
+
+/// A realm uid (protocol.md 6.15): 16 bytes, base32 lower case without
+/// padding, 26 characters.
+final RegExp tomSecretsRealmUidPattern = RegExp(r'^[a-z2-7]{26}$');
+
+/// A new realm uid: 16 random bytes from a secure source, base32 lower
+/// case without padding (protocol.md 6.15).
+String tomSecretsNewRealmUid() {
+  final random = Random.secure();
+  final bytes = [for (var i = 0; i < 16; i++) random.nextInt(256)];
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  final out = StringBuffer();
+  var buffer = 0;
+  var bits = 0;
+  for (final b in bytes) {
+    buffer = (buffer << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      bits -= 5;
+      out.write(alphabet[(buffer >> bits) & 31]);
+    }
+  }
+  if (bits > 0) out.write(alphabet[(buffer << (5 - bits)) & 31]);
+  return out.toString();
+}
+
+/// The labels whose objects carry the realm member (protocol.md 6.15): the
+/// objects a realm's approver keys sign for that realm. The store's objects,
+/// shares (signed by a person's member key), enrollment requests (signed by
+/// a machine not yet in the realm), group member statements (checked by
+/// functions outside any realm against the approvers' keys they pin) and
+/// release statements (signed by a pipeline's release key) carry none.
+const Set<String> tomSecretsRealmBoundLabels = {
+  TomSecretsSignedLabels.grant,
+  TomSecretsSignedLabels.grantExpiring,
+  TomSecretsSignedLabels.grantUnit,
+  TomSecretsSignedLabels.revoke,
+  TomSecretsSignedLabels.approval,
+  TomSecretsSignedLabels.keyChange,
+  TomSecretsSignedLabels.deviceChange,
+  TomSecretsSignedLabels.waiting,
+  TomSecretsSignedLabels.hostKeys,
+  TomSecretsSignedLabels.securityProfile,
+  TomSecretsSignedLabels.auditHead,
+  'tsm-groupkeys-v1',
+  'tsm-enroll-policy-v1',
+};
+
+/// [bytes] (an object's signed bytes under [label], beginning with
+/// `lps(label)`) in the realm [realm] (a uid, protocol.md 6.15): `lps("tsm-
+/// realm:" + uid)` after `lps(label)`. Unchanged for a legacy realm (no
+/// uid) and for a label that carries no realm member
+/// ([tomSecretsRealmBoundLabels]). Throws [ArgumentError] for a uid that is
+/// none.
+Uint8List tomSecretsInRealm(String label, Uint8List bytes, String? realm) {
+  if (realm == null || !tomSecretsRealmBoundLabels.contains(label)) {
+    return bytes;
+  }
+  if (!tomSecretsRealmUidPattern.hasMatch(realm)) {
+    throw ArgumentError.value(realm, 'realm', 'no realm uid');
+  }
+  final head = tomLps(label);
+  return Uint8List.fromList([
+    ...head,
+    ...tomLps('$tomSecretsRealmMemberPrefix$realm'),
+    ...bytes.sublist(head.length),
+  ]);
 }
 
 /// The members of each signed object, in the order they are signed (9.4).
@@ -210,9 +284,17 @@ TomSignedObjectType tomSecretsSignedType(String label) => TomSignedObjectType(
 );
 
 /// The signed bytes of [object] under [label]: `lps(label)`, then `lps` of
-/// each member of [tomSecretsSignedFields] (an absent one as empty).
-Uint8List tomSecretsSignedBytes(String label, Map<String, Object?> object) =>
-    tomSecretsSignedType(label).signedBytes(object);
+/// each member of [tomSecretsSignedFields] (an absent one as empty); in the
+/// realm [realm] (a uid) with its realm member ([tomSecretsInRealm]).
+Uint8List tomSecretsSignedBytes(
+  String label,
+  Map<String, Object?> object, {
+  String? realm,
+}) => tomSecretsInRealm(
+  label,
+  tomSecretsSignedType(label).signedBytes(object),
+  realm,
+);
 
 /// The public half of an approver key, as a host records it at pairing.
 final class TomSecretsApproverPublicKey {
@@ -284,14 +366,22 @@ final class TomSecretsApproverKey {
   Future<List<Map<String, Object?>>> sign(String label, Uint8List bytes) =>
       _signer.sign(label, bytes);
 
-  /// [object] (of [label]) with its `signatures` made by this key.
+  /// [object] (of [label]) with its `signatures` made by this key, in the
+  /// realm [realm] (a uid; null: a legacy realm, protocol.md 6.15).
   Future<Map<String, Object?>> signObject(
     String label,
-    Map<String, Object?> object,
-  ) => _signer.signObject(
-    tomSecretsSignedType(tomSecretsSignedLabelOf(label, object)),
-    object,
-  );
+    Map<String, Object?> object, {
+    String? realm,
+  }) async {
+    final signed = tomSecretsSignedLabelOf(label, object);
+    return {
+      ...object,
+      'signatures': await sign(
+        signed,
+        tomSecretsSignedBytes(signed, object, realm: realm),
+      ),
+    };
+  }
 }
 
 /// Whether [signatures] carry, for [key], an Ed25519 item and an ML-DSA-65
@@ -311,16 +401,18 @@ Future<bool> tomSecretsVerifiedBy(
 
 /// The recorded key that signed [object] (a grant, revocation or approval
 /// record of [label]) with both algorithms, or null: the object is accepted
-/// only then.
+/// only then. [realm] is the uid of the realm it is read in (null: a legacy
+/// realm, protocol.md 6.15): an object signed in another realm fails.
 Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(
   String label,
   Map<String, Object?> object,
-  Iterable<TomSecretsApproverPublicKey> recorded,
-) async {
+  Iterable<TomSecretsApproverPublicKey> recorded, {
+  String? realm,
+}) async {
   final signed = tomSecretsSignedLabelOf(label, object);
   final Uint8List bytes;
   try {
-    bytes = tomSecretsSignedBytes(signed, object);
+    bytes = tomSecretsSignedBytes(signed, object, realm: realm);
   } on Object {
     return null;
   }
@@ -339,11 +431,15 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptedBy(
   if (added.any((f) => object[f] != null)) return null;
   final Uint8List older;
   try {
-    older = TomSignedObjectType(
-      label: signed,
-      fields: legacy,
-      memberText: _signedMemberText,
-    ).signedBytes(object);
+    older = tomSecretsInRealm(
+      signed,
+      TomSignedObjectType(
+        label: signed,
+        fields: legacy,
+        memberText: _signedMemberText,
+      ).signedBytes(object),
+      realm,
+    );
   } on Object {
     return null;
   }
@@ -372,10 +468,13 @@ const Map<String, List<String>> _legacySignedFields = {
 /// The new key of a key-change [statement] when it is accepted (9.4): its
 /// old key is [oldKey], `newKeyId` is the id of the keys it carries, and the
 /// old and the new key both signed it with both algorithms. Null otherwise.
+///
+/// [realm] is the uid of the realm it is read in (protocol.md 6.15).
 Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(
   Map<String, Object?> statement,
-  TomSecretsApproverPublicKey oldKey,
-) async {
+  TomSecretsApproverPublicKey oldKey, {
+  String? realm,
+}) async {
   final TomSecretsApproverPublicKey newKey;
   final Uint8List bytes;
   try {
@@ -383,7 +482,11 @@ Future<TomSecretsApproverPublicKey?> tomSecretsAcceptKeyChange(
       base64.decode(statement['newEd25519']! as String),
       base64.decode(statement['newMlDsa65']! as String),
     );
-    bytes = tomSecretsSignedBytes(TomSecretsSignedLabels.keyChange, statement);
+    bytes = tomSecretsSignedBytes(
+      TomSecretsSignedLabels.keyChange,
+      statement,
+      realm: realm,
+    );
   } on Object {
     return null;
   }

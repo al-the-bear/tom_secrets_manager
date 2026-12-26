@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.5
+
+- Realm uids (protocol.md 6.15): `tomSecretsNewRealmUid` (16 random bytes,
+  base32 lower case, 26 characters), `tomSecretsRealmUidPattern`, and
+  `tomSecretsInRealm`, which puts `lps("tsm-realm:" + uid)` after
+  `lps(L)`. The realm-bound objects (`tomSecretsRealmBoundLabels`: grants,
+  revocations, approval records, key-change statements, device changes,
+  waiting requests, server key files, security profiles, audit heads,
+  group key files, enrollment policies) take `realm` when signed
+  (`signObject`, `tomSecretsSignWorkload`, `tomSecretsSignedBytes`,
+  `tomSecretsWorkloadSignedBytes`) and checked (`tomSecretsAcceptedBy`,
+  `tomSecretsAcceptKeyChange`, `tomSecretsWorkloadSignedBy`): an object of
+  one realm fails in another and in a legacy realm. Without a realm the
+  bytes are as before. The store's objects, shares, enrollment requests,
+  group member statements and release statements carry no realm.
+
 ## 0.5.4
 
 - **[D]** The network gateway's session (protocol.md 6.30):
