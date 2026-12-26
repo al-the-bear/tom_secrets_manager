@@ -2027,7 +2027,7 @@ final class TomSecretsService
     final grants = _approvals?.grants ?? const <TomSecretsGrant>[];
     String canonical(String ref) {
       try {
-        return TomSecretReference.parse(ref).canonical;
+        return TomSecretReference.parse(ref, realms: false).canonical;
       } on FormatException {
         return ref;
       }
@@ -12396,7 +12396,7 @@ final class _ClientSession {
       var want = field as String?;
       if (item['op'] == 'getFile' &&
           want == null &&
-          !TomSecretReference.parse(ref).fieldGiven) {
+          !TomSecretReference.parse(ref, realms: false).fieldGiven) {
         // [C] getFile of a typed key without a field (part-protocol): a
         // certificate's private key (or PKCS#12 bundle), a PGP key's secret
         // key (else its public key). The entry is found by its title first,
@@ -12463,7 +12463,7 @@ final class _ClientSession {
 
   static String _canonicalRef(String ref) {
     try {
-      return TomSecretReference.parse(ref).canonical;
+      return TomSecretReference.parse(ref, realms: false).canonical;
     } on Object {
       return ref;
     }
@@ -12685,7 +12685,7 @@ final class _ClientSession {
 
   static String? _storeOf(String ref) {
     try {
-      final target = TomSecretReference.parse(ref).target;
+      final target = TomSecretReference.parse(ref, realms: false).target;
       return switch (target) {
         TomSecretPathTarget(:final store) => store,
         TomSecretUuidTarget(:final store) => store,
@@ -13841,6 +13841,7 @@ final class _AdminSession {
           ref: switch (m['ref']) {
             final String r when _parses(r) => TomSecretReference.parse(
               r,
+              realms: false,
             ).canonical,
             final String r => r,
             _ => null,
@@ -13946,7 +13947,7 @@ final class _AdminSession {
   static String _canonicalTarget(String t) =>
       t == 'all' || t.startsWith('store ')
       ? t
-      : TomSecretReference.parse(t).canonical;
+      : TomSecretReference.parse(t, realms: false).canonical;
 
   /// Whether [subject] is a browser grant's
   /// `exe-from-extension <family>:<id> <browser> => <host>`.
@@ -13959,7 +13960,7 @@ final class _AdminSession {
 
   static bool _parses(String ref) {
     try {
-      TomSecretReference.parse(ref);
+      TomSecretReference.parse(ref, realms: false);
       return true;
     } on Object {
       return false;

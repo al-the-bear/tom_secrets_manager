@@ -49,8 +49,11 @@ void main() {
 
   Future<Object?> connectError(Demo demo) async {
     try {
+      // No retry window: the probe asks whether the endpoint is closed now
+      // (a program's client would try again for its window).
       final c = await TomSecretsClient.connect(
         environment: demo.clientEnvironment(),
+        retryWindow: Duration.zero,
       );
       await c.close();
       return null;

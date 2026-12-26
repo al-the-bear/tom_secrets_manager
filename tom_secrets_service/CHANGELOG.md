@@ -2,6 +2,11 @@
 
 ## 0.102.0
 
+- Takes `tom_secrets_client` 0.4.0 and `tom_secrets_core` 0.6.13 from
+  pub.dev and parses references without the realm grammar (`realms:
+  false`): the service does not offer the feature `realms` yet (protocol.md
+  4.8), so a realm prefix is answered `malformed` and a `realm:` binding is
+  a dimension, as before.
 - **[D]** Operations (protocol.md 6.32): `GET /health`, `/ready` and
   `/v1/version` on the gateway's HTTPS listener (HTTP/1.1 and HTTP/2), and
   with `/metrics` on the operations listener `TSM_METRICS_LISTEN`

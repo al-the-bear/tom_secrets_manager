@@ -426,7 +426,7 @@ final class _Waiting {
 
 String _canonical(String ref) {
   try {
-    return TomSecretReference.parse(ref).canonical;
+    return TomSecretReference.parse(ref, realms: false).canonical;
   } on Object {
     return ref;
   }

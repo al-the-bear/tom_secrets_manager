@@ -597,10 +597,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_crypto
-      sha256: "6e57aa7447d28297bea3afb064f6af278ac95ebc49db787cfef79016df0f7ca4"
+      sha256: c78fe1d24613fcb0291963f20cb0d1268211339dc569eed46514b9571da7b4bf
       url: "https://pub.dev"
     source: hosted
-    version: "1.15.1"
+    version: "1.17.0"
   tom_file_system:
     dependency: transitive
     description:
@@ -668,24 +668,26 @@ packages:
   tom_secrets_age:
     dependency: transitive
     description:
-      path: "../tom_secrets_age"
-      relative: true
-    source: path
+      name: tom_secrets_age
+      sha256: "300e03d6dfbaa97cc6df1edc12c8982eda2aa5e3f8df6a07cb10a123faf63c9d"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.5.4"
   tom_secrets_client:
     dependency: "direct main"
     description:
       name: tom_secrets_client
-      sha256: fb63ae51dc98c043d83ba9c54b23d2ea49604949f2d9416d47ced6bcffedb8ad
+      sha256: "7653b9e258156e21f3f7fbbc88a1eca44f55be35afa23a7b7e1de0b417baa099"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.8"
+    version: "0.4.0"
   tom_secrets_core:
     dependency: "direct main"
     description:
-      path: "../tom_secrets_core"
-      relative: true
-    source: path
+      name: tom_secrets_core
+      sha256: "9176f48c2a53ea043e7ba76ac42794aba1fc2dfe2f20b7fb9a81d896e998fd72"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.6.13"
   tom_secure_link:
     dependency: "direct main"
@@ -771,10 +773,10 @@ packages:
     dependency: transitive
     description:
       name: xml
-      sha256: e50aca797a31e0cc84de6fad87088c28adc6ea9f0cc41528c4218024e2253f59
+      sha256: cf6694fa75b6b9c360a29240471fd6395ce4516fec8fc9666fed7ab9918ee32b
       url: "https://pub.dev"
     source: hosted
-    version: "7.2.0"
+    version: "7.4.0"
   yaml:
     dependency: "direct main"
     description:
