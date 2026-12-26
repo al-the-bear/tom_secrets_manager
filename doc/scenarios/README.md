@@ -22,7 +22,10 @@ written from it, so the two never say different things.
 - **`scenarios`**: each with:
   - the answers that lead to it;
   - its choice of every option, and alternatives;
-  - its update procedure, one or more options of each kind;
+  - its update procedure, one or more options of each kind, and
+    `updating`: what a new image or release, a new service version and a
+    new program version take, what survives, and the trade-off of the way
+    chosen (the assistant's "Updating this setup");
   - its recommendations, steps and configuration templates;
   - the protocol sections that specify it;
   - its `status`: `built`, or `specified` (described in the protocol
@@ -31,6 +34,10 @@ written from it, so the two never say different things.
 The protocol document (sections 6.15 to 6.32) specifies what the options
 name; [the security model](../security.md) compares them, in "Deployment
 setups compared" and "Workload machines compared".
+
+[`operations.md`](operations.md) is the operator's reading of it: the
+update options explained, then one section per scenario under
+"Updating" with its update procedure as the catalogue words it.
 
 ## How the assistant reads it
 
@@ -50,4 +57,9 @@ scenario says where the realm is kept.
   of its kind, and every option used by some scenario;
 - that every answer of every question leads to a scenario, and that no
   two scenarios have the same answers;
-- that every specification section exists in the protocol document.
+- that every specification section exists in the protocol document;
+- that every scenario has its update procedure, every part filled, and
+  that one approving programs by hand delivers through the apps (where a
+  person answers the prompt);
+- that `operations.md` carries every scenario's update procedure under
+  its name in "Updating", as the catalogue words it.

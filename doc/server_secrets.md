@@ -1437,3 +1437,5 @@ The [security model](security.md) treats the threat model in depth.
 - [The protocol document](https://github.com/al-the-bear/tom_secrets_clients/blob/main/protocol/protocol.md):
   for writing a client in another language.
 - [The flows](flows.md): every flow step by step.
+- [The scenarios' operations](scenarios/operations.md#updating): how each
+  deployment is updated without pairing or enrolling again.

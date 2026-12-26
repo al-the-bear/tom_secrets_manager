@@ -542,3 +542,4 @@ The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/mai
 - [The service operator's guide](https://github.com/al-the-bear/tom_secrets_manager/blob/main/tom_secrets_service/doc/user_guide.md).
 - [The protocol document](https://github.com/al-the-bear/tom_secrets_clients/blob/main/protocol/protocol.md): for writing a client in another language.
 - [The flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md): every flow step by step.
+- [The scenarios' operations](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/operations.md#updating): how each deployment is updated without pairing or enrolling again.

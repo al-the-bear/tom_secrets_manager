@@ -178,7 +178,21 @@ options:
     - id: programs-manual
       kind: programs
       name: Approve by hand
-      summary: The next version is approved at its first request.
+      summary: >-
+        The next version asks at its first request, answered by a person at
+        the app (only where a person is there to answer).
+    - id: programs-ahead
+      kind: programs
+      name: Approve ahead
+      summary: >-
+        The next version's hash approved before it is deployed (tsm grants
+        prepare), taken at its first request without a prompt.
+    - id: programs-identity
+      kind: programs
+      name: Grants by identity
+      summary: >-
+        Grants name a service account or a platform identity, not a build;
+        a new version of the program needs nothing.
     - id: service-signed
       kind: service
       name: Signed service
@@ -191,12 +205,24 @@ options:
       kind: service
       name: Rolling update
       summary: >-
-        Versions n and n-1 side by side in a group; state migrated forward
-        with backups, tsm state rollback to go back.
+        One instance after the other, versions n and n-1 side by side (a
+        group's members, a tsm server's instances on one database, a
+        DaemonSet's nodes); state migrated forward with backups, tsm state
+        rollback to go back.
+    - id: service-replace
+      kind: service
+      name: Replace the instance
+      summary: >-
+        A single instance (a tsm server, a controller, a pipeline's tool)
+        replaced on its state; it migrates its state or database at its
+        start; meanwhile clients retry and devices serve their copies.
     - id: restart-retry
       kind: restart
       name: Retry, ready, drain
-      summary: Clients retry briefly, /ready after the unlock, a drain on stop.
+      summary: >-
+        Clients retry for their retry window (10 s), readiness (tsm status
+        --ready) after the unlock and the key file's first read, a drain on
+        SIGTERM.
 
 questions:
   - id: purpose
@@ -279,9 +305,36 @@ scenarios:
     delivery: [apps, host]
     updates:
       state: [state-device]
-      programs: [programs-manual, programs-signer]
+      programs: [programs-manual, programs-signer, programs-ahead]
       service: [service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        A new release of the manager app (and tsm with it): install it over
+        the old one on each device. Nothing is paired again: the device keeps
+        its data directory, keys and pins.
+      newService: >-
+        The service comes with the app or tsm: stop it and start it again (the
+        app does at its next start; tsm stop, tsm start --unlock on a server).
+        It migrates its state forward with backups; tsm state rollback goes
+        back. A service installed on its own is updated with "Update from this
+        app" or tsm install. Run tsm doctor --update first on a headless Mac
+        or a server with a sealed credential.
+      newProgram: >-
+        A program pinned by its hash asks once at its first request, answered
+        at the app or approved ahead (tsm grants prepare); a program signed by
+        its developer (macOS designated requirement, Windows Authenticode)
+        keeps its grant by its signer.
+      survives: >-
+        The pairing between the devices, the trust material, grants and pins,
+        and the vaults on GitHub; a running request is tried again for the
+        client's retry window while the service restarts.
+      tradeoff: >-
+        Signer grants need no step at an update but trust every build of that
+        signer; a hash-pinned grant asks at each new build, which suits
+        programs you approve yourself at the screen. An ad-hoc signed macOS
+        service asks once at its keychain item after an update; that prompt is
+        answered at the screen, not on a headless Mac.
     recommendations:
       - Keep the emergency sheet printed; it is the only recovery.
       - Make every further device by pairing, never by copying keys.
@@ -312,10 +365,35 @@ scenarios:
     enrollment: [pairing]
     delivery: [apps]
     updates:
-      state: [state-volume]
+      state: [state-volume, state-device]
       programs: [programs-manual]
-      service: [service-signed]
+      service: [service-replace, service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Pull the new tsm server image (pinned by digest), check its signature,
+        write a backup, and replace the container on its volume (docker
+        compose up -d, helm upgrade); the store migrates its database at the
+        start. Devices keep serving their copies of the vaults meanwhile and
+        reconnect by themselves.
+      newService: >-
+        The people's devices update their app; each desktop's service comes
+        with it (tsm doctor --update first on an unattended machine) and
+        migrates its state forward with backups; tsm state rollback goes back.
+      newProgram: >-
+        A new version of the app or of a program with a grant asks at its
+        first request, answered by its person in the app; a signed program
+        keeps its grant by its signer.
+      survives: >-
+        Every device's pairing, keys and grants (on the device); the server's
+        identity, owner keys, clients, realms and head logs (on its volume);
+        the vaults themselves (in the realm's storage and on the devices).
+      tradeoff: >-
+        One instance means a short gap while the container is replaced; the
+        devices bridge it with their copies and their clients' retry, so a
+        family notices nothing. Several instances (a rolling update) need a
+        shared database and object storage, more to run than a small server is
+        worth.
     recommendations:
       - Seal the backups to your backup keys so their place learns nothing.
       - Mirror each realm to GitHub so a family keeps reading if the server is gone.
@@ -354,10 +432,33 @@ scenarios:
     enrollment: [pairing]
     delivery: [apps]
     updates:
-      state: [state-volume]
+      state: [state-volume, state-device]
       programs: [programs-manual]
       service: [service-rolling, service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Pull the new tsm server image (pinned by digest) and check its
+        signature; with several instances on one database and one bucket,
+        replace them one after the other (helm upgrade, a rolling Deployment):
+        the first to start migrates the database, the others take it. Write a
+        backup first.
+      newService: >-
+        The people's devices update their app; each desktop's service comes
+        with it (tsm doctor --update first on an unattended machine) and
+        migrates its state forward with backups; tsm state rollback goes back.
+      newProgram: >-
+        A new version of the app or of a program with a grant asks at its
+        first request, answered by its person in the app; a signed program
+        keeps its grant by its signer.
+      survives: >-
+        The instances share the database, the bucket and the key set (in a
+        Secret or wrapped with the KMS); every client, realm and head log
+        survives an instance, and the devices keep their pairing and copies.
+      tradeoff: >-
+        A rolling update keeps the server answering throughout but needs the
+        shared database, object storage and the key set outside the instances;
+        a single instance is simpler and has a short gap the devices bridge.
     recommendations:
       - Keep the server on the VPN (R2) where every device has it.
       - Restrict the bucket policy to the server's cloud identity.
@@ -397,10 +498,35 @@ scenarios:
     enrollment: [pairing]
     delivery: [apps]
     updates:
-      state: [state-volume]
+      state: [state-volume, state-device]
       programs: [programs-manual]
-      service: [service-signed]
+      service: [service-replace, service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Pull the new tsm server image (pinned by digest), check its signature,
+        write a backup, and replace the container on its volume (docker
+        compose up -d, helm upgrade); the store migrates its database at the
+        start. Devices keep serving their copies of the vaults meanwhile and
+        reconnect by themselves. The relay the phones use is replaced the same
+        way; pairings in progress end, approval links reopen by themselves.
+      newService: >-
+        The people's devices update their app; each desktop's service comes
+        with it (tsm doctor --update first on an unattended machine) and
+        migrates its state forward with backups; tsm state rollback goes back.
+      newProgram: >-
+        A new version of the app or of a program with a grant asks at its
+        first request, answered by its person in the app; a signed program
+        keeps its grant by its signer.
+      survives: >-
+        Every device's pairing, keys and grants (on the device); the server's
+        identity, owner keys, clients, realms and head logs (on its volume);
+        the vaults themselves (in the realm's storage and on the devices). The
+        NAS share and the relay's storage folder keep their content.
+      tradeoff: >-
+        Everything runs on premises, so the images come in by hand (a registry
+        inside the network); one instance has a short gap the devices bridge
+        with their copies.
     recommendations:
       - Run the relay yourself so no outside operator sees even metadata.
       - Admit devices that cannot reach the server with the admission files.
@@ -433,10 +559,38 @@ scenarios:
     enrollment: [pairing]
     delivery: [apps]
     updates:
-      state: [state-volume]
+      state: [state-volume, state-device]
       programs: [programs-manual]
-      service: [service-rolling, service-signed]
+      service: [service-replace, service-rolling, service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Pull the new tsm server image (pinned by digest), check its signature,
+        write a backup, and replace the container on its volume (docker
+        compose up -d, helm upgrade); the store migrates its database at the
+        start. Devices keep serving their copies of the vaults meanwhile and
+        reconnect by themselves. The outbound tunnel to your relay reconnects
+        by itself after the restart; with several instances on one database,
+        replace them one after the other.
+      newService: >-
+        The people's devices update their app; each desktop's service comes
+        with it (tsm doctor --update first on an unattended machine) and
+        migrates its state forward with backups; tsm state rollback goes back.
+      newProgram: >-
+        A new version of the app or of a program with a grant asks at its
+        first request, answered by its person in the app; a signed program
+        keeps its grant by its signer.
+      survives: >-
+        Every device's pairing, keys and grants (on the device); the server's
+        identity, owner keys, clients, realms and head logs (on its volume);
+        the vaults themselves (in the realm's storage and on the devices).
+        Both owner keys and their threshold stay as they are: an update needs
+        neither owner's signature.
+      tradeoff: >-
+        You update the image; the client's storage and owner key stay with the
+        client. A rolling update needs the shared database in the client's
+        network; one instance has a short gap the devices and the tunnel
+        bridge.
     recommendations:
       - Two owner keys, threshold two, so neither of you acts alone.
       - Keep backups in the client's storage; a sealed copy for you shows you nothing.
@@ -470,9 +624,35 @@ scenarios:
     delivery: [host]
     updates:
       state: [state-volume]
-      programs: [programs-manual, programs-release]
+      programs: [programs-release, programs-ahead]
       service: [service-signed]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        A new release of tsm and the service on the server: sudo tsm install
+        --system from it again (as root): the programs are replaced, the
+        identity keys and the data directory stay. Nothing is paired again.
+      newService: >-
+        tsm doctor --update --to NEW-SERVICE first, then stop and start
+        the service (tsm stop, tsm start --unlock, or the systemd unit): its
+        state is migrated forward with backups, tsm state rollback goes back;
+        a master password sealed as a systemd credential is bound to the TPM
+        alone or a signed policy, so the start stays unattended.
+      newProgram: >-
+        The program's pipeline publishes a release statement under the
+        server's release key (tsm release sign, tsm release publish --host),
+        which carries its hash-pinned grant to the new build; or the approver
+        prepares the next version's hash ahead (tsm grants prepare). No prompt
+        waits on the server.
+      survives: >-
+        The server's identity, its key file, its grants and pins, and its
+        approvers; its programs' requests are tried again for their retry
+        window while it restarts.
+      tradeoff: >-
+        Release statements need a release key in the program's pipeline and
+        trust every build that key signs within its scope; approving ahead
+        needs the new hash known before the deploy but no key in the pipeline.
+        A hand approval would wait for a person and stop an unattended deploy.
     recommendations:
       - Pair it as a read-only server with its own fine-grained token.
       - Pin its grants to the systemd unit its program runs in.
@@ -504,9 +684,38 @@ scenarios:
     delivery: [host]
     updates:
       state: [state-cattle, state-sealed]
-      programs: [programs-release, programs-signer]
+      programs: [programs-release, programs-signer, programs-ahead]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Bake the new image and roll it out (replace the instances, an
+        autoscaling group's instance refresh). A new instance enrolls by the
+        group's policy with its platform identity at its first start (cattle),
+        or restores its sealed state (tsm start --state-from); an enrollment
+        agent admits it, so nobody enrolls it by hand.
+      newService: >-
+        The service comes with the image; the group runs versions n and n-1
+        side by side while the instances are replaced one after the other, the
+        group file written in the format every active member reads until all
+        report the newer one.
+      newProgram: >-
+        The program's pipeline signs a release statement for the group (tsm
+        release sign, published by an approver into the group's control
+        location), which carries the group's pinned grants to the new build;
+        or a signer grant (macOS, Windows) needs nothing; or the next version
+        is approved ahead (tsm grants prepare).
+      survives: >-
+        The group key file (vaults, grants, pins, the vault versions seen) in
+        the control location; cattle members keep nothing and are replaced, a
+        sealed state keeps the instance the same device; the approvers see
+        which member replaced which.
+      tradeoff: >-
+        Cattle need an E4 policy and an enrollment agent but keep no state
+        anywhere; sealed state keeps one device across images but needs a KMS
+        key and the group's sealed-state permission. Release statements need a
+        release key in the pipeline; approving ahead needs the new hash before
+        the deploy.
     recommendations:
       - Use E4 with a policy naming the instance role; E3 only for machines that keep state.
       - Run an enrollment agent so the group grows while no person is there.
@@ -541,10 +750,34 @@ scenarios:
     enrollment: [E4]
     delivery: [K-A]
     updates:
-      state: [state-cattle]
-      programs: [programs-signer, programs-release]
+      state: [state-volume]
+      programs: [programs-identity, programs-signer, programs-release]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        helm upgrade with the new node image: the DaemonSet updates one node
+        at a time; each old pod's preStop removes the pods' socket and its
+        SIGTERM drains the service, then the new pod starts on the same node.
+      newService: >-
+        The service is the node image; its state on the node's dataDir (a
+        hostPath volume) is migrated forward with backups, so a node does not
+        enroll again; the group runs n and n-1 side by side while the nodes
+        update.
+      newProgram: >-
+        Grants name the service account (k8s
+        <cluster>/<namespace>/<serviceAccount>), so a new build needs nothing;
+        a grant pinned to an image digest follows a Sigstore signer grant (any
+        image that signer signed) or an image release statement.
+      survives: >-
+        The node's dataDir (identity, key file, pins), the group key file and
+        every grant; the pods' clients retry their requests for their retry
+        window while the node's service is replaced.
+      tradeoff: >-
+        State on the node keeps each node one member across updates but ties
+        it to the node; a grant by service account alone admits any image of
+        that account, pinning an image digest is stricter and needs a signer
+        grant or a release statement at each new image.
     recommendations:
       - Pin images by digest or Sigstore signer in the grants.
       - Mount the socket only into the namespaces that may use it.
@@ -579,10 +812,27 @@ scenarios:
     enrollment: [E4]
     delivery: [K-B]
     updates:
-      state: [state-cattle]
-      programs: [programs-signer]
+      state: [state-volume]
+      programs: [programs-identity, programs-signer]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        As for the node service: helm upgrade, the DaemonSet one node at a
+        time; while a node's provider is replaced, a pod's mount is retried by
+        the CSI driver until the new provider answers.
+      newService: >-
+        The node image; its state stays on the node's dataDir and is migrated
+        forward with backups.
+      newProgram: >-
+        Grants by service account need nothing at a new build; an image-pinned
+        grant follows a Sigstore signer grant.
+      survives: >-
+        The node's dataDir, the group key file, the grants and the files
+        already mounted in the pods (rotated at the driver's next rotation).
+      tradeoff: >-
+        A pod starting while its node's provider is replaced waits for its
+        mount; the socket (K-A) lets a running program retry instead.
     recommendations:
       - Prefer the socket (K-A) where the program can ask; files stay in the pod.
     steps:
@@ -619,9 +869,27 @@ scenarios:
     delivery: [K-C]
     updates:
       state: [state-cattle]
-      programs: [programs-signer]
+      programs: [programs-identity, programs-signer]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        A new sidecar image comes with the application's next rollout (the
+        chart's named templates in its pod template): each new pod enrolls its
+        own member by the group's policy, each old one is removed once its
+        audit stops for staleAfter.
+      newService: >-
+        The sidecar is the service; pods run versions n and n-1 side by side
+        during the rollout, the group file in the format every member reads.
+      newProgram: >-
+        Grants name the application's service account, so a new build needs
+        nothing; a Sigstore signer grant covers an image pin.
+      survives: >-
+        The group key file and its grants; each pod's member is cattle and is
+        replaced, with the approvers seeing which replaced which.
+      tradeoff: >-
+        No state anywhere and no node-wide service, but each pod enrolls at
+        its start (seconds) and every pod is a member the approvers see.
     recommendations:
       - Use it where pods of different trust share nodes.
     steps:
@@ -662,9 +930,27 @@ scenarios:
     delivery: [K-D]
     updates:
       state: [state-cattle]
-      programs: [programs-manual]
-      service: [service-rolling]
+      programs: [programs-identity]
+      service: [service-replace]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        helm upgrade with the new node image: the sync controller's one
+        replica is recreated and enrolls again by the group's policy (cattle).
+        The Secrets it wrote stay as they are meanwhile.
+      newService: >-
+        The controller is replaced as one instance; it migrates nothing it
+        keeps (it keeps nothing) and syncs again at its start.
+      newProgram: >-
+        The programs read Kubernetes Secrets, not the service: a new version
+        of them needs nothing. The controller's grants name its cluster and
+        namespace (k8s-sync <cluster>/<namespace>).
+      survives: >-
+        The Secrets in the cluster, the group key file and the sync grants;
+        only the sync pauses while the controller is replaced.
+      tradeoff: >-
+        Nothing waits on the controller, but a value changed while it is
+        replaced reaches the Secret at its next sync.
     recommendations:
       - Only for programs that cannot read anything else; every reader of the Secrets reads them.
       - Turn on etcd encryption at rest.
@@ -702,10 +988,34 @@ scenarios:
     enrollment: [E4]
     delivery: [L-B]
     updates:
-      state: [state-sealed, state-volume]
-      programs: [programs-manual]
+      state: [state-cattle, state-sealed, state-volume]
+      programs: [programs-identity]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        helm upgrade with the new node image: the gateway's Deployment adds
+        the new member first and removes an old one only when the new one is
+        ready (maxSurge 1, maxUnavailable 0); each old member's preStop waits
+        until it left the Service, then its SIGTERM drains it. New members
+        enroll by the group's policy (cattle); a gateway on VMs restores its
+        sealed state or keeps a state volume.
+      newService: >-
+        The gateway's members run n and n-1 side by side while they are
+        replaced, the group file in the format every member reads.
+      newProgram: >-
+        Grants name the function's platform identity (gateway
+        aws:<account>:<role>), so a new version of the function needs nothing;
+        it opens a session with the same role.
+      survives: >-
+        The group key file, its grants and the trust rules; a function's
+        client keeps its values and retries a refused connection for its retry
+        window, opening a session again if the new member does not know its
+        session.
+      tradeoff: >-
+        A gateway answers every cold start, so it must stay up through
+        updates: more than one member and a shared certificate; cattle need
+        the E4 policy, sealed state a KMS key.
     recommendations:
       - Configure the functions with the group's approver keys, which are public.
       - Grant by role, one role per function.
@@ -750,9 +1060,27 @@ scenarios:
     delivery: [L-C]
     updates:
       state: [state-sealed]
-      programs: [programs-manual]
-      service: [service-signed]
+      programs: [programs-identity]
+      service: [service-replace]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        A new function version is deployed with a bundle sealed in its
+        pipeline (tsm bundle); nothing runs to be updated between deploys.
+      newService: >-
+        The service and tsm the pipeline uses are replaced as one tool;
+        bundles already sealed keep opening (their format is fixed) until they
+        expire.
+      newProgram: >-
+        The bundle opens with the function's role, so a new version needs
+        nothing beyond the deploy that seals its bundle; the pipeline's grant
+        names the pipeline, not the function's build.
+      survives: >-
+        Every bundle already deployed until its expiry; the KMS key and the
+        function's role.
+      tradeoff: >-
+        No network path at run time and nothing to update between deploys, but
+        a changed value reaches a function only at its next deploy.
     recommendations:
       - Give the bundle a short expiry and redeploy at each rotation.
       - Let only the function's role decrypt with the KMS key.
@@ -786,9 +1114,25 @@ scenarios:
     delivery: [L-A]
     updates:
       state: [state-cattle]
-      programs: [programs-manual]
+      programs: [programs-identity]
       service: [service-rolling]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        Nothing of the product runs in the function: it uses its role and the
+        derived credentials it is given. The group member that derives them is
+        replaced as cattle, enrolling again by policy.
+      newService: >-
+        The deriving member runs n and n-1 side by side with the others while
+        it is replaced.
+      newProgram: >-
+        The function uses its own role, so a new version needs nothing.
+      survives: >-
+        The derivation sources in the vaults and the group key file;
+        credentials already issued until they expire.
+      tradeoff: >-
+        No stored secret reaches the function at all, but only cloud and
+        GitHub access can be derived.
     recommendations:
       - The safest choice where the function needs only cloud or GitHub access.
     steps:
@@ -815,9 +1159,27 @@ scenarios:
     delivery: [L-D]
     updates:
       state: [state-cattle]
-      programs: [programs-manual]
-      service: [service-rolling]
+      programs: [programs-identity]
+      service: [service-replace]
       restart: [restart-retry]
+    updating:
+      newImage: >-
+        The group member that runs tsm sync is replaced (a new node image or
+        VM) and enrolls again by the group's policy; the cloud's secrets stay
+        as they are meanwhile.
+      newService: >-
+        The sync member is replaced as one instance; it keeps nothing and
+        syncs again at its start.
+      newProgram: >-
+        The functions read the cloud's secret store, so a new version needs
+        nothing; the sync's grants name the store and secret (cloud-sync
+        <store>/<name>).
+      survives: >-
+        The secrets in the cloud's store, the group key file and the sync
+        grants; only the sync pauses while its member is replaced.
+      tradeoff: >-
+        Nothing waits on the sync member, but a value changed meanwhile
+        reaches the store at its next sync.
     recommendations:
       - The cloud account's administrators read the synced values.
       - Give the controller's identity write access to its own names only.

@@ -1213,6 +1213,13 @@ PCR values with the command to seal it again. A Windows system install's
 identity key is sealed to the TPM by a non-exportable key of its account,
 bound to no PCR (`tsm doctor`: `identity sealed to the TPM alone`).
 
+**Per deployment.** How each scenario is updated, from a desktop fleet
+to a Kubernetes node service or a serverless gateway (its state on a
+volume, sealed or enrolled again; its programs carried by release
+statements, signer grants, an approval ahead or their identity; its
+service rolled or replaced), with the trade-off of each way, is in
+[the scenarios' operations](../../doc/scenarios/operations.md#updating).
+
 With the service installed on its own, step 1 leaves it as it is: update
 it with Settings › "Update from this app" or `tsm install` from the new
 archive, then go on with steps 2 and 3.

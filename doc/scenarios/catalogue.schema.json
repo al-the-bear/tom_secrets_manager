@@ -90,7 +90,7 @@
     },
     "scenario": {
       "type": "object",
-      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "recommendations", "steps", "templates", "specification"],
+      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "updating", "recommendations", "steps", "templates", "specification"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/id"},
@@ -129,6 +129,19 @@
             "programs": {"$ref": "#/$defs/ids"},
             "service": {"$ref": "#/$defs/ids"},
             "restart": {"$ref": "#/$defs/ids"}
+          }
+        },
+        "updating": {
+          "description": "How the setup is updated without pairing or enrolling again by hand and without a prompt nobody answers (protocol.md 6.31): a new image or release, a new service version, a new version of a program that reads secrets, what survives it, and the trade-off of the ways chosen. The setup assistant shows it as \"Updating this setup\"; doc/scenarios/operations.md carries it under the scenario's name.",
+          "type": "object",
+          "required": ["newImage", "newService", "newProgram", "survives", "tradeoff"],
+          "additionalProperties": false,
+          "properties": {
+            "newImage": {"$ref": "#/$defs/text"},
+            "newService": {"$ref": "#/$defs/text"},
+            "newProgram": {"$ref": "#/$defs/text"},
+            "survives": {"$ref": "#/$defs/text"},
+            "tradeoff": {"$ref": "#/$defs/text"}
           }
         },
         "recommendations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},

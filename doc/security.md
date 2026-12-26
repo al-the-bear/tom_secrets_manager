@@ -3041,8 +3041,14 @@ secrets.
 | cattle re-enrolled by policy | its secrets | as E4 | — | old records removed after `staleAfter`; pins and versions from the group file, none at first use |
 | release statements | — | — | can bring a program of its scope onto the group's grants, until the key is removed or expires | scope narrowly; every statement taken is audited |
 | signer grants | — | — | the signer's key works as a release key for everything it signs | Sigstore entries are public and checked |
-| approving by hand | — | — | — | a person per new version |
+| approving by hand | — | — | — | a person per new version, so only where a person answers |
+| approving ahead (`tsm grants prepare`) | — | — | — | a person approves the next build's hash before the deploy; only that build is carried |
+| grants by identity (a service account, a platform role) | — | can run code under the identity | — | every build under that identity gets the grant; pin an image or a signer to narrow it |
+| state migrated with backups (`tsm state rollback`) | the backups too, as the state | as the state volume | — | the backups (`<file>.v<n>.bak`) go at the next start that unlocks |
 | TPM seal to a signed PCR policy | — | — | the PCR policy's signing key lets a changed boot chain unseal | the TPM alone protects only against copying the disk |
+
+Which of these each scenario uses, and the steps of its update, are in
+[the scenarios' operations](scenarios/operations.md#updating).
 
 **Release keys.** A release key is a secret of the program's pipeline,
 not of a person. Whoever holds it can sign a statement that a new build
