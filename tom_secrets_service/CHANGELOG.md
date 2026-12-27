@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.119.0
+
+- **[D]** The approval link's keepalive (protocol.md 9.7): the host pings
+  every 30 seconds (`ping`), the approver answers (`pong`), and each side
+  ends a session it has heard nothing on for 66 seconds once the peer has
+  shown it speaks the keepalive (`approver_link_silent`,
+  `link_peer_silent`); the approver opens the link again as after any end.
+  A half-open connection (a laptop that slept, a changed network) no
+  longer leaves the link "open" for hours with the host's prompts falling
+  back to approval codes. The silence is measured on the wall clock, so a
+  device that wakes ends its stale sessions at its first check. A peer of
+  an earlier version is never cut off, and an approver never pings
+  (`TomSecretsLinkKeepalive`, `TomSecretsServiceConfig.linkKeepalive`).
+
 ## 0.118.0
 
 - **[D]** A service in server mode uses no OS keychain: every keychain read

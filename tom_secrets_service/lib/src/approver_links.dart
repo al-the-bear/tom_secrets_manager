@@ -38,6 +38,7 @@ import 'package:tom_secure_link/tom_secure_link.dart'
 import 'approvals.dart';
 import 'identity.dart';
 import 'link_client.dart';
+import 'link_keepalive.dart';
 import 'relay_links.dart';
 
 /// The longest pause before a session to a host is opened again.
@@ -53,6 +54,7 @@ final class TomSecretsApproverLinks {
     this.approvals, {
     this.retry = const Duration(seconds: 5),
     this.timeout = const Duration(seconds: 10),
+    this.keepalive = const Duration(seconds: 30),
     this.relayFor,
     TomSecretsLinkStates? states,
   }) : states = states ?? TomSecretsLinkStates();
@@ -75,6 +77,11 @@ final class TomSecretsApproverLinks {
 
   /// How long an answer over a link may take.
   final Duration timeout;
+
+  /// **[D]** How often the host's pings are expected (protocol.md 9.7): a
+  /// host that pinged once and then is silent for twice that and a fifth is
+  /// gone, and the link is opened again.
+  final Duration keepalive;
 
   final Map<String, _HostLink> _links = {};
   bool _stopped = false;
@@ -532,9 +539,24 @@ final class _HostLink {
       _pause = Duration.zero;
       links.states.set(host, 'host', state: 'connected', via: via);
       _service.log.info('approver_link_open', {'host': host, 'via': via});
+      final alive = TomSecretsLinkKeepalive(
+        s,
+        interval: links.keepalive,
+        pings: false,
+        onDead: () {
+          _service.log.info('approver_link_silent', {'host': host});
+          _ended(s);
+        },
+      )..start();
       s.messages.listen(
-        (m) => unawaited(_onMessage(s, m)),
-        onDone: () => _ended(s),
+        (m) {
+          if (alive.heard(m)) return;
+          unawaited(_onMessage(s, m));
+        },
+        onDone: () {
+          alive.stop();
+          _ended(s);
+        },
       );
       // How far this device holds the host's audit chain (protocol.md
       // 7.7): the host sends what came after.

@@ -34,6 +34,7 @@ import 'code_signing.dart';
 import 'identity.dart';
 import 'image_signatures.dart';
 import 'kubernetes.dart';
+import 'link_keepalive.dart';
 import 'log.dart';
 import 'operations.dart' show TomSecretsServiceMetrics;
 import 'peer_identity.dart' show tomSecretsUserCanWrite;
@@ -653,6 +654,7 @@ final class TomSecretsApprovals
     this.service, {
     TomSecretsFileHashes? hashes,
     this.canWriteFolder = tomSecretsUserCanWrite,
+    this.linkKeepalive = const Duration(seconds: 30),
     TomSecretsCodeSigning? codeSigning,
     this.imageSignatures,
   }) : hashes = hashes ?? TomSecretsFileHashes(),
@@ -669,6 +671,10 @@ final class TomSecretsApprovals
 
   /// The service.
   final TomSecretsApprovalHost service;
+
+  /// **[D]** How often the approvers are pinged over the approval link
+  /// (protocol.md 9.7).
+  final Duration linkKeepalive;
 
   /// The file hashes pins are checked with.
   final TomSecretsFileHashes hashes;
@@ -3391,6 +3397,18 @@ final class TomSecretsApprovals
   }) {
     final peer = _LinkPeer(session);
     _links.add(peer);
+    // [D] The keepalive (protocol.md 9.7): this host pings; an approver
+    // that answered once and then falls silent (it slept, its network
+    // changed) is dropped, and it opens the link again when it can.
+    final keepalive = peer.keepalive = TomSecretsLinkKeepalive(
+      session,
+      interval: linkKeepalive,
+      pings: true,
+      onDead: () {
+        _links.remove(peer);
+        service.log.info('link_peer_silent', {'device': session.peerDevice});
+      },
+    )..start();
     if (session.underPreviousKey && linkKey != null) {
       unawaited(
         session.send({
@@ -3422,8 +3440,14 @@ final class TomSecretsApprovals
       unawaited(session.send(heads));
     }
     session.messages.listen(
-      (m) => unawaited(_onLinkMessage(peer, m)),
-      onDone: () => _links.remove(peer),
+      (m) {
+        if (keepalive.heard(m)) return;
+        unawaited(_onLinkMessage(peer, m));
+      },
+      onDone: () {
+        keepalive.stop();
+        _links.remove(peer);
+      },
     );
     service.log.info('link_connected', {'device': session.peerDevice});
   }
@@ -3820,6 +3844,9 @@ final class _LinkPeer {
   _LinkPeer(this.session);
 
   final TomSecretsLinkSession session;
+
+  /// Its keepalive (protocol.md 9.7).
+  TomSecretsLinkKeepalive? keepalive;
 
   /// The last entry of this device's audit chain sent to the approver
   /// (null: it has not said how far it holds it yet).

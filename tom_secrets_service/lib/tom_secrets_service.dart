@@ -33,6 +33,7 @@ export 'src/gateway.dart';
 export 'src/kubernetes.dart';
 export 'src/operations.dart';
 export 'src/link_client.dart';
+export 'src/link_keepalive.dart';
 export 'src/link_server.dart';
 export 'src/lock_policy.dart';
 export 'src/log.dart';

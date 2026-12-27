@@ -367,6 +367,7 @@ final class Demo {
     TomSecretsCommitReaderFor? githubReaderFor,
     String host = 'demo-host',
     Duration approverLinkRetry = const Duration(milliseconds: 100),
+    Duration linkKeepalive = tomSecretsLinkKeepaliveInterval,
     TomSecretsRateLimitSettings rateLimits =
         const TomSecretsRateLimitSettings(),
     DateTime Function()? rateLimitClock,
@@ -461,6 +462,7 @@ final class Demo {
         githubRemoteFor: githubRemoteFor,
         githubReaderFor: githubReaderFor,
         approverLinkRetry: approverLinkRetry,
+        linkKeepalive: linkKeepalive,
         waitingRefresh: waitingRefresh,
         waitingPublishDelay: waitingPublishDelay,
         rateLimits: rateLimits,

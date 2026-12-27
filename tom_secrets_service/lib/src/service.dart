@@ -79,7 +79,11 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.118.0';
+const String tomSecretsServiceVersion = '0.119.0';
+
+/// **[D]** How often a host pings its approvers over the approval link
+/// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
+const Duration tomSecretsLinkKeepaliveInterval = Duration(seconds: 30);
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -175,6 +179,7 @@ final class TomSecretsServiceConfig {
     this.lastUsedInterval,
     this.quickUnlockKdf = const TomSecretsPinKdf(),
     this.approverLinkRetry = const Duration(seconds: 5),
+    this.linkKeepalive = tomSecretsLinkKeepaliveInterval,
     this.waitingRefresh = const Duration(seconds: 20),
     this.waitingPublishDelay = const Duration(seconds: 2),
     this.linkRelayFor,
@@ -271,6 +276,7 @@ final class TomSecretsServiceConfig {
     lastUsedInterval: lastUsedInterval,
     quickUnlockKdf: quickUnlockKdf,
     approverLinkRetry: approverLinkRetry,
+    linkKeepalive: linkKeepalive,
     waitingRefresh: waitingRefresh,
     waitingPublishDelay: waitingPublishDelay,
     linkRelayFor: linkRelayFor,
@@ -531,6 +537,11 @@ final class TomSecretsServiceConfig {
   /// The first pause before a session to a paired host is opened again
   /// (doubling up to five minutes); tests make it short.
   final Duration approverLinkRetry;
+
+  /// **[D]** How often a host pings its approvers over the approval link,
+  /// and how often both sides check that the other still answers
+  /// (protocol.md 9.7); tests make it short.
+  final Duration linkKeepalive;
 
   /// How often the primary vault is fetched while requests wait with an
   /// approval code: an approval record answers them (protocol.md 7.5).
@@ -3129,6 +3140,7 @@ final class TomSecretsService
     }
     final approvals = _approvals = TomSecretsApprovals(
       this,
+      linkKeepalive: config.linkKeepalive,
       codeSigning: config.codeSigning,
       imageSignatures:
           config.imageSignatures ??
@@ -5622,6 +5634,7 @@ final class TomSecretsService
       this,
       _approvals!,
       retry: config.approverLinkRetry,
+      keepalive: config.linkKeepalive,
       relayFor: linkRelay,
       states: _linkStates,
     )..start();
