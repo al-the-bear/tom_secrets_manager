@@ -31,7 +31,9 @@ void main() {
 
   test('the OS keychain of this machine keeps the device key', () async {
     final store = TomDesktopSecretStore(
-      service: 'tom-secrets-manager-test',
+      // Its own per test run: two runs of the suite at once share the login
+      // keychain, and one's teardown deleted the other's item.
+      service: 'tom-secrets-manager-test-$pid',
       // The `security` items, as this test always kept: no program item of
       // a test's service is left in the login keychain.
       macSecurityCommand: true,

@@ -217,24 +217,55 @@ extendedKeyUsage=critical,codeSigning
   }
 
   /// Signs [file] as [name] with the identifier [identifier].
+  ///
+  /// codesign finds the identity only in a keychain on the user's search
+  /// list, which every process of the user shares: the throwaway keychain
+  /// is added for the signing and taken off again, each change read from
+  /// the list as it is then and made under a lock every run of these tests
+  /// takes (two runs changing the list at once dropped each other's
+  /// keychain from it).
   Future<void> sign(String file, String name, String identifier) async {
-    final listed = await _run('security', ['list-keychains', '-d', 'user']);
-    final before = [
-      for (final l in listed.split('\n'))
+    final hash = RegExp('([0-9A-F]{40}) "$name"')
+        .firstMatch(await _run('security', ['find-identity', keychain]))!;
+    Future<List<String>> searchList() async => [
+      for (final l in (await _run('security', [
+        'list-keychains',
+        '-d',
+        'user',
+      ])).split('\n'))
         if (l.trim().isNotEmpty) l.trim().replaceAll('"', ''),
     ];
-    final hash = RegExp(
-      '([0-9A-F]{40}) "$name"',
-    ).firstMatch(await _run('security', ['find-identity', keychain]))!;
-    await _run('security', [
-      'list-keychains', '-d', 'user', '-s', ...before, keychain, //
-    ]);
+    Future<void> setSearchList(List<String> list) =>
+        _run('security', ['list-keychains', '-d', 'user', '-s', ...list]);
+    Future<void> underLock(Future<void> Function() body) async {
+      final lock = await File(
+        '${Directory.systemTemp.path}/tsm_signers_search_list.lock',
+      ).open(mode: FileMode.append);
+      try {
+        await lock.lock(FileLock.blockingExclusive);
+        await body();
+      } finally {
+        await lock.close();
+      }
+    }
+
+    await underLock(
+      () async => setSearchList([...await searchList(), keychain]),
+    );
     try {
       await _run('codesign', [
-        '-f', '-s', hash.group(1)!, '-i', identifier, file, //
+        '-f', '--keychain', keychain, '-s', hash.group(1)!, //
+        '-i', identifier, file,
       ]);
     } finally {
-      await _run('security', ['list-keychains', '-d', 'user', '-s', ...before]);
+      await underLock(
+        () async => setSearchList([
+          for (final k in await searchList())
+            // The list names it by its real path (/private/var/... for
+            // /var/... on macOS).
+            if (k != keychain && k != _realPath(keychain)) k,
+        ]),
+      );
     }
   }
 
@@ -592,4 +623,12 @@ void main() {
       ['3.0.0'],
     );
   });
+}
+
+/// [path] with its symbolic links resolved (its folder's, when the file is
+/// gone), as the keychain search list names it.
+String _realPath(String path) {
+  final file = File(path);
+  if (file.existsSync()) return file.resolveSymbolicLinksSync();
+  return '${file.parent.resolveSymbolicLinksSync()}/${file.uri.pathSegments.last}';
 }

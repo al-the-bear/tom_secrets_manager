@@ -201,7 +201,12 @@ void main() {
       await admin.unlock(primaryPassword);
       expect((await answer).text, 'demo-db-pw');
       await drained;
-      await expectLater(_get(port, '/health'), throwsA(isA<SocketException>()));
+      // Closed: nothing answers there any more. Refused, or reset where
+      // another process on the machine took the freed port meanwhile.
+      await expectLater(
+        _get(port, '/health'),
+        throwsA(anyOf(isA<SocketException>(), isA<HttpException>())),
+      );
     });
 
     test('/metrics: requests by op and outcome, approvals, unlocked, the '

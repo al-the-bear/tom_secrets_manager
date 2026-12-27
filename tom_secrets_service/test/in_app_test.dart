@@ -37,14 +37,49 @@ void main() {
     return lines.current;
   }
 
-  /// Starts the helper [script] with [argument]: its lines, and its
-  /// standard error kept for the failure message.
+  // The helpers compiled to kernel once: a helper started from its source
+  // compiles it then, reading the package's `.dart_tool/package_config.json`
+  // while other `dart test` runs of the package may be rewriting it, and a
+  // start that fails there ends its output before its line. A kernel file
+  // holds every library it needs and reads nothing of the package.
+  late Directory helpers;
+  final compiled = <String, String>{};
+  setUpAll(() async {
+    helpers = Directory.systemTemp.createTempSync('tsm_in_app_helpers_');
+    for (final script in const [
+      'test/support/hold_file_lock.dart',
+      'test/support/hold_service_lock.dart',
+    ]) {
+      final dill =
+          '${helpers.path}${Platform.pathSeparator}'
+          '${script.split('/').last.replaceAll('.dart', '.dill')}';
+      final result = await Process.run(Platform.resolvedExecutable, [
+        'compile',
+        'kernel',
+        '-o',
+        dill,
+        script,
+      ]);
+      if (result.exitCode != 0) {
+        throw StateError(
+          'compiling $script failed: ${result.stdout}${result.stderr}',
+        );
+      }
+      compiled[script] = dill;
+    }
+  });
+  tearDownAll(() {
+    if (helpers.existsSync()) helpers.deleteSync(recursive: true);
+  });
+
+  /// Starts the helper [script] (compiled in setUpAll) with [argument]: its
+  /// lines, and its standard error kept for the failure message.
   Future<(Process, StreamIterator<String>, StringBuffer)> helper(
     String script,
     String argument,
   ) async {
     final process = await Process.start(Platform.resolvedExecutable, [
-      script,
+      compiled[script]!,
       argument,
     ]);
     addTearDown(() => process.kill(ProcessSignal.sigkill));
