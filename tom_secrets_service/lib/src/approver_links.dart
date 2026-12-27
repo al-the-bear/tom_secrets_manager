@@ -572,6 +572,10 @@ final class _HostLink {
       }
     } on Object catch (e) {
       await channel?.close();
+      // Stopped meanwhile (its address moved or went, the service locked):
+      // the state it had is gone, and a link opened for the host since
+      // keeps its own.
+      if (_stopped) return;
       links.states.set(
         host,
         'host',

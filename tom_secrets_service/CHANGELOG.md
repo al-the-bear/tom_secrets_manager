@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.120.0
+
+- An approver's link to a host that was stopped while it was connecting
+  (its address moved or went, the service locked) no longer writes its
+  failed connect's `unreachable` state afterwards: the line stayed in
+  `status.links` for good, and a link opened for the host since had its
+  state overwritten.
+- `TomSecretsService.holdPushedRefreshes()`: the refresh a tsm server's
+  push asks for waits until the answered function is called, then runs
+  (a push meanwhile, and one whose refresh was due, included). For tests
+  that write a server vault from another device and save over the
+  revision held before it; the normal refresh is not held.
+
 ## 0.119.0
 
 - **[D]** The approval link's keepalive (protocol.md 9.7): the host pings

@@ -395,13 +395,9 @@ void main() {
 
   test('a link switched on after the pairing reaches the approver at its '
       'next sync; moved, it follows; switched off, it stops', () async {
-    Future<void> until(bool Function() done, String what) async {
-      for (var i = 0; i < 100; i++) {
-        if (done()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      fail(what);
-    }
+    // Waited for, up to a minute (a loaded machine is slower, not wrong).
+    Future<void> until(bool Function() done, String what) =>
+        waitUntil(done, what);
 
     Map<String, Object?>? hostLink() => mbp.linkStates
         .where((l) => l['device'] == 'bigbeast' && l['role'] == 'host')

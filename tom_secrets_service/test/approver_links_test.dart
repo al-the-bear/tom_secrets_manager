@@ -428,4 +428,53 @@ void main() {
       ),
     );
   });
+
+  test('a link stopped while it connects leaves no state behind: its '
+      'failed connect writes nothing once it was stopped', () async {
+    // A host whose link address answers the connection and then nothing:
+    // mbp's link to it hangs in its handshake.
+    final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(silent.close);
+    final accepted = <Socket>[];
+    final clientClosed = Completer<void>();
+    silent.listen((socket) {
+      accepted.add(socket);
+      socket.listen(
+        (_) {},
+        onDone: () {
+          if (!clientClosed.isCompleted) clientClosed.complete();
+        },
+        onError: (Object _) {
+          if (!clientClosed.isCompleted) clientClosed.complete();
+        },
+      );
+    });
+    Map<String, Object?>? state() => mbp.linkStates
+        .where((l) => l['device'] == 'quiet' && l['role'] == 'host')
+        .firstOrNull;
+    mbp.trust.hosts.add(
+      TomSecretsRecordedHost(
+        host: 'quiet',
+        linkKey: (await bigbeast.trust.linkKey()).publicKey,
+        tokenKey: Uint8List(32)..[0] = 9,
+        address: '127.0.0.1:${silent.port}',
+      ),
+    );
+    mbp.approverLinks!.refresh();
+    await until(
+      () => accepted.isNotEmpty && state()?['state'] == 'connecting',
+      'mbp connects to the quiet host',
+    );
+    // Its link switched off: the record names no address any more.
+    mbp.trust.host('quiet')!.address = null;
+    mbp.approverLinks!.refresh();
+    expect(state(), isNull, reason: 'stopped, its state goes');
+    // The handshake under way fails now; the stopped link writes nothing.
+    for (final socket in accepted) {
+      socket.destroy();
+    }
+    await clientClosed.future.timeout(const Duration(seconds: 60));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(state(), isNull, reason: 'no unreachable line came back');
+  });
 }
