@@ -537,6 +537,7 @@ the ceiling alone. A new vault is held to both.
 | `tsm.derive.github.permissions` | `name:level` pairs, comma-separated | the installation's own | the service: the token narrowed to them |
 | `tsm.derive.source` | a reference to a source in the same vault | none | the service: a login whose password is the source's credential (git's GitHub App token) |
 | `tsm.derive.serveSource` | `allowed` | not served | the service: on a development profile, a development vault's source served as stored when a field is named |
+| `tsm.ownerKey` | the owner key's fingerprint | none | **[D]** a personal vault's entry keeps the owner key of tsm servers (its Password the key file); the app's Servers screen, "Keep it in a vault…" and "From a vault" |
 | `tsm.maxAgeDays` | days, a positive whole number | the vault's | a system vault's entry: the longest its secret may go unchanged (protocol.md 7.3); the app's entry editor, "Maximum age" |
 
 Tags: `favorite`, and `rotate` (with Expires today), which the app sets on a
