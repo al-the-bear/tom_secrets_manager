@@ -77,6 +77,24 @@ Future<int> tomSecretsRunPairingMode(
     );
     return 7;
   }
+  // [D] A desktop pairing keeps the primary's key file, repository key and
+  // GitHub tokens in the OS keychain (`TomSecretsFirstRun`'s keys to keep).
+  // Without one that answers (a headless machine over SSH) it is refused
+  // before anything is sent, so the giver's window stays open and records
+  // nothing.
+  if (!handover.server && keychain == null) {
+    error(
+      'keychain',
+      'This machine has no keychain that answers, so it cannot keep the key '
+          'file, the repository key or the GitHub token a pairing gives. '
+          'Nothing was sent; the pairing code is still good. A headless '
+          'server: ${Platform.isLinux ? 'run sudo tsm install --system, then ' : ''}'
+          'pair it in server mode with tsm pair --server (the other machine\'s '
+          'Pairing screen then says "This is a server"). A desktop: run tsm pair in its '
+          'desktop session, where the keychain is unlocked.',
+    );
+    return 7;
+  }
   final TomSecretsPairingCode code;
   final TomSecretsDeviceKeyMode deviceKey;
   final link = handover.approvalLink;

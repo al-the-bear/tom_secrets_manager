@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.114.0
+
+- **[D]** The pairing mode refuses a pairing without `--server` when this
+  machine has no keychain that answers (a headless machine over SSH),
+  before anything is sent: the giver records nothing and its code stays
+  good. The answer's code is `keychain`; its message names server mode
+  (`tsm pair --server`, on Linux after `sudo tsm install --system`) and the
+  desktop session.
+
 ## 0.113.0
 
 - **[D]** An approval link switched on, moved or off after the pairing

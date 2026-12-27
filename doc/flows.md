@@ -646,8 +646,10 @@ sequenceDiagram
 `--relay` names a relay (`github:` needs `--token-env`, the variable holding
 this machine's own token), `--link` switches this machine's approval link
 on. Fails with: exit 2 (a bad handover), exit 6 (`pairing`, with the
-exchange's failure), exit 7 (setup), `wrong_password` (three tries), and
-`denied` when the machine is set up already.
+exchange's failure), exit 7 (setup; `keychain`, before anything is sent,
+when a pairing without `--server` finds no keychain that answers to keep
+the primary's keys in), `wrong_password` (three tries), and `denied` when
+the machine is set up already.
 
 ### Pairing a server
 

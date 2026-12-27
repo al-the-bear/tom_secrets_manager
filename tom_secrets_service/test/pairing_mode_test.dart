@@ -235,6 +235,48 @@ void main() {
     expect(answers.single['message'], contains('every interface'));
   });
 
+  test('no keychain: refused before any connection, the window still open '
+      'and the code still good', () async {
+    final (w, code) = await window();
+    var joined = false;
+    unawaited(w.result.then((_) => joined = true, onError: (_) {}));
+    final answers = <Map<String, Object?>>[];
+    final refused = await tomSecretsRunPairingMode(
+      handover(w.port, code.text),
+      lines: StreamIterator(const Stream.empty()),
+      answer: answers.add,
+      keychain: null,
+    );
+    expect(refused, 7);
+    expect(answers.single['code'], 'keychain');
+    expect(answers.single['message'], contains('tsm pair --server'));
+    expect(answers.single['message'], contains('desktop session'));
+    if (Platform.isLinux) {
+      expect(answers.single['message'], contains('sudo tsm install --system'));
+    }
+    expect(Directory('${demo.dir}/paired').existsSync(), isFalse);
+    // The giver saw nobody: the same window and code pair with a keychain.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(joined, isFalse);
+    final lines = StreamController<String>();
+    final done = <Map<String, Object?>>[];
+    final exit = tomSecretsRunPairingMode(
+      handover(w.port, code.text),
+      lines: StreamIterator(lines.stream),
+      answer: (m) {
+        done.add(m);
+        if (done.length == 1) {
+          lines.add(jsonEncode({'password': primaryPassword}));
+        }
+      },
+      keychain: TomInMemorySecretStore(),
+    );
+    expect(await exit, 0, reason: '$done');
+    await w.result;
+    expect(joined, isTrue);
+    unawaited(lines.close());
+  });
+
   test('a wrong code: the pairing\'s failure, nothing stored', () async {
     final (w, code) = await window();
     final failed = expectLater(
