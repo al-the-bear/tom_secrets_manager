@@ -54,4 +54,33 @@ void main() {
     expect(r.labels, isEmpty);
     expect(r.toJson().containsKey('addresses'), isFalse);
   });
+
+  test('viaServer: the adopted repositories the device reaches through the '
+      'server, unchanged ones not written again, an empty list kept apart '
+      'from never said, through a save and the wire', () async {
+    final v = DemoVault();
+    final records = TomSecretsDeviceRecords(v.file);
+    records.put(TomSecretsDeviceRecord(device: 'mbp', paired: now));
+    expect(records.byDevice('mbp')!.viaServer, isNull);
+    expect(
+      records.setViaServer('mbp', ['acme/vaults', 'acme/vaults'], now: now),
+      isTrue,
+    );
+    expect(records.setViaServer('mbp', ['acme/vaults'], now: now), isFalse);
+    expect(records.setViaServer('bomber', const [], now: now), isTrue);
+    final back = TomSecretsDeviceRecords(
+      await KdbxFormat().read(await v.file.save(), demoCredentials),
+    );
+    expect(back.byDevice('mbp')!.viaServer, ['acme/vaults']);
+    expect(back.byDevice('bomber')!.viaServer, isEmpty);
+    final json = back.byDevice('mbp')!.toJson();
+    expect(json['viaServer'], ['acme/vaults']);
+    expect(TomSecretsDeviceRecord.fromJson(json).viaServer, ['acme/vaults']);
+    expect(
+      TomSecretsDeviceRecord.fromJson(
+        back.byDevice('bomber')!.toJson(),
+      ).viaServer,
+      isEmpty,
+    );
+  });
 }

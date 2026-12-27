@@ -46,6 +46,7 @@ const _control = KdbxKey('tsm.control');
 const _layout = KdbxKey('tsm.layout');
 const _controlMovedFrom = KdbxKey('tsm.control-moved-from');
 const _serverGroup = KdbxKey('tsm.server-group');
+const _viaServer = KdbxKey('tsm.via-server');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -98,6 +99,7 @@ final class TomSecretsDeviceRecord {
     this.layout,
     this.controlMovedFrom,
     this.group,
+    this.viaServer,
   });
 
   /// The device's name.
@@ -210,6 +212,11 @@ final class TomSecretsDeviceRecord {
   /// Its key file is the group's, its grants the group's and its own.
   final String? group;
 
+  /// **[D]** The adopted repositories (`owner/repo`) this device reaches
+  /// through their tsm server (protocol.md 6.20), as the device last wrote
+  /// them; empty when it reaches each directly, null when it never said.
+  final List<String>? viaServer;
+
   /// The layout that holds: [layout], else L0 for a server without a
   /// control location, else null.
   TomSecretsServerLayout? get effectiveLayout =>
@@ -237,6 +244,7 @@ final class TomSecretsDeviceRecord {
     Object? addresses = _keep,
     Object? addressesSeen = _keep,
     Object? labels = _keep,
+    Object? viaServer = _keep,
     bool? serverMode,
     Object? heldPrimary = _keep,
     Object? compromised = _keep,
@@ -278,6 +286,7 @@ final class TomSecretsDeviceRecord {
       layout: pick(layout, this.layout),
       controlMovedFrom: pick(controlMovedFrom, this.controlMovedFrom),
       group: pick(group, this.group),
+      viaServer: pick(viaServer, this.viaServer),
     );
   }
 
@@ -328,6 +337,7 @@ final class TomSecretsDeviceRecord {
     'layout': ?layout?.wireName,
     'controlMovedFrom': ?controlMovedFrom,
     'group': ?group,
+    'viaServer': ?viaServer,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -369,6 +379,10 @@ final class TomSecretsDeviceRecord {
       layout: TomSecretsServerLayout.of(json['layout'] as String?),
       controlMovedFrom: json['controlMovedFrom'] as String?,
       group: json['group'] as String?,
+      viaServer: switch (json['viaServer']) {
+        final List l => [for (final r in l) '$r'],
+        _ => null,
+      },
     );
   }
 }
@@ -463,6 +477,8 @@ final class TomSecretsDeviceRecords {
             ? r.controlMovedFrom
             : joined.controlMovedFrom,
         group: r.group ?? joined.group,
+        // The later entry's: each device writes its own.
+        viaServer: r.viaServer ?? joined.viaServer,
       );
     }
     return joined;
@@ -538,6 +554,10 @@ final class TomSecretsDeviceRecords {
       set(_layout, record.layout?.wireName);
       set(_controlMovedFrom, record.controlMovedFrom);
       set(_serverGroup, record.group);
+      set(
+        _viaServer,
+        record.viaServer == null ? null : jsonEncode(record.viaServer),
+      );
     });
   }
 
@@ -571,6 +591,27 @@ final class TomSecretsDeviceRecords {
       (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
         addresses: sorted,
         addressesSeen: now,
+      ),
+    );
+    return true;
+  }
+
+  /// **[D]** Records the adopted [repositories] [device] reaches through
+  /// their tsm server (sorted, without duplicates) when they changed; a
+  /// device without a record yet gets one, paired at [now]. Whether the
+  /// record changed.
+  bool setViaServer(
+    String device,
+    Iterable<String> repositories, {
+    required DateTime now,
+  }) {
+    final sorted = ({...repositories}.toList()..sort());
+    final record = byDevice(device);
+    final held = record?.viaServer;
+    if (held != null && _sameList(held, sorted)) return false;
+    put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        viaServer: sorted,
       ),
     );
     return true;
@@ -766,6 +807,10 @@ final class TomSecretsDeviceRecords {
       layout: TomSecretsServerLayout.of(text(_layout)),
       controlMovedFrom: text(_controlMovedFrom),
       group: text(_serverGroup),
+      viaServer: switch (text(_viaServer)) {
+        null || '' => null,
+        final t => _strings(t),
+      },
     );
   }
 

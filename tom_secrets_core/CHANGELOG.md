@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.17
+
+- **[D]** A device record names the adopted repositories the device
+  reaches through their tsm server (`viaServer`, `tsm.via-server`;
+  protocol.md 6.20), written by the device itself
+  (`TomSecretsDeviceRecords.setViaServer`); null when it never said.
+
 ## 0.6.16
 
 - **[D]** A machine joining a realm on a tsm server by pairing waits (up
