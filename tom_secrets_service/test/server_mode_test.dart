@@ -248,6 +248,48 @@ void main() {
     expect((await c.get('team/Api/Token')).text, 'demo-api-token');
   });
 
+  test('no OS keychain in server mode: a store that fails is never asked '
+      '(no keychain_failed); on a desktop its failure is still logged', () async {
+    final failing = _FailingStore();
+    final service = await demo.start(policy: null, keychain: failing);
+    final a = await admin();
+    await a.request('unlock');
+    await recordApprover(service);
+    await writeKeyFile(
+      teamOnly().withGrants([await grantForThisProcess()]),
+      await serverSlot(a),
+    );
+    await a.request('reload');
+    final c = await client();
+    expect((await c.get('team/Api/Token')).text, 'demo-api-token');
+    await service.auditNow();
+    await a.request('status');
+    await a.request('lock');
+    await a.request('unlock');
+    await a.request('reload');
+    expect(failing.calls, 0, reason: 'server mode asks no OS keychain');
+    final log = File('${demo.bootstrap.dataDirectory}/service.log');
+    expect(log.readAsStringSync(), isNot(contains('keychain_failed')));
+
+    // A desktop with the same failing keychain: its failures are logged.
+    final desktop = await Demo.create();
+    final desktopFailing = _FailingStore();
+    await desktop.start(policy: null, keychain: desktopFailing);
+    final d = await TomSecretsAdminClient.connect(
+      desktop.runtime(),
+      desktop.adminKey,
+    );
+    addTearDown(d.close);
+    await d.unlock(primaryPassword);
+    expect(desktopFailing.calls, greaterThan(0));
+    expect(
+      File(
+        '${desktop.bootstrap.dataDirectory}/service.log',
+      ).readAsStringSync(),
+      contains('keychain_failed'),
+    );
+  });
+
   test('a tsm get grant of a script, pinned and bound to its unit, covers '
       'the same call again (tsm_do16)', () async {
     final service = await demo.start(policy: null);
@@ -300,22 +342,18 @@ void main() {
     const keyFile = 'github:al-the-bear/demo-vaults/hosts/demo-host.tsmx';
     final github = FakeGitHubServer()..repo('al-the-bear/demo-vaults');
     final network = _Network(github.client);
-    final keychain = TomInMemorySecretStore();
-    await keychain.write(
-      tomSecretsGitHubTokenHandle('al-the-bear', 'demo-vaults'),
-      'demo-keychain-token',
-    );
     demo.bootstrap = TomSecretsBootstrap(
       hostKeys: keyFile,
       dataDirectory: '${demo.dir}/data',
     );
-    final service = await demo.start(
-      policy: null,
-      keychain: keychain,
-      githubClient: network,
-    );
+    final service = await demo.start(policy: null, githubClient: network);
     final a = await admin();
     await a.request('unlock');
+    // The repository's token as its pairing keeps it (server mode uses no
+    // OS keychain).
+    await service.deviceContainer!.writeServerTokens({
+      'al-the-bear/demo-vaults': (token: 'demo-server-token', expires: null),
+    });
     await recordApprover(service);
     final sealed = await tomSecretsSealHostKeys(
       teamOnly().withGrants([await grantForThisProcess()]),
@@ -665,4 +703,25 @@ void main() {
     final a = await admin();
     await expectLater(a.request('unlock'), refusedFor('host_keys'));
   });
+}
+
+/// A secret store that fails at every call, as a headless machine's
+/// keychain does (no session bus, no unlocked keyring).
+final class _FailingStore implements TomSecretStore {
+  int calls = 0;
+
+  Never _fail(TomSecretStoreStep step) {
+    calls++;
+    throw TomSecretStoreException(step, StateError('no keyring'));
+  }
+
+  @override
+  Future<String?> read(String handle) async => _fail(TomSecretStoreStep.read);
+
+  @override
+  Future<void> write(String handle, String secret) async =>
+      _fail(TomSecretStoreStep.write);
+
+  @override
+  Future<void> delete(String handle) async => _fail(TomSecretStoreStep.write);
 }

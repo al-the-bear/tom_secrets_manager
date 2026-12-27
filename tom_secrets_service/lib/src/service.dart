@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.117.0';
+const String tomSecretsServiceVersion = '0.118.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -1008,7 +1008,7 @@ final class TomSecretsService
 
   /// **[C]** This device's slot secret as the keychain keeps it, or null.
   Future<Uint8List?> _keychainSlotSecret() async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return null;
     try {
       if (keychain is TomSecretStoreAvailability &&
@@ -1040,7 +1040,7 @@ final class TomSecretsService
     if (changed) await _device!.writeTrust(trust);
     if (kept == null && keychainCopy) {
       try {
-        await config.keychain?.write(
+        await _osKeychain?.write(
           tomSecretsSlotKeyHandle(config.host),
           trust.slotSecretBase64,
         );
@@ -1788,6 +1788,9 @@ final class TomSecretsService
     mode: config.bootstrap.deviceKey,
     host: config.host,
     containerPath: config.bootstrap.deviceContainer,
+    // The configured keychain even in server mode: its container opens
+    // under the identity key's derived key, never through these keys, but
+    // a keychain mode is checked against the store at the start.
     keychain: config.keychain,
   );
   late final TomSecretsLockTimer _lockTimer = TomSecretsLockTimer(
@@ -2789,7 +2792,7 @@ final class TomSecretsService
   // ── The GitHub App sign-in (part-key-rotation §3, DP-83) ────────────────
 
   late final TomSecretsGitHubApp _githubApp = TomSecretsGitHubApp(
-    keychain: config.keychain,
+    keychain: _osKeychain,
     webBaseUrl: config.githubWebUrl,
     apiBaseUrl: config.githubBaseUrl,
     client: config.githubClient,
@@ -3195,6 +3198,13 @@ final class TomSecretsService
   /// file (`host_keys:`) in place of a primary. It never opens the primary.
   @override
   bool get serverMode => config.bootstrap.serverMode;
+
+  /// **[D]** The OS keychain this service uses: none in server mode, whose
+  /// keys, tokens and slot key are in its key file and its device settings
+  /// container (protocol.md 6.11); a headless server's keychain would only
+  /// fail at every read (`keychain_failed`). [TomSecretsServiceConfig.keychain]
+  /// itself is still named in the status.
+  TomSecretStore? get _osKeychain => serverMode ? null : config.keychain;
 
   // ── The security profile (protocol.md 6.12) ─────────────────────────
 
@@ -4354,7 +4364,7 @@ final class TomSecretsService
   /// Keeps the primary's next keys in the keychain beside its keys; answers
   /// whether this device holds them now (none needed, or kept).
   Future<bool> _keepPrimaryNextKeys(TomSecretsPrimaryNextKeys next) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return false;
     try {
       final vault = TomSecretsVaultLocator.parse(_primaryLocator);
@@ -4378,7 +4388,7 @@ final class TomSecretsService
   }
 
   Future<void> _dropPrimaryNextKeys() async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return;
     try {
       final vault = TomSecretsVaultLocator.parse(_primaryLocator);
@@ -4395,7 +4405,7 @@ final class TomSecretsService
     String locator,
     TomSecretsHeldKeys held,
   ) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return null;
     try {
       final vault = TomSecretsVaultLocator.parse(locator);
@@ -4624,7 +4634,7 @@ final class TomSecretsService
   /// its repository key (`tsm.repository-key.<id>`). A keychain that fails
   /// is logged; the keys are still held until the lock.
   Future<void> _keepPrimaryKeys(String locator, TomSecretsHeldKeys keys) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return;
     try {
       final vault = TomSecretsVaultLocator.parse(locator);
@@ -4650,7 +4660,7 @@ final class TomSecretsService
   /// Whether the keychain holds the primary's key file (the unlock's
   /// answer says so when the vault does not open, tsm_do16b).
   Future<bool> _primaryKeyFileHeld() async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return false;
     // A store that says it is not available (a locked keychain) is not
     // read, as at the unlock.
@@ -4678,7 +4688,7 @@ final class TomSecretsService
     String? keyFile,
     String? outerKey,
   }) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null || (keyFile == null && outerKey == null)) return;
     try {
       final vault = TomSecretsVaultLocator.parse(_primaryLocator);
@@ -4717,7 +4727,7 @@ final class TomSecretsService
     String locator,
     TomSecretsHeldKeys given,
   ) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return given;
     // A store that can say it is not available (a locked keychain) is not
     // read: the unlock goes on with what it carries.
@@ -4783,7 +4793,7 @@ final class TomSecretsService
     // Signed in with the GitHub App (DP-83): its user token, renewed first
     // when it runs out; a device that must sign in again has none.
     if (await _githubApp.signedIn) return _githubApp.accessToken();
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain != null) {
       try {
         final token = await keychain.read(vault.tokenHandle);
@@ -4869,7 +4879,7 @@ final class TomSecretsService
     _storedTokenExpiries.clear();
     for (final MapEntry(key: slug, value: vault) in repositories.entries) {
       DateTime? at;
-      final keychain = config.keychain;
+      final keychain = _osKeychain;
       if (keychain != null) {
         try {
           final text = await keychain.read(vault.tokenExpiryHandle);
@@ -5890,7 +5900,7 @@ final class TomSecretsService
   /// **[C]** The instance token the keychain keeps for the relay server
   /// [relay] (`tsm:<url>`), or null.
   Future<String?> relayToken(String relay) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return null;
     try {
       return await keychain.read(tomSecretsRelayTokenHandle(relay));
@@ -5905,7 +5915,7 @@ final class TomSecretsService
   /// through it again. Throws [StateError] where no keychain is available,
   /// [FormatException] for no relay server.
   Future<void> setRelayToken(String relay, String? token) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) throw StateError('no keychain on this machine');
     if (!tomSecretsIsLinkRelay(relay)) {
       throw FormatException('not a relay server (tsm:<url>): $relay');
@@ -7536,7 +7546,7 @@ final class TomSecretsService
     final at =
         TomSecretsVaultLocator.parse(config.bootstrap.primary!)
             as TomSecretsGitHubLocator;
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) {
       throw UnsupportedError(
         'no keychain on this device to keep the token of the primary\'s '
@@ -7640,7 +7650,7 @@ final class TomSecretsService
         for (final k in listed)
           if (inRepository(k) && k.githubToken != null) k,
     ];
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     var inKeychain = false;
     if (keychain != null) {
       try {
@@ -8347,7 +8357,7 @@ final class TomSecretsService
   /// Reads the records of the repositories this device uses the server
   /// for from the keychain.
   Future<void> _loadServerRealms() async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return;
     try {
       if (keychain is TomSecretStoreAvailability &&
@@ -8758,7 +8768,7 @@ final class TomSecretsService
     required bool on,
   }) async {
     final record = _adoptedRealm(repository);
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) {
       throw TomSecretsSaveException(
         'unavailable',
@@ -8845,7 +8855,7 @@ final class TomSecretsService
         }
       }
       final parts = record.repository.split('/');
-      await config.keychain?.delete(
+      await _osKeychain?.delete(
         tomSecretsGitHubTokenHandle(parts[0], parts[1]),
       );
       for (final d in TomSecretsDeviceRecords(primary.file).list()) {
@@ -8860,7 +8870,7 @@ final class TomSecretsService
     await savePrimary();
     if (_serverRealms.containsKey(record.repository)) {
       _serverRealms[record.repository] = updated;
-      await config.keychain?.write(
+      await _osKeychain?.write(
         tomSecretsServerRealmHandle(record.repository),
         jsonEncode(updated.toJson()),
       );
@@ -9181,7 +9191,7 @@ final class TomSecretsService
     String to,
     TomSecretsHeldKeys keys,
   ) async {
-    final keychain = config.keychain;
+    final keychain = _osKeychain;
     if (keychain == null) return;
     try {
       final old = TomSecretsVaultLocator.parse(from);
@@ -15437,7 +15447,7 @@ final class _AdminSession {
       );
       return;
     }
-    final keychain = service.config.keychain;
+    final keychain = service._osKeychain;
     if (keychain == null) {
       connection.sendError(id, 'unsupported', 'no keychain on this machine', {
         'reason': 'no_keychain',

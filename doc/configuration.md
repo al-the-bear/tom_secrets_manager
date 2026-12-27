@@ -214,6 +214,14 @@ The First run makes the service's secrets in the app: it holds them in
 memory, starts the service and hands them over (`keychain.take`) before the
 unlock; the app keeps none of them.
 
+A service in server mode (a bootstrap with `host_keys:`) uses no OS
+keychain: its vaults' keys and tokens are in its key file, its own token,
+the pairing's tokens and its slot key in its device settings container,
+sealed under a key derived from its identity key (protocol.md 6.11). It
+never reads or writes the items above, so a headless server without a
+keyring logs no `keychain_failed`; on a desktop a keychain that fails is
+logged as `keychain_failed`.
+
 Items an older version made with the `security` command line (each handle
 its own item, trusting `/usr/bin/security`, so any program of the user read
 it without a prompt) are moved once into the new items and deleted: the

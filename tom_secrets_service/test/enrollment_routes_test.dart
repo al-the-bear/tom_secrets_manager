@@ -59,14 +59,10 @@ _member(
     hostKeys: keyFile,
     dataDirectory: '${demo.dir}/data',
   );
-  final keychain = TomInMemorySecretStore();
-  final [owner, repo] = _repo.split('/');
-  await keychain.write(tomSecretsGitHubTokenHandle(owner, repo), 'demo-pat');
   final service = await demo.start(
     transport: transport,
     host: name,
     policy: const AllowAllPolicy(),
-    keychain: keychain,
     githubClient: github?.client,
   );
   final admin = await TomSecretsAdminClient.connect(
@@ -75,6 +71,11 @@ _member(
   );
   addTearDown(admin.close);
   await admin.request('unlock');
+  // The control repository's token as its enrollment keeps it (server
+  // mode uses no OS keychain).
+  await service.deviceContainer!.writeServerTokens({
+    _repo: (token: 'demo-pat', expires: null),
+  });
   service.trust.approvers.add(
     TomSecretsRecordedApprover(
       device: 'mbp',

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.118.0
+
+- **[D]** A service in server mode uses no OS keychain: every keychain read
+  and write (the GitHub tokens, the relay tokens, the slot key's copy, the
+  primary's keys, the GitHub App session, the adopted realms' records) is
+  skipped there, its keys and tokens coming from its key file and its
+  device settings container (protocol.md 6.11). A headless server without
+  a keyring logged `keychain_failed` at every refresh, audit tick and link
+  event. On a desktop a failing keychain is still logged.
+
 ## 0.117.0
 
 - **[D]** A value request with `wait: false` (`get`, `getMany`, `getFile`;
