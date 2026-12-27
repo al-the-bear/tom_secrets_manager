@@ -462,6 +462,49 @@ void main() {
     expect(mailbox.puts, 0);
   });
 
+  test(
+    'a server\'s link switched on after the pairing: told in its audit by '
+    'the mailbox, mbp follows and opens it; switched off, it stops',
+    () async {
+      await pair();
+      expect(mbp.trust.host('srv')!.address, isNull);
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      await srv.deviceContainer!.write(
+        TomSecretsDeviceSettings(approvalLink: '127.0.0.1:$port'),
+      );
+      await adminB.request('lock');
+      await adminB.request('unlock');
+      expect(srv.linkServer!.address, '127.0.0.1:$port');
+      // Nothing written to the repository: the address travels in its audit.
+      await srv.auditNow();
+      await mbp.readMailboxes();
+      await until(
+        () => mbp.trust.host('srv')!.address == '127.0.0.1:$port',
+        'mbp took the address from srv\'s audit',
+      );
+      await until(
+        () => mbp.approverLinks!.connected.contains('srv'),
+        'mbp opened the link to srv',
+      );
+      // Switched off: told the same way; mbp stops.
+      await srv.deviceContainer!.write(const TomSecretsDeviceSettings());
+      await adminB.request('lock');
+      await adminB.request('unlock');
+      await srv.auditNow();
+      await mbp.readMailboxes();
+      await until(
+        () => mbp.trust.host('srv')!.address == null,
+        'mbp took the switched-off link from the audit',
+      );
+      await until(
+        () => !mbp.approverLinks!.connected.contains('srv'),
+        'mbp closed the link to srv',
+      );
+    },
+  );
+
   test('a writable server keeps writing its control files; the flag set '
       'by host.keys.set and refused for an unknown relay', () async {
     await pair(relay: false);

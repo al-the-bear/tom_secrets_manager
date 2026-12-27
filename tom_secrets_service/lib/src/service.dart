@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.112.0';
+const String tomSecretsServiceVersion = '0.113.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -1179,6 +1179,52 @@ final class TomSecretsService
       for (final repository in {..._serverRealms.keys, ?adding})
         if (adopted.contains(repository)) repository,
     ], now: now);
+  }
+
+  /// **[D]** This device's record names where its approval link listens
+  /// (protocol.md 9.8), so its approvers follow a link switched on, moved or
+  /// off after the pairing: written once it has a link, and again when the
+  /// address changes or the link goes. The app's own service never says
+  /// (it leaves the links to a standalone service beside it). Whether the
+  /// record changed.
+  bool _recordLinkAddress(KdbxFile primary) {
+    if (config.inApp) return false;
+    final device = _trust?.device ?? config.host;
+    final records = TomSecretsDeviceRecords(primary);
+    final address = _linkServer?.address;
+    if (address == null && records.byDevice(device)?.linkAddressSeen == null) {
+      return false;
+    }
+    return records.setLinkAddress(device, address, now: now);
+  }
+
+  /// **[D]** The link addresses the hosts this device approves for reported
+  /// since the pairing (their device records): followed, the link keys
+  /// pinned at the pairing kept, the links opened or closed again.
+  Future<void> _followLinkAddresses() async {
+    final trust = _trust;
+    final primary = _vaults.primary;
+    if (trust == null || primary == null) return;
+    final records = TomSecretsDeviceRecords(primary.file);
+    var changed = false;
+    for (final h in [...trust.hosts]) {
+      final record = records.byDevice(h.host);
+      if (record == null || record.linkAddressSeen == null) continue;
+      changed |= _followLinkAddress(h.host, record.linkAddress);
+    }
+    if (changed) {
+      await writeTrust();
+      _approverLinks?.refresh();
+    }
+  }
+
+  /// The link address [address] (null: off) of the host [host] followed;
+  /// whether it changed.
+  bool _followLinkAddress(String host, String? address) {
+    final trust = _trust;
+    if (trust == null || !trust.setHostAddress(host, address)) return false;
+    log.info('link_address_followed', {'host': host, 'address': ?address});
+    return true;
   }
 
   /// This device's record names its service's identity key; whether the
@@ -3014,9 +3060,13 @@ final class TomSecretsService
           (_recordServiceKey(primary.file) |
               await _recordDeviceKeys(primary.file) |
               await _recordAddresses(primary.file) |
-              _recordViaServer(primary.file))) {
+              _recordViaServer(primary.file) |
+              _recordLinkAddress(primary.file))) {
         await savePrimary();
       }
+      // [D] The hosts this device approves for that moved their link since
+      // the pairing (protocol.md 9.8).
+      await _followLinkAddresses();
     } on Object catch (e) {
       log.error('device_record_failed', e);
     }
@@ -3541,6 +3591,17 @@ final class TomSecretsService
           identity: const {'kind': 'service'},
           refs: [for (final w in hardeningWarnings) '${w['kind']}'],
           outcome: 'hardening',
+        ),
+      );
+      // [D] It writes no primary: its approvers learn where its approval
+      // link listens (none: off) from its audit (protocol.md 9.8).
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: [?_linkServer?.address],
+          outcome: 'link_address',
         ),
       );
     } on Object {
@@ -4471,6 +4532,8 @@ final class TomSecretsService
         if (!isLocked) _syncPushes();
         if (!isLocked && report.reopened.contains(_vaults.primaryName)) {
           await _takeNextKeys();
+          // A host moved its approval link (protocol.md 9.8).
+          await _followLinkAddresses();
           // Another device changed the primary's vault list: the servers'
           // key files follow it.
           await syncServerKeyFiles();
@@ -10914,6 +10977,25 @@ final class TomSecretsService
       _hostHardening.remove(host);
     }
     if (taken.brokeNow) await _auditAlerts();
+    // [D] A server in server mode reports where its approval link listens
+    // in its audit (protocol.md 9.8): its approver follows the newest.
+    if (!taken.brokeNow) {
+      String? reported;
+      var said = false;
+      for (final e in entries) {
+        if (e.record case {
+          'outcome': 'link_address',
+          'refs': final List<Object?> refs,
+        }) {
+          reported = refs.isEmpty ? null : '${refs.first}';
+          said = true;
+        }
+      }
+      if (said && _followLinkAddress(host, reported)) {
+        await writeTrust();
+        _approverLinks?.refresh();
+      }
+    }
     // A group member reports the new place of a moved key file (6.28).
     if (!taken.brokeNow && _groupOfServer(host) != null) {
       for (final e in entries) {

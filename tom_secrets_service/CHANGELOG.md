@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.113.0
+
+- **[D]** An approval link switched on, moved or off after the pairing
+  reaches the approvers (protocol.md 9.8): the device names its link's
+  address in its own device record at the unlock that applies the setting
+  (a server in server mode: `link_address` in its audit), and each approver
+  follows it at its unlock, at each refresh that reopened the primary and
+  as it takes in a server's audit (`link_address_followed` in the log),
+  opening, moving or closing the link under the keys pinned at pairing.
+  The app's own service never writes it.
+
 ## 0.112.0
 
 - **[D]** A device paired again under its name replaces its old record

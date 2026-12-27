@@ -71,7 +71,7 @@ void main() {
     final identityA = await adminA.request('pair.identity');
     final identityB = await adminB.request('pair.identity');
     expect(identityA['device'], 'mbp');
-    expect(identityB['linkAddress'], bigbeast.linkServer!.address);
+    expect(identityB['linkAddress'], bigbeast.linkServer?.address);
     final code = TomSecretsPairingCode.generate();
     final window = await TomSecretsPairingWindow.open(
       addresses: [InternetAddress.loopbackIPv4],
@@ -391,6 +391,94 @@ void main() {
           .where((d) => d['device'] == 'bigbeast'),
       hasLength(1),
     );
+  });
+
+  test('a link switched on after the pairing reaches the approver at its '
+      'next sync; moved, it follows; switched off, it stops', () async {
+    Future<void> until(bool Function() done, String what) async {
+      for (var i = 0; i < 100; i++) {
+        if (done()) return;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      fail(what);
+    }
+
+    Map<String, Object?>? hostLink() => mbp.linkStates
+        .where((l) => l['device'] == 'bigbeast' && l['role'] == 'host')
+        .firstOrNull;
+
+    // bigbeast paired without a link: mbp records no address for it.
+    await bigbeast.deviceContainer!.write(const TomSecretsDeviceSettings());
+    await adminB.request('lock');
+    await adminB.unlock(primaryPassword);
+    expect(bigbeast.linkServer, isNull);
+    final (given, received) = await pair();
+    final giver = received.bundle.giverKeys;
+    await adminB.request('pair.record', {
+      'device': 'mbp',
+      'tokenKey': base64.encode(received.tokenKey),
+      'approver': {
+        'approverKey': giver.approverKey!.toJson(),
+        'linkKey': giver.linkKey.toJson(),
+      },
+    });
+    await adminA.request('pair.record', {
+      'device': 'bigbeast',
+      'tokenKey': base64.encode(given.tokenKey),
+      'host': {'linkKey': given.receiverKeys.linkKey.toJson()},
+      'record': {'platform': 'windows', 'keyIds': <String>[]},
+    });
+    expect(mbp.trust.host('bigbeast')!.address, isNull);
+    final pinned = mbp.trust.host('bigbeast')!.linkKey.toJson();
+
+    // Its link switched on later (the setting applies at its next unlock):
+    // its record names the address, and mbp opens the link at its next
+    // sync, under the keys pinned at the pairing.
+    await bigbeast.deviceContainer!.write(
+      const TomSecretsDeviceSettings(approvalLink: '127.0.0.1:0'),
+    );
+    await adminB.request('lock');
+    await adminB.unlock(primaryPassword);
+    final first = bigbeast.linkServer!.address;
+    expect(
+      TomSecretsDeviceRecords(bigbeast.primary!)
+          .byDevice('bigbeast')!
+          .linkAddress,
+      first,
+    );
+    await mbp.refresh(force: true);
+    expect(mbp.trust.host('bigbeast')!.address, first);
+    expect(mbp.trust.host('bigbeast')!.linkKey.toJson(), pinned);
+    await until(
+      () => hostLink()?['state'] == 'connected',
+      'mbp opened bigbeast\'s link',
+    );
+
+    // Moved: another port; mbp follows.
+    await adminB.request('lock');
+    await adminB.unlock(primaryPassword);
+    final second = bigbeast.linkServer!.address;
+    expect(second, isNot(first));
+    await mbp.refresh(force: true);
+    expect(mbp.trust.host('bigbeast')!.address, second);
+    await until(
+      () => hostLink()?['state'] == 'connected',
+      'mbp reached the moved link',
+    );
+
+    // Switched off: the record says so, mbp stops trying.
+    await bigbeast.deviceContainer!.write(const TomSecretsDeviceSettings());
+    await adminB.request('lock');
+    await adminB.unlock(primaryPassword);
+    final off = TomSecretsDeviceRecords(bigbeast.primary!)
+        .byDevice('bigbeast')!;
+    expect(off.linkAddress, isNull);
+    expect(off.linkAddressSeen, isNotNull);
+    await mbp.refresh(force: true);
+    expect(mbp.trust.host('bigbeast')!.address, isNull);
+    await until(() => hostLink() == null, 'mbp closed the link');
+    // Kept across a restart of mbp's trust (written to its file).
+    expect(mbp.trust.host('bigbeast')!.linkKey.toJson(), pinned);
   });
 
   test(
