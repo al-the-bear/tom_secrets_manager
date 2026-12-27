@@ -14,7 +14,8 @@
 ///   keys.
 /// - `realm.default`: the default moved to a further realm and back, each
 ///   realm keeping its state and keys, with a backup.
-/// - `invite.redeem`: an invitation of a tsm server on loopback redeemed
+/// - `invite.server`, `invite.redeem`: the server's words read first, then
+///   an invitation of a tsm server on loopback redeemed
 ///   into a new realm (with TSM_RELAY_DIR, as the other tsm server tests).
 ///
 /// Demo data only.
@@ -410,6 +411,14 @@ void main() {
       // Its public URL is not where this test reaches it (R2).
       address: relay.address,
     );
+    // The server's words first, checked against the link, nothing redeemed.
+    final checked = await a.inviteServer(
+      invitation['link']! as String,
+      address: relay.address,
+    );
+    expect(checked['words'], invitation['words']);
+    expect(checked['server'], 'https://tsm.example.org');
+    expect(await names(a), ['default']);
     final right = invitation['code']! as String;
     final wrong = right.replaceAllMapped(
       RegExp(r'\d'),

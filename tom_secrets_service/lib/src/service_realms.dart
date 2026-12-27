@@ -1068,6 +1068,8 @@ extension _RealmRequests on _AdminSession {
           final password = (await _secret(op, m, 'password', required: true))!;
           await service._leaveRealm(realm, password);
           connection.send({'op': 'ok', 'id': id});
+        case 'invite.server':
+          await _invitationServer(id, op, m);
         case 'invite.redeem':
           await _redeemInvitation(id, op, m);
         case 'invite.admission':
@@ -1246,6 +1248,42 @@ extension _RealmRequests on _AdminSession {
   /// `invite.redeem` (protocol.md 6.19): the redemption run here, the new
   /// realm's primary written to the server under [password], its access
   /// kept in the realm's keychain, the realm added as `name`.
+  /// `invite.server` (protocol.md 6.19): the server an invitation link
+  /// names, its identity key checked against the link's fingerprint, its
+  /// words answered for the user to compare before the code is typed;
+  /// nothing is redeemed.
+  Future<void> _invitationServer(int id, String op, Map<String, Object?> m) async {
+    final link = _invitationLinkOf(
+      (await _secret(op, m, 'link', required: true))!,
+    );
+    final server = await tomSecretsInvitationServer(
+      link,
+      address: _reachOf(m),
+    );
+    try {
+      connection.send({
+        'op': 'ok',
+        'id': id,
+        'server': server.publicAddress.toString(),
+        'words': tomSecretsIdentityWords(server.identity),
+      });
+    } finally {
+      await server.close();
+    }
+  }
+
+  TomSecretsInvitationLink _invitationLinkOf(String text) {
+    try {
+      return TomSecretsInvitationLink.parse(text);
+    } on TomSecretsInvitationFormatException catch (e) {
+      throw _RealmRefused(
+        'malformed',
+        'not an invitation link (${e.part})',
+        'link',
+      );
+    }
+  }
+
   Future<void> _redeemInvitation(
     int id,
     String op,

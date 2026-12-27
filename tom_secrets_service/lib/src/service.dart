@@ -78,7 +78,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.107.0';
+const String tomSecretsServiceVersion = '0.108.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -8161,10 +8161,34 @@ final class TomSecretsService
     required String address,
     required String client,
     required String serverIdentity,
+  }) async {
+    final listed = await serverRealmListing(
+      address: address,
+      client: client,
+      serverIdentity: serverIdentity,
+    );
+    return [
+      for (final r in (listed['realms'] as List? ?? const []))
+        if (r is Map) r.cast<String, Object?>(),
+    ];
+  }
+
+  /// **[D]** [client]'s realms on the server at [address] with its policy
+  /// (`store.realms`: `{realms, policy}`), so a device shows its limits
+  /// before it asks.
+  Future<Map<String, Object?>> serverRealmListing({
+    required String address,
+    required String client,
+    required String serverIdentity,
   }) => _tsmOpener.asClientAdmin(
     _realmBase(address, client, 'realms'),
     _serverKeyOf(serverIdentity),
-    (c, device, key) => c.realmList(client: client, device: device, key: key),
+    (c, device, key) => c.adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {'op': 'store.realms', 'client': client},
+    ),
   );
 
   /// **[D]** A client-admin request of the tenant key service on the
@@ -13483,6 +13507,7 @@ final class _AdminSession {
     'realm.default',
     'realm.pair',
     'realm.leave',
+    'invite.server',
     'invite.redeem',
     'invite.admission',
     'invite.import',
@@ -15567,13 +15592,17 @@ final class _AdminSession {
     if (!isApp && !await _passwordProven(id, op, m)) return;
     try {
       final Map<String, Object?> answer = switch (op) {
-        'serverRealm.list' => {
-          'realms': await service.serverRealmList(
+        'serverRealm.list' => await () async {
+          final listed = await service.serverRealmListing(
             address: need('server'),
             client: need('client'),
             serverIdentity: need('serverIdentity'),
-          ),
-        },
+          );
+          return <String, Object?>{
+            'realms': listed['realms'] ?? const <Object?>[],
+            'policy': ?listed['policy'],
+          };
+        }(),
         'serverRealm.keys' => {
           'keyService': await service.serverKeyRequest(
             address: need('server'),
@@ -16435,6 +16464,7 @@ final class _AdminSession {
           'realm.default' ||
           'realm.pair' ||
           'realm.leave' ||
+          'invite.server' ||
           'invite.redeem' ||
           'invite.admission' ||
           'invite.import':

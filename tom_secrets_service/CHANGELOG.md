@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.108.0
+
+- **[D]** `invite.server` (protocol.md 6.19): the server an invitation link
+  names, its identity key checked against the link, its words answered for
+  the user to compare before typing the code; nothing redeemed.
+- **[D]** `serverRealm.list` answers the client's `policy` beside its realms,
+  so the app shows its limits ("1 of 3 realms used") before it asks.
+
 ## 0.107.0
 
 - **[D]** Fills across realms (protocol.md 5.5, 5.8, 6.15): to a client

@@ -282,6 +282,8 @@ void main() {
     final home = (realms['realms']! as List).cast<Map>().single;
     expect(home['mode'], 'serverOnly');
     expect(home['adopted'], isA<String>());
+    // The client's policy comes with the list (its limits shown first).
+    expect((realms['policy']! as Map)['maxRealms'], isA<int>());
 
     // Migration to local and back: the loss stated first, the newest
     // content kept, the devices go on through the same server path.
