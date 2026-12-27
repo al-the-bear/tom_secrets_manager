@@ -685,10 +685,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_secrets_core
-      sha256: ed7c2c41f6406e7e994704dca076fd1afbc9c67efadaafbaf6a12eb9044c916d
+      sha256: "37fd810ec5cb6498d702322f756ca109bb741dbeb11fc8c140c415f610abbae3"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.17"
+    version: "0.6.18"
   tom_secure_link:
     dependency: "direct main"
     description:

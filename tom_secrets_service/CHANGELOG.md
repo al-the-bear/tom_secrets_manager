@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.112.0
+
+- **[D]** A device paired again under its name replaces its old record
+  whole (core 0.6.18: no history with the old keys); with a new approver
+  key, the grants and approval records it signed with the old one are
+  removed (`paired_again` in the log). Every write of the primary leaves
+  one record per device and no history of earlier pairings (no write of
+  its own).
+
 ## 0.111.0
 
 - **[D]** `tomSecretsInvitedRealmRecord` and `tomSecretsInvitationRefusal`

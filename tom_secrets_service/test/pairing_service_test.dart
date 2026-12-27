@@ -14,6 +14,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -280,6 +281,116 @@ void main() {
     expect(record, hasLength(1));
     expect(record.single.containsKey('revoked'), isFalse);
     expect(mbp.trust.host('bigbeast')!.tokenKey, again.tokenKey);
+  });
+
+  test('paired again under its name with new keys: one record, the second '
+      'pairing\'s keys, no history of the first; what it signed with the old '
+      'key forgotten; a stale entry cleaned at the next write', () async {
+    final (given, _) = await pair();
+    final receiverKeys = given.receiverKeys;
+    await adminA.request('pair.record', {
+      'device': 'bigbeast',
+      'tokenKey': base64.encode(given.tokenKey),
+      'approver': {
+        'approverKey': receiverKeys.approverKey!.toJson(),
+        'linkKey': receiverKeys.linkKey.toJson(),
+      },
+      'record': {
+        'platform': 'linux',
+        'keyIds': ['old-key'],
+      },
+    });
+    // A grant bigbeast signed with its first approver key, and mbp's.
+    Map<String, Object?> grant(String id, String approver) => {
+      'id': id,
+      'host': 'bigbeast',
+      'subject': 'exe /usr/bin/backup',
+      'secret': 'db.main',
+      'decision': 'allow',
+      'created': '2026-12-10T10:00:00Z',
+      'approver': approver,
+      'signatures': const [],
+    };
+    TomSecretsGrantsGroup(mbp.primary!)
+      ..write(
+        'bigbeast',
+        TomSecretsSignedKind.grant,
+        grant('g-own', 'bigbeast'),
+      )
+      ..write('bigbeast', TomSecretsSignedKind.grant, grant('g-mbp', 'mbp'));
+
+    // Set up again: new keys, paired under the same name.
+    final fresh = await TomSecretsApproverKey.fromSeeds(
+      Uint8List(32)..[0] = 7,
+      Uint8List(32)..[0] = 8,
+    );
+    await adminA.request('pair.record', {
+      'device': 'bigbeast',
+      'tokenKey': base64.encode(given.tokenKey),
+      'approver': {
+        'approverKey': fresh.publicKey.toJson(),
+        'linkKey': receiverKeys.linkKey.toJson(),
+      },
+      'record': {
+        'platform': 'linux',
+        'keyIds': ['new-key'],
+      },
+    });
+    final listed = [
+      for (final d
+          in ((await adminA.request('pair.list'))['devices']! as List)
+              .cast<Map>())
+        if (d['device'] == 'bigbeast') d,
+    ];
+    expect(listed, hasLength(1));
+    expect(listed.single['approverKeyId'], fresh.publicKey.keyId);
+    expect(listed.single['keyIds'], ['new-key']);
+    Iterable<KdbxEntry> entries() => mbp.primary!.body.rootGroup.groups
+        .firstWhere((g) => g.name.get() == tomSecretsProductGroup)
+        .groups
+        .firstWhere((g) => g.name.get() == tomSecretsDevicesGroup)
+        .entries
+        .where((e) => e.label == 'bigbeast');
+    expect(entries(), hasLength(1));
+    expect(entries().single.history, isEmpty);
+    expect(
+      mbp.trust.approver('bigbeast')!.approverKey.keyId,
+      fresh.publicKey.keyId,
+    );
+    expect(
+      [
+        for (final g in TomSecretsGrantsGroup(
+          mbp.primary!,
+        ).read('bigbeast', TomSecretsSignedKind.grant))
+          g['id'],
+      ],
+      ['g-mbp'],
+    );
+
+    // A stale entry of an older pairing (a primary written before): gone
+    // with the primary's next write, the newest record kept (also after an
+    // unlock).
+    final group = entries().single.parent!;
+    final stale = KdbxEntry.create(mbp.primary!, group);
+    group.addEntry(stale);
+    stale.label = 'bigbeast';
+    stale.setString(
+      const KdbxKey('tsm.paired'),
+      PlainValue('2026-12-10T09:58:00.000Z'),
+    );
+    stale.setString(const KdbxKey('tsm.slot-key'), PlainValue('stale-slot'));
+    entries().first.history.add(KdbxEntry.create(mbp.primary!, group));
+    await mbp.savePrimary();
+    await adminA.request('lock');
+    await adminA.unlock(primaryPassword);
+    expect(entries(), hasLength(1));
+    expect(entries().single.history, isEmpty);
+    expect(
+      ((await adminA.request('pair.list'))['devices']! as List)
+          .cast<Map>()
+          .where((d) => d['device'] == 'bigbeast'),
+      hasLength(1),
+    );
   });
 
   test(

@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.111.0';
+const String tomSecretsServiceVersion = '0.112.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -9128,7 +9128,19 @@ final class TomSecretsService
     );
     await writeTrust();
     if (record != null) {
-      TomSecretsDeviceRecords(primary.file).put(
+      final records = TomSecretsDeviceRecords(primary.file);
+      final before = records.byDevice(device);
+      // [D] Paired again under its name with a new approver key: what it
+      // signed with the old one (its grants and approval records) no reader
+      // takes any more, and goes with the old record.
+      if (before?.approverKeyId case final old?
+          when old != approverKey?.keyId) {
+        final forgotten = TomSecretsGrantsGroup(
+          primary.file,
+        ).forgetSignedBy(device);
+        log.info('paired_again', {'device': device, 'forgotten': forgotten});
+      }
+      records.put(
         TomSecretsDeviceRecord(
           device: device,
           platform: record.platform,
@@ -9927,7 +9939,16 @@ final class TomSecretsService
     // held copy and, for a `github:` primary, its unit.
     final String revision;
     try {
-      revision = await _serial(() => _tellingStates(_vaults.writePrimary));
+      revision = await _serial(() {
+        // [D] One entry per device and no history of earlier pairings' keys
+        // (a primary written before a pairing replaced them, or a merge
+        // that kept another copy's older state): cleaned in the write that
+        // goes out anyway, never a write of its own.
+        if (_vaults.primary case final primary?) {
+          TomSecretsDeviceRecords(primary.file).compact();
+        }
+        return _tellingStates(_vaults.writePrimary);
+      });
     } on Object catch (e) {
       if (!_vaults.primaryWritePending || tomSecretsFetchFailureOf(e) == null) {
         rethrow;
