@@ -1113,6 +1113,7 @@ Kept by the mobile app in its preferences.
 | `mobile.vaultVersions` | — | JSON of locator to version | the highest version seen of each vault (protocol.md 6.8): no older file is taken as current |
 | `mobile.realms` | — | JSON `[{name}]` | **[D]** the phone's further realms (protocol.md 6.15), in the order they were added; each keeps its own preferences under `mobile.realm.<name>.` and its keychain items under `tsm.realm.<name>.` |
 | `mobile.headBook` | — | JSON | **[D]** what the phone knows of the tsm server realms' head logs (protocol.md 6.21): the tree heads verified, the heads seen, the split views found; no secret |
+| `mobile.serverReach` | — | JSON | **[D]** the addresses the tsm servers of a realm are reached at instead of their public URLs (`{origin: address}`, a VPN, protocol.md 6.22 R2), named when an invitation was redeemed with one; no secret |
 
 A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
 when the device's limit is not known) is refused at the unlock, not opened.
