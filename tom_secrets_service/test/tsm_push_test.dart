@@ -213,6 +213,12 @@ void main() {
     if (tsmRelayDir == null) return markTestSkipped('TSM_RELAY_DIR unset');
     await create();
     await subscribed();
+    // `connected` comes as the socket opens, `admin` with the server's
+    // `store.subscribed` right after it.
+    await until(
+      () async => (await pushes()).any((p) => p['admin'] == true),
+      reason: 'the server took the subscription as the client admin\'s',
+    );
     final realm = (await pushes()).single;
     expect(realm['client'], client);
     expect(realm['serverRealm'], 'main');
