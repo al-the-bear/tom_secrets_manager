@@ -78,7 +78,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.108.0';
+const String tomSecretsServiceVersion = '0.109.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -1206,6 +1206,7 @@ final class TomSecretsService
       ? TomSecretsTsmOpener(
           access: _tsmAccess,
           admin: _tsmAdmin,
+          clientAdmins: _tsmClientAdmins,
           cacheDirectory: config.bootstrap.cacheDirectory,
           useCache: _useOfflineCache,
           slots: _slots,
@@ -1231,7 +1232,14 @@ final class TomSecretsService
 
   /// **[D]** The address the server of public URL [origin] is reached at
   /// on this device ([serverReachFile]), or null.
-  Uri? _tsmReach(Uri origin) {
+  Uri? _tsmReach(Uri origin) =>
+      _ownReach(origin) ??
+      // [D] Another realm of this device reaches that server elsewhere (a
+      // realm joined by invitation with an address, protocol.md 6.15).
+      _realmEngines.values.map((e) => e._ownReach(origin)).nonNulls.firstOrNull;
+
+  /// The address this realm's own reach file names for [origin], or null.
+  Uri? _ownReach(Uri origin) {
     final file = File(
       '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
       '$serverReachFile',
@@ -1618,6 +1626,47 @@ final class TomSecretsService
     if (ofRealm != null) return ofRealm;
     final moved = _vaults.movedCopyAt(vault.text);
     return moved == null ? null : TomSecretsTsmAccess.of(moved);
+  }
+
+  /// **[D]** The realm keys this device holds, in any of its realms, for
+  /// the server and client of [vault] (protocol.md 6.15, 6.19): a realm
+  /// joined by invitation enrolled its realm key as the client's admin.
+  Future<List<TomSecretsTsmAccess>> _tsmClientAdmins(
+    TomSecretsTsmLocator vault,
+  ) async {
+    final prefix = 'tsm:${vault.serverAddress}/${vault.client}/';
+    return [
+      for (final s in [this, ..._realmEngines.values])
+        for (final r in [
+          ...s._serverRealms.values,
+          if (s._vaults.primary case final primary?)
+            ...TomSecretsServerRealms(primary.file).list(),
+        ])
+          if (r.realmLocator.startsWith(prefix))
+            ?TomSecretsTsmAccess.ofServerRealm(r),
+    ];
+  }
+
+  /// **[D]** The pinned identity key (base64) of the tsm server at
+  /// [address], from a realm of [client] this device holds; refused when it
+  /// holds none.
+  Future<String> _heldServerIdentity(String address, String client) async {
+    final TomSecretsTsmLocator at;
+    try {
+      at = TomSecretsTsmLocator.parse(
+        'tsm:${address.replaceFirst(RegExp(r'/$'), '')}/$client/realms/x',
+      );
+    } on TomSecretsLocatorException catch (e) {
+      throw TomSecretsSaveException('malformed', e.message, reason: 'server');
+    }
+    for (final a in await _tsmClientAdmins(at)) {
+      return base64.encode(a.identity);
+    }
+    throw TomSecretsSaveException(
+      'denied',
+      'this device holds no realm of that client on that server',
+      reason: 'not_client',
+    );
   }
 
   /// **[D]** This device's name and approver key: the client admin that
@@ -8180,16 +8229,16 @@ final class TomSecretsService
     required String address,
     required String client,
     required String serverIdentity,
-  }) => _tsmOpener.asClientAdmin(
-    _realmBase(address, client, 'realms'),
-    _serverKeyOf(serverIdentity),
-    (c, device, key) => c.adminRequest(
+  }) {
+    _realmBase(address, client, 'realms');
+    _serverKeyOf(serverIdentity);
+    return tomSecretsServerRealmListing(
+      _tsmOpener,
+      address: address,
       client: client,
-      device: device,
-      key: key,
-      body: {'op': 'store.realms', 'client': client},
-    ),
-  );
+      identity: serverIdentity,
+    );
+  }
 
   /// **[D]** A client-admin request of the tenant key service on the
   /// server at [address] (`serverRealm.keys`, protocol.md 6.33): [request]
@@ -15596,7 +15645,14 @@ final class _AdminSession {
           final listed = await service.serverRealmListing(
             address: need('server'),
             client: need('client'),
-            serverIdentity: need('serverIdentity'),
+            // [D] Without it: the key of a realm of that client this
+            // device holds (a realm joined by invitation).
+            serverIdentity:
+                text('serverIdentity') ??
+                await service._heldServerIdentity(
+                  need('server'),
+                  need('client'),
+                ),
           );
           return <String, Object?>{
             'realms': listed['realms'] ?? const <Object?>[],

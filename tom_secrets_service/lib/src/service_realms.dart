@@ -302,6 +302,104 @@ extension _RealmManagement on TomSecretsService {
   /// `realm.create`: a new empty primary with a new realm uid at the
   /// `file:` or `github:` locator [primary] (refused when the place is
   /// taken), then added as [_addRealm] does.
+  /// **[D]** A further realm [name] whose primary is the new realm [realm]
+  /// of [client] on the tsm server at [address] (protocol.md 6.15, 6.18):
+  /// as the client's admin (this device's approver key, or the realm key of
+  /// a realm of that client it holds), the server realm made within the
+  /// client's policy (`local`, or `github` in [repository] with [token]),
+  /// an empty primary under [password] written with a signed write, its
+  /// first device list (a new realm key and the admin, approvers that
+  /// write), then the realm added with its record. Answers its uid. A
+  /// refusal of the policy is `denied` reason `policy`.
+  Future<String> _createRealmOnServer({
+    required String name,
+    required String address,
+    required String client,
+    required String? serverIdentity,
+    required String realm,
+    required String storage,
+    required String? repository,
+    required String? token,
+    required String password,
+  }) async {
+    await _checkNewName(name);
+    final TomSecretsTsmLocator primary;
+    try {
+      primary = TomSecretsTsmLocator.parse(
+        'tsm:$address/$client/$realm/$tomSecretsRealmPrimaryVault',
+      );
+    } on TomSecretsLocatorException catch (e) {
+      throw _RealmRefused('malformed', e.message, 'server');
+    }
+    final identity =
+        serverIdentity ??
+        await () async {
+          for (final a in await _tsmClientAdmins(primary)) {
+            return base64.encode(a.identity);
+          }
+          throw const _RealmRefused(
+            'denied',
+            'this device holds no realm of that client on that server',
+            'not_client',
+          );
+        }();
+    final tsm = _tsm;
+    if (tsm == null) {
+      throw const _RealmRefused(
+        'unavailable',
+        'this service reaches no tsm server',
+        'tsm',
+      );
+    }
+    final ({String uid, String primary, TomSecretsServerRealm record}) made;
+    try {
+      made = await tomSecretsMakeServerRealm(
+        tsm,
+        address: address,
+        client: client,
+        identity: identity,
+        realm: realm,
+        password: password,
+        storage: storage,
+        repository: repository,
+        token: token,
+      );
+    } on TomTokenRejectedException catch (e) {
+      throw _RealmRefused('denied', e.message, 'not_client_admin');
+    } on TomSecretsSaveException catch (e) {
+      // The client's policy (realms, storage kinds) refused it: said with
+      // the server's own words.
+      throw _RealmRefused(e.kind, e.message, e.reason ?? 'server');
+    } on TomUnreachableException catch (e) {
+      throw _RealmRefused('unavailable', e.message, 'server');
+    } on TomSecretsStoreClientException catch (e) {
+      throw _RealmRefused(
+        e.kind == 'denied' ? 'denied' : 'unavailable',
+        e.message,
+        e.reason ?? 'server',
+      );
+    }
+    final reach = [
+      this,
+      ..._realmEngines.values,
+    ].map((s) => s._ownReach(Uri.parse(address))).nonNulls.firstOrNull;
+    await _addRealm(
+      name: name,
+      primary: made.primary,
+      keys: TomSecretsHeldKeys.of(password: password),
+      serverRealm: made.record,
+      reach: reach == null || primary.tunnel || primary.e2e
+          ? null
+          : {address: reach.toString().replaceFirst(RegExp(r'/$'), '')},
+    );
+    log.info('realm_created_on_server', {
+      'realm': name,
+      'client': client,
+      'storage': storage,
+    });
+    return made.uid;
+  }
+
   Future<({TomSecretsService engine, String uid})> _createRealm({
     required String name,
     required String primary,
@@ -1004,6 +1102,8 @@ extension _RealmRequests on _AdminSession {
             token: token,
           );
           connection.send({'op': 'ok', 'id': id, 'realm': name});
+        case 'realm.create' when m['server'] != null:
+          await _createRealmOnServer(id, op, m);
         case 'realm.create':
           final name = _text(m, 'name');
           final primary = _text(m, 'primary');
@@ -1248,6 +1348,74 @@ extension _RealmRequests on _AdminSession {
   /// `invite.redeem` (protocol.md 6.19): the redemption run here, the new
   /// realm's primary written to the server under [password], its access
   /// kept in the realm's keychain, the realm added as `name`.
+  /// `realm.create` with `server` (protocol.md 6.15, 6.18): a further realm
+  /// of this device whose primary is a new realm `realm` of the client on
+  /// that tsm server, made as the client's admin within its policy.
+  Future<void> _createRealmOnServer(
+    int id,
+    String op,
+    Map<String, Object?> m,
+  ) async {
+    final name = _text(m, 'name');
+    final server = m['server'];
+    final realm = m['realm'];
+    final storage = m['storage'] ?? 'local';
+    final repository = m['repository'];
+    if (server is! Map ||
+        server['address'] is! String ||
+        server['client'] is! String ||
+        (server['serverIdentity'] != null &&
+            server['serverIdentity'] is! String)) {
+      throw const _RealmRefused(
+        'malformed',
+        'server is {address, client, serverIdentity?}',
+        'server',
+      );
+    }
+    if (realm is! String || !RegExp(r'^[a-z0-9][a-z0-9-]{2,31}$').hasMatch(realm)) {
+      throw const _RealmRefused(
+        'malformed',
+        'realm is a server realm id: [a-z0-9][a-z0-9-]{2,31}',
+        'realm',
+      );
+    }
+    if (storage is! String || (storage != 'local' && storage != 'github')) {
+      throw const _RealmRefused(
+        'malformed',
+        'storage is local or github',
+        'storage',
+      );
+    }
+    if (storage == 'github' && (repository is! String || !repository.contains('/'))) {
+      throw const _RealmRefused(
+        'malformed',
+        'a github realm names its repository (owner/name)',
+        'repository',
+      );
+    }
+    final password = (await _secret(op, m, 'password', required: true))!;
+    final token = await _secret(op, m, 'token');
+    if (storage == 'github' && (token ?? '').isEmpty) {
+      throw const _RealmRefused(
+        'malformed',
+        'a github realm needs the repository\'s token',
+        'token',
+      );
+    }
+    final created = await service._createRealmOnServer(
+      name: name,
+      address: (server['address']! as String).replaceFirst(RegExp(r'/$'), ''),
+      client: server['client']! as String,
+      serverIdentity: server['serverIdentity'] as String?,
+      realm: realm,
+      storage: storage,
+      repository: repository as String?,
+      token: token,
+      password: password,
+    );
+    connection.send({'op': 'ok', 'id': id, 'realm': name, 'uid': created});
+  }
+
   /// `invite.server` (protocol.md 6.19): the server an invitation link
   /// names, its identity key checked against the link's fingerprint, its
   /// words answered for the user to compare before the code is typed;

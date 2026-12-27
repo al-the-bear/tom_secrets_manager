@@ -117,6 +117,12 @@ typedef TomSecretsTsmAccessFor =
 typedef TomSecretsTsmAdmin =
     Future<({String device, TomSecretsApproverKey key})> Function();
 
+/// **[D]** The realm accesses this device holds for the server and client of
+/// a vault (protocol.md 6.15, 6.19): a realm joined by invitation enrols its
+/// own realm key as the client's admin.
+typedef TomSecretsTsmClientAdmins =
+    Future<List<TomSecretsTsmAccess>> Function(TomSecretsTsmLocator vault);
+
 /// A new realm key: its device name and seeds (base64), as a vault's entry
 /// keeps them.
 ({String device, String seeds}) tomSecretsNewRealmKey() {
@@ -162,6 +168,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   TomSecretsTsmOpener({
     required this.access,
     required this.admin,
+    this.clientAdmins,
     this.cacheDirectory,
     bool Function()? useCache,
     this.slots,
@@ -234,6 +241,58 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
 
   /// The creating device's approver key.
   final TomSecretsTsmAdmin admin;
+
+  /// **[D]** The other keys this device may be a client admin with: tried in
+  /// turn when the server says [admin]'s key is none.
+  final TomSecretsTsmClientAdmins? clientAdmins;
+
+  /// Whether [e] says the key used is not a client admin (or not listed).
+  static bool _notAdmin(Object e) =>
+      e is TomTokenRejectedException ||
+      (e is TomSecretsStoreClientException &&
+          e.kind == 'denied' &&
+          e.reason == 'not_listed');
+
+  /// **[D]** Runs [run] as a client admin of [vault]'s client: this device's
+  /// approver key, else each realm key it holds for that server and client
+  /// (a realm joined by invitation), the first the server takes.
+  Future<T> _asAnyAdmin<T>(
+    TomSecretsTsmLocator vault,
+    Future<T> Function(String device, TomSecretsApproverKey key) run,
+  ) async {
+    final others = clientAdmins;
+    ({String device, TomSecretsApproverKey key})? me;
+    try {
+      me = await admin();
+    } on Object {
+      // A device without an approver key of its own (a phone): only the
+      // realm keys it holds.
+      if (others == null) rethrow;
+    }
+    Object? refused;
+    if (me != null) {
+      try {
+        return await run(me.device, me.key);
+      } on Object catch (e) {
+        if (!_notAdmin(e) || others == null) rethrow;
+        refused = e;
+      }
+    }
+    for (final a in await others!(vault)) {
+      try {
+        return await run(a.device, await a.key());
+      } on Object catch (again) {
+        if (!_notAdmin(again)) rethrow;
+        refused = again;
+      }
+    }
+    throw refused ??
+        TomTokenRejectedException(
+          vault.text,
+          vault.serverAddress,
+          'this device holds no client admin key of ${vault.client}',
+        );
+  }
 
   /// The offline cache's directory, or null.
   final String? cacheDirectory;
@@ -427,10 +486,12 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     body,
   ) async {
     final vault = _parse('$base/realm');
-    final me = await admin();
     final client = await _client(vault, identity);
     try {
-      return await body(client, me.device, me.key);
+      return await _asAnyAdmin(
+        vault,
+        (device, key) => body(client, device, key),
+      );
     } on TomSecretsStoreClientException catch (e) {
       throw _translate(vault, e);
     }
@@ -1843,3 +1904,124 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     _proxies.clear();
   }
 }
+
+/// **[D]** Makes the new realm [realm] of [client] on the tsm server at
+/// [address] (its pinned [identity], base64) through [tsm], as the client's
+/// admin (protocol.md 6.15, 6.18): the server realm made within the
+/// client's policy (`local`, or `github` in [repository] with [token]), an
+/// empty primary under [password] written with a signed write, its first
+/// device list a new realm key and the admin (approvers that write). Answers
+/// the realm's uid, its primary's locator and the record that opens it, kept
+/// with the device realm made of it. Throws what [tsm] translates: a
+/// refusal of the policy is a `TomSecretsSaveException` `denied`, reason
+/// `policy`.
+Future<({String uid, String primary, TomSecretsServerRealm record})>
+tomSecretsMakeServerRealm(
+  TomSecretsTsmOpener tsm, {
+  required String address,
+  required String client,
+  required String identity,
+  required String realm,
+  required String password,
+  String storage = 'local',
+  String? repository,
+  String? token,
+}) async {
+  final primary = TomSecretsTsmLocator.parse(
+    'tsm:$address/$client/$realm/$tomSecretsRealmPrimaryVault',
+  );
+  final realmKey = tomSecretsNewRealmKey();
+  final file = tomSecretsNewVault(
+    Credentials(ProtectedValue.fromString(password)),
+    'primary',
+  );
+  final uid = tomSecretsGiveRealmUid(file);
+  final bytes = await tomSecretsSaveVersioned(file);
+  final version = tomSecretsVaultVersionOf(file);
+  final key = await TomSecretsTsmAccess(
+    identity: base64.decode(identity),
+    device: realmKey.device,
+    seeds: base64.decode(realmKey.seeds),
+  ).key();
+  await tsm.asClientAdmin(primary.repositoryIdentity, base64.decode(identity), (
+    c,
+    device,
+    admin,
+  ) async {
+    await c.createRealm(
+      client: client,
+      realm: realm,
+      device: device,
+      key: admin,
+      storage: storage,
+      repository: repository,
+      token: token,
+    );
+    final session = await c.open(
+      client: client,
+      realm: realm,
+      device: device,
+      key: admin,
+    );
+    await c.write(
+      session,
+      vault: tomSecretsRealmPrimaryVault,
+      bytes: bytes,
+      version: version,
+    );
+    await c.setDevices(
+      session,
+      vault: tomSecretsRealmPrimaryVault,
+      devices: [
+        {
+          'device': realmKey.device,
+          'role': 'approver',
+          'access': 'write',
+          'approverKey': key.publicKey.toJson(),
+          'approverKeyId': key.keyId,
+        },
+        {
+          'device': device,
+          'role': 'approver',
+          'access': 'write',
+          'approverKey': admin.publicKey.toJson(),
+          'approverKeyId': admin.keyId,
+        },
+      ],
+    );
+  });
+  return (
+    uid: uid,
+    primary: primary.text,
+    record: TomSecretsServerRealm(
+      repository: '$client/$realm',
+      address: address,
+      client: client,
+      realm: realm,
+      serverIdentity: identity,
+      realmDevice: realmKey.device,
+      realmKey: realmKey.seeds,
+    ),
+  );
+}
+
+/// **[D]** The realms and policy of [client] on the tsm server at [address]
+/// (its pinned [identity], base64), asked through [tsm] as the client's
+/// admin (`store.realms`, protocol.md 6.18): the server's answer, `realms`
+/// and `policy`.
+Future<Map<String, Object?>> tomSecretsServerRealmListing(
+  TomSecretsTsmOpener tsm, {
+  required String address,
+  required String client,
+  required String identity,
+}) => tsm.asClientAdmin(
+  TomSecretsTsmLocator.parse('tsm:$address/$client/realms/realm')
+      .repositoryIdentity,
+  base64.decode(identity),
+  (c, device, key) => c.adminRequest(
+    client: client,
+    device: device,
+    key: key,
+    body: {'op': 'store.realms', 'client': client},
+  ),
+);

@@ -28,6 +28,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:test/test.dart';
+import 'package:tom_github_api/testing.dart';
 import 'package:tom_core_storage/settings.dart' show TomSecretStore;
 import 'package:tom_secrets_client/tom_secrets_client.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -456,6 +457,122 @@ void main() {
     await b.unlock('acme-demo-pw', realm: 'acme');
     expect(service.realmEngines['acme']!.isLocked, isFalse);
   });
+  test('realm.create on a server: as the client\'s admin (the realm key of '
+      'the realm joined by invitation), a local and a GitHub realm within '
+      'the policy, a third refused naming the policy', () async {
+    if (tsmRelayDir == null) return markTestSkipped('TSM_RELAY_DIR unset');
+    final github = FakeGitHubServer();
+    final bridge = await FakeGitHubBridge.start(github);
+    addTearDown(bridge.stop);
+    final relay = await TsmRelay.start(
+      publicUrl: 'https://tsm.example.org',
+      githubApi: bridge.address,
+    );
+    addTearDown(relay.stop);
+    final a = await admin();
+    await a.unlock(primaryPassword);
+    final client = 'demo-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
+    await relay.owner({
+      'op': 'owner.client.create',
+      'client': client,
+      'name': 'Demo',
+      'policy': {
+        'maxRealms': 3,
+        'storageKinds': ['local', 'github'],
+      },
+    });
+    final invitation = await relay.owner({
+      'op': 'owner.invite.create',
+      'client': client,
+    });
+    await a.inviteRedeem(
+      invitation['link']! as String,
+      code: invitation['code']! as String,
+      name: 'acme',
+      password: 'acme-demo-pw',
+      create: {'storage': 'local', 'realm': 'main'},
+      address: relay.address,
+    );
+    const address = 'https://tsm.example.org';
+    Future<Map<String, Object?>> create(
+      String name,
+      String realm, {
+      String storage = 'local',
+      String? repository,
+      String? token,
+    }) => a.requestSealed(
+      'realm.create',
+      fields: {
+        'name': name,
+        'server': {'address': address, 'client': client},
+        'realm': realm,
+        'storage': storage,
+        'repository': ?repository,
+      },
+      sealed: {
+        'password': utf8.encode('$name-demo-pw'),
+        if (token != null) 'token': utf8.encode(token),
+      },
+    );
+
+    // The policy and the realms, the server's key from the realm held.
+    var listed = await a.request('serverRealm.list', {
+      'server': address,
+      'client': client,
+    });
+    expect((listed['policy']! as Map)['maxRealms'], 3);
+    expect(listed['realms'], hasLength(1));
+
+    // A local realm: a further realm of this device, unlocked, on the server.
+    final local = await create('team', 'team');
+    expect(local['realm'], 'team');
+    expect(local['uid'], isA<String>());
+    final team = (await a.realms()).singleWhere((r) => r['name'] == 'team');
+    expect(team['kind'], 'tsm');
+    expect(team['locked'], isFalse);
+    expect(service.realmEngines['team']!.isLocked, isFalse);
+
+    // A GitHub realm in a repository with its token (the fake GitHub).
+    github.commitFiles('acme-demo/vaults', {'README.md': 'empty'});
+    final inGitHub = await create(
+      'web',
+      'web',
+      storage: 'github',
+      repository: 'acme-demo/vaults',
+      token: 'github_pat_demo',
+    );
+    expect(inGitHub['realm'], 'web');
+    listed = await a.request('serverRealm.list', {
+      'server': address,
+      'client': client,
+    });
+    final realms = (listed['realms']! as List).cast<Map>();
+    expect(realms.map((r) => r['realm']), containsAll(['main', 'team', 'web']));
+    expect(
+      realms.singleWhere((r) => r['realm'] == 'web')['storage'],
+      'github',
+    );
+
+    // A fourth: beyond the policy, refused naming it; nothing added.
+    await expectLater(
+      create('more', 'more'),
+      throwsA(
+        isA<TomSecretsAdminException>()
+            .having((e) => e.kind, 'kind', 'denied')
+            .having((e) => e.details['reason'], 'reason', 'policy'),
+      ),
+    );
+    expect(await names(a), isNot(contains('more')));
+
+    // Started again, the realm made on the server opens with its password.
+    await service.stop();
+    await start();
+    final b = await admin();
+    await b.unlock(primaryPassword);
+    await b.unlock('team-demo-pw', realm: 'team');
+    expect(service.realmEngines['team']!.isLocked, isFalse);
+  });
+
   test('invite.admission and invite.import: the request file written, the '
       'answer imported with the code again into a new realm', () async {
     if (tsmRelayDir == null) return markTestSkipped('TSM_RELAY_DIR unset');

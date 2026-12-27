@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.109.0
+
+- **[D]** `realm.create` with `server {address, client, serverIdentity?}`,
+  `realm`, `storage` (`local`, or `github` with `repository` and a sealed
+  `token`): a further realm whose primary is a new realm of the client on
+  that tsm server, made as the client's admin within its policy (a refusal
+  `denied` reason `policy` with the server's message), its first device
+  list a new realm key and the admin, added with its record.
+- **[D]** A realm joined by invitation is its client's admin: where this
+  device's approver key is none, the realm key of a realm of that client
+  it holds signs the client-admin requests (`serverRealm.*`, tenant keys).
+- **[D]** `serverRealm.list` takes the server's identity from a realm of
+  that client this device holds when it is not named; a realm reaches a
+  server at the address another of this device's realms reaches it at.
+- **[D]** `tomSecretsMakeServerRealm` and `tomSecretsServerRealmListing`:
+  the server steps of `realm.create` on a server and of `serverRealm.list`,
+  shared with the phone's engine; `TomSecretsTsmOpener.clientAdmins`, the
+  keys tried as the client's admin after (or without) the device's own.
+
 ## 0.108.0
 
 - **[D]** `invite.server` (protocol.md 6.19): the server an invitation link
