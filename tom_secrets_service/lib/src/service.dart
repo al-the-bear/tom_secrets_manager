@@ -78,7 +78,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.109.0';
+const String tomSecretsServiceVersion = '0.110.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -1160,6 +1160,26 @@ final class TomSecretsService
     ).setAddresses(_trust?.device ?? config.host, addresses, now: now);
   }
 
+  /// **[D]** This device's record names the adopted repositories it
+  /// reaches through their tsm server (protocol.md 6.20), so the realm's
+  /// other devices show which of them still write the repository directly;
+  /// written only once the primary records an adopted realm. Whether the
+  /// record changed.
+  bool _recordViaServer(KdbxFile primary, {String? adding}) {
+    final adopted = {
+      for (final r in TomSecretsServerRealms(primary).list()) r.repository,
+    };
+    final device = _trust?.device ?? config.host;
+    final records = TomSecretsDeviceRecords(primary);
+    if (adopted.isEmpty && records.byDevice(device)?.viaServer == null) {
+      return false;
+    }
+    return records.setViaServer(device, [
+      for (final repository in {..._serverRealms.keys, ?adding})
+        if (adopted.contains(repository)) repository,
+    ], now: now);
+  }
+
   /// This device's record names its service's identity key; whether the
   /// record changed.
   bool _recordServiceKey(KdbxFile primary) =>
@@ -1232,11 +1252,16 @@ final class TomSecretsService
 
   /// **[D]** The address the server of public URL [origin] is reached at
   /// on this device ([serverReachFile]), or null.
-  Uri? _tsmReach(Uri origin) =>
-      _ownReach(origin) ??
-      // [D] Another realm of this device reaches that server elsewhere (a
-      // realm joined by invitation with an address, protocol.md 6.15).
-      _realmEngines.values.map((e) => e._ownReach(origin)).nonNulls.firstOrNull;
+  Uri? _tsmReach(Uri origin) {
+    final device = _realmHost ?? this;
+    return _ownReach(origin) ??
+        // [D] Another realm of this device reaches that server elsewhere (a
+        // realm joined by invitation with an address, protocol.md 6.15).
+        [
+          device,
+          ...device._realmEngines.values,
+        ].map((e) => e._ownReach(origin)).nonNulls.firstOrNull;
+  }
 
   /// The address this realm's own reach file names for [origin], or null.
   Uri? _ownReach(Uri origin) {
@@ -1635,8 +1660,10 @@ final class TomSecretsService
     TomSecretsTsmLocator vault,
   ) async {
     final prefix = 'tsm:${vault.serverAddress}/${vault.client}/';
+    // A further realm's engine looks in every realm of the device too.
+    final device = _realmHost ?? this;
     return [
-      for (final s in [this, ..._realmEngines.values])
+      for (final s in {this, device, ...device._realmEngines.values})
         for (final r in [
           ...s._serverRealms.values,
           if (s._vaults.primary case final primary?)
@@ -2985,7 +3012,8 @@ final class TomSecretsService
       if (primary != null &&
           (_recordServiceKey(primary.file) |
               await _recordDeviceKeys(primary.file) |
-              await _recordAddresses(primary.file))) {
+              await _recordAddresses(primary.file) |
+              _recordViaServer(primary.file))) {
         await savePrimary();
       }
     } on Object catch (e) {
@@ -7251,7 +7279,8 @@ final class TomSecretsService
         (TomSecretsVaultLocator.parse(locator) is TomSecretsTsmLocator
             ? locator
             : null);
-    if (routed != null) json['via'] = 'server';
+    // A store saved through the server holds the routed locator itself.
+    if (routed != null || _isRoutedTsm(locator)) json['via'] = 'server';
     if (tsmLocator != null && (_tsm?.parallelAccessAt(tsmLocator) ?? false)) {
       json['parallelAccess'] = true;
     }
@@ -8136,6 +8165,13 @@ final class TomSecretsService
   String? _routeLocator(String locator) =>
       _serverRealmOf(locator)?.tsmLocatorFor(locator);
 
+  /// **[D]** Whether the `tsm:` [locator] is the route of a vault of an
+  /// adopted repository this device reaches through the server.
+  bool _isRoutedTsm(String locator) => [
+    ..._serverRealms.values,
+    ..._serverOnlyRealms,
+  ].any((r) => locator.startsWith('${r.realmLocator}/'));
+
   /// **[D]** Whether [locator] is reached through a tsm server on this
   /// device although it names a GitHub repository.
   bool servedThroughServer(String locator) => _routeLocator(locator) != null;
@@ -8426,6 +8462,7 @@ final class TomSecretsService
       adopted: config.clock().toUtc(),
     );
     TomSecretsServerRealms(primary.file).put(record);
+    _recordViaServer(primary.file);
     await savePrimary();
     log.info('server_realm_adopted', {'realm': realm, 'vaults': paths.length});
     return {
@@ -8433,6 +8470,92 @@ final class TomSecretsService
       'realms': adopted.realms,
       'heads': adopted.heads,
     };
+  }
+
+  /// **[D]** The realms of this realm's primary adopted by a tsm server
+  /// (`serverRealm.adopted`, protocol.md 6.20): per realm its repository,
+  /// server, client, server realm, whether it is server-only, whether this
+  /// device reaches it through the server, `parallelAccess` while any
+  /// device may write the repository directly, and each device's state
+  /// (`server`, `direct`, or `unknown` for a device that never said) from
+  /// the devices' records (`adopted`); and the GitHub repositories of the primary's
+  /// list not adopted yet (`candidates`, the primary's first).
+  Map<String, Object?> adoptedServerRealms() {
+    final primary = _vaults.primary;
+    if (primary == null) return {'adopted': const [], 'candidates': const []};
+    final self = _trust?.device ?? config.host;
+    final at = TomSecretsVaultLocator.parse(_primaryLocator);
+    final primaryRepository = at is TomSecretsGitHubLocator
+        ? at.repositorySlug
+        : null;
+    final records = TomSecretsDeviceRecords(primary.file).list();
+    final adopted = TomSecretsServerRealms(primary.file).list();
+    final realms = <Map<String, Object?>>[];
+    for (final r in adopted) {
+      final devices = <Map<String, Object?>>[];
+      var direct = false;
+      for (final d in records) {
+        if (d.isRevoked || d.serverMode) continue;
+        final isSelf = d.device == self;
+        final state = r.serverOnly
+            ? 'server'
+            : isSelf
+            ? (_serverRealms.containsKey(r.repository) ? 'server' : 'direct')
+            : switch (d.viaServer) {
+                null => 'unknown',
+                final via when via.contains(r.repository) => 'server',
+                _ => 'direct',
+              };
+        if (state != 'server') direct = true;
+        devices.add({
+          'device': d.device,
+          'platform': ?d.platform,
+          if (isSelf) 'self': true,
+          'state': state,
+        });
+      }
+      if (!records.any((d) => d.device == self)) {
+        final state = _serverRealms.containsKey(r.repository) || r.serverOnly
+            ? 'server'
+            : 'direct';
+        if (state != 'server') direct = true;
+        devices.add({'device': self, 'self': true, 'state': state});
+      }
+      realms.add({
+        'repository': r.repository,
+        'server': r.address,
+        'client': r.client,
+        'realm': r.realm,
+        'adopted': ?r.adopted?.toIso8601String(),
+        'primary': r.repository == primaryRepository,
+        'serverOnly': r.serverOnly,
+        'viaServer': r.serverOnly || _serverRealms.containsKey(r.repository),
+        'parallelAccess': !r.serverOnly && direct,
+        'devices': devices,
+      });
+    }
+    final taken = {for (final r in adopted) r.repository};
+    final candidates = <String>[
+      ?primaryRepository,
+      for (final v in TomSecretsPrimaryVaults(primary.file).list())
+        ?_githubRepositoryOf(v.locator),
+    ];
+    return {
+      'adopted': realms,
+      'candidates': [
+        for (final c in {...candidates})
+          if (!taken.contains(c)) c,
+      ],
+    };
+  }
+
+  static String? _githubRepositoryOf(String locator) {
+    try {
+      final at = TomSecretsVaultLocator.parse(locator);
+      return at is TomSecretsGitHubLocator ? at.repositorySlug : null;
+    } on TomSecretsLocatorException {
+      return null;
+    }
   }
 
   /// The record of the adopted realm of [repository] (`owner/name`; null:
@@ -8476,6 +8599,12 @@ final class TomSecretsService
       );
     }
     if (on) {
+      // The record says it before the route is on: the primary is saved
+      // the way it was fetched.
+      if (_vaults.primary case final primary?
+          when _recordViaServer(primary.file, adding: record.repository)) {
+        await savePrimary();
+      }
       _serverRealms[record.repository] = record;
       await keychain.write(
         tomSecretsServerRealmHandle(record.repository),
@@ -8494,6 +8623,12 @@ final class TomSecretsService
       await keychain.delete(tomSecretsServerRealmHandle(record.repository));
     }
     await _writeServerRealmsIndex(keychain);
+    if (!on) {
+      if (_vaults.primary case final primary?
+          when _recordViaServer(primary.file)) {
+        await savePrimary();
+      }
+    }
     log.info('server_realm_used', {'on': on, 'realm': record.realm});
     await refresh(force: true);
     return record;
@@ -13574,6 +13709,18 @@ final class _AdminSession {
   /// is a further realm (through this admin's session in its engine); true
   /// when it was answered so, false when it is this realm's.
   Future<bool> _inRealm(int id, String op, Map<String, Object?> m) async {
+    // **[D]** A server realm request names the device realm it acts in
+    // (whose primary it adopts) as `deviceRealm`: its `realm` is the
+    // server's.
+    if (_serverRealmOps.contains(op) && m['deviceRealm'] != null) {
+      final deviceRealm = m['deviceRealm'];
+      return _inRealm(id, 'serverRealm.inRealm', {
+        ...m,
+        'realm': deviceRealm,
+        '_op': op,
+        '_serverRealm': m['realm'],
+      });
+    }
     final realm = m['realm'];
     if (realm == null ||
         _deviceOps.contains(op) ||
@@ -13594,12 +13741,27 @@ final class _AdminSession {
       });
       return true;
     }
-    if (identical(target, service)) return false;
+    final forwarded = op == 'serverRealm.inRealm'
+        ? <String, Object?>{
+            ...m,
+            'op': m['_op'],
+            'realm': ?m['_serverRealm'],
+          }
+        : ({...m}..remove('realm'));
+    forwarded
+      ..remove('_op')
+      ..remove('_serverRealm')
+      ..remove('deviceRealm');
+    if (identical(target, service)) {
+      if (op != 'serverRealm.inRealm') return false;
+      await _message(forwarded);
+      return true;
+    }
     final session = _realmSessions[realm] ??= _AdminSession.realm(
       target,
       this,
     );
-    await session._message({...m}..remove('realm'));
+    await session._message(forwarded);
     return true;
   }
 
@@ -15685,11 +15847,17 @@ final class _AdminSession {
             token: text('token'),
           ),
         },
+        'serverRealm.adopted' => service.adoptedServerRealms(),
         'serverRealm.adopt' => await service.adoptServerRealm(
           address: need('server'),
           client: need('client'),
           realm: need('realm'),
-          serverIdentity: need('serverIdentity'),
+          serverIdentity:
+              text('serverIdentity') ??
+              await service._heldServerIdentity(
+                need('server'),
+                need('client'),
+              ),
           token: need('token'),
           repository: text('repository'),
         ),
@@ -15720,7 +15888,12 @@ final class _AdminSession {
             address: need('server'),
             client: need('client'),
             realm: need('realm'),
-            serverIdentity: need('serverIdentity'),
+            serverIdentity:
+                text('serverIdentity') ??
+                await service._heldServerIdentity(
+                  need('server'),
+                  need('client'),
+                ),
             storage: need('storage'),
             repository: text('repository'),
             token: text('token'),
@@ -16735,6 +16908,7 @@ final class _AdminSession {
           });
         }
       case 'serverRealm.list' ||
+          'serverRealm.adopted' ||
           'serverRealm.keys' ||
           'serverRealm.create' ||
           'serverRealm.adopt' ||

@@ -199,6 +199,20 @@ void main() {
 
   test('adopted without copying, used through the server beside a direct '
       'writer, made server-only, migrated to local and back', () async {
+    Future<Map> adoptedRealm() async {
+      final answer = await admin.request('serverRealm.adopted');
+      return (answer['adopted']! as List).cast<Map>().single;
+    }
+
+    Map selfOf(Map realm) => (realm['devices']! as List).cast<Map>().firstWhere(
+      (d) => d['self'] == true,
+    );
+
+    // Before: nothing adopted, the primary's repository a candidate.
+    final before = await admin.request('serverRealm.adopted');
+    expect(before['adopted'], isEmpty);
+    expect(before['candidates'], [repo]);
+
     // Adopted: the heads read, nothing copied by the server.
     final adopted = await admin.request(
       'serverRealm.adopt',
@@ -212,9 +226,28 @@ void main() {
     expect(github.fileAt(repo, 'tsm/team.kdbx'), isNull);
     expect(github.fileAt(repo, '.tsm/store/team.kdbx.json'), isNull);
     expect(stores()['team']!.containsKey('via'), isFalse);
+    // Adopted, this device still direct: parallel access.
+    var home = await adoptedRealm();
+    expect(home['repository'], repo);
+    expect(home['primary'], isTrue);
+    expect(home['viaServer'], isFalse);
+    expect(home['parallelAccess'], isTrue);
+    expect(selfOf(home)['state'], 'direct');
+    expect((await admin.request('serverRealm.adopted'))['candidates'], isEmpty);
 
-    // This device uses the server: the stores come through it.
+    // This device uses the server: the stores come through it, its record
+    // says so.
     await admin.request('serverRealm.useServer', {'on': true});
+    home = await adoptedRealm();
+    expect(home['viaServer'], isTrue);
+    expect(selfOf(home)['state'], 'server');
+    final records = (await admin.request('pair.list'))['devices']! as List;
+    expect(
+      records.cast<Map>().firstWhere(
+        (d) => d['device'] == 'demo-host',
+      )['viaServer'],
+      [repo],
+    );
     expect(stores()['team']!['via'], 'server');
     expect(stores()['team']!['parallelAccess'], isTrue);
     expect(stores()['primary']!['via'], 'server');
@@ -260,6 +293,15 @@ void main() {
     expect(await get('team/Svc/Mine'), 'm');
     expect(github.fileAt(repo, '.tsm/store/team.kdbx.json'), isNotNull);
 
+    // A save of the primary through the server keeps it named so.
+    final heldPrimary = await admin.request('vaultFile', {'store': 'primary'});
+    await admin.request('save', {
+      'store': 'primary',
+      'bytes': heldPrimary['bytes'],
+      'baseRevision': heldPrimary['revision'],
+    });
+    expect(stores()['primary']!['via'], 'server');
+
     // Server only: recorded, the tokens dropped, nobody refused.
     final only = await admin.request('serverRealm.serverOnly', {'on': true});
     expect(only['serverOnly'], isTrue);
@@ -275,13 +317,16 @@ void main() {
       admin.request('serverRealm.useServer', {'on': false}),
     );
     expect(refused['reason'], 'server_only');
+    home = await adoptedRealm();
+    expect(home['serverOnly'], isTrue);
+    expect(home['parallelAccess'], isFalse);
     await service.refresh(force: true);
     expect(stores()['team']!.containsKey('parallelAccess'), isFalse);
     expect(await get('team/Svc/Mine'), 'm');
     final realms = await admin.request('serverRealm.list', server());
-    final home = (realms['realms']! as List).cast<Map>().single;
-    expect(home['mode'], 'serverOnly');
-    expect(home['adopted'], isA<String>());
+    final listedHome = (realms['realms']! as List).cast<Map>().single;
+    expect(listedHome['mode'], 'serverOnly');
+    expect(listedHome['adopted'], isA<String>());
     // The client's policy comes with the list (its limits shown first).
     expect((realms['policy']! as Map)['maxRealms'], isA<int>());
 

@@ -255,6 +255,36 @@ void main() {
       expect((await answer).text, 'work-api-token');
     });
 
+    test('a server realm request names the device realm it acts in as '
+        'deviceRealm (its realm is the server\'s): an unknown one refused, '
+        'a further realm\'s primary the one adopted', () async {
+      await a.unlock(primaryPassword);
+      await a.request('unlock', {'realm': 'work', 'password': _workPassword});
+      Matcher refused(String kind, String reason) =>
+          isA<TomSecretsAdminException>()
+              .having((e) => e.kind, 'kind', kind)
+              .having((e) => e.details['reason'], 'reason', reason);
+      final adopt = {
+        'server': 'https://tsm.example.org',
+        'client': 'acme',
+        'serverIdentity': base64.encode(List<int>.filled(64, 7)),
+        'realm': 'home',
+        'token': 'github_pat_demo',
+      };
+      await expectLater(
+        a.request('serverRealm.adopt', {...adopt, 'deviceRealm': 'nowhere'}),
+        throwsA(refused('not_found', 'realm')),
+      );
+      // The realm work's primary is a file: nothing to adopt there.
+      await expectLater(
+        a.request('serverRealm.adopt', {...adopt, 'deviceRealm': 'work'}),
+        throwsA(refused('malformed', 'primary')),
+      );
+      final adopted = await a.request('serverRealm.adopted', {'realm': 'work'});
+      expect(adopted['adopted'], isEmpty);
+      expect(adopted['candidates'], isEmpty);
+    });
+
     test('admin requests name the realm: status, the security profile and '
         'the audit are per realm', () async {
       await a.unlock(primaryPassword);

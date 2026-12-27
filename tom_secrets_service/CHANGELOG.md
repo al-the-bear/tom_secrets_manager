@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.110.0
+
+- **[D]** `serverRealm.adopted` (protocol.md 6.20): the repositories of
+  the realm's primary adopted by a tsm server, each with its server,
+  client and server realm, whether it is server-only, whether this device
+  reaches it through the server, `parallelAccess` while a device may
+  still write it directly, and each device's state (`server`, `direct`,
+  `unknown`); and the repositories not adopted yet (`candidates`).
+- **[D]** Each device writes the adopted repositories it reaches through
+  the server into its own device record (`viaServer`, core 0.6.17), at
+  the unlock, the adoption and `serverRealm.useServer`.
+- **[D]** `serverRealm.adopt`, `serverRealm.migrate` and
+  `serverRealm.create` act in the realm `deviceRealm` names (its primary
+  adopted); `serverIdentity` is optional for adopt and migrate (a realm of
+  that client this device holds names it).
+- **[D]** A further realm's engine finds the client-admin keys and the
+  server addresses of every realm of the device (a realm adopted in it
+  signs with the key of a realm of that client joined by invitation).
+- **[D]** A store of an adopted repository saved through the server stays
+  `via: server` in status (it named no route after a save).
+
 ## 0.109.0
 
 - **[D]** `realm.create` with `server {address, client, serverIdentity?}`,
