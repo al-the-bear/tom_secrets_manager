@@ -25,6 +25,40 @@ void main() {
   Future<void> until(bool Function() done, String what) =>
       waitUntil(done, what);
 
+  /// A helper process's next line; when its output ends instead, the
+  /// failure says what it wrote to its standard error.
+  Future<String> nextLine(
+    StreamIterator<String> lines,
+    StringBuffer errors,
+    String helper,
+  ) async {
+    final more = await lines.moveNext();
+    expect(more, isTrue, reason: '$helper ended: $errors');
+    return lines.current;
+  }
+
+  /// Starts the helper [script] with [argument]: its lines, and its
+  /// standard error kept for the failure message.
+  Future<(Process, StreamIterator<String>, StringBuffer)> helper(
+    String script,
+    String argument,
+  ) async {
+    final process = await Process.start(Platform.resolvedExecutable, [
+      script,
+      argument,
+    ]);
+    addTearDown(() => process.kill(ProcessSignal.sigkill));
+    final errors = StringBuffer();
+    process.stderr.transform(utf8.decoder).listen(errors.write);
+    return (
+      process,
+      StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      ),
+      errors,
+    );
+  }
+
   test('served over its channel alone; the links follow a standalone '
       'service; the end of the channel stops it', () async {
     final demo = await Demo.create();
@@ -40,16 +74,12 @@ void main() {
 
     // A standalone service of the same user runs (another process holds
     // the service lock).
-    final standalone = await Process.start(Platform.resolvedExecutable, [
+    final (standalone, standaloneSaid, standaloneErrors) = await helper(
       'test/support/hold_service_lock.dart',
       runtime.directory,
-    ]);
-    addTearDown(() => standalone.kill(ProcessSignal.sigkill));
+    );
     expect(
-      await standalone.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .first,
+      await nextLine(standaloneSaid, standaloneErrors, 'the standalone'),
       'held',
     );
 
@@ -109,36 +139,37 @@ void main() {
     // Alone, the in-app service writes the device's chain, under its lock.
     expect(service.audit!.directory, '$data${sep}audit');
     final chainLock = '$data${sep}audit.lock';
-    final other = await Process.start(Platform.resolvedExecutable, [
+    final (other, said, otherErrors) = await helper(
       'test/support/hold_file_lock.dart',
       chainLock,
-    ]);
-    addTearDown(() => other.kill(ProcessSignal.sigkill));
-    final said = StreamIterator(
-      other.stdout.transform(utf8.decoder).transform(const LineSplitter()),
     );
-    expect(await said.moveNext(), isTrue);
-    expect(said.current, 'busy', reason: 'the in-app service holds it');
+    expect(
+      await nextLine(said, otherErrors, 'the chain lock helper'),
+      'busy',
+      reason: 'the in-app service holds it',
+    );
     final written = service.audit!.seq;
     expect(written, greaterThan(0));
 
     // A standalone service of the same user starts: the chain is handed
     // over, signed up to what the in-app service wrote.
-    final standalone = await Process.start(Platform.resolvedExecutable, [
+    final (standalone, standaloneSaid, standaloneErrors) = await helper(
       'test/support/hold_service_lock.dart',
       runtime.directory,
-    ]);
-    addTearDown(() => standalone.kill(ProcessSignal.sigkill));
-    final standaloneSaid = StreamIterator(
-      standalone.stdout.transform(utf8.decoder).transform(const LineSplitter()),
     );
-    expect(await standaloneSaid.moveNext(), isTrue);
+    expect(
+      await nextLine(standaloneSaid, standaloneErrors, 'the standalone'),
+      'held',
+    );
     await until(
       () => service.audit?.directory == '$data${sep}audit-app',
       'the in-app service keeps its own records apart',
     );
-    expect(await said.moveNext(), isTrue);
-    expect(said.current, 'held', reason: 'the standalone service may take it');
+    expect(
+      await nextLine(said, otherErrors, 'the chain lock helper'),
+      'held',
+      reason: 'the standalone service may take it',
+    );
     final chain = TomSecretsAuditLog(
       '$data${sep}audit',
       service.trust.auditKey,
@@ -165,16 +196,11 @@ void main() {
     final data = demo.bootstrap.dataDirectory;
     final sep = Platform.pathSeparator;
     Directory(data).createSync(recursive: true);
-    final other = await Process.start(Platform.resolvedExecutable, [
+    final (other, said, otherErrors) = await helper(
       'test/support/hold_file_lock.dart',
       '$data${sep}audit.lock',
-    ]);
-    addTearDown(() => other.kill(ProcessSignal.sigkill));
-    final said = StreamIterator(
-      other.stdout.transform(utf8.decoder).transform(const LineSplitter()),
     );
-    expect(await said.moveNext(), isTrue);
-    expect(said.current, 'held');
+    expect(await nextLine(said, otherErrors, 'the chain lock helper'), 'held');
     final service = await demo.start(
       refreshTick: const Duration(milliseconds: 50),
     );

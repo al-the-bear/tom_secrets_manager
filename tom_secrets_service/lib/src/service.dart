@@ -1357,6 +1357,33 @@ final class TomSecretsService
 
   Timer? _pushRefresh;
   Timer? _pushSync;
+  int _pushHolds = 0;
+  bool _pushedWhileHeld = false;
+
+  /// Holds back the refresh a server's push asks for, until the answered
+  /// function is called; a push meanwhile refreshes then. For tests that
+  /// write a server vault from another device and save over the revision
+  /// held before it (the merge before the save, protocol.md 6.4): without
+  /// it the push's refresh can move the held copy first, and the save is
+  /// refused `stale_base` instead. The normal refresh is not held.
+  void Function() holdPushedRefreshes() {
+    _pushHolds++;
+    // A push that came just before waits too.
+    if (_pushRefresh?.isActive ?? false) {
+      _pushRefresh!.cancel();
+      _pushedWhileHeld = true;
+    }
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _pushHolds--;
+      if (_pushHolds == 0 && _pushedWhileHeld) {
+        _pushedWhileHeld = false;
+        _pushedChange('');
+      }
+    };
+  }
 
   /// Subscribes to the served realms now and keeps the subscriptions in
   /// step with the vaults served (a vault created, added, moved or
@@ -1389,6 +1416,10 @@ final class TomSecretsService
   /// a moment are one refresh).
   void _pushedChange(String realmKey) {
     if (isLocked) return;
+    if (_pushHolds > 0) {
+      _pushedWhileHeld = true;
+      return;
+    }
     _pushRefresh?.cancel();
     _pushRefresh = Timer(const Duration(milliseconds: 150), () {
       if (!isLocked) unawaited(refresh(force: true));

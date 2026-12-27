@@ -255,6 +255,12 @@ void main() {
 
     // A device still writing GitHub directly: served as it is.
     await direct(teamAt(), _vault('team', _teamPassword, {'Token': 'v2'}));
+    // From here to the save below the server's push does not refresh this
+    // device: the other device's write must stay unseen until the save, or
+    // the held copy moves first and the save is refused stale_base. The
+    // refresh after taking the hold also ends one a push started before.
+    final release = service.holdPushedRefreshes();
+    addTearDown(release);
     await service.refresh(force: true);
     expect(await get('team/Svc/Token'), 'v2');
 
@@ -289,6 +295,7 @@ void main() {
       'baseRevision': held['revision'],
     });
     expect(saved['merged'], isTrue, reason: '$saved');
+    release();
     await service.refresh(force: true);
     expect(await get('team/Svc/Mine'), 'm');
     expect(github.fileAt(repo, '.tsm/store/team.kdbx.json'), isNotNull);

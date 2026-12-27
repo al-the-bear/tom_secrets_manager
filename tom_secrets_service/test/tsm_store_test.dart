@@ -323,6 +323,13 @@ void main() {
   test('a head another device moved is merged before the save', () async {
     if (tsmRelayDir == null) return;
     expect((await create('team.kdbx', 'tsm-value-1'))['op'], 'ok');
+    // Until the save the server's push does not refresh this device: the
+    // other device's write must stay unseen, or the held copy moves first
+    // and the save is refused stale_base. The refresh after taking the hold
+    // also ends one a push started before.
+    final release = service.holdPushedRefreshes();
+    addTearDown(release);
+    await service.refresh(force: true);
     final held = await admin.request('vaultFile', {'store': 'tsmteam'});
     // Another device of the user adds an entry and writes it.
     final store = TomSecretsStoreClient(Uri.parse(relay.address), identity);
@@ -370,6 +377,7 @@ void main() {
     });
     expect(saved['op'], 'ok', reason: '$saved');
     expect(saved['merged'], isTrue);
+    release();
     final now = (await store.heads(session))['team.kdbx']!;
     final merged = await KdbxFormat().read(
       await store.fetch(session, now['blob']! as String),
