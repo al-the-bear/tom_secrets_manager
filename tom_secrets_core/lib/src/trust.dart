@@ -143,8 +143,10 @@ final class TomSecretsRecordedHost {
   /// The approval-token key (32 bytes).
   final Uint8List tokenKey;
 
-  /// Where its link listens (`address:port`), when known.
-  final String? address;
+  /// Where its link listens (`address:port`), when known: given at the
+  /// pairing, and **[D]** followed afterwards from what the host itself
+  /// reports ([TomSecretsTrust.setHostAddress]).
+  String? address;
 
   /// When [linkKey] was recorded (at pairing, or a new link key).
   DateTime? linkKeySince;
@@ -704,6 +706,17 @@ final class TomSecretsTrust {
   /// The recorded approver of [device], or null.
   TomSecretsRecordedApprover? approver(String device) =>
       approvers.where((a) => a.device == device).firstOrNull;
+
+  /// **[D]** The link address of the recorded host [host] set to [address]
+  /// (null: its link is off), as the host reported it after the pairing (its
+  /// device record, or a server's audit); its link keys stay those pinned at
+  /// the pairing. Whether it changed.
+  bool setHostAddress(String host, String? address) {
+    final recorded = this.host(host);
+    if (recorded == null || recorded.address == address) return false;
+    recorded.address = address;
+    return true;
+  }
 
   /// The recorded host [host], or null.
   TomSecretsRecordedHost? host(String host) =>

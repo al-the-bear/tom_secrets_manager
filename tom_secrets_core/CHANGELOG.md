@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.19
+
+- **[D]** A device record names where the device's approval link listens
+  (`linkAddress`, `linkAddressSeen`; `tsm.link-address`), written by the
+  device itself (`setLinkAddress`), so its approvers follow a link set,
+  changed or switched off after the pairing (protocol.md 9.8).
+- **[D]** `TomSecretsTrust.setHostAddress`: a recorded host's link address
+  followed, its link keys kept.
+
 ## 0.6.18
 
 - **[D]** A device record keeps no history: a device paired again under

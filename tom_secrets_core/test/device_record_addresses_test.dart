@@ -6,6 +6,8 @@
 /// Demo data only.
 library;
 
+import 'dart:typed_data';
+
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
@@ -82,5 +84,51 @@ void main() {
       ).viaServer,
       isEmpty,
     );
+  });
+
+  test('the link address: written by the device, unchanged not written '
+      'again, switched off kept apart from never said, through a save and '
+      'the wire; the trust follows it, its keys kept', () async {
+    final v = DemoVault();
+    final records = TomSecretsDeviceRecords(v.file);
+    records.put(TomSecretsDeviceRecord(device: 'legiondary01', paired: now));
+    expect(records.byDevice('legiondary01')!.linkAddressSeen, isNull);
+    expect(
+      records.setLinkAddress('legiondary01', '10.8.0.6:47731', now: now),
+      isTrue,
+    );
+    expect(
+      records.setLinkAddress('legiondary01', '10.8.0.6:47731', now: now),
+      isFalse,
+    );
+    final back = TomSecretsDeviceRecords(
+      await KdbxFormat().read(await v.file.save(), demoCredentials),
+    ).byDevice('legiondary01')!;
+    expect(back.linkAddress, '10.8.0.6:47731');
+    expect(back.linkAddressSeen, now);
+    final again = TomSecretsDeviceRecord.fromJson(back.toJson());
+    expect(again.linkAddress, '10.8.0.6:47731');
+    expect(again.linkAddressSeen, now);
+    // Switched off: no address, but said.
+    expect(records.setLinkAddress('legiondary01', null, now: now), isTrue);
+    final off = records.byDevice('legiondary01')!;
+    expect(off.linkAddress, isNull);
+    expect(off.linkAddressSeen, now);
+
+    final trust = TomSecretsTrust.create('mbp');
+    final linkKey = (await TomSecretsTrust.create(
+      'legiondary01',
+    ).linkKey()).publicKey;
+    trust.recordPeer(
+      device: 'legiondary01',
+      tokenKey: Uint8List(32),
+      at: now,
+      hostLinkKey: linkKey,
+    );
+    expect(trust.host('legiondary01')!.address, isNull);
+    expect(trust.setHostAddress('legiondary01', '10.8.0.6:47731'), isTrue);
+    expect(trust.setHostAddress('legiondary01', '10.8.0.6:47731'), isFalse);
+    expect(trust.host('legiondary01')!.linkKey.toJson(), linkKey.toJson());
+    expect(trust.setHostAddress('nobody', '10.8.0.9:1'), isFalse);
   });
 }

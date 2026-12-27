@@ -47,6 +47,8 @@ const _layout = KdbxKey('tsm.layout');
 const _controlMovedFrom = KdbxKey('tsm.control-moved-from');
 const _serverGroup = KdbxKey('tsm.server-group');
 const _viaServer = KdbxKey('tsm.via-server');
+const _linkAddress = KdbxKey('tsm.link-address');
+const _linkAddressSeen = KdbxKey('tsm.link-address-seen');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -100,6 +102,8 @@ final class TomSecretsDeviceRecord {
     this.controlMovedFrom,
     this.group,
     this.viaServer,
+    this.linkAddress,
+    this.linkAddressSeen,
   });
 
   /// The device's name.
@@ -217,6 +221,15 @@ final class TomSecretsDeviceRecord {
   /// them; empty when it reaches each directly, null when it never said.
   final List<String>? viaServer;
 
+  /// **[D]** Where the device's approval link listens (`host:port`), as the
+  /// device last wrote it ([linkAddressSeen]); null with a [linkAddressSeen]
+  /// when its link is off. Its approvers follow it (protocol.md 9.8).
+  final String? linkAddress;
+
+  /// **[D]** When the device last wrote [linkAddress]; null when it never
+  /// said (the address given at the pairing holds).
+  final DateTime? linkAddressSeen;
+
   /// The layout that holds: [layout], else L0 for a server without a
   /// control location, else null.
   TomSecretsServerLayout? get effectiveLayout =>
@@ -245,6 +258,8 @@ final class TomSecretsDeviceRecord {
     Object? addressesSeen = _keep,
     Object? labels = _keep,
     Object? viaServer = _keep,
+    Object? linkAddress = _keep,
+    Object? linkAddressSeen = _keep,
     bool? serverMode,
     Object? heldPrimary = _keep,
     Object? compromised = _keep,
@@ -287,6 +302,8 @@ final class TomSecretsDeviceRecord {
       controlMovedFrom: pick(controlMovedFrom, this.controlMovedFrom),
       group: pick(group, this.group),
       viaServer: pick(viaServer, this.viaServer),
+      linkAddress: pick(linkAddress, this.linkAddress),
+      linkAddressSeen: pick(linkAddressSeen, this.linkAddressSeen),
     );
   }
 
@@ -338,6 +355,9 @@ final class TomSecretsDeviceRecord {
     'controlMovedFrom': ?controlMovedFrom,
     'group': ?group,
     'viaServer': ?viaServer,
+    'linkAddress': ?linkAddress,
+    if (linkAddressSeen != null)
+      'linkAddressSeen': linkAddressSeen!.toUtc().toIso8601String(),
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -383,6 +403,8 @@ final class TomSecretsDeviceRecord {
         final List l => [for (final r in l) '$r'],
         _ => null,
       },
+      linkAddress: json['linkAddress'] as String?,
+      linkAddressSeen: time('linkAddressSeen'),
     );
   }
 }
@@ -479,6 +501,11 @@ final class TomSecretsDeviceRecords {
         group: r.group ?? joined.group,
         // The later entry's: each device writes its own.
         viaServer: r.viaServer ?? joined.viaServer,
+        // The later entry's: the device writes its own link address.
+        linkAddress: r.linkAddressSeen != null
+            ? r.linkAddress
+            : joined.linkAddress,
+        linkAddressSeen: r.linkAddressSeen ?? joined.linkAddressSeen,
       );
     }
     return joined;
@@ -561,6 +588,8 @@ final class TomSecretsDeviceRecords {
         _viaServer,
         record.viaServer == null ? null : jsonEncode(record.viaServer),
       );
+      set(_linkAddress, record.linkAddress);
+      set(_linkAddressSeen, time(record.linkAddressSeen));
     });
     target.history.clear();
   }
@@ -644,6 +673,26 @@ final class TomSecretsDeviceRecords {
     put(
       (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
         viaServer: sorted,
+      ),
+    );
+    return true;
+  }
+
+  /// **[D]** Records where [device]'s own approval link listens
+  /// ([address]; null: its link is off) when it changed or was never said,
+  /// seen at [now]; a device without a record yet gets one. Whether the
+  /// record changed.
+  bool setLinkAddress(String device, String? address, {required DateTime now}) {
+    final record = byDevice(device);
+    if (record != null &&
+        record.linkAddressSeen != null &&
+        record.linkAddress == address) {
+      return false;
+    }
+    put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        linkAddress: address,
+        linkAddressSeen: now,
       ),
     );
     return true;
@@ -843,6 +892,8 @@ final class TomSecretsDeviceRecords {
         null || '' => null,
         final t => _strings(t),
       },
+      linkAddress: text(_linkAddress),
+      linkAddressSeen: time(_linkAddressSeen),
     );
   }
 
