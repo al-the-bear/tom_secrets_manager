@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.115.0
+
+- A system install's service refuses a handover for other folders (a
+  `tsm start` whose `TSM_DATA_DIR` names a scratch installation, a pairing,
+  enrollment or invitation for another data directory) with a message that
+  says why and what to do (unset `TSM_DATA_DIR`, or name another service
+  with `TSM_SERVICE` or `--service`). Before, only the exception's type
+  (`FormatException`) was answered. A handover that cannot be read still
+  answers only its type, since its message may quote the handover.
+
 ## 0.114.0
 
 - **[D]** The pairing mode refuses a pairing without `--server` when this

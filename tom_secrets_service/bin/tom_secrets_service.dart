@@ -118,7 +118,7 @@ Future<void> main() async {
   final TomSecretsBootstrap bootstrap;
   try {
     final line = await input.line;
-    if (line == null) throw const FormatException('no handover');
+    if (line == null) throw const _Refused('no handover');
     // An admin's identity helper (`tsm`, which links no post-quantum code):
     // the two primitives, one JSON line in and one out, until the input
     // ends. No secret of a vault passes it.
@@ -179,7 +179,7 @@ Future<void> main() async {
     if (pairing != null) {
       if (system != null &&
           !_samePath(pairing.dataDirectory, system.dataDirectory)) {
-        throw FormatException(
+        throw _Refused(
           'a system-installed service sets up only the user\'s own data '
           'directory (${system.dataDirectory})',
         );
@@ -215,7 +215,7 @@ Future<void> main() async {
     if (enrollment != null) {
       if (system != null &&
           !_samePath(enrollment.dataDirectory, system.dataDirectory)) {
-        throw FormatException(
+        throw _Refused(
           'a system-installed service enrolls only the user\'s own data '
           'directory (${system.dataDirectory})',
         );
@@ -235,7 +235,7 @@ Future<void> main() async {
     if (invitation != null) {
       if (system != null &&
           !_samePath(invitation.dataDirectory, system.dataDirectory)) {
-        throw FormatException(
+        throw _Refused(
           'a system-installed service takes invitations only for the user\'s '
           'own data directory (${system.dataDirectory})',
         );
@@ -253,22 +253,36 @@ Future<void> main() async {
     // in the user's own data directory (the environment does not move it).
     if (system != null &&
         !_samePath(handover.bootstrap, system.bootstrapPath)) {
-      throw FormatException(
-        'a system-installed service starts only with ${system.bootstrapPath}',
+      throw _Refused(
+        'the system install\'s service serves only this account\'s own '
+        'folders (${system.bootstrapPath}); the data directory tsm names '
+        '(TSM_DATA_DIR) is another (${handover.bootstrap}): unset '
+        'TSM_DATA_DIR, or name another service with TSM_SERVICE or '
+        '--service',
       );
     }
     if (windowsSystem != null &&
         !_samePath(handover.bootstrap, windowsSystem.bootstrapPath)) {
-      throw FormatException(
-        'a system-installed service starts only with '
-        '${windowsSystem.bootstrapPath}',
+      throw _Refused(
+        'the system install\'s service serves only its user\'s own '
+        'folders (${windowsSystem.bootstrapPath}); the data directory tsm '
+        'names (TSM_DATA_DIR) is another (${handover.bootstrap}): unset '
+        'TSM_DATA_DIR, or name another service with TSM_SERVICE or '
+        '--service',
       );
     }
     if (handover.inApp && (system != null || windowsSystem != null)) {
-      throw const FormatException('a system install runs no in-app service');
+      throw const _Refused('a system install runs no in-app service');
     }
     bootstrap = await TomSecretsBootstrap.read(handover.bootstrap);
+  } on _Refused catch (e) {
+    await answer({
+      'status': 'error',
+      'code': 'handover',
+      'message': e.message,
+    }, 2);
   } on Object catch (e) {
+    // Only the type: a decoding error's message may quote the handover.
     await answer({
       'status': 'error',
       'code': 'handover',
@@ -476,6 +490,15 @@ Future<void> main() async {
     await s.cancel();
   }
   exit(0);
+}
+
+/// A handover this service refuses on purpose: its [message] says why and
+/// what to do, and is answered as it is.
+final class _Refused implements Exception {
+  const _Refused(this.message);
+
+  /// Why, and what to do.
+  final String message;
 }
 
 /// Whether [a] and [b] name the same place.
