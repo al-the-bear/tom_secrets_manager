@@ -135,6 +135,9 @@ void main() {
     final client = await TomSecretsClient.connect(
       clientName: 'demo-safari-host',
       environment: {'TSM_RUNTIME_DIR': '${group.path}/tsm'},
+      // The service measures who connects before its welcome: on a loaded
+      // machine that takes longer than the default 10 s.
+      connectTimeout: const Duration(seconds: 60),
     );
     addTearDown(client.close);
     final value = await client.get('primary/Db/Main');

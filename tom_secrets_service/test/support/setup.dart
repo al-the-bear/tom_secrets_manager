@@ -172,8 +172,44 @@ final class FakeIdle implements TomSecretsIdleSource {
   /// The idle time answered (null: headless).
   Duration? idle = Duration.zero;
 
+  /// How often the service asked (each a check of its lock policy).
+  int asked = 0;
+
   @override
-  Future<Duration?> idleTime() async => idle;
+  Future<Duration?> idleTime() async {
+    asked++;
+    return idle;
+  }
+
+  /// Waits until the service asked [checks] more times from now: that many
+  /// checks of its lock policy have run, however slowly the machine goes.
+  Future<void> checked([int checks = 2]) async {
+    final target = asked + checks;
+    final end = DateTime.now().add(const Duration(seconds: 60));
+    while (asked < target) {
+      if (DateTime.now().isAfter(end)) {
+        throw StateError('the service did not check its lock policy');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  }
+}
+
+/// Waits until [done] holds (polled every 20 ms), up to [within]; [what]
+/// names it when it does not. For tests that wait on what the service does
+/// in its own time: a slow machine waits longer, never fails sooner.
+Future<void> waitUntil(
+  bool Function() done,
+  String what, {
+  Duration within = const Duration(seconds: 60),
+}) async {
+  final end = DateTime.now().add(within);
+  while (!done()) {
+    if (DateTime.now().isAfter(end)) {
+      throw StateError('timed out waiting until $what');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
 }
 
 KdbxEntry addDemoEntry(

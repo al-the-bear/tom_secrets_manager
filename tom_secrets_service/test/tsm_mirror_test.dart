@@ -357,6 +357,18 @@ void main() {
     expect(saved['op'], isNot('error'), reason: '$saved');
     final status = await admin.request('status');
     expect(status.containsKey('splitViews'), isFalse);
+    // The save's push to the mirror may still be on its way: once the
+    // mirror holds that version, it is no newer than the server.
+    final held = base64.decode(
+      (await admin.request('vaultFile', {'store': 'tsmteam'}))['bytes']!
+          as String,
+    );
+    await waitUntil(
+      () =>
+          (team()['mirror'] as Map?)?['state'] == 'current' &&
+          _same(mirrorBytes(), held),
+      'the mirror holds the version saved after the restore',
+    );
     // A restore over a server holding that version is refused.
     final again = await refusal(
       admin.request('vault.restoreFromMirror', {'store': 'tsmteam'}),
@@ -496,4 +508,12 @@ void main() {
     expect(laptopTeam['source'], 'tsm', reason: '$laptopTeam');
     expect(await laptopGet('tsmteam/Svc/Token'), 'on-the-new-server');
   });
+}
+
+bool _same(List<int>? a, List<int> b) {
+  if (a == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

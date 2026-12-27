@@ -205,12 +205,10 @@ void main() {
     return client;
   }
 
-  Future<void> until(bool Function() done, String what) async {
-    for (var i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    expect(done(), isTrue, reason: what);
-  }
+  // Waited for, up to a minute: what the service does in its own time
+  // takes longer on a loaded machine without being wrong.
+  Future<void> until(bool Function() done, String what) =>
+      waitUntil(done, what);
 
   Map<String, Object?>? linkState(
     TomSecretsService s,

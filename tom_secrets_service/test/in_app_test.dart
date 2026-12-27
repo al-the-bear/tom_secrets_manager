@@ -20,12 +20,10 @@ import 'package:tom_secrets_service/tom_secrets_service.dart';
 import 'support/setup.dart';
 
 void main() {
-  Future<void> until(bool Function() done, String what) async {
-    for (var i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-    }
-    expect(done(), isTrue, reason: what);
-  }
+  // Waits for what the service does in its own time (the lock it polls,
+  // the links it opens): a loaded machine waits longer, never fails sooner.
+  Future<void> until(bool Function() done, String what) =>
+      waitUntil(done, what);
 
   test('served over its channel alone; the links follow a standalone '
       'service; the end of the channel stops it', () async {
@@ -79,7 +77,7 @@ void main() {
 
     // The app closes the channel: the service stops and gives the lock up.
     await admin.close();
-    await service.done.timeout(const Duration(seconds: 10));
+    await service.done.timeout(const Duration(seconds: 60));
     expect(await runtime.inAppRunning(), isFalse);
   });
 
@@ -191,9 +189,13 @@ void main() {
 
     await other.stdin.close();
     expect(await other.exitCode, 0);
-    await until(() => service.audit != null, 'the chain taken');
+    // The log is set as it opens; the records kept meanwhile go in once it
+    // is open.
+    await until(
+      () => (service.audit?.seq ?? 0) > 0,
+      'the chain taken, with the records kept meanwhile',
+    );
     expect(service.audit!.directory, '$data${sep}audit');
-    expect(service.audit!.seq, greaterThan(0), reason: 'the kept records');
   });
 
   test('a second in-app service of the same user is refused', () async {

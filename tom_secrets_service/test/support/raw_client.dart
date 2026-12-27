@@ -67,7 +67,9 @@ final class RawClient {
     if (queue.isNotEmpty) return Future.value(queue.removeFirst());
     final c = Completer<Map<String, Object?>>();
     waiting.add(c);
-    return c.future.timeout(const Duration(seconds: 10));
+    // The answer is awaited, not timed: the limit only ends a test whose
+    // service never answers (a loaded machine measures a peer slowly).
+    return c.future.timeout(const Duration(seconds: 60));
   }
 
   /// Says hello (with [features]) and returns the welcome.

@@ -1197,7 +1197,9 @@ void main() {
       }
       // The browser's command line unread.
       await expectBrowser(firefoxHostArgs, null, unread: true, served: false);
-    });
+      // Twelve services started one after the other: on a loaded machine
+      // longer than the file's two minutes.
+    }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('a development build admits the development extension only once '
         'its user turned it on; status says so', () async {

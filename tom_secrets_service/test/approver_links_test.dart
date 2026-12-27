@@ -73,14 +73,10 @@ void main() {
     return client;
   }
 
-  // Up to 15 s: a link reconnects with its backoff, slower on a loaded
-  // machine (the whole suite in parallel).
-  Future<void> until(bool Function() done, String what) async {
-    for (var i = 0; i < 300 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
-    expect(done(), isTrue, reason: what);
-  }
+  // Waited for, up to a minute: what the service does in its own time
+  // takes longer on a loaded machine without being wrong.
+  Future<void> until(bool Function() done, String what) =>
+      waitUntil(done, what);
 
   setUp(() async {
     demoA = await Demo.create();

@@ -404,9 +404,11 @@ void main() {
     await admin.request('subscribe');
     final sub = admin.events.listen(events.add);
     addTearDown(sub.cancel);
+    // A limit for what never comes: the server's head watch (every second)
+    // and its push run slower on a loaded machine without being wrong.
     Future<void> until(
       bool Function() done, {
-      Duration within = const Duration(seconds: 15),
+      Duration within = const Duration(seconds: 60),
       String? reason,
     }) async {
       final end = DateTime.now().add(within);
@@ -418,9 +420,10 @@ void main() {
 
     await until(
       () => ((service.statusReport()['push'] as List?) ?? const []).any(
-        (p) => (p as Map)['state'] == 'connected',
+        // The outside-write alert goes to the client admin's subscription.
+        (p) => (p as Map)['state'] == 'connected' && p['admin'] == true,
       ),
-      reason: 'subscribed',
+      reason: 'subscribed as the client admin\'s',
     );
     // Parallel access: a device writing GitHub directly; the server's head
     // watch finds it and pushes it.

@@ -1113,11 +1113,12 @@ void main() {
       await configure();
       demo.idle.idle = null; // headless
       await admin.unlock(primaryPassword);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      // Checks of the lock policy ran (each asks the idle source): still
+      // unlocked.
+      await demo.idle.checked(3);
       expect(service.isLocked, isFalse, reason: 'headless');
       demo.idle.idle = const Duration(seconds: 1);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(service.isLocked, isTrue, reason: 'idle past the period');
+      await waitUntil(() => service.isLocked, 'idle past the period locks it');
     });
 
     test('a headless service locks after the longest unlocked time '

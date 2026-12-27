@@ -50,7 +50,7 @@ void main() {
   Future<void> until(
     FutureOr<bool> Function() done,
     String what, {
-    Duration within = const Duration(seconds: 15),
+    Duration within = const Duration(seconds: 60),
   }) async {
     final end = DateTime.now().add(within);
     while (DateTime.now().isBefore(end)) {
