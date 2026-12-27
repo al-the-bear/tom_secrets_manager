@@ -265,6 +265,39 @@ void main() {
       expect(audit.acked, audit.seq, reason: 'the deletion acknowledged');
     });
 
+    test('batches sealed before this device was an approver: skipped '
+        'without reading them again, one line naming how many', () async {
+      await pair(link: false);
+      bigbeast.auditAdd(record('primary/Db/Main'));
+      // Written for the approvers bigbeast had before mbp: no slot for mbp.
+      final earlier = await TomSecretsSlotKeyPair.generate();
+      final batch = await tomSecretsSealAuditBatch(
+        host: 'bigbeast',
+        entries: await bigbeast.audit!.entriesAfter(0),
+        heads: const [],
+        readers: [earlier.publicKey],
+      );
+      final file = File(repoPath(batch.path))
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(batch.bytes);
+      final log = File('${demoA.bootstrap.dataDirectory}/service.log');
+      int count(String event) =>
+          log.readAsLinesSync().where((l) => l.contains(event)).length;
+      await mbp.auditNow();
+      await mbp.auditNow();
+      await mbp.auditNow();
+      expect(count('audit_batches_not_for_this_device'), 1);
+      expect(
+        log.readAsLinesSync().firstWhere(
+          (l) => l.contains('audit_batches_not_for_this_device'),
+        ),
+        allOf(contains('host=bigbeast'), contains('batches=1')),
+      );
+      expect(count('audit_batch_refused'), 0);
+      expect(file.existsSync(), isTrue, reason: 'left to its own approvers');
+      earlier.dispose();
+    });
+
     test('a batch whose head another key signed is flagged: the audit of '
         'bigbeast was changed or cut', () async {
       await pair(link: false);

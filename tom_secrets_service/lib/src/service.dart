@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.115.0';
+const String tomSecretsServiceVersion = '0.116.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -3091,31 +3091,24 @@ final class TomSecretsService
   /// approvals with their grants, the approval links, the last-use flush,
   /// the link listener and remote admin.
   Future<void> _startUnlocked() async {
-    // An in-app service beside a standalone one of the same device keeps
-    // its own records apart and ships none: the standalone service holds
-    // the device's chain and its links (protocol.md 6.7, 7.7).
+    // [D] One service of the device writes its chain, the one holding the
+    // chain lock (protocol.md 6.7, 7.7). An in-app service beside a
+    // standalone one keeps its own records apart and ships none; a
+    // standalone service whose in-app one still holds the chain keeps its
+    // records until that one hands it over (`_followAuditChain`).
     final beside = config.inApp && await _standaloneRunning();
-    final audit = _audit = TomSecretsAuditLog(
-      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
-      '${beside ? 'audit-app' : 'audit'}',
-      _trust!.auditKey,
-      now: config.clock,
-      localOnly: beside ? (_) => true : _auditLocalOnly,
-      requireAck: () =>
-          !beside && (_trust?.approvers.any((a) => a.device != host) ?? false),
-      onEntries: _auditEntriesCame,
-      realm: () => realmUid,
-    );
-    await audit.open();
+    if (!beside && await _takeAuditChain()) {
+      await _openAudit(device: true);
+    } else if (config.inApp) {
+      await _openAudit(device: false);
+    } else {
+      log.info('audit_chain_waiting', {'holder': 'in-app'});
+    }
     _auditInbox = TomSecretsAuditInbox(
       '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit-hosts',
       _trust!.auditKey,
       realm: () => realmUid,
     );
-    for (final r in _auditPending) {
-      audit.add(r);
-    }
-    _auditPending.clear();
     auditAdd(
       TomSecretsAuditRecord(
         time: now,
@@ -3125,7 +3118,7 @@ final class TomSecretsService
         outcome: 'unlock',
       ),
     );
-    if (!beside) {
+    if (!config.inApp || _auditChainLock != null) {
       _auditTimer = Timer.periodic(
         config.auditTick,
         (_) => unawaited(_auditTick()),
@@ -5640,6 +5633,115 @@ final class TomSecretsService
     _relayLinkHost = null;
   }
 
+  /// **[D]** The device's audit chain lock (`<data>/audit.lock`), held by
+  /// the one service of the device that writes its chain; null when this
+  /// service does not.
+  RandomAccessFile? _auditChainLock;
+
+  /// Takes the chain lock; whether it is held now.
+  Future<bool> _takeAuditChain() async {
+    if (_auditChainLock != null) return true;
+    final file = File(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}audit.lock',
+    );
+    final RandomAccessFile lock;
+    try {
+      lock = await file.open(mode: FileMode.append);
+    } on FileSystemException catch (e) {
+      log.error('audit_chain_lock_failed', e);
+      return false;
+    }
+    try {
+      await lock.lock(FileLock.exclusive);
+    } on FileSystemException {
+      await lock.close();
+      return false;
+    }
+    _auditChainLock = lock;
+    return true;
+  }
+
+  /// Gives the chain lock up.
+  Future<void> _releaseAuditChain() async {
+    final lock = _auditChainLock;
+    _auditChainLock = null;
+    if (lock == null) return;
+    try {
+      await lock.unlock();
+    } on FileSystemException {
+      // Closing it below gives it up all the same.
+    }
+    await lock.close();
+  }
+
+  /// Opens the audit log: the device's chain ([device], under the chain
+  /// lock), else an in-app service's own records beside a standalone one
+  /// (`audit-app`, local only); the records kept meanwhile go in.
+  Future<void> _openAudit({required bool device}) async {
+    final audit = _audit = TomSecretsAuditLog(
+      '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+      '${device ? 'audit' : 'audit-app'}',
+      _trust!.auditKey,
+      now: config.clock,
+      localOnly: device ? _auditLocalOnly : (_) => true,
+      requireAck: () =>
+          device && (_trust?.approvers.any((a) => a.device != host) ?? false),
+      onEntries: _auditEntriesCame,
+      realm: () => realmUid,
+    );
+    await audit.open();
+    for (final r in _auditPending) {
+      audit.add(r);
+    }
+    _auditPending.clear();
+  }
+
+  /// **[D]** The device's audit chain follows the service that holds it
+  /// (protocol.md 6.7, 7.7): an in-app service hands it to a standalone
+  /// service that started (a head signed over what it wrote, the lock given
+  /// up, its own records kept apart from then on) and takes it back once
+  /// that one ended; a standalone service waiting for it takes it once the
+  /// in-app service gave it up.
+  Future<void> _followAuditChain() async {
+    if (isLocked || _trust == null) return;
+    final audit = _audit;
+    if (config.inApp) {
+      final standalone = await _standaloneRunning();
+      if (standalone && _auditChainLock != null && audit != null) {
+        await audit.maybeSign(host, () => trust.approverKey(), force: true);
+        await audit.close();
+        _audit = null;
+        _auditTimer?.cancel();
+        _auditTimer = null;
+        _auditPushTimer?.cancel();
+        _auditPushTimer = null;
+        await _releaseAuditChain();
+        await _openAudit(device: false);
+        log.info('audit_chain_handed_over');
+      } else if (!standalone &&
+          _auditChainLock == null &&
+          await _takeAuditChain()) {
+        await audit?.close();
+        _audit = null;
+        await _openAudit(device: true);
+        _auditTimer ??= Timer.periodic(
+          config.auditTick,
+          (_) => unawaited(_auditTick()),
+        );
+        log.info('audit_chain_taken_over');
+      }
+      return;
+    }
+    if (audit == null && await _takeAuditChain()) {
+      await _openAudit(device: true);
+      _auditTimer ??= Timer.periodic(
+        config.auditTick,
+        (_) => unawaited(_auditTick()),
+      );
+      log.info('audit_chain_taken_over');
+    }
+  }
+
   /// Whether a standalone service of this user runs: another process holds
   /// the runtime directory's service lock.
   Future<bool> _standaloneRunning() async {
@@ -5670,6 +5772,7 @@ final class TomSecretsService
     try {
       await _takeUpDevice();
       await _followStandalone();
+      await _followAuditChain();
     } on Object catch (e) {
       log.error('device_take_up_failed', e);
     } finally {
@@ -5747,6 +5850,7 @@ final class TomSecretsService
       log.error('audit_sign_failed', e);
     }
     await _audit?.close();
+    await _releaseAuditChain();
     _approvals = null;
     _linkServer = null;
     _audit = null;
@@ -10893,6 +10997,11 @@ final class TomSecretsService
     }
   }
 
+  /// Per host and folder, the batches (path → revision) sealed without a
+  /// slot for this device: written before it was the host's approver
+  /// (protocol.md 7.7; those records are its approvers' of that time).
+  final Map<String, Map<String, String>> _auditNoSlot = {};
+
   /// [_auditCollect] for the host [h] in the folder of [root] (null: beside
   /// the primary).
   Future<void> _auditCollectAt(String h, String? root) async {
@@ -10914,7 +11023,14 @@ final class TomSecretsService
             (path: path, range: r),
       ]..sort((a, b) => a.range.from.compareTo(b.range.from));
       final held = <String>[];
+      // [D] Batches sealed before this device was an approver hold no slot
+      // for it and never will: skipped (by their revision) without being
+      // read again, one line naming how many there are.
+      final notForUs = _auditNoSlot.putIfAbsent('$h ${root ?? ''}', () => {});
+      notForUs.removeWhere((path, _) => !files.containsKey(path));
+      var newlyNotForUs = 0;
       for (final b in batches) {
+        if (notForUs[b.path] == files[b.path]) continue;
         final file = await _vaults.readBesidePrimary(b.path, root: root);
         if (file == null) continue;
         try {
@@ -10931,8 +11047,19 @@ final class TomSecretsService
           );
           if (taken.state.seq >= b.range.to) held.add(b.path);
         } on TomSecretsAuditException catch (e) {
-          log.info('audit_batch_refused', {'host': h, 'reason': e.reason});
+          if (e.reason == 'no_slot') {
+            notForUs[b.path] = files[b.path]!;
+            newlyNotForUs++;
+          } else {
+            log.info('audit_batch_refused', {'host': h, 'reason': e.reason});
+          }
         }
+      }
+      if (newlyNotForUs > 0) {
+        log.info('audit_batches_not_for_this_device', {
+          'host': h,
+          'batches': newlyNotForUs,
+        });
       }
       if (held.isNotEmpty) {
         await _serial(() => _vaults.deleteBesidePrimary(held, root: root));

@@ -287,6 +287,7 @@ and refuses to start in one another user owns.
 ```text
 $ ls -l /home/demo/.local/share/tom-secrets-manager
 drwx------  audit/
+-rw-------  audit.lock
 -rw-------  device-settings.kdbx
 -rw-------  device-settings.kdbx.key
 -rw-------  device-settings.kdbx.lock
@@ -834,7 +835,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.115.0",
+    "service": "0.116.0",
     "protocol": 1,
     "features": [
       "binary",

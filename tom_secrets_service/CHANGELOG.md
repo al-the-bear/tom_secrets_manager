@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.116.0
+
+- **[D]** One service writes a device's audit chain at a time, the one
+  holding the chain lock (`<data>/audit.lock`, protocol.md 6.7, 7.7): an
+  in-app service that unlocked alone hands the chain to a standalone
+  service that starts (a head signed over what it wrote, its own records
+  kept apart in `audit-app/` from then on) and takes it back once that one
+  ended; a standalone service whose in-app service still holds the chain
+  keeps its records until it can take it. Two services no longer write one
+  chain, which left entries no head covered (`unsigned` on the approvers).
+- **[D]** An approver skips a host's audit batches sealed before it became
+  an approver (no slot for it) without reading them again, and logs them
+  once (`audit_batches_not_for_this_device`, the count) instead of a
+  refusal per batch at every collection.
+
 ## 0.115.0
 
 - A system install's service refuses a handover for other folders (a
