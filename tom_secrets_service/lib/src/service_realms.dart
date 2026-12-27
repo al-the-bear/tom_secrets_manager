@@ -1199,20 +1199,10 @@ extension _RealmRequests on _AdminSession {
   }
 
   void _invitationFailed(int id, TomSecretsInvitationException e) {
-    final (kind, reason) = switch (e.failure) {
-      TomSecretsInvitationFailure.wrongCode => ('denied', 'code'),
-      TomSecretsInvitationFailure.protocol when e.reason == 'code' => (
-        'denied',
-        'code',
-      ),
-      TomSecretsInvitationFailure.impostor => ('service_untrusted', 'impostor'),
-      TomSecretsInvitationFailure.closed => ('denied', 'closed'),
-      TomSecretsInvitationFailure.refused => ('denied', e.reason ?? 'refused'),
-      _ => ('unavailable', e.reason ?? 'unreachable'),
-    };
-    connection.sendError(id, kind, e.message, {
-      'reason': reason,
-      'left': ?e.left,
+    final refusal = tomSecretsInvitationRefusal(e);
+    connection.sendError(id, refusal.kind, e.message, {
+      'reason': refusal.reason,
+      'left': ?refusal.left,
     });
   }
 
@@ -1519,24 +1509,8 @@ extension _RealmRequests on _AdminSession {
       password: password,
     );
     final locator = TomSecretsTsmLocator.parse(realm.locator);
-    final identity = locator.repositoryIdentity;
-    final origin = identity.substring(
-      'tsm:'.length,
-      identity.length - '/${admission.client}/${admission.realm}'.length,
-    );
-    final seeds = admission.keys.toSecretJson();
-    final record = TomSecretsServerRealm(
-      repository: '${admission.client}/${admission.realm}',
-      address: origin,
-      client: admission.client,
-      realm: admission.realm,
-      serverIdentity: base64.encode(admission.server.identity),
-      realmDevice: admission.device,
-      realmKey: base64.encode([
-        ...base64.decode(seeds['ed25519Seed']! as String),
-        ...base64.decode(seeds['mlDsaSeed']! as String),
-      ]),
-    );
+    final record = tomSecretsInvitedRealmRecord(admission, realm);
+    final origin = record.address;
     await service._addRealm(
       name: name,
       primary: realm.locator,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.111.0
+
+- **[D]** `tomSecretsInvitedRealmRecord` and `tomSecretsInvitationRefusal`
+  (`invitation_redeem.dart`): the record an invited realm's primary is
+  opened with and the refusal an invitation failure is answered as, shared
+  with the phone's engine, which redeems invitations itself.
+
 ## 0.110.0
 
 - **[D]** `serverRealm.adopted` (protocol.md 6.20): the repositories of

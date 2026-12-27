@@ -39,6 +39,7 @@ export 'src/log.dart';
 export 'src/quick_unlock.dart';
 export 'src/enroll_mode.dart';
 export 'src/invitation_mode.dart';
+export 'src/invitation_redeem.dart';
 export 'src/pairing_mode.dart';
 export 'src/peer_identity.dart';
 export 'src/rate_limits.dart';

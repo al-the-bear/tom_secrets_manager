@@ -53,6 +53,7 @@ import 'link_server.dart';
 import 'lock_policy.dart';
 import 'operations.dart';
 import 'invitation_mode.dart' show tomSecretsRecordInvitedRealm;
+import 'invitation_redeem.dart';
 import 'log.dart';
 import 'state_versions.dart';
 import 'logged_keychain.dart';
@@ -78,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.110.0';
+const String tomSecretsServiceVersion = '0.111.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
