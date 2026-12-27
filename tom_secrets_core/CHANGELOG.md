@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.18
+
+- **[D]** A device record keeps no history: a device paired again under
+  its name replaces its old record whole, its old slot, approver and link
+  keys with it (`TomSecretsDeviceRecords.put`). `compact` leaves a primary
+  written before with one entry per device and no history.
+- **[D]** `TomSecretsGrantsGroup.forgetSignedBy`: the grants and approval
+  records a device signed, removed when it was paired again with a new
+  approver key (its revocations kept).
+
 ## 0.6.17
 
 - **[D]** A device record names the adopted repositories the device

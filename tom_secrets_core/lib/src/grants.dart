@@ -217,6 +217,33 @@ final class TomSecretsGrantsGroup implements TomSecretsGrantStore {
     );
   }
 
+  /// **[D]** Removes the grants and approval records [device] signed, of
+  /// every host: after [device] was paired again with a new approver key
+  /// they carry its old key's signatures, which no reader takes any more.
+  /// Revocations and key-change statements stay (a revocation dropped
+  /// could only ever make a grant count again). How many were removed.
+  int forgetSignedBy(String device) {
+    final grants = file.body.rootGroup.groups
+        .where((g) => g.name.get() == tomSecretsGrantsGroup)
+        .firstOrNull;
+    var removed = 0;
+    for (final host in grants?.groups ?? const <KdbxGroup>[]) {
+      for (final entry in [...host.entries]) {
+        final kind = entry.getString(const KdbxKey(_kindField))?.getText();
+        if (kind != TomSecretsSignedKind.grant.wireName &&
+            kind != TomSecretsSignedKind.approval.wireName) {
+          continue;
+        }
+        if (entry.getString(const KdbxKey('approver'))?.getText() != device) {
+          continue;
+        }
+        file.deletePermanently(entry);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   /// Sets the unsigned `lastUsed` of the grant [grantId] in [host]'s
   /// subgroup (protocol.md 7.3); whether the grant was there.
   bool setLastUsed(String host, String grantId, DateTime time) {

@@ -489,7 +489,10 @@ final class TomSecretsDeviceRecords {
       list().where((r) => r.device == device).firstOrNull;
 
   /// Writes [record], replacing the record of the same device (a device
-  /// paired again is updated, never duplicated).
+  /// paired again is updated, never duplicated). The entry keeps no history:
+  /// a record is the device's state, and an older one's keys (slot,
+  /// approver, link) must not stay in the primary (a device paired again
+  /// replaces its old record whole).
   void put(TomSecretsDeviceRecord record) {
     final group = _group(create: true)!;
     final same = [
@@ -559,6 +562,35 @@ final class TomSecretsDeviceRecords {
         record.viaServer == null ? null : jsonEncode(record.viaServer),
       );
     });
+    target.history.clear();
+  }
+
+  /// **[D]** Leaves one entry per device and no history (the cleanup of a
+  /// primary written before [put] did so): the entries two devices made for
+  /// one device are read as one ([list]) and written back as one, and the
+  /// older states kept in an entry's history (a device's earlier pairings
+  /// with their keys) are dropped. Whether anything changed.
+  bool compact() {
+    final group = _group();
+    if (group == null) return false;
+    final counts = <String, int>{};
+    var history = false;
+    for (final e in group.entries) {
+      final device = e.label;
+      if (device == null) continue;
+      counts[device] = (counts[device] ?? 0) + 1;
+      if (e.history.isNotEmpty) history = true;
+    }
+    if (!history && counts.values.every((n) => n < 2)) return false;
+    for (final record in list()) {
+      final same = [
+        for (final e in group.entries)
+          if (e.label == record.device) e,
+      ];
+      if (same.length < 2 && same.every((e) => e.history.isEmpty)) continue;
+      put(record);
+    }
+    return true;
   }
 
   /// The primary was re-keyed at [now]: every device moved into server
