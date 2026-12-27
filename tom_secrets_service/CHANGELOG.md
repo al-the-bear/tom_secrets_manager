@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.121.0
+
+- **The runtime directory by protocol.md 3.1's candidates**
+  (`tom_secrets_client` 0.4.8, `tom_local_service` 0.2.0): on Linux without
+  `XDG_RUNTIME_DIR` the service binds in `/run/user/<uid>/tsm` when logind
+  made that folder for the user (mode 0700), where it bound in
+  `/tmp/tsm-<uid>` before; clients take the first candidate holding the
+  service's socket, so a system-installed service and `tsm` in an SSH
+  session without `XDG_RUNTIME_DIR` meet.
+- **A removed runtime directory is made again:** every
+  `TomSecretsServiceConfig.runtimeCheck` (30 seconds) a service with Unix
+  sockets checks that its runtime directory still holds them; gone, it makes
+  the directory, its lock, the client and admin endpoints, the agent's socket
+  and `service.json` again where they were (`runtime_restored`). One that
+  cannot be made (logind removed `/run/user/<uid>` with the last session,
+  without lingering) is logged once (`runtime_directory_gone`, with the
+  advice) and tried again at each check.
+- The operator guide's transcripts name this version.
+
 ## 0.120.0
 
 - An approver's link to a host that was stopped while it was connecting

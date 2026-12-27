@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.120.0';
+const String tomSecretsServiceVersion = '0.121.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -150,6 +150,7 @@ final class TomSecretsServiceConfig {
     this.githubRemoteFor,
     this.githubReaderFor,
     this.refreshTick = const Duration(minutes: 1),
+    this.runtimeCheck = const Duration(seconds: 30),
     this.enrollmentRetry = const Duration(seconds: 5),
     this.sealedStateInterval = const Duration(seconds: 30),
     DateTime Function()? clock,
@@ -247,6 +248,7 @@ final class TomSecretsServiceConfig {
     githubRemoteFor: githubRemoteFor,
     githubReaderFor: githubReaderFor,
     refreshTick: refreshTick,
+    runtimeCheck: runtimeCheck,
     enrollmentRetry: enrollmentRetry,
     sealedStateInterval: sealedStateInterval,
     clock: clock,
@@ -369,6 +371,12 @@ final class TomSecretsServiceConfig {
   /// fetched every `refreshMinutes` (the device settings), or after its
   /// backoff.
   final Duration refreshTick;
+
+  /// **[D]** How often a service with Unix sockets checks that its runtime
+  /// directory still holds them (protocol.md 3.1): removed (logind ending
+  /// the user's last session, a clean-up of `/tmp`), the directory, the
+  /// lock, the endpoints and `service.json` are made again where they were.
+  final Duration runtimeCheck;
 
   /// **[D]** How soon a machine in server mode that holds no key file yet
   /// (still enrolling, protocol.md 6.27) fetches it again: it starts serving
@@ -870,6 +878,7 @@ final class TomSecretsService
         await runtime.removeStaleEndpoints();
         await service._bind();
         await service._startRemoteAdmin();
+        service._watchRuntime();
       }
     } on Object catch (e) {
       config.log.error('start_failed', e);
@@ -2798,9 +2807,102 @@ final class TomSecretsService
     );
   }
 
+  Timer? _runtimeTimer;
+  bool _runtimeGoneTold = false;
+  bool _restoringRuntime = false;
+
+  /// Checks every [TomSecretsServiceConfig.runtimeCheck] that the runtime
+  /// directory still holds the endpoints (Unix sockets only).
+  void _watchRuntime() {
+    if (config.runtime.transport != TomSecretsTransport.unix) return;
+    _runtimeTimer?.cancel();
+    _runtimeTimer = Timer.periodic(
+      config.runtimeCheck,
+      (_) => unawaited(_checkRuntime()),
+    );
+  }
+
+  /// **[D]** Makes the runtime directory and its endpoints again where they
+  /// were when they are gone (protocol.md 3.1): the directory (the user's
+  /// alone), the lock, the client and admin sockets (the listeners bound
+  /// again), the agent's socket and `service.json`. A directory that
+  /// cannot be made (logind removed `/run/user/<uid>` with the user's last
+  /// session, without lingering) is said once and tried again at each
+  /// check: it is back at the next login.
+  Future<void> _checkRuntime() async {
+    if (_serversClosed || _restoringRuntime) return;
+    final runtime = config.runtime;
+    bool there(String path) =>
+        FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.unixDomainSock;
+    if (there(runtime.clientSocket) && there(runtime.adminSocket)) return;
+    _restoringRuntime = true;
+    try {
+      try {
+        await runtime.prepare();
+      } on Object catch (e) {
+        if (!_runtimeGoneTold) {
+          _runtimeGoneTold = true;
+          config.log.info('runtime_directory_gone', {
+            'directory': runtime.directory,
+            'error': '$e',
+            'advice':
+                'the directory cannot be made: when it was /run/user/<uid>, '
+                'removed with the last session, keep it with loginctl '
+                'enable-linger',
+          });
+        }
+        return;
+      }
+      if (_serversClosed) return;
+      // The lock file went with the directory: taken again on the new one.
+      await runtime.release();
+      await runtime.acquire();
+      await _clientServer?.close();
+      await _adminServer?.close();
+      for (final path in [runtime.clientSocket, runtime.adminSocket]) {
+        if (FileSystemEntity.typeSync(path, followLinks: false) !=
+            FileSystemEntityType.notFound) {
+          await File(path).delete();
+        }
+      }
+      _clientServer = await ServerSocket.bind(
+        InternetAddress(runtime.clientSocket, type: InternetAddressType.unix),
+        0,
+      );
+      _adminServer = await ServerSocket.bind(
+        InternetAddress(runtime.adminSocket, type: InternetAddressType.unix),
+        0,
+      );
+      tomSecretsOwnerOnly([runtime.clientSocket, runtime.adminSocket]);
+      _clientServer!.listen((socket) => _ClientSession(this, socket));
+      _adminServer!.listen((socket) => _AdminSession(this, socket));
+      if (config.sshAgent) {
+        try {
+          await _agent.reopenSocket();
+        } on Object catch (e) {
+          config.log.error('agent_unavailable', e);
+        }
+      }
+      await runtime.writeInfo(
+        start: startedAt,
+        client: {'socket': runtime.clientSocket},
+        admin: {'socket': runtime.adminSocket},
+        agent: _agent.endpoint,
+      );
+      _runtimeGoneTold = false;
+      config.log.info('runtime_restored', {'directory': runtime.directory});
+    } on Object catch (e) {
+      config.log.error('runtime_restore_failed', e);
+    } finally {
+      _restoringRuntime = false;
+    }
+  }
+
   Future<void> _closeServers() async {
     if (_serversClosed) return;
     _serversClosed = true;
+    _runtimeTimer?.cancel();
     await _clientServer?.close();
     await _csiServer?.close();
     _csiServer = null;

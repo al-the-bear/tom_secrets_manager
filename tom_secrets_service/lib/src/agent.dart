@@ -143,6 +143,16 @@ final class TomSecretsSshAgent {
     );
   }
 
+  /// Binds its Unix socket again where it was (the runtime directory was
+  /// removed and made again), its open connections kept.
+  Future<void> reopenSocket() async {
+    final path = endpoint?['socket'];
+    if (path is! String) return;
+    await _socket?.close();
+    _socket = null;
+    await listenSocket(path);
+  }
+
   /// Opens the named pipe [name] (Windows).
   Future<void> listenPipe(String name) async {
     final measurer = host.peerMeasurer;

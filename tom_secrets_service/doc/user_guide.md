@@ -227,11 +227,27 @@ What follows from that:
 The **runtime directory** holds the endpoints while the service runs. It
 is made the user's alone (mode 0700; on Windows only the user and SYSTEM),
 and the service refuses to start in one another user owns or others can
-read. Its place: `$TMPDIR/tsm` on macOS, `$XDG_RUNTIME_DIR/tsm` on Linux,
-`%LOCALAPPDATA%\TomSecretsManager\run` on Windows; `TSM_RUNTIME_DIR` moves
-it for the service and every client alike.
+read. Its place is the first of protocol.md 3.1's candidates:
+`$TMPDIR/tsm` on macOS; on Linux `$XDG_RUNTIME_DIR/tsm`, else
+`/run/user/<uid>/tsm` when logind made that folder for the user, else
+`/tmp/tsm-<uid>`; `%LOCALAPPDATA%\TomSecretsManager\run` on Windows.
+`TSM_RUNTIME_DIR` moves it for the service and every client alike. A client
+takes the first candidate that holds the service's socket, so a program
+started without `XDG_RUNTIME_DIR` (an SSH session) still finds a service
+that runs in `/run/user/<uid>/tsm`.
+
+Every 30 seconds the service checks that its runtime directory still holds
+its sockets. Removed (logind ends the user's last session without
+lingering, a clean-up of `/tmp`), the directory, the lock, the endpoints
+and `service.json` are made again where they were, and the log says
+`runtime_restored`. When the directory cannot be made (`/run/user/<uid>`
+itself is gone), the log says `runtime_directory_gone` once, with the
+advice to keep lingering on (`sudo loginctl enable-linger <user>`), and the
+service tries again at each check: it is reachable again at the next
+login.
 
 <!-- transcript runtime-directory -->
+
 ```text
 $ ls -l /run/user/1000/tsm
 srw-------  admin.sock
@@ -248,6 +264,7 @@ srw-------  client.sock
   clients:
 
 <!-- transcript service-json -->
+
 ```text
 $ cat /run/user/1000/tsm/service.json
 {
@@ -284,6 +301,7 @@ so, tightening a looser folder (the log says `data_directory_tightened`),
 and refuses to start in one another user owns.
 
 <!-- transcript data-directory -->
+
 ```text
 $ ls -l /home/demo/.local/share/tom-secrets-manager
 drwx------  audit/
@@ -812,6 +830,7 @@ found) answers either, with the master password; `tsm status` names the
 command beside the vault.
 
 <!-- transcript status -->
+
 ```text
 $ tsm status --json
 {
@@ -835,7 +854,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.120.0",
+    "service": "0.121.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1159,6 +1178,7 @@ and client identities appear only with `log_level: debug` in
 `bootstrap.yaml`.
 
 <!-- transcript service-log -->
+
 ```text
 $ cat /home/demo/.local/share/tom-secrets-manager/service.log
 2026-11-24T09:00:00.000Z INFO start version=<version> pid=4242 platform=linux transport=unix realm=default host=demo-host
