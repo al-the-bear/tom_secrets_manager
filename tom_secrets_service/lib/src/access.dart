@@ -114,6 +114,7 @@ final class TomSecretsAccessBatch {
     required this.items,
     this.onProgress,
     this.timeout,
+    this.wait = true,
     this.clientTokenHash,
     this.ssh,
     this.relaxations = const {},
@@ -133,6 +134,12 @@ final class TomSecretsAccessBatch {
 
   /// The request's own `timeoutMs`, which caps the approval timeout.
   final Duration? timeout;
+
+  /// **[D]** Its `wait` (protocol.md 5.6): false, an item no grant covers
+  /// is answered `denied` (`approval_needed`) at once while the prompt
+  /// still goes to the approvers, so that an answer such as Always covers
+  /// the next request.
+  final bool wait;
 
   /// The hash of the client token the connection's `hello` carried
   /// (protocol.md 7.4), or null.

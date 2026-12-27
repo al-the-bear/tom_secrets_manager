@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.116.0';
+const String tomSecretsServiceVersion = '0.117.0';
 
 /// **[D]** How long the drain lets open requests finish (protocol.md 6.31).
 const Duration tomSecretsDrainTime = Duration(seconds: 10);
@@ -12569,6 +12569,7 @@ final class _ClientSession {
                   final int ms when ms >= 0 => Duration(milliseconds: ms),
                   _ => null,
                 },
+                wait: m['wait'] != false,
                 onProgress: (p) =>
                     connection.send({'op': 'progress', 'id': id, ...p}),
                 clientTokenHash: _clientTokenHash,

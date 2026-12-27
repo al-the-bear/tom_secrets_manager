@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.117.0
+
+- **[D]** A value request with `wait: false` (`get`, `getMany`, `getFile`;
+  `tsm get --no-wait`) that no grant covers is answered at once, `denied`
+  reason `approval_needed`, while its prompt still goes to the approvers
+  (a repeat joins it; "always" there writes the grant the next request
+  finds). Before, it waited for the approval like any request. A grant
+  confirmed at each use answers such a request `approval_needed` at once,
+  without a prompt (protocol.md 5.6).
+
 ## 0.116.0
 
 - **[D]** One service writes a device's audit chain at a time, the one

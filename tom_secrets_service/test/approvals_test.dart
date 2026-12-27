@@ -238,6 +238,48 @@ void main() {
     await sub.cancel();
   });
 
+  test('wait: false: answered at once (approval_needed) while the prompt '
+      'goes to the approvers; Always there covers the next request', () async {
+    final a = await start();
+    final needed = a.events.firstWhere((e) => e['op'] == 'approval_needed');
+    final c = await client();
+    final clock = Stopwatch()..start();
+    await expectLater(
+      c.get('primary/Db/Main', wait: false),
+      fails(TomSecretsErrorKind.denied, 'approval_needed'),
+    );
+    expect(clock.elapsed, lessThan(const Duration(seconds: 5)));
+    // The prompt is shown all the same, and outlives the request.
+    final event = await needed;
+    expect(event['refs'], ['primary/Db/Main']);
+    final listed = (await a.request('approvals.list'))['approvals']! as List;
+    expect(listed, hasLength(1));
+    // Asked again before an answer: the same prompt, no second one.
+    await expectLater(
+      c.getFile('primary/Db/Main', field: 'Password', wait: false),
+      fails(TomSecretsErrorKind.denied, 'approval_needed'),
+    );
+    expect(
+      (await a.request('approvals.list'))['approvals']! as List,
+      hasLength(1),
+    );
+    await a.request('approve', {
+      'approvalId': event['approvalId'],
+      'decision': 'always',
+      'secret': 'ref',
+    });
+    expect((await c.get('primary/Db/Main', wait: false)).text, 'demo-db-pw');
+
+    // getMany: the covered item answered, the other refused at once.
+    final many = await c.getMany(const [
+      TomSecretRequest('primary/Db/Main'),
+      TomSecretRequest('team/Api/Token'),
+    ], wait: false);
+    expect(many[0].value?.text, 'demo-db-pw');
+    expect(many[1].error?.kind, TomSecretsErrorKind.denied);
+    expect(many[1].error?.reason, 'approval_needed');
+  });
+
   test('a grant that does not verify is ignored; grants.add signs one; a '
       'never grant refuses at once', () async {
     final a = await start();

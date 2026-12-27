@@ -1681,13 +1681,42 @@ final class TomSecretsApprovals
       for (final i in open) {
         decisions[i] = const TomSecretsAccessDenied('approval_needed');
       }
+    } else if (open.isNotEmpty && !batch.wait) {
+      // [D] A request that asks not to wait (`wait: false`, protocol.md
+      // 5.6): answered at once; the prompt still goes to the approvers,
+      // answered without the client (Always writes the grant the next
+      // request finds), its own timeout closing it.
+      final asked = [for (final i in open) batch.items[i]];
+      unawaited(
+        _ask(
+          TomSecretsAccessBatch(
+            identity: batch.identity,
+            client: batch.client,
+            items: batch.items,
+            clientTokenHash: batch.clientTokenHash,
+            relaxations: batch.relaxations,
+          ),
+          asked,
+        ).then<void>((_) {}, onError: (Object e) {
+          service.log.error('approval_failed', e);
+        }),
+      );
+      for (final i in open) {
+        decisions[i] = const TomSecretsAccessDenied('approval_needed');
+      }
     } else if (open.isNotEmpty) {
       final answers = await _ask(batch, [for (final i in open) batch.items[i]]);
       for (var k = 0; k < open.length; k++) {
         decisions[open[k]] = answers[k];
       }
     }
-    if (confirm.isNotEmpty) {
+    if (confirm.isNotEmpty && !batch.wait) {
+      // A grant confirmed at each use cannot confirm a request that does
+      // not wait: refused at once, no prompt (nothing would be kept).
+      for (final i in confirm) {
+        decisions[i] = const TomSecretsAccessDenied('approval_needed');
+      }
+    } else if (confirm.isNotEmpty) {
       final answers = await _ask(
         batch,
         [for (final i in confirm) batch.items[i]],
