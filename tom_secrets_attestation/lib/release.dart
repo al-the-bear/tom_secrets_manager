@@ -333,6 +333,11 @@ Future<TomSecretsConfidentialReport> _verifySnp(
   required TomSecretsAmdKds kds,
   required Map<String, String> trustedArks,
 }) async {
+  // Why: a report that cannot be one is refused before AMD is asked for
+  // the chain of the chip it would name.
+  if (evidence.length < tomSecretsSevSnpReportLength) {
+    throw const TomSecretsConfidentialRefused('format', 'a short report');
+  }
   final leaf = given['vlek'] ?? given['vcek'];
   final chain = [?given['ask'], ?given['ark']];
   if (leaf != null && chain.length == 2) {

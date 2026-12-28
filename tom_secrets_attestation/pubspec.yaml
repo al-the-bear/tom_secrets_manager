@@ -3,7 +3,7 @@ description: >-
   The evidence of confidential VMs (AMD SEV-SNP, Intel TDX, under Azure's
   paravisor) checked against their vendors' chains and collateral, and the
   release of a confidential server's slot key, without any vault format.
-version: 0.1.2
+version: 0.1.3
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 

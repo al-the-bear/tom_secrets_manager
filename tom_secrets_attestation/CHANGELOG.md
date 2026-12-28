@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3
+
+- A SEV-SNP report too short to be one is refused as `format` before AMD's
+  key distribution service is asked for a chain (a release request without
+  certificates no longer leads to a fetch).
+
 ## 0.1.2
 
 - Evidence that cannot be read (too short, not base64, of the wrong type)
