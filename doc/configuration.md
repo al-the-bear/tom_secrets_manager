@@ -130,14 +130,23 @@ beside it, in the same form.
 
 ### The runtime directory
 
-| OS | Path |
+The runtime directory is the first of an ordered list of candidates
+(protocol.md 3.1). A service binds in the first; a client takes the first
+that holds the service's socket, else the first.
+
+| OS | Candidates, in order |
 | --- | --- |
-| macOS | `$TMPDIR/tsm` |
-| Linux | `$XDG_RUNTIME_DIR/tsm` |
-| macOS and Linux, without either | `/tmp/tsm-<uid>` |
+| macOS | `$TMPDIR/tsm`, then `/tmp/tsm-<uid>` |
+| Linux | `$XDG_RUNTIME_DIR/tsm`, then `/run/user/<uid>/tsm` when logind made that folder for the user (mode 0700), then `/tmp/tsm-<uid>` |
 | Windows | `%LOCALAPPDATA%\TomSecretsManager\run`, else `%USERPROFILE%\AppData\Local\TomSecretsManager\run` |
 
-`TSM_RUNTIME_DIR` overrides it for the service and every client; the
+So a program started without `XDG_RUNTIME_DIR` (an SSH session) finds a
+service that runs in `/run/user/<uid>/tsm` (a system-installed service, a
+systemd unit). The service makes its runtime directory again when it is
+removed while it runs (protocol.md 3.1).
+
+`TSM_RUNTIME_DIR` overrides it for the service and every client, and may
+list several directories (`:`, `;` on Windows); the
 service's `runtime_dir` in `bootstrap.yaml` overrides it for the service. It
 is made mode 0700 (on Windows, the user and SYSTEM only), and the service
 refuses to start in one that another user owns or others can read; every
@@ -744,7 +753,7 @@ for `tsm uninstall`).
 
 | Variable | Read by | Meaning | Default |
 | --- | --- | --- | --- |
-| `TSM_RUNTIME_DIR` | the service, every client, the app | the runtime directory | the OS's (above) |
+| `TSM_RUNTIME_DIR` | the service, every client, the app | the runtime directory; a list of several (`:`, `;` on Windows): the service binds in the first, a client takes the first holding the service | the OS's candidates (above) |
 | `TSM_DATA_DIR` | the app, `tsm` | the data directory | the OS's (above) |
 | `TSM_CONFIG_DIR` | the app, `tsm` | the directory of the pin file | the OS's (above) |
 | `TSM_STATE_DIR` | `tsm` | **[D]** the one folder all state lies below (protocol.md 6.31, the state volume): `TSM_DATA_DIR` defaults to it and `TSM_CONFIG_DIR` to its `config`; either set on its own wins | — (`/var/lib/tsm` in the node image) |
@@ -821,7 +830,7 @@ those.
 | `USERNAME` | the service, the core | the user-only permissions on Windows |
 | `USER`, `SSH_CONNECTION` | `tsm doctor --update` (macOS) | whether nobody of this user is at the screen: the console belongs to another user, or `tsm` runs over SSH (an ad-hoc signed service's update then waits for a keychain prompt nobody answers) |
 | `TMPDIR` | the clients, the service | the runtime directory on macOS |
-| `XDG_RUNTIME_DIR` | the clients, the service | the runtime directory on Linux |
+| `XDG_RUNTIME_DIR` | the clients, the service | the first candidate runtime directory on Linux (then `/run/user/<uid>/tsm`, then `/tmp/tsm-<uid>`) |
 | `XDG_DATA_HOME` | the app, `tsm` | the data directory on Linux |
 | `XDG_CONFIG_HOME` | the app, `tsm` | on Linux the autostart entry (`$XDG_CONFIG_HOME/autostart`) and the systemd user unit of the service installed on its own; on Linux and macOS the pin file |
 | `XDG_SESSION_ID`, `DISPLAY`, `WAYLAND_DISPLAY` | the service | whether a desktop session exists to measure idle time in |

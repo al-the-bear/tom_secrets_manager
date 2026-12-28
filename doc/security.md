@@ -539,8 +539,10 @@ install does not).
 
 Two traps this closes:
 
-- On a shared Linux host without `XDG_RUNTIME_DIR` the runtime directory is
-  `/tmp/tsm-<uid>`, a name another user can take first. A directory another
+- On a shared Linux host without `XDG_RUNTIME_DIR` and without
+  `/run/user/<uid>` the runtime directory is `/tmp/tsm-<uid>`, a name another
+  user can take first. A client that finds the service's socket in no earlier
+  candidate looks there too. A directory another
   user owns is refused, by the service and by the client, and is never used
   or changed.
 - On Windows the admin endpoint is a localhost port. A port file a dead
