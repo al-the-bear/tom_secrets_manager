@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0
+
+- **[D]** The evidence of confidential VMs and the release check, moved
+  out of `tom_secrets_core` (0.6.26) so the tsm server can release a
+  confidential server's slot key without reaching the vault format:
+  SEV-SNP reports and TDX quotes, the platform's collateral, guests under
+  Azure's paravisor, the expectation, DER and X.509, the fake platforms.
+- **[D]** `release.dart`: `tomSecretsCheckConfidentialRequest` (the whole
+  check of a release request, moved from `tom_secrets_service` 0.130.0's
+  approver), `tomSecretsConfidentialServerBinding` (a tsm server's
+  challenge in place of an approval link's handshake hash),
+  `TomSecretsAmdKds`, `TomSecretsIntelPcs`, `TomSecretsAzureVtpmEvidence`,
+  `tomSecretsPckFmspc`.

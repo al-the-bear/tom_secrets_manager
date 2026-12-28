@@ -29,7 +29,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:tom_secrets_age/tom_secrets_age.dart';
-import 'confidential_expectation.dart';
+import 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 import 'control_location.dart' show TomSecretsServerLayout;
 import 'enrollment.dart'
     show tomSecretsGroupKeysPath, tomSecretsGroupOfHost, tomSecretsGroupHost;

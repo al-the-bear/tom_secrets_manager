@@ -33,7 +33,7 @@ import 'package:tom_secrets_client/admin.dart'
         tomSecretsNitroPcrStatePattern,
         tomSecretsNitroPcrsOfState;
 
-import 'confidential_attestation.dart';
+import 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 import 'server_groups.dart' show tomSecretsProductChild;
 
 /// The folder of a group's release statements in its control location.

@@ -25,7 +25,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 
-import 'x509.dart';
+import 'package:tom_secrets_attestation/x509.dart';
 
 /// Why a Sigstore signature does not hold.
 final class TomSecretsSigstoreException implements Exception {

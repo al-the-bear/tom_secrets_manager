@@ -30,7 +30,7 @@ import 'package:pointycastle/export.dart';
 import 'package:tom_secrets_client/admin.dart'
     show tomSecretsNitroPcrState;
 
-import 'x509.dart';
+import 'package:tom_secrets_attestation/x509.dart';
 
 // The key policy's condition, the PCR state and the policy writer live in
 // tom_secrets_client, where tsm (which links no core) uses them too.

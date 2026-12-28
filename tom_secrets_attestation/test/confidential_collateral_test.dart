@@ -15,8 +15,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
-import 'package:tom_secrets_core/confidential_testing.dart';
-import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secrets_attestation/testing.dart';
+import 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 
 const _dir = 'test/fixtures/confidential';
 

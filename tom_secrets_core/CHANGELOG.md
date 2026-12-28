@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.27
+
+- **[D]** A confidential VM's evidence, its collateral, what its approvers
+  expect and the fake platforms moved into `tom_secrets_attestation`
+  0.1.0, which this package re-exports with the same names
+  (`package:tom_secrets_core/confidential_testing.dart` re-exports its
+  `testing.dart`): the tsm server releases a confidential server's slot
+  key with the same checks without reaching the vault format.
+
 ## 0.6.26
 
 - **[D]** Confidential VMs under Azure's paravisor (security.md, A

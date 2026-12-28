@@ -6,4 +6,4 @@
 /// and Intel's roots. Never for a real release.
 library;
 
-export 'src/confidential_testing.dart';
+export 'package:tom_secrets_attestation/testing.dart';

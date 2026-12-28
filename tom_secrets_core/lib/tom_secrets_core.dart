@@ -60,10 +60,9 @@ export 'src/primary.dart';
 export 'src/keychain_stores.dart';
 export 'src/relay.dart';
 export 'src/releases.dart';
-export 'src/confidential_attestation.dart';
-export 'src/confidential_azure.dart';
-export 'src/confidential_collateral.dart';
-export 'src/confidential_expectation.dart';
+// A confidential VM's evidence, its collateral and what its approvers
+// expect, shared with the tsm server without the vault format.
+export 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 export 'src/enclave_expectation.dart';
 export 'src/nitro_attestation.dart';
 export 'src/sigstore.dart';

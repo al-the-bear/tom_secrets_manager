@@ -1,0 +1,24 @@
+name: tom_secrets_attestation
+description: >-
+  The evidence of confidential VMs (AMD SEV-SNP, Intel TDX, under Azure's
+  paravisor) checked against their vendors' chains and collateral, and the
+  release of a confidential server's slot key, without any vault format.
+version: 0.1.0
+homepage: https://enterprise-flutter.dev
+repository: https://github.com/al-the-bear/tom_secrets_manager
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  # SHA-256/384/512 of reports, bindings and fingerprints.
+  crypto: ^3.0.6
+  # ECDSA, RSASSA-PSS and RSASSA-PKCS1-v1_5 of the chains, reports and
+  # quotes.
+  pointycastle: ^4.0.0
+  # The guest's one-time hybrid recipient a released slot key is sealed to.
+  tom_secrets_age: ^0.5.6
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6

@@ -17,7 +17,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:pointycastle/export.dart';
 import 'package:test/test.dart';
-import 'package:tom_secrets_core/src/x509.dart';
+import 'package:tom_secrets_attestation/x509.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 Uint8List _fixture(String name) =>
