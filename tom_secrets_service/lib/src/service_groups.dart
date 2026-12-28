@@ -1256,6 +1256,118 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return written.version;
   }
 
+  /// **[D]** `group.enclave.get` (security.md, Measured key release): what
+  /// the group's approvers expect its Nitro enclave to be, or null.
+  Future<TomSecretsEnclaveExpectation?> groupEnclave(String group) async {
+    _groupRecord(group);
+    return (await _readGroupKeysOf(group))?.keys.enclave;
+  }
+
+  /// **[D]** `group.enclave.set`: the group's expected enclave written into
+  /// its key file. [kmsKey], [region] and [principal] (the parent's role)
+  /// set or change where the key policy is; [release] (an enclave release
+  /// statement, platform `nitro`, of one of the group's release keys) gives
+  /// the next image's measurements (the current one's when there is none
+  /// yet); [finish] makes the next image the current one, [cancelNext]
+  /// drops it, [remove] the whole expectation. Answers the key file's
+  /// version and the expectation. Throws [TomSecretsReleaseException]
+  /// (`format`, and the refusals of a statement).
+  Future<({int version, TomSecretsEnclaveExpectation? enclave})>
+  setGroupEnclave(
+    String group, {
+    String? kmsKey,
+    String? region,
+    String? principal,
+    Map<String, Object?>? release,
+    bool finish = false,
+    bool cancelNext = false,
+    bool remove = false,
+  }) async {
+    _groupRecord(group);
+    final read = await _readGroupKeysOf(group);
+    final had = read?.keys.enclave;
+    TomSecretsEnclaveExpectation? enclave;
+    TomSecretsRelease? taken;
+    if (!remove) {
+      final key = kmsKey ?? had?.kmsKey;
+      final at = region ?? had?.region;
+      final role = principal ?? had?.principal;
+      if (key == null || at == null || role == null) {
+        throw const TomSecretsReleaseException(
+          'format',
+          'an expected enclave names its KMS key, region and the parent '
+              'instance\'s role',
+        );
+      }
+      if (!RegExp(r'^arn:aws[^:]*:kms:').hasMatch(key) ||
+          !RegExp(r'^arn:aws[^:]*:iam::\d{12}:').hasMatch(role)) {
+        throw const TomSecretsReleaseException(
+          'format',
+          'the KMS key and the role are ARNs (arn:aws:kms:..., '
+              'arn:aws:iam::<account>:...)',
+        );
+      }
+      enclave = TomSecretsEnclaveExpectation(
+        kmsKey: key,
+        region: at,
+        principal: role,
+        current: had?.current ?? const {},
+        next: had?.next,
+        currentVersion: had?.currentVersion,
+        nextVersion: had?.nextVersion,
+      );
+      if (release != null) {
+        taken = await TomSecretsRelease.accept(
+          release,
+          TomSecretsReleaseKey.listOf(read?.keys.releaseKeys ?? const []),
+          now: now,
+        );
+        final pcrs = taken.enclavePcrs;
+        if (pcrs == null) {
+          throw const TomSecretsReleaseException(
+            'format',
+            'the statement is no enclave release (platform nitro)',
+          );
+        }
+        enclave = enclave.withNext(pcrs, version: taken.version);
+      }
+      if (finish) enclave = enclave.finished();
+      if (cancelNext) enclave = enclave.withoutNext();
+      enclave = enclave.writtenBy(trust.device, now);
+    }
+    final written = await updateGroupKeys(
+      group,
+      (k) async => k.withEnclave(enclave),
+    );
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'group: $group',
+          if (taken != null) ...[
+            'release: ${taken.id}',
+            'version: ${taken.version}',
+          ],
+          if (enclave != null) 'enclave: ${enclave.kmsKey}',
+        ],
+        outcome: remove
+            ? 'enclave_removed'
+            : finish
+            ? 'enclave_finished'
+            : 'enclave',
+      ),
+    );
+    log.info('group_enclave', {
+      'group': group,
+      'release': ?taken?.id,
+      'finish': finish,
+      'remove': remove,
+    });
+    return (version: written.version, enclave: enclave);
+  }
+
   /// **[D]** `group.pin.set` (protocol.md 6.31): the pinned state [state]
   /// (`<sha256>[ folder:<sha256>]`) written into [group]'s key file as the
   /// pin of its grant [grantId], or with [remove] taken out (the members
@@ -2662,6 +2774,7 @@ extension _AdminSessionGroups on _AdminSession {
           'group.control.move',
           'group.policy.set',
           'group.releaseKey.set',
+          'group.enclave.set',
           'group.release.publish',
           'group.pin.set',
         }.contains(op) &&
@@ -2904,6 +3017,45 @@ extension _AdminSessionGroups on _AdminSession {
           } on TomSecretsEnrollmentException catch (e) {
             malformed(e.message, 'enroll_policy');
           }
+        // [D] The group's expected Nitro enclave (security.md, Measured
+        // key release).
+        case 'group.enclave.get':
+          final e = await service.groupEnclave(group! as String);
+          connection.send({
+            'op': 'enclave',
+            'id': id,
+            'enclave': ?(e == null ? null : _enclaveJson(e)),
+          });
+        case 'group.enclave.set':
+          final release = m['release'];
+          if (release != null && release is! Map) {
+            return malformed('the release is an object', 'release');
+          }
+          try {
+            final set = await service.setGroupEnclave(
+              group! as String,
+              kmsKey: m['kmsKey'] as String?,
+              region: m['region'] as String?,
+              principal: m['principal'] as String?,
+              release: (release as Map?)?.cast<String, Object?>(),
+              finish: m['finish'] == true,
+              cancelNext: m['cancelNext'] == true,
+              remove: m['remove'] == true,
+            );
+            connection.send({
+              'op': 'ok',
+              'id': id,
+              'version': set.version,
+              'enclave': ?(set.enclave == null
+                  ? null
+                  : _enclaveJson(set.enclave!)),
+            });
+          } on TomSecretsReleaseException catch (e) {
+            if (e.reason == 'format') return malformed(e.message, 'enclave');
+            connection.sendError(id, 'denied', e.message, {
+              'reason': 'release_${e.reason}',
+            });
+          }
         // [D] A release key of the group (protocol.md 6.31).
         case 'group.releaseKey.set':
           final keyId = m['keyId'];
@@ -3031,3 +3183,10 @@ extension _AdminSessionGroups on _AdminSession {
     }
   }
 }
+
+/// The wire form of an expected enclave (`group.enclave.get`).
+Map<String, Object?> _enclaveJson(TomSecretsEnclaveExpectation e) => {
+  ...(e.toJson()['enclave']! as Map).cast<String, Object?>(),
+  'by': ?e.by,
+  'at': ?e.at?.toUtc().toIso8601String(),
+};

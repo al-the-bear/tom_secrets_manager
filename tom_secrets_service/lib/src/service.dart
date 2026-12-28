@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.124.0';
+const String tomSecretsServiceVersion = '0.125.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -3851,6 +3851,44 @@ final class TomSecretsService
 
   /// The key file taken last (server mode), or null.
   TomSecretsHostKeys? _hostKeys;
+
+  /// **[D]** The PCR state of the enclave this service runs in (its own
+  /// attestation's), set by the enclave's start; null outside one.
+  String? enclavePcrs;
+
+  /// **[D]** `status.identity.enclave` (protocol.md 6.11): the PCRs this
+  /// enclave runs with, the images its key file expects, and whether they
+  /// are one of them; null outside an enclave.
+  Map<String, Object?>? get enclaveStatus {
+    final pcrs = enclavePcrs;
+    if (pcrs == null) return null;
+    final expected = _hostKeys?.enclave;
+    String? state(Map<int, Uint8List>? m) =>
+        m == null || m.isEmpty ? null : tomSecretsNitroPcrState(m);
+    final current = state(expected?.current);
+    final next = state(expected?.next);
+    // Its own state names more PCRs (PCR3, PCR4 of the instance): it is an
+    // expected image when it holds every PCR the expectation names.
+    bool holds(Map<int, Uint8List>? want) {
+      if (want == null || want.isEmpty) return false;
+      final have = tomSecretsNitroPcrsOfState(pcrs);
+      return want.entries.every(
+        (e) =>
+            have[e.key] != null &&
+            tomSecretsNitroPcrState({0: have[e.key]!}) ==
+                tomSecretsNitroPcrState({0: e.value}),
+      );
+    }
+
+    return {
+      'pcrs': pcrs,
+      'current': ?current,
+      'currentVersion': ?expected?.currentVersion,
+      'next': ?next,
+      'nextVersion': ?expected?.nextVersion,
+      'expected': holds(expected?.current) || holds(expected?.next),
+    };
+  }
   String? _hostKeysRevision;
 
   /// The bytes of [_hostKeys] as read from the remote (for the offline
@@ -5952,6 +5990,9 @@ final class TomSecretsService
       'kept': _identityKey.keptIn,
       'protection': identityProtection.id,
       if (adHocSigned) 'adHocSigned': true,
+      // [D] In a Nitro enclave: what it runs, what its key file expects
+      // (security.md, Measured key release).
+      'enclave': ?enclaveStatus,
       'words': tomSecretsIdentityWords(identityKey),
       'since': _identityKey.created.toIso8601String(),
     },
@@ -18842,6 +18883,8 @@ final class _AdminSession {
           'group.enroll.answer' ||
           'group.policy.set' ||
           'group.releaseKey.set' ||
+          'group.enclave.get' ||
+          'group.enclave.set' ||
           'group.release.publish' ||
           'group.pin.set' ||
           'group.member.token.set' ||

@@ -780,9 +780,24 @@ runs in two modes:
   file](../../doc/configuration.md#a-nitro-enclaves-parent-instance)).
 
 The member is set up as any group member, its group allowing sealed
-state; `tsm state seal` seals it under the KMS key, whose policy then
-allows `Decrypt` only with the enclave's attestation. Building the enclave
-image and writing the key policy are not offered yet.
+state, and `tsm state seal` seals it under the KMS key. Then:
+
+1. `tom_secrets_build`'s `:enclave` builds the enclave image as an EIF,
+   with its measurements beside it (`enclave.pcrs.json`).
+2. The pipeline signs an enclave release statement for it: `tsm release
+   sign --key <release key> --enclave-pcrs enclave.pcrs.json --version V`.
+3. An approver takes the statement into the group's key file and writes
+   the key policy, which then allows `Decrypt` only with the attestation of
+   that image (`tsm server enclave-policy <group> --kms-key <ARN>
+   --region <region> --principal <parent role ARN> --release
+   <statement>`).
+4. An update takes the next image's statement the same way: both images
+   are released while the members are replaced, then `--finish` drops the
+   old one.
+
+The parent's configuration may name the image's measurements
+(`expectedPcrs`). An enclave KMS refuses then stops naming what it runs and
+what was expected, and a running one reports both in `status.identity`.
 
 ### What root on a server reads
 
@@ -930,7 +945,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.123.0",
+    "service": "0.125.0",
     "protocol": 1,
     "features": [
       "binary",

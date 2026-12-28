@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.125.0
+
+- **A group's expected Nitro enclave** (security.md, Measured key release;
+  protocol.md 6.11): `group.enclave.get` and `group.enclave.set` (the KMS
+  key, its region, the parent's role; an enclave release statement of the
+  group's release keys as the next image, the current one when there is
+  none; `finish`, `cancelNext`, `remove`), kept in the group key file's
+  pins; the master password typed again from tsm, audited.
+- **An enclave names what it runs**: `status.identity.enclave` (its PCRs
+  from its own attestation, the current and next images its key file
+  expects, whether it is one of them); a start KMS refuses stops with
+  `TomSecretsEnclaveRefused` naming its PCRs and those the parent expects
+  (the parent's configuration `expectedPcrs`; the executable exits 3,
+  `enclave_refused`).
+
 ## 0.124.0
 
 - **A server split into a Nitro enclave and its parent instance**

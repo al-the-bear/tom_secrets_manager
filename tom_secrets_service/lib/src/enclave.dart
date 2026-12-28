@@ -45,6 +45,8 @@ import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart'
     show TomAwsCredentials, TomAwsCredentialsSource;
 import 'package:tom_core_secrets_providers/aws.dart'
     show TomAwsKmsKeyEncryptionKey;
+import 'package:tom_secrets_core/tom_secrets_core.dart'
+    show tomSecretsNitroAttestationPcrState;
 import 'package:tom_secrets_client/admin.dart'
     show TomSecretsByteChannel, TomSecretsRuntime;
 import 'package:tom_secrets_client/tom_secrets_client.dart'
@@ -67,6 +69,7 @@ final class TomSecretsEnclaveStart {
     required this.region,
     this.kmsEndpoint,
     this.executables = const {},
+    this.expectedPcrs,
   });
 
   /// [json] read. Throws [FormatException].
@@ -94,6 +97,7 @@ final class TomSecretsEnclaveStart {
             in ((json['executables'] as Map?) ?? const {}).entries)
           '$key': {for (final e in (value as List)) '$e'},
       },
+      expectedPcrs: json['expectedPcrs'] as String?,
     );
   }
 
@@ -114,6 +118,10 @@ final class TomSecretsEnclaveStart {
   /// `browserHost`, `passkeyPlugin`.
   final Map<String, Set<String>> executables;
 
+  /// The PCR state the operator expects the enclave to run (the release's
+  /// `enclave.pcrs.json`), or null: named when KMS refuses the enclave.
+  final String? expectedPcrs;
+
   /// The JSON the parent answers.
   Map<String, Object?> toJson() => {
     'dataDirectory': dataDirectory,
@@ -123,7 +131,40 @@ final class TomSecretsEnclaveStart {
       for (final MapEntry(:key, :value) in executables.entries)
         key: value.toList(),
     },
+    'expectedPcrs': ?expectedPcrs,
   };
+}
+
+/// KMS released nothing to this enclave: the key policy names other
+/// measurements than its attestation carries (security.md, Measured key
+/// release). [pcrs] what it runs (from its own attestation), [expected]
+/// what its parent named, [cause] KMS's refusal.
+final class TomSecretsEnclaveRefused implements Exception {
+  /// A refusal.
+  const TomSecretsEnclaveRefused({
+    required this.pcrs,
+    required this.expected,
+    required this.cause,
+  });
+
+  /// The PCR state of this enclave's attestation, or null.
+  final String? pcrs;
+
+  /// The PCR state its parent expects, or null.
+  final String? expected;
+
+  /// KMS's refusal.
+  final String cause;
+
+  /// What happened, for the operator.
+  String get message =>
+      'KMS released no key to this enclave: it runs ${pcrs ?? 'unknown PCRs'}'
+      '${expected == null ? '' : ', the parent expects $expected'}; the key '
+      'policy names other measurements (tsm server enclave-policy writes '
+      'it) ($cause)';
+
+  @override
+  String toString() => 'TomSecretsEnclaveRefused: $message';
 }
 
 /// The enclave's outgoing connections through the parent: `tcp` streams
@@ -376,15 +417,33 @@ final class TomSecretsEnclave {
         endpoint: start.kmsEndpoint,
         httpClient: tunnel.client(),
       );
-      final opened = await tomSecretsOpenSealedState(
-        start.sealedState,
-        kek: TomSecretsNitroRecipientKek(kms: kms, nsm: nsm),
-      );
+      final kek = TomSecretsNitroRecipientKek(kms: kms, nsm: nsm);
+      final ({
+        TomSecretsSealedStateHeader header,
+        List<(String, int, Uint8List)> files,
+      })
+      opened;
+      try {
+        opened = await tomSecretsOpenSealedState(start.sealedState, kek: kek);
+      } on TomSecretsSealedStateException catch (e) {
+        // KMS released nothing to this image: say what it is, and what
+        // the operator expects (protocol.md 6.11).
+        final document = kek.lastDocument;
+        if (e.reason != 'kms' || document == null) rethrow;
+        throw TomSecretsEnclaveRefused(
+          pcrs: tomSecretsNitroAttestationPcrState(document),
+          expected: start.expectedPcrs,
+          cause: e.message,
+        );
+      }
       await tomSecretsRestoreState(start.dataDirectory, opened.files);
       final service = await launch(
         start,
         (locator) => _ParentStateStore(mux, locator),
       );
+      if (kek.lastDocument case final document?) {
+        service.enclavePcrs = tomSecretsNitroAttestationPcrState(document);
+      }
       await service.unlockServer();
       final enclave = TomSecretsEnclave._(mux, service, tunnel);
       mux.incoming.listen(enclave._serve);

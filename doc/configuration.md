@@ -764,6 +764,7 @@ Measured key release); the file is JSON:
 | `sealedState` | the sealed state's store (`file:`, `s3://`, `ssm:`, `k8s-secret:`), read at the start and written when the enclave seals again | required |
 | `kms` | `{region, endpoint?}` of the KMS key the state is sealed under | required |
 | `inbound` | `[{listen: "<address>:<port>", port}]`: connections the parent takes and forwards to the enclave's own `port` (the approval link) | none |
+| `expectedPcrs` | the measurements file of the enclave image it starts (the release's `enclave.pcrs.json`); named when KMS refuses the enclave | none |
 
 The parent answers the enclave's start with the sealed state, the KMS
 key's region and its own programs' paths (the helpers, the browser host,
@@ -880,6 +881,7 @@ those.
 | --- | --- | --- |
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_VSOCK` | the service's `test/enclave_test.dart` | `1`: the enclave channel is also tested over real vsock (Linux with `vsock_loopback`, the loopback CID 1); unset: that test is skipped |
+| `TSM_ENCLAVE_SIGNING` | `ci.sh :enclave`, `tom_secrets_build/tool/enclave_signing_key.sh` | the folder of the enclave signing key (`key.pem`, `cert.pem`; default `~/.tom/enclave`, outside every repository); PCR8 is its certificate's hash |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`ci.sh :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
 | `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh`, `tool/publish_node_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |

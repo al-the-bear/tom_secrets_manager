@@ -81,6 +81,11 @@ final class FakeNitroKms {
   /// not keep the key from the parent).
   bool plaintextToo = false;
 
+  /// The key policy, once one is written (`PutKeyPolicy`): from then on a
+  /// release is decided by its statements, as KMS does, not by
+  /// [expectedPcrs].
+  Map<String, Object?>? policy;
+
   /// The actions asked, in order (`Decrypt:recipient`, `Decrypt:refused`).
   final List<String> calls = [];
 
@@ -155,13 +160,24 @@ final class FakeNitroKms {
           if (recipient['KeyEncryptionAlgorithm'] != 'RSAES_OAEP_SHA_256') {
             throw const TomSecretsNitroException('recipient', 'algorithm');
           }
+          final document = base64.decode(
+            recipient['AttestationDocument']! as String,
+          );
           final attestation = tomSecretsVerifyNitroAttestation(
-            base64.decode(recipient['AttestationDocument']! as String),
+            document,
             at: DateTime.now().toUtc(),
             root: root,
             maxAge: const Duration(minutes: 5),
-            expectedPcrs: expectedPcrs,
+            expectedPcrs: policy == null ? expectedPcrs : const {},
           );
+          if (policy case final written?) {
+            if (!_policyReleases(written, attestation.pcrs)) {
+              throw const TomSecretsNitroException(
+                'pcr',
+                'no statement of the key policy names these PCRs',
+              );
+            }
+          }
           calls.add('Decrypt:recipient');
           r.write(
             jsonEncode({
@@ -176,6 +192,33 @@ final class FakeNitroKms {
           calls.add('Decrypt:${e.reason}');
           deny('the attestation does not satisfy the key policy: $e');
         }
+      case 'GetKeyPolicy':
+        calls.add('GetKeyPolicy');
+        r.write(
+          jsonEncode({
+            'Policy': jsonEncode(
+              policy ??
+                  {
+                    'Version': '2012-10-17',
+                    'Statement': [
+                      {
+                        'Sid': 'Enable IAM User Permissions',
+                        'Effect': 'Allow',
+                        'Principal': {'AWS': 'arn:aws:iam::111122223333:root'},
+                        'Action': 'kms:*',
+                        'Resource': '*',
+                      },
+                    ],
+                  },
+            ),
+            'PolicyName': 'default',
+          }),
+        );
+      case 'PutKeyPolicy':
+        calls.add('PutKeyPolicy');
+        policy = (jsonDecode(body['Policy']! as String) as Map)
+            .cast<String, Object?>();
+        r.write('{}');
       default:
         r.statusCode = 400;
         r.write(jsonEncode({'__type': 'UnknownOperationException'}));
@@ -511,4 +554,30 @@ Uint8List nitroEnvelope(Uint8List plaintext, RSAPublicKey key) {
     ]),
   ]);
   return _seq([_oid('1.2.840.113549.1.7.3'), _tlv(0xa0, enveloped)]);
+}
+
+/// Whether one `Allow` statement of [policy] for `kms:Decrypt` holds for an
+/// enclave with [pcrs]: each `kms:RecipientAttestation:PCR<n>` (and
+/// `ImageSha384`, PCR0) of its `StringEqualsIgnoreCase` block equal. A
+/// statement without such a condition (the account's root) releases
+/// nothing to a recipient here, as the enclave's role has no IAM policy.
+bool _policyReleases(Map<String, Object?> policy, Map<int, Uint8List> pcrs) {
+  String hex(Uint8List b) =>
+      b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  for (final s in (policy['Statement'] as List? ?? const []).cast<Map>()) {
+    if (s['Effect'] != 'Allow' || s['Action'] != 'kms:Decrypt') continue;
+    final block = (s['Condition'] as Map?)?['StringEqualsIgnoreCase'];
+    if (block is! Map || block.isEmpty) continue;
+    var holds = true;
+    for (final MapEntry(:key, :value) in block.entries) {
+      final k = '$key';
+      final index = k == 'kms:RecipientAttestation:ImageSha384'
+          ? 0
+          : int.tryParse(k.replaceFirst('kms:RecipientAttestation:PCR', ''));
+      final have = index == null ? null : pcrs[index];
+      if (have == null || hex(have) != '$value'.toLowerCase()) holds = false;
+    }
+    if (holds) return true;
+  }
+  return false;
 }

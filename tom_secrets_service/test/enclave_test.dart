@@ -490,6 +490,7 @@ void main() {
         sealedState: sealed,
         region: _region,
         kmsEndpoint: kms.endpoint,
+        expectedPcrs: tomSecretsNitroPcrState(demoPcrs()),
       ),
       credentials: _credentials,
       log: (event, _) => events.add(event),
@@ -544,11 +545,19 @@ void main() {
     await expectLater(
       startEnclave(FakeNsm(ca, demoPcrs(image: 2))),
       throwsA(
-        isA<TomSecretsSealedStateException>().having(
-          (e) => e.reason,
-          'reason',
-          'kms',
-        ),
+        isA<TomSecretsEnclaveRefused>()
+            // What it runs, from its own attestation, and what was expected.
+            .having(
+              (e) => e.pcrs,
+              'pcrs',
+              startsWith('pcr0:${'12' * 48} pcr1:'),
+            )
+            .having(
+              (e) => e.expected,
+              'expected',
+              tomSecretsNitroPcrState(demoPcrs()),
+            )
+            .having((e) => e.message, 'message', contains('enclave-policy')),
       ),
     );
     expect(kms.calls.last, 'Decrypt:pcr');
@@ -565,6 +574,11 @@ void main() {
     expect(enclave.service.identityKey, identity);
     expect(enclave.service.serverMode, isTrue);
     expect(enclave.service.isLocked, isFalse);
+    // It names what it runs; its key file expects no image yet.
+    expect(enclave.service.enclaveStatus, {
+      'pcrs': tomSecretsNitroPcrState(demoPcrs()),
+      'expected': false,
+    });
     expect(
       File(demo.runtime(transport).clientSocket).existsSync(),
       isTrue,
@@ -657,5 +671,159 @@ void main() {
       File(store.substring(5)).readAsBytesSync(),
     );
     expect(reopened.member, 'web-api-7f3k');
+
+    // The approvers' expected enclave: the pipeline's enclave release
+    // statements, taken into the group key file, and the key policy
+    // written from it (protocol.md 6.11).
+    final pipeline = await TomSecretsApproverKey.fromSeeds(
+      List.filled(32, 21),
+      List.filled(32, 22),
+    );
+    await adminA.request('group.releaseKey.set', {
+      'group': 'web-api',
+      'keyId': pipeline.keyId,
+      'key': pipeline.publicKey.toJson(),
+      'scope': {
+        'programs': [tomSecretsEnclaveProgram],
+      },
+    });
+    Future<Map<String, Object?>> release(int image, String version) =>
+        TomSecretsRelease.sign(
+          pipeline,
+          id: 'tom-secrets-enclave-$version-nitro',
+          program: tomSecretsEnclaveProgram,
+          platform: tomSecretsEnclavePlatform,
+          version: version,
+          hash: tomSecretsNitroPcrState(demoPcrs(image: image)),
+          scope: 'group:web-api',
+          released: DateTime.now().toUtc(),
+        );
+    const role = 'arn:aws:iam::111122223333:role/tsm-enclave-parent';
+    // A statement of a key the group does not know is refused.
+    final stranger = await TomSecretsApproverKey.fromSeeds(
+      List.filled(32, 23),
+      List.filled(32, 24),
+    );
+    await expectLater(
+      adminA.request('group.enclave.set', {
+        'group': 'web-api',
+        'kmsKey': FakeNitroKms.keyArn,
+        'region': _region,
+        'principal': role,
+        'release': await TomSecretsRelease.sign(
+          stranger,
+          id: 'forged',
+          program: tomSecretsEnclaveProgram,
+          platform: tomSecretsEnclavePlatform,
+          version: '9.9.9',
+          hash: tomSecretsNitroPcrState(demoPcrs(image: 9)),
+          released: DateTime.now().toUtc(),
+        ),
+      }),
+      throwsA(
+        isA<TomSecretsAdminException>().having(
+          (e) => e.details['reason'],
+          'reason',
+          'release_unknown_key',
+        ),
+      ),
+    );
+    final set = await adminA.request('group.enclave.set', {
+      'group': 'web-api',
+      'kmsKey': FakeNitroKms.keyArn,
+      'region': _region,
+      'principal': role,
+      'release': await release(1, '0.125.0'),
+    });
+    expect(
+      (set['enclave']! as Map)['current'],
+      tomSecretsNitroPcrState(demoPcrs()),
+    );
+    expect((set['enclave']! as Map)['currentVersion'], '0.125.0');
+    // The enclave reads its key file again at its refresh (it has no admin
+    // endpoint to be asked): it is an expected image.
+    await enclave.service.refresh(force: true);
+    expect(enclave.service.enclaveStatus, {
+      'pcrs': tomSecretsNitroPcrState(demoPcrs()),
+      'current': tomSecretsNitroPcrState(demoPcrs()),
+      'currentVersion': '0.125.0',
+      'expected': true,
+    });
+
+    // The key policy, read, planned from the key file's expectation and
+    // written, with the approver's AWS identity.
+    final kmsKey = TomAwsKmsKeyEncryptionKey(
+      id: 'tsm-enclave-policy',
+      kmsKeyId: FakeNitroKms.keyArn,
+      region: _region,
+      credentials: _credentials,
+      endpoint: kms.endpoint,
+    );
+    Future<void> writePolicy() async {
+      final e =
+          (await adminA.request('group.enclave.get', {
+                'group': 'web-api',
+              }))['enclave']!
+              as Map;
+      final plan = await tomSecretsPlanEnclavePolicy(
+        kms: kmsKey.call,
+        kmsKey: '${e['kmsKey']}',
+        principal: '${e['principal']}',
+        current: tomSecretsNitroPcrsOfState('${e['current']}'),
+        next: e['next'] == null
+            ? null
+            : tomSecretsNitroPcrsOfState('${e['next']}'),
+      );
+      expect(plan.changed, isTrue);
+      // The account root's kms:* is named: IAM policies could decrypt.
+      expect(plan.warnings, [contains('IAM policies')]);
+      await plan.apply();
+    }
+
+    final wrapped = TomSecretsSealedStateHeader.read(
+      File(store.substring(5)).readAsBytesSync(),
+    );
+    Future<bool> released(int image) async {
+      try {
+        await tomSecretsOpenSealedState(
+          File(store.substring(5)).readAsBytesSync(),
+          kek: TomSecretsNitroRecipientKek(
+            kms: kmsKey,
+            nsm: FakeNsm(ca, demoPcrs(image: image)),
+          ),
+        );
+        return true;
+      } on TomSecretsSealedStateException {
+        return false;
+      }
+    }
+
+    expect(wrapped.member, 'web-api-7f3k');
+    await writePolicy();
+    expect(kms.calls, containsAllInOrder(['GetKeyPolicy', 'PutKeyPolicy']));
+    expect(await released(1), isTrue);
+    expect(await released(2), isFalse);
+    // An update: the next image's statement taken, both released while the
+    // members are replaced.
+    await adminA.request('group.enclave.set', {
+      'group': 'web-api',
+      'release': await release(2, '0.126.0'),
+    });
+    await writePolicy();
+    expect(await released(1), isTrue);
+    expect(await released(2), isTrue);
+    // Finished: the next image is the current one, the old one refused.
+    final finished = await adminA.request('group.enclave.set', {
+      'group': 'web-api',
+      'finish': true,
+    });
+    expect(
+      (finished['enclave']! as Map)['current'],
+      tomSecretsNitroPcrState(demoPcrs(image: 2)),
+    );
+    expect((finished['enclave']! as Map).containsKey('next'), isFalse);
+    await writePolicy();
+    expect(await released(1), isFalse);
+    expect(await released(2), isTrue);
   });
 }

@@ -22,7 +22,11 @@ import 'dart:typed_data';
 
 import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart';
 import 'package:tom_secrets_client/admin.dart'
-    show TomSecretsRuntime, TomSecretsTransport;
+    show
+        TomSecretsRuntime,
+        TomSecretsTransport,
+        tomSecretsNitroPcrState,
+        tomSecretsNitroPcrsOfJson;
 import 'package:tom_secrets_client/hardening.dart' show tomSecretsHardenServer;
 
 import 'bootstrap.dart';
@@ -53,7 +57,8 @@ const String tomSecretsEnclaveParentArgument = '--enclave-parent';
 ///   "dataDirectory": "/home/svc/.local/share/tom-secrets-manager",
 ///   "sealedState": "s3://acme-tsm/web-api-7f3k.tsmstate",
 ///   "kms": {"region": "eu-central-1"},
-///   "inbound": [{"listen": "0.0.0.0:7443", "port": 7443}]
+///   "inbound": [{"listen": "0.0.0.0:7443", "port": 7443}],
+///   "expectedPcrs": "/opt/tsm/enclave.pcrs.json"
 /// }
 /// ```
 ///
@@ -63,7 +68,9 @@ const String tomSecretsEnclaveParentArgument = '--enclave-parent';
 /// sealed from (the enclave restores it at that path); `sealedState` the
 /// store it is read from and written to; `kms` the KMS key's region and
 /// endpoint; `inbound` the connections forwarded to the enclave's own
-/// ports (the approval link).
+/// ports (the approval link); `expectedPcrs` the measurements file of the
+/// enclave image it starts (the release's `enclave.pcrs.json`), named when
+/// KMS refuses the enclave.
 final class TomSecretsEnclaveParentConfig {
   /// [json] read. Throws [FormatException].
   factory TomSecretsEnclaveParentConfig.fromJson(Map<String, Object?> json) {
@@ -100,6 +107,14 @@ final class TomSecretsEnclaveParentConfig {
           ? null
           : Uri.parse('${kms['endpoint']}'),
       inbound: inbound,
+      expectedPcrs: switch (json['expectedPcrs']) {
+        final String path => tomSecretsNitroPcrState(
+          tomSecretsNitroPcrsOfJson(
+            (jsonDecode(File(path).readAsStringSync()) as Map).cast(),
+          ),
+        ),
+        _ => null,
+      },
     );
   }
 
@@ -111,6 +126,7 @@ final class TomSecretsEnclaveParentConfig {
     required this.region,
     required this.kmsEndpoint,
     required this.inbound,
+    this.expectedPcrs,
   });
 
   /// Where the enclave connects.
@@ -133,6 +149,9 @@ final class TomSecretsEnclaveParentConfig {
 
   /// The inbound forwards: the enclave's port → where the parent listens.
   final Map<int, ({InternetAddress address, int port})> inbound;
+
+  /// The PCR state of the enclave image it starts, or null.
+  final String? expectedPcrs;
 }
 
 /// The parent mode: reads [configFile], starts the parent and runs until
@@ -173,6 +192,7 @@ Future<int> tomSecretsRunEnclaveParentMode(String configFile) async {
       sealedState: sealed,
       region: config.region,
       kmsEndpoint: config.kmsEndpoint,
+      expectedPcrs: config.expectedPcrs,
       executables: {
         'helper': lookup.helpers,
         'browserHost': lookup.browserHosts,
@@ -255,6 +275,18 @@ Future<int> tomSecretsRunEnclaveMode(Map<String, bool> hardening) async {
         ),
       ),
     );
+  } on TomSecretsEnclaveRefused catch (e) {
+    // An image the key policy does not name: what it is, what was expected.
+    stderr.writeln(
+      jsonEncode({
+        'status': 'error',
+        'code': 'enclave_refused',
+        'pcrs': e.pcrs,
+        'expected': e.expected,
+        'message': e.message,
+      }),
+    );
+    return 3;
   } on Object catch (e) {
     stderr.writeln(jsonEncode({'status': 'error', 'message': '$e'}));
     return 2;

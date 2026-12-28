@@ -50,6 +50,10 @@ final class TomSecretsNitroRecipientKek implements TomKeyEncryptionKey {
 
   final Random _random;
 
+  /// The attestation document of the last [unwrap], or null: what the
+  /// enclave said it is (its PCRs), to name when KMS refuses it.
+  Uint8List? lastDocument;
+
   @override
   String get id => kms.id;
 
@@ -61,7 +65,7 @@ final class TomSecretsNitroRecipientKek implements TomKeyEncryptionKey {
   Future<List<int>> unwrap(List<int> wrapped, {required String keyId}) async {
     final pair = _rsaKeyPair();
     final public = pair.publicKey as RSAPublicKey;
-    final document = await nsm.attest(
+    final document = lastDocument = await nsm.attest(
       publicKey: tomSecretsRsaSubjectPublicKeyInfo(public),
       nonce: _bytes(32),
     );

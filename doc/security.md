@@ -2396,8 +2396,33 @@ The server runs split in two (the service executable's `--enclave` and
 Tested against a fake Nitro Secure Module and a fake KMS whose key policy
 names the image's PCRs: the expected image gets the state, another image
 nothing, and a client of the parent is served, refused and audited inside.
-The enclave image, its PCRs in a release, the KMS policy tooling and the
-level `measured` are not built yet.
+
+**Which image gets the key (M3).**
+
+- **The image** is built reproducibly (`tom_secrets_build`'s `:enclave`:
+  twice without a cache, the same PCR0 to PCR2 and PCR8 both times), and
+  its measurements are written beside the release (`enclave.pcrs.json`).
+  PCR8 is the hash of the enclave signing key's certificate.
+- **The pipeline** signs an enclave release statement for it with its
+  release key (platform `nitro`, the PCRs as the statement's hash).
+- **An approver** takes that statement into the group's key file as the
+  next image, the current one when there is none. Only a release key the
+  group's approvers registered counts, and a statement of another key is
+  refused. Every approver then reads the same expected images.
+- **The key policy** is written from the key file with the approver's own
+  AWS identity, shown first and written only once confirmed: one
+  statement per expected image, each naming all its PCRs. A statement
+  that lets the parent's role (or the account's IAM policies) decrypt
+  without an attestation is named, since it would undo the release to the
+  enclave alone.
+- **An update** adds the next image beside the current one. The members
+  are replaced, then the update is finished and the old image dropped
+  from the policy.
+
+An image no statement names gets no key. The enclave stops naming the
+PCRs it runs and those its parent expected, and a running enclave reports
+both (`status.identity.enclave`). The level `measured` and the live check
+on a Nitro instance are not built yet.
 
 **Who releases the key.**
 
@@ -2421,8 +2446,10 @@ M3 where the platform has them, once they are built.
 
 (`service/linux_tpm.dart`, `service/tpm_store.dart`,
 `service/system_mode.dart`, `tsm/system_install.dart`,
-`core/nitro_attestation.dart`, `service/enclave.dart`,
-`service/nitro_kek.dart`, `service/vsock.dart`.)
+`core/nitro_attestation.dart`, `core/enclave_expectation.dart`,
+`client/enclave_policy.dart`, `service/enclave.dart`,
+`service/nitro_kek.dart`, `service/vsock.dart`,
+`tsm/enclave_policy.dart`, `build/tool/enclave_image.sh`.)
 
 ### Signed objects
 
