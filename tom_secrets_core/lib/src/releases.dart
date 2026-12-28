@@ -33,6 +33,7 @@ import 'package:tom_secrets_client/admin.dart'
         tomSecretsNitroPcrStatePattern,
         tomSecretsNitroPcrsOfState;
 
+import 'confidential_attestation.dart';
 import 'server_groups.dart' show tomSecretsProductChild;
 
 /// The folder of a group's release statements in its control location.
@@ -260,6 +261,14 @@ final class TomSecretsRelease {
   Map<int, Uint8List>? get enclavePcrs =>
       isEnclave ? tomSecretsNitroPcrsOfState(hash) : null;
 
+  /// **[D]** A confidential VM's release (platform `sev-snp` or `tdx`,
+  /// security.md, Measured key release, M2): its program the VM image's
+  /// name, its hashes launch measurement states (`measurement:<hex>`,
+  /// `mrtd:<hex> rtmr0:<hex> ...`), its version the service version the
+  /// image runs.
+  bool get isConfidential =>
+      TomSecretsConfidentialPlatform.of(platform) != null;
+
   /// **[D]** An image release's further digests of the same build (the
   /// per-platform manifests of an index), beside [hash].
   List<String> get images => [
@@ -348,10 +357,17 @@ final class TomSecretsRelease {
     // An enclave release names PCR states (security.md, Measured key
     // release).
     final enclave = json['platform'] == tomSecretsEnclavePlatform;
+    // A confidential VM's release names launch measurement states of its
+    // platform (security.md, Measured key release, M2).
+    final confidential = TomSecretsConfidentialPlatform.of(
+      json['platform'] as String?,
+    );
     final state = image
         ? tomSecretsImageDigestPattern
         : enclave
         ? tomSecretsNitroPcrStatePattern
+        : confidential != null
+        ? tomSecretsConfidentialStatePattern
         : RegExp(r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$');
     if (!state.hasMatch(json['hash']! as String)) {
       throw const TomSecretsReleaseException('format', 'hash');
@@ -359,6 +375,14 @@ final class TomSecretsRelease {
     if (json['previousHash'] case final String previous
         when !state.hasMatch(previous)) {
       throw const TomSecretsReleaseException('format', 'previousHash');
+    }
+    if (confidential != null) {
+      for (final h in [json['hash'], json['previousHash']]) {
+        if (h is String &&
+            tomSecretsConfidentialPlatformOf(h) != confidential) {
+          throw const TomSecretsReleaseException('format', 'hash');
+        }
+      }
     }
     if (enclave) {
       try {

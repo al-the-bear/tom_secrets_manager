@@ -253,6 +253,7 @@ final class TomSecretsTrust {
       ..addAll(other.clientTokens);
     _slotSecret = other._slotSecret;
     slotKeySince = other.slotKeySince;
+    confidential = other.confidential;
     realm = other.realm;
   }
 
@@ -315,7 +316,7 @@ final class TomSecretsTrust {
     slotSecret: json['slotSecret'] == null ? null : _b64(json['slotSecret']),
     slotKeySince: _time(json['slotKeySince']),
     realm: json['realm'] as String?,
-  );
+  )..confidential = json['confidential'] as String?;
 
   /// This device's id (its approver identity at pairing).
   final String device;
@@ -491,6 +492,31 @@ final class TomSecretsTrust {
 
   /// **[C]** When this device's slot key pair was made.
   DateTime? slotKeySince;
+
+  /// **[D]** The confidential VM platform (`sev-snp`, `tdx`) whose release
+  /// gives this server its slot secret (security.md, Measured key release,
+  /// M2), or null. While set the slot secret is held in memory only: never
+  /// written with the trust material.
+  String? confidential;
+
+  /// **[D]** Enters the confidential mode of [platform]: the slot secret
+  /// is dropped from what is written (an approver holds it in escrow), and
+  /// from memory too when [forget]. The caller writes the trust back.
+  void enterConfidential(String platform, {bool forget = true}) {
+    confidential = platform;
+    if (forget) {
+      _slotSecret?.fillRange(0, _slotSecret!.length, 0);
+      _slotSecret = null;
+    }
+  }
+
+  /// **[D]** Leaves the confidential mode with [secret] (the escrowed slot
+  /// secret given back), kept at rest again. The caller writes the trust
+  /// back.
+  void leaveConfidential(Uint8List secret, DateTime now) {
+    confidential = null;
+    setSlotSecret(secret, now);
+  }
 
   /// **[C]** Makes this device's slot key pair when it has none (trust
   /// material written before it existed), dated [now]; whether it did (the
@@ -742,8 +768,13 @@ final class TomSecretsTrust {
     'clientTokens': {
       for (final e in clientTokens.entries) e.key: e.value.toJson(),
     },
-    'slotSecret': ?(_slotSecret == null ? null : base64.encode(_slotSecret!)),
+    // [D] A server on a confidential VM keeps its slot secret in memory
+    // only: an approver releases it at each start.
+    'slotSecret': ?(_slotSecret == null || confidential != null
+        ? null
+        : base64.encode(_slotSecret!)),
     'slotKeySince': ?_iso(slotKeySince),
+    'confidential': ?confidential,
     'realm': ?realm,
   };
 

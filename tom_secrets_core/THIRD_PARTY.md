@@ -24,3 +24,11 @@ Its tests carry three AWS Nitro Enclaves attestation documents recorded by
 [evervault's attestation-doc-validation](https://github.com/evervault/attestation-doc-validation)
 (Apache License 2.0), unchanged, in `test/fixtures/nitro/`; they are test
 data, not part of the library.
+
+Its tests also carry a SEV-SNP attestation report with its VCEK and AMD's
+Milan chain, recorded by Google's
+[go-sev-guest](https://github.com/google/go-sev-guest), and two TDX quotes
+with their PCK chains, recorded by Google's
+[go-tdx-guest](https://github.com/google/go-tdx-guest) (both Apache License
+2.0), unchanged, in `test/fixtures/confidential/`; they are test data, not
+part of the library.

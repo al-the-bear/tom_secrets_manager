@@ -109,6 +109,53 @@ void main() {
     versionSeen: versionSeen,
   );
 
+  test('a single server\'s release keys and its confidential VM\'s '
+      'expectation (with the escrowed slot secret) are kept through seal and '
+      'open, in its server section; the signed fields stay those older '
+      'readers sign', () async {
+    final key = {
+      'keyId': 'k1',
+      'key': mbpKey.publicKey.toJson(),
+      'scope': {
+        'programs': ['tom-secrets-cvm'],
+      },
+    };
+    final expectation =
+        TomSecretsConfidentialExpectation(
+              platform: TomSecretsConfidentialPlatform.sevSnp,
+            )
+            .withNext(
+              tomSecretsConfidentialState({'measurement': List.filled(48, 3)}),
+              version: '0.128.0',
+            )
+            .withSlotSecret(Uint8List.fromList(List.filled(32, 9)));
+    final sealed = await seal(
+      content()
+          .withReleaseKey(entry: key)
+          .withServer(
+            const TomSecretsHostKeysServer().withConfidential(expectation),
+          ),
+    );
+    final opened = await open(sealed.file);
+    expect(opened.releaseKeys.single['keyId'], 'k1');
+    final e = opened.server!.confidential!;
+    expect(e.platform, TomSecretsConfidentialPlatform.sevSnp);
+    expect(e.current, expectation.current);
+    expect(e.currentVersion, '0.128.0');
+    expect(e.slotSecret, List.filled(32, 9));
+    expect(e.toPublicJson()['escrowed'], isTrue);
+    expect(e.toPublicJson().containsKey('slotSecret'), isFalse);
+    expect(opened.server!.other.containsKey('releaseKeys'), isFalse);
+    // Removed again.
+    final gone = await open(
+      (await seal(
+        opened.withServer(opened.server!.withConfidential(null)),
+      )).file,
+    );
+    expect(gone.server!.confidential, isNull);
+    expect(gone.releaseKeys, hasLength(1));
+  });
+
   test('the path is hosts/<host>.tsmx, with the waiting list\'s rules', () {
     expect(tomSecretsHostKeysPath('server1'), 'hosts/server1.tsmx');
     expect(() => tomSecretsHostKeysPath('../x'), throwsArgumentError);

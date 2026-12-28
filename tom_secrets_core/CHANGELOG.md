@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.24
+
+- **[D]** A confidential VM's evidence (security.md, Measured key release,
+  M2): SEV-SNP reports checked against AMD's chain (the VCEK or VLEK, the
+  ASK or ASVK, the ARK pinned per product, RSASSA-PSS), the VCEK naming the
+  report's chip and TCB; TDX quotes of version 4 and 5 checked against
+  Intel's (the attestation key, the QE report, the PCK chain to the Intel
+  SGX Root CA); a debug guest refused; the release's check against the
+  expected launch measurement, service version and host data, and the
+  binding to the approval link's session (`tomSecretsVerifySevSnpReport`,
+  `tomSecretsVerifyTdxQuote`, `tomSecretsCheckConfidentialRelease`,
+  `tomSecretsConfidentialReportData`). Tested with recorded evidence of real
+  platforms and fake evidence (`package:tom_secrets_core/confidential_testing.dart`).
+- **[D]** `TomSecretsConfidentialExpectation` in a server's key file
+  (`TomSecretsHostKeysServer.confidential`), with the escrowed slot secret;
+  release statements of the platforms `sev-snp` and `tdx`
+  (`TomSecretsRelease.isConfidential`); the trust material's confidential
+  mode (`TomSecretsTrust.confidential`, `enterConfidential`,
+  `leaveConfidential`): the slot secret then written nowhere.
+- RSA keys and RSASSA-PSS signatures in the X.509 reader.
+- **Fix:** a single server's key file kept no release keys (only a group's
+  carried them): they are now kept in its server section.
+
 ## 0.6.23
 
 - **Security:** an image release statement's further digests (`images`)

@@ -29,6 +29,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'confidential_expectation.dart';
 import 'control_location.dart' show TomSecretsServerLayout;
 import 'enrollment.dart'
     show tomSecretsGroupKeysPath, tomSecretsGroupOfHost, tomSecretsGroupHost;
@@ -319,6 +320,7 @@ final class TomSecretsHostKeysServer {
     this.relays = const [],
     this.auditAcks = const [],
     this.token,
+    this.confidential,
     this.other = const {},
   });
 
@@ -342,6 +344,11 @@ final class TomSecretsHostKeysServer {
   /// pairing gave, or its vault entries').
   final TomSecretsServerToken? token;
 
+  /// **[D]** What its approvers expect of it on a confidential VM, with its
+  /// escrowed slot secret (security.md, Measured key release, M2); null
+  /// for a server that is on none.
+  final TomSecretsConfidentialExpectation? confidential;
+
   /// The members this version does not read.
   final Map<String, Object?> other;
 
@@ -364,6 +371,22 @@ final class TomSecretsHostKeysServer {
     relays: relays ?? this.relays,
     auditAcks: auditAcks ?? this.auditAcks,
     token: token ?? this.token,
+    confidential: confidential,
+    other: other,
+  );
+
+  /// **[D]** This section with [expectation] as its confidential VM's
+  /// (null: removed).
+  TomSecretsHostKeysServer withConfidential(
+    TomSecretsConfidentialExpectation? expectation,
+  ) => TomSecretsHostKeysServer(
+    layout: layout,
+    control: control,
+    readOnly: readOnly,
+    relays: relays,
+    auditAcks: auditAcks,
+    token: token,
+    confidential: expectation,
     other: other,
   );
 
@@ -396,9 +419,11 @@ final class TomSecretsHostKeysServer {
         for (final a in auditAcks) {'device': a.device, 'seq': a.seq},
       ],
     'token': ?token?.toJson(),
+    'confidential': ?confidential?.toJson(),
   };
 
   static const _known = {
+    'confidential',
     'layout',
     'control',
     'readOnly',
@@ -427,6 +452,9 @@ final class TomSecretsHostKeysServer {
               (device: device, seq: seq),
         ],
         token: TomSecretsServerToken.fromJson(json['token']),
+        confidential: TomSecretsConfidentialExpectation.fromJson(
+          json['confidential'],
+        ),
         other: {
           for (final MapEntry(:key, :value) in json.entries)
             if (!_known.contains(key)) key: value,
@@ -1334,7 +1362,12 @@ Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(
     'grants': jsonEncode(content.grants),
     'approvers': jsonEncode([for (final a in content.approvers) a._toJson()]),
     'config': content.configYaml ?? '',
-    if (content.server != null) 'server': jsonEncode(content.server!.toJson()),
+    // [D] Its release keys inside the server section (protocol.md 6.31).
+    if (content.server != null || content.releaseKeys.isNotEmpty)
+      'server': jsonEncode({
+        ...(content.server ?? const TomSecretsHostKeysServer()).toJson(),
+        if (content.releaseKeys.isNotEmpty) 'releaseKeys': content.releaseKeys,
+      }),
     'moved': ?content.moved,
   };
   final signed = await signer.signObject(
@@ -1739,6 +1772,21 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
     );
   }
   try {
+    final serverJson = switch (object['server']) {
+      final String json => (jsonDecode(json) as Map).cast<String, Object?>(),
+      null => null,
+      _ => throw const FormatException('server is no JSON text'),
+    };
+    final releaseKeys = [
+      for (final k in (serverJson?['releaseKeys'] as List? ?? const []))
+        (k as Map).cast<String, Object?>(),
+    ];
+    final server = serverJson == null
+        ? null
+        : TomSecretsHostKeysServer.fromJson({
+            for (final e in serverJson.entries)
+              if (e.key != 'releaseKeys') e.key: e.value,
+          });
     final keys = TomSecretsHostKeys(
       host: host,
       version: version,
@@ -1760,13 +1808,11 @@ Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(
         final String c when c.isNotEmpty => c,
         _ => null,
       },
-      server: switch (object['server']) {
-        final String json => TomSecretsHostKeysServer.fromJson(
-          (jsonDecode(json) as Map).cast<String, Object?>(),
-        ),
-        null => null,
-        _ => throw const FormatException('server is no JSON text'),
-      },
+      server: server,
+      // [D] A single server's release keys ride in its server section
+      // (protocol.md 6.31): its signed fields stay as older readers sign
+      // them.
+      releaseKeys: releaseKeys,
       moved: switch (object['moved']) {
         final String locator => locator,
         null => null,

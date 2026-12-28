@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /// A small DER reader, X.509 certificates read as far as a chain check needs
-/// them, and ECDSA over P-256 and P-384 (pointycastle): shared by the
-/// Sigstore signatures (`sigstore.dart`) and the Nitro attestation documents
-/// (`nitro_attestation.dart`). Internal to the package; a malformed input
+/// them, ECDSA over P-256 and P-384 and RSASSA-PSS (pointycastle): shared by
+/// the Sigstore signatures (`sigstore.dart`), the Nitro attestation documents
+/// (`nitro_attestation.dart`) and the confidential VMs' evidence
+/// (`confidential_attestation.dart`: AMD's chain is RSA-PSS). Internal to the package; a malformed input
 /// throws [FormatException], which each caller turns into its own error.
 library;
 
@@ -140,17 +141,23 @@ final class TomSecretsEcPublicKey {
   }
 }
 
+/// An RSA public key: its [modulus] and [exponent].
+typedef TomSecretsRsaPublicKey = ({BigInt modulus, BigInt exponent});
+
 /// A certificate, read as far as a chain check needs it: the signed part
-/// ([tbs]), its [signature] (DER `Ecdsa-Sig-Value`) with SHA-[sha], the
-/// subject's [key], the validity, and the extensions by OID (their
-/// `extnValue` content).
+/// ([tbs]), its [signature] (DER `Ecdsa-Sig-Value`, or RSASSA-PSS's octets
+/// when [pssSalt] is set) with SHA-[sha], the subject's key ([ecKey] or
+/// [rsaKey]), the validity, and the extensions by OID (their `extnValue`
+/// content).
 final class TomSecretsCertificate {
   TomSecretsCertificate._(
     this.der,
     this.tbs,
     this.signature,
     this.sha,
-    this.key,
+    this.ecKey,
+    this.rsaKey,
+    this.pssSalt,
     this.notBefore,
     this.notAfter,
     this.extensions,
@@ -168,8 +175,18 @@ final class TomSecretsCertificate {
   /// The signature's hash: 256 or 384.
   final int sha;
 
-  /// The subject's public key.
-  final TomSecretsEcPublicKey key;
+  /// The subject's EC public key, or null for an RSA one.
+  final TomSecretsEcPublicKey? ecKey;
+
+  /// The subject's RSA public key, or null for an EC one.
+  final TomSecretsRsaPublicKey? rsaKey;
+
+  /// The salt length of an RSASSA-PSS signature, or null for ECDSA.
+  final int? pssSalt;
+
+  /// The subject's EC public key. Throws [StateError] for an RSA key.
+  TomSecretsEcPublicKey get key =>
+      ecKey ?? (throw StateError('an RSA key, not an EC key'));
 
   /// Valid from.
   final DateTime notBefore;
@@ -184,19 +201,34 @@ final class TomSecretsCertificate {
   bool validAt(DateTime t) => !t.isBefore(notBefore) && !t.isAfter(notAfter);
 
   /// Whether [issuer]'s key signed it.
-  bool signedBy(TomSecretsCertificate issuer) =>
-      tomSecretsVerifyEcdsa(issuer.key, tbs, signature, sha: sha);
+  bool signedBy(TomSecretsCertificate issuer) {
+    final salt = pssSalt;
+    if (salt == null) {
+      final ec = issuer.ecKey;
+      return ec != null && tomSecretsVerifyEcdsa(ec, tbs, signature, sha: sha);
+    }
+    final rsa = issuer.rsaKey;
+    return rsa != null &&
+        tomSecretsVerifyRsaPss(rsa, tbs, signature, sha: sha, salt: salt);
+  }
 
   /// The certificate of [der]. Throws [FormatException] for one that is not
-  /// an ECDSA-signed certificate with an EC key.
+  /// signed with ECDSA or RSASSA-PSS, or whose key is neither EC nor RSA.
   static TomSecretsCertificate parse(Uint8List der) {
     try {
       final cert = TomSecretsDer.at(der, 0);
       final top = cert.children;
       final tbs = top[0];
-      final sha = switch (top[1].children.first.oid) {
+      final alg = top[1].children;
+      int? pssSalt;
+      final sha = switch (alg.first.oid) {
         '1.2.840.10045.4.3.2' => 256,
         '1.2.840.10045.4.3.3' => 384,
+        '1.2.840.113549.1.1.10' => () {
+          final pss = _pssParameters(alg[1]);
+          pssSalt = pss.salt;
+          return pss.sha;
+        }(),
         final other => throw FormatException('signature algorithm $other'),
       };
       final fields = tbs.children;
@@ -205,7 +237,12 @@ final class TomSecretsCertificate {
       i += 1; // issuer
       final validity = fields[i++].children;
       i += 1; // subject
-      final key = TomSecretsEcPublicKey.fromElement(fields[i++]);
+      final spki = fields[i++];
+      final keyAlg = spki.children[0].children[0].oid;
+      final ecKey = keyAlg == '1.2.840.113549.1.1.1'
+          ? null
+          : TomSecretsEcPublicKey.fromElement(spki);
+      final rsaKey = ecKey == null ? _rsaKey(spki) : null;
       final extensions = <String, Uint8List>{};
       for (final f in fields.skip(i)) {
         if (f.tag != 0xa3) continue;
@@ -219,7 +256,9 @@ final class TomSecretsCertificate {
         Uint8List.fromList(tbs.whole),
         Uint8List.fromList(Uint8List.sublistView(top[2].value, 1)),
         sha,
-        key,
+        ecKey,
+        rsaKey,
+        pssSalt,
         validity[0].time,
         validity[1].time,
         extensions,
@@ -229,6 +268,67 @@ final class TomSecretsCertificate {
     } on Object {
       throw const FormatException('a malformed certificate');
     }
+  }
+}
+
+/// The hash and salt of RSASSA-PSS-params (RFC 4055): SHA-1 and 20 by
+/// default, SHA-256, SHA-384 or SHA-512 when named.
+({int sha, int salt}) _pssParameters(TomSecretsDer params) {
+  var sha = 1;
+  var salt = 20;
+  for (final p in params.children) {
+    switch (p.tag) {
+      case 0xa0:
+        sha = switch (p.children.first.children.first.oid) {
+          '2.16.840.1.101.3.4.2.1' => 256,
+          '2.16.840.1.101.3.4.2.2' => 384,
+          '2.16.840.1.101.3.4.2.3' => 512,
+          final other => throw FormatException('PSS hash $other'),
+        };
+      case 0xa2:
+        salt = _big(p.children.first.value).toInt();
+    }
+  }
+  if (sha == 1) throw const FormatException('PSS with SHA-1');
+  return (sha: sha, salt: salt);
+}
+
+/// The RSA key of a SubjectPublicKeyInfo element.
+TomSecretsRsaPublicKey _rsaKey(TomSecretsDer spki) {
+  final bits = spki.children[1].value;
+  final seq = TomSecretsDer.at(Uint8List.sublistView(bits, 1), 0).children;
+  return (modulus: _big(seq[0].value), exponent: _big(seq[1].value));
+}
+
+/// Whether the RSASSA-PSS [signature] holds over [message] with [key],
+/// SHA-[sha] as the hash and MGF1's, with a salt of [salt] bytes.
+bool tomSecretsVerifyRsaPss(
+  TomSecretsRsaPublicKey key,
+  Uint8List message,
+  Uint8List signature, {
+  int sha = 384,
+  int salt = 48,
+}) {
+  try {
+    Digest digest() => switch (sha) {
+      256 => SHA256Digest(),
+      384 => SHA384Digest(),
+      _ => SHA512Digest(),
+    };
+    final signer = PSSSigner(RSAEngine(), digest(), digest())
+      ..init(
+        false,
+        ParametersWithSaltConfiguration(
+          PublicKeyParameter<RSAPublicKey>(
+            RSAPublicKey(key.modulus, key.exponent),
+          ),
+          FortunaRandom(),
+          salt,
+        ),
+      );
+    return signer.verifySignature(message, PSSSignature(signature));
+  } on Object {
+    return false;
   }
 }
 

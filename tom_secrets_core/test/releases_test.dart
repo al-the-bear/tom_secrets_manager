@@ -62,6 +62,51 @@ void main() {
     released: released ?? now.subtract(const Duration(minutes: 1)),
   );
 
+  test('a confidential VM\'s release names launch measurement states of its '
+      'platform; another platform\'s state is refused', () async {
+    final snp = tomSecretsConfidentialState({
+      'measurement': List.filled(48, 5),
+    });
+    final tdx = tomSecretsConfidentialState({'mrtd': List.filled(48, 6)});
+    Future<Map<String, Object?>> of(String platform, String hash) =>
+        TomSecretsRelease.sign(
+          pipeline,
+          id: 'cvm',
+          program: 'tom-secrets-cvm',
+          platform: platform,
+          version: '0.128.0',
+          hash: hash,
+          released: now.subtract(const Duration(minutes: 1)),
+        );
+    final keys = [
+      keyOf(pipeline, programs: const ['tom-secrets-cvm']),
+    ];
+    final r = await TomSecretsRelease.accept(
+      await of('sev-snp', snp),
+      keys,
+      now: now,
+    );
+    expect(r.isConfidential, isTrue);
+    expect(r.hash, snp);
+    expect(
+      (await TomSecretsRelease.accept(await of('tdx', tdx), keys, now: now))
+          .isConfidential,
+      isTrue,
+    );
+    for (final (platform, hash) in [('sev-snp', tdx), ('tdx', snp)]) {
+      await expectLater(
+        TomSecretsRelease.accept(await of(platform, hash), keys, now: now),
+        throwsA(
+          isA<TomSecretsReleaseException>().having(
+            (e) => e.reason,
+            'reason',
+            'format',
+          ),
+        ),
+      );
+    }
+  });
+
   test('the release key\'s entry reads back as written', () {
     final key = keyOf(pipeline, expires: DateTime.utc(2027, 6, 1));
     final back = TomSecretsReleaseKey.fromJson(
