@@ -2350,10 +2350,10 @@ decision.
 **Whatever is built, root keeps one way.** The programs a server serves
 run under root's control: the service learns who asks from the kernel root
 commands (protocol.md 7.1), so root can pose as any granted program and
-receive every value a grant gives it. No release of keys changes that. What a release
-can change is whether root also gets the keys (and so the vaults whole,
-offline, and the values no grant gives), and whether every value it takes
-is recorded where it cannot erase the record.
+receive every value a grant gives it. No release of keys changes that.
+What a release can change is whether root also gets the keys (and so the
+vaults whole, offline, and the values no grant gives), and whether every
+value it takes is recorded where it cannot erase the record.
 
 | Form | What it stops | What it does not stop | Decision |
 | --- | --- | --- | --- |
