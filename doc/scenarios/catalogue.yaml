@@ -335,6 +335,18 @@ scenarios:
         programs you approve yourself at the screen. An ad-hoc signed macOS
         service asks once at its keychain item after an update; that prompt is
         answered at the screen, not on a headless Mac.
+    risk:
+      protection: [system, tpm, signature]
+      rebuiltAsUser: >-
+        Nothing on a production server: its identity key is behind the system
+        install or the macOS keychain item (a person who answers the keychain
+        prompt with Allow hands it over). A desktop opens its primary only
+        with the master password.
+      root: >-
+        On a server, every vault that server serves (its memory, its identity
+        folder, or a replaced binary), and only those: its key file holds
+        nothing else. On a desktop, what the unlocked session holds, the
+        primary included.
     recommendations:
       - Keep the emergency sheet printed; it is the only recovery.
       - Make every further device by pairing, never by copying keys.
@@ -394,6 +406,16 @@ scenarios:
         family notices nothing. Several instances (a rolling update) need a
         shared database and object storage, more to run than a small server is
         worth.
+    risk:
+      protection: []
+      rebuiltAsUser: >-
+        No machine of this setup serves secrets unattended: the people's
+        desktops and phones open the vaults only with the master password.
+      root: >-
+        On the tsm server: ciphertext, the storage tokens and the tenant keys
+        it keeps, never a vault's contents; it can hold back a version, which
+        the head log shows. On a person's unlocked desktop: what that session
+        holds.
     recommendations:
       - Seal the backups to your backup keys so their place learns nothing.
       - Mirror each realm to GitHub so a family keeps reading if the server is gone.
@@ -459,6 +481,16 @@ scenarios:
         A rolling update keeps the server answering throughout but needs the
         shared database, object storage and the key set outside the instances;
         a single instance is simpler and has a short gap the devices bridge.
+    risk:
+      protection: []
+      rebuiltAsUser: >-
+        No machine of this setup serves secrets unattended: the people's
+        devices open the vaults only with the master password.
+      root: >-
+        On the tsm server (or with the cloud account's administrator rights):
+        ciphertext, the storage tokens and the tenant keys it keeps, never a
+        vault's contents; on a person's unlocked desktop: what that session
+        holds.
     recommendations:
       - Keep the server on the VPN (R2) where every device has it.
       - Restrict the bucket policy to the server's cloud identity.
@@ -527,6 +559,16 @@ scenarios:
         Everything runs on premises, so the images come in by hand (a registry
         inside the network); one instance has a short gap the devices bridge
         with their copies.
+    risk:
+      protection: []
+      rebuiltAsUser: >-
+        No machine of this setup serves secrets unattended: the people's
+        devices open the vaults only with the master password.
+      root: >-
+        On the tsm server or the relay: ciphertext, the storage tokens and the
+        tenant keys the server keeps, never a vault's contents (the relay
+        carries only end-to-end encrypted bytes); on a person's unlocked
+        desktop: what that session holds.
     recommendations:
       - Run the relay yourself so no outside operator sees even metadata.
       - Admit devices that cannot reach the server with the admission files.
@@ -591,6 +633,16 @@ scenarios:
         client. A rolling update needs the shared database in the client's
         network; one instance has a short gap the devices and the tunnel
         bridge.
+    risk:
+      protection: []
+      rebuiltAsUser: >-
+        No machine of this setup serves secrets unattended: the people's
+        devices open the vaults only with the master password.
+      root: >-
+        On the tsm server (yours or the client's administrators): ciphertext,
+        the storage tokens and the tenant keys it keeps, never a vault's
+        contents; a change of the server needs both owner keys. On a person's
+        unlocked desktop: what that session holds.
     recommendations:
       - Two owner keys, threshold two, so neither of you acts alone.
       - Keep backups in the client's storage; a sealed copy for you shows you nothing.
@@ -653,6 +705,16 @@ scenarios:
         trust every build that key signs within its scope; approving ahead
         needs the new hash known before the deploy but no key in the pipeline.
         A hand approval would wait for a person and stop an unattended deploy.
+    risk:
+      protection: [system, tpm, signature]
+      rebuiltAsUser: >-
+        Nothing on production: its identity key is behind the Linux or Windows
+        system install (or the macOS keychain item), so a rebuilt binary opens
+        neither its device settings nor its key file.
+      root: >-
+        Every vault that server serves (its memory, its identity folder, or a
+        replaced binary), and only those: its key file holds nothing else.
+        Prefer a read-only server with its own token, which cannot write.
     recommendations:
       - Pair it as a read-only server with its own fine-grained token.
       - Pin its grants to the systemd unit its program runs in.
@@ -716,6 +778,15 @@ scenarios:
         key and the group's sealed-state permission. Release statements need a
         release key in the pipeline; approving ahead needs the new hash before
         the deploy.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing on production: each member keeps its identity key behind the
+        system install or as a root service in its container.
+      root: >-
+        Every vault the group serves, from any one member (they share the
+        group key file); a member found compromised is removed alone and its
+        slot leaves the file.
     recommendations:
       - Use E4 with a policy naming the instance role; E3 only for machines that keep state.
       - Run an enrollment agent so the group grows while no person is there.
@@ -778,6 +849,16 @@ scenarios:
         it to the node; a grant by service account alone admits any image of
         that account, pinning an image digest is stricter and needs a signer
         grant or a release statement at each new image.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing: the service runs as root on the node and keeps its identity
+        key in root's file; a pod reaches it only through the socket and its
+        grants.
+      root: >-
+        Root on a node reads every vault the node serves and can pose as any
+        pod on it; cluster administrators who can schedule a privileged pod
+        are root on the nodes.
     recommendations:
       - Pin images by digest or Sigstore signer in the grants.
       - Mount the socket only into the namespaces that may use it.
@@ -833,6 +914,14 @@ scenarios:
       tradeoff: >-
         A pod starting while its node's provider is replaced waits for its
         mount; the socket (K-A) lets a running program retry instead.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing: the node service keeps its identity key in root's file; the
+        mounted values reach only the pod the driver mounts them into.
+      root: >-
+        Root on a node reads every vault the node serves and every value
+        mounted into its pods' files.
     recommendations:
       - Prefer the socket (K-A) where the program can ask; files stay in the pod.
     steps:
@@ -890,6 +979,14 @@ scenarios:
       tradeoff: >-
         No state anywhere and no node-wide service, but each pod enrolls at
         its start (seconds) and every pod is a member the approvers see.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing: the sidecar runs as root, the application as another user,
+        and the sidecar's state is in the pod's memory.
+      root: >-
+        Root in the pod, or on its node, reads the vaults that pod's member
+        serves; nothing of the other pods.
     recommendations:
       - Use it where pods of different trust share nodes.
     steps:
@@ -951,6 +1048,16 @@ scenarios:
       tradeoff: >-
         Nothing waits on the controller, but a value changed while it is
         replaced reaches the Secret at its next sync.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing in the controller: it keeps its identity key as root in its
+        pod. The synced Secrets are Kubernetes Secrets: whoever may read them
+        in their namespace reads the values.
+      root: >-
+        Root on the controller's node reads every vault the controller serves;
+        anyone with read access to the namespace's Secrets, or to etcd, reads
+        the synced values.
     recommendations:
       - Only for programs that cannot read anything else; every reader of the Secrets reads them.
       - Turn on etcd encryption at rest.
@@ -1016,6 +1123,14 @@ scenarios:
         A gateway answers every cold start, so it must stay up through
         updates: more than one member and a shared certificate; cattle need
         the E4 policy, sealed state a KMS key.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing: the gateway runs as root in its pods; a function receives
+        only the values its platform identity is granted, at each session.
+      root: >-
+        Root on a gateway node reads every vault the gateway serves; a
+        function's role reads what its grants give it.
     recommendations:
       - Configure the functions with the group's approver keys, which are public.
       - Grant by role, one role per function.
@@ -1081,6 +1196,15 @@ scenarios:
       tradeoff: >-
         No network path at run time and nothing to update between deploys, but
         a changed value reaches a function only at its next deploy.
+    risk:
+      protection: []
+      rebuiltAsUser: >-
+        No service runs in the function: the bundle opens only with one KMS
+        call under the function's role.
+      root: >-
+        Whoever controls the function's role (or the KMS key) opens its
+        bundle; the machine that sealed it read the values once at the deploy,
+        with its own grant.
     recommendations:
       - Give the bundle a short expiry and redeploy at each rotation.
       - Let only the function's role decrypt with the KMS key.
@@ -1133,6 +1257,15 @@ scenarios:
       tradeoff: >-
         No stored secret reaches the function at all, but only cloud and
         GitHub access can be derived.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        No stored secret reaches the function; on the group member that
+        derives the credentials, nothing on production (its identity key is
+        behind the system install).
+      root: >-
+        Root on the member reads the derivation sources it holds; a function
+        holds a derived credential only until it expires.
     recommendations:
       - The safest choice where the function needs only cloud or GitHub access.
     steps:
@@ -1180,6 +1313,14 @@ scenarios:
       tradeoff: >-
         Nothing waits on the sync member, but a value changed meanwhile
         reaches the store at its next sync.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing on the syncing member on production; the synced values are the
+        cloud secret store's, read under its access policy.
+      root: >-
+        Root on the member reads every vault it serves; whoever the cloud
+        store's policy lets read the synced secrets reads them.
     recommendations:
       - The cloud account's administrators read the synced values.
       - Give the controller's identity write access to its own names only.

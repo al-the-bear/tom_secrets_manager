@@ -90,7 +90,7 @@
     },
     "scenario": {
       "type": "object",
-      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "updating", "recommendations", "steps", "templates", "specification"],
+      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "updating", "risk", "recommendations", "steps", "templates", "specification"],
       "additionalProperties": false,
       "properties": {
         "id": {"$ref": "#/$defs/id"},
@@ -142,6 +142,17 @@
             "newProgram": {"$ref": "#/$defs/text"},
             "survives": {"$ref": "#/$defs/text"},
             "tradeoff": {"$ref": "#/$defs/text"}
+          }
+        },
+        "risk": {
+          "description": "What a rebuilt or modified service gets in this setup (security.md, A rebuilt or modified service; protocol.md 6.11): the identity-key protection levels of the machines that serve its secrets unattended (empty: no such machine), what an ordinary user of such a machine gets running a rebuilt binary, and what root or an administrator gets. The setup assistant shows it with the scenario.",
+          "type": "object",
+          "required": ["protection", "rebuiltAsUser", "root"],
+          "additionalProperties": false,
+          "properties": {
+            "protection": {"type": "array", "uniqueItems": true, "items": {"enum": ["measured", "system", "tpm", "signature", "user", "file"]}},
+            "rebuiltAsUser": {"$ref": "#/$defs/text"},
+            "root": {"$ref": "#/$defs/text"}
           }
         },
         "recommendations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},

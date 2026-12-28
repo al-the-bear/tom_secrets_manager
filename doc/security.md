@@ -2209,6 +2209,113 @@ may have taken more than it shows, which is why the reachable vaults are
 rotated whole.
 (`core/compromise.dart`, `core/rotation.dart`, `service/service.dart`.)
 
+### A rebuilt or modified service
+
+The service is open source: anyone can build a version of it that ignores
+the grants. That changes nothing about what protects the secrets.
+
+**Grants versus keys.** A grant is a rule the running service enforces
+(protocol.md 7.3): which program, run by which user, may read which secret. It
+protects the secrets from the other programs on a machine. It is no
+protection against whoever controls the machine, who can run another
+service, or none. What protects the secrets are the keys: a vault opens
+only with its keys, and a server's keys open only with its identity key
+and slot key. Whether the code is open changes nothing about who holds
+them.
+
+**What each attacker gets:**
+
+- **The GitHub token (or a tsm server's storage) alone:** ciphertext. The vault
+  files are KDBX encrypted under their composite keys, a format-2 file also
+  under its slots, and a server's key file is sealed to its slot key and its
+  approvers' slot keys (protocol.md 6.10). A read-only server's own token
+  (protocol.md 6.14) cannot write either: it changes nothing in the repository.
+- **An ordinary user of a server, running a rebuilt binary:** nothing where the
+  identity key lies behind a boundary only the installed service passes. In
+  server mode the device settings container, which holds the slot key and the
+  trust material, opens only under a key derived from the identity key
+  (protocol.md 6.11), and the slot key opens the key file. So without the
+  identity key the user's program opens nothing:
+  - the Linux system install: only the installed set-group-ID service reaches
+    the identity directory;
+  - the Windows system install: the data folder grants only the service's own
+    account and SYSTEM, and with a TPM the key is sealed to that account's TPM
+    key;
+  - macOS: the keychain item trusts the service's signature alone, so a rebuilt
+    binary gets the system's prompt.
+
+  Where the boundary is the user's account, the user's program takes the key:
+  Windows DPAPI in the user's scope, a plain file, or a macOS prompt a person
+  answers with Allow. A production server refuses the first two (protocol.md
+  6.11); a development profile runs with a warning.
+- **Root or an administrator:** every vault the server serves. It reads the
+  running service's memory, reads the identity folder (an administrator on
+  Windows takes the data folder over and uses the account's TPM key on the same
+  machine), or replaces the installed binary with one that hands the keys out.
+  Nothing a program does on the machine stops it.
+- **A measured key release** would release the key only to the measured service
+  on a measured boot, so a changed binary or boot gets nothing. The protocol
+  names its level (`measured`, protocol.md 6.11); no service gives it yet, so no
+  setup reaches it today.
+
+**Per form of the identity key** (`status.identity.protection`, as `tsm
+status` and the app's server line show it):
+
+| Form | Level | A rebuilt binary as the user | Root or an administrator | Production server |
+| --- | --- | --- | --- | --- |
+| Linux system install | `system` | nothing: the identity directory is the group's | every served vault | yes |
+| Linux, a service running as root (a node service, a sidecar, a gateway or sync controller in a pod) | `system` | nothing: the file is root's | every served vault, and on a node every pod's | yes |
+| Windows system install with a TPM | `tpm` | nothing: the folder is the service account's, the key sealed to its TPM key | every served vault (on this machine; a copied file opens nothing elsewhere) | yes |
+| Windows system install without a TPM | `system` | nothing: the folder is the service account's | every served vault, also from a copied file | yes |
+| macOS keychain item | `signature` | the system's prompt; Allow hands it the key, and nobody answers on a headless Mac | every served vault | yes, with the warning `identity_signature` while the service is ad-hoc signed |
+| Windows DPAPI in the user's scope | `user` | the key: DPAPI is per user, not per program | every served vault | no (`identity_store`); a development profile with a warning |
+| Linux, a plain file | `file` | the key: the file is the user's | every served vault | no (`identity_store`); a development profile with a warning |
+
+A desktop is not a server: its primary opens only with the master password (or
+the quick unlock, protocol.md 6.4), which a rebuilt binary does not have.
+
+**What limits the damage:**
+
+- **Only the server's own vaults:** its key file holds the keys of the vaults it
+  serves and nothing else (protocol.md 6.10); the primary vault, other servers'
+  vaults and the approver keys are never on it.
+- **Per-server vaults:** a server gets a slot only in the per-device vaults its
+  key file names (protocol.md 6.6), so a vault made for one server is not
+  readable with another's keys.
+- **Short-lived derived credentials** (protocol.md 5.2): a program given a
+  derived credential holds it until it expires (15 minutes to 12 hours). The
+  source stays in the vault of the service that derives it: keep sources on a
+  server that serves nothing else.
+- **The audit and its alerts:** a rebuilt service can lie in its audit or stop
+  shipping it, not change what it shipped before (protocol.md 7.7). Its
+  approvers raise the lag alert once nothing signed arrives for 24 hours (7 days
+  on a development profile) and the unusual-use alerts on what it shipped
+  (protocol.md 7.8).
+- **"This device was compromised"** (protocol.md 6.13): its links and grants go
+  at once, its slots leave every format-2 vault, and the guided rotation re-keys
+  every vault it could reach and marks the secrets it served for rotation.
+- **Read-only tokens:** a read-only server's own token cannot write, so a root
+  who takes it can read but not change a vault or another server's key file.
+
+**The admin-breach warning.** Every server setup shows this before it goes on:
+`tsm pair --server`, `tsm server make`, `tsm server switch`, `tsm install
+--system`, and in the app "This is a server", "Make it a server…", "Security
+profile…" and "Change…" when vaults are added. The warning names the vaults,
+what stays safe and what limits the damage. It is stronger when the setup
+weakens it further: the key behind the user's account only, an ad-hoc signed
+macOS service, core dumps, attaching, or unencrypted swap. It goes on only once
+acknowledged: `--accept-admin-risk` or a typed `yes` in `tsm`, a checkbox in the
+app. The acknowledgement (`{acknowledged, by, at, level, vaults}`) is kept in
+the server's device record and the audit, and is asked again when the server is
+given more vaults or its protection drops (protocol.md 6.11). A tsm server
+(protocol.md 6.16) holds no vault's contents: root on it reads ciphertext, the
+storage tokens and the tenant keys it keeps for its clients (protocol.md 6.33).
+It can hold back a version, which the head log shows (protocol.md 6.21).
+
+(`service/service.dart`: `_checkIdentityStore`, `adminRiskStatus`;
+`client/admin/admin_risk.dart`; `tsm/admin_risk.dart`;
+`ui/widgets/admin_risk_dialog.dart`.)
+
 ### Signed objects
 
 Grants, revocations, approval records and key-change statements are
@@ -3246,6 +3353,7 @@ its group are retired for good.
 | A program that changed after it was granted | A pinned grant no longer matches its hash |
 | A process that connects, then execs into a granted program while a sibling drives the socket | Every process holding the connection must be the program measured (Linux, macOS), the connector's pid version must not have moved (macOS), and the owning process must stay (Windows), checked before every request |
 | A process of another OS user | The endpoints are the user's alone; another user's peer is refused |
+| An ordinary user of a server running a rebuilt service that ignores the grants | The keys protect the secrets, not the grants: on a production server the identity key lies behind the system install or the macOS keychain item, and without it the rebuilt binary opens neither the device settings nor the key file ([A rebuilt or modified service](#a-rebuilt-or-modified-service)) |
 | Another user's, or another program's, process in the service's place | Before an admin sends its key proof or a master password it checks the runtime directory, the socket, the user and executable of the process answering, and the service's signature with the identity key it pinned; a failure sends nothing, and a claim's password is sealed to the service's one-time key |
 | Another user's process in the service's place, for a program reading a secret | Every client library checks the runtime directory, `client.sock` and the user of the process answering before it sends anything; a failure is `service_untrusted`, and no value is taken |
 | A malicious relay | It carries only encrypted frames; pairing is authenticated by the code, the link by keys from pairing, mailbox items are `age` files, and a mailbox opens only to its member key's proof, sent back only to the relay the proof's challenge names |
@@ -3266,6 +3374,9 @@ its group are retired for good.
 - **A compromised session while unlocked:** code running as the user with
   the OS's debugging rights, administrator or root access, or malware inside
   a program the user approved, can reach what that session can.
+- **Root or an administrator of a server:** reads every vault it serves
+  (its memory, its identity folder, or a replaced binary); what limits the
+  damage is in [A rebuilt or modified service](#a-rebuilt-or-modified-service).
 - **A keylogger** that catches the master password, and the key files from
   the same machine's keychain.
 - **A weak master password** together with the key file: Argon2id makes each

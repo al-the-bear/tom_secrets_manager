@@ -766,7 +766,10 @@ rebuilt service run by another program of the user gets nothing where the
 identity key lies behind a boundary only the installed service passes:
 the Linux and Windows system installs, the macOS keychain item that
 trusts the service's signature. Root or an administrator of the machine
-reads every vault the server serves all the same.
+reads every vault the server serves all the same. The security model
+compares the forms, says what limits the damage and what a tsm server
+exposes: [A rebuilt or modified
+service](../../doc/security.md#a-rebuilt-or-modified-service).
 
 - **The protection level** is `status.identity.protection`, shown by `tsm
   status` (`identity protection system`) and `tsm doctor`:

@@ -443,6 +443,16 @@ unit, and says what the TPM seal binds.
   install, Windows without `tsm install --system --user <name>`); every
   server setup shows what root or an administrator of the machine reads
   and asks for it to be acknowledged.
+- The service is open source, so anyone can build one that ignores the
+  grants; that does not open a vault. The grants keep the server's other
+  programs out; the keys keep everyone out who lacks them. An ordinary
+  user of the server running a rebuilt service gets nothing where the
+  identity key is behind the system install or the macOS keychain item.
+  Root or an administrator gets every vault the server serves, and only
+  those: give each server only its own vaults, prefer short-lived derived
+  credentials, and use "This device was compromised" when a server's root
+  is in doubt. The security model says what each setup exposes:
+  [A rebuilt or modified service](security.md#a-rebuilt-or-modified-service).
 - On the `production` profile it refuses to unlock, and stops, while core
   dumps are on or another process of the user could attach to it; it
   names the fix (`LimitCORE=0`, `kernel.yama.ptrace_scope=2`). It locks
