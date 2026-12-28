@@ -527,6 +527,7 @@ String? tomSecretsSevSnpVcekPath(Uint8List report, String product) {
 /// The product a SEV-SNP [report] names (version 3 and later: its CPUID
 /// family and model), or null.
 String? tomSecretsSevSnpProduct(Uint8List report) {
+  if (report.length < tomSecretsSevSnpReportLength) return null;
   final version = ByteData.sublistView(report).getUint32(0, Endian.little);
   if (version < 3) return null;
   final family = report[0x188];

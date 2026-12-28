@@ -95,16 +95,9 @@ final class TomSecretsAzureVtpmEvidence {
 /// Intel's ([pcs]) collateral under the expectation's TCB policy. Answers
 /// the state it matched, the report, what the collateral said and the
 /// guest's one-time recipient the slot secret is to be sealed to, or throws
-/// [TomSecretsConfidentialRefused].
-Future<
-  ({
-    String state,
-    TomSecretsConfidentialReport report,
-    TomSecretsConfidentialTcb tcb,
-    TomSecretsAgeRecipient recipient,
-  })
->
-tomSecretsCheckConfidentialRequest(
+/// [TomSecretsConfidentialRefused]; evidence that cannot be read at all
+/// (too short, of the wrong type) is refused as `format`.
+Future<TomSecretsConfidentialCheck> tomSecretsCheckConfidentialRequest(
   Map<String, Object?> m, {
   required List<int> handshakeHash,
   required TomSecretsConfidentialExpectation? expectation,
@@ -113,6 +106,51 @@ tomSecretsCheckConfidentialRequest(
   required TomSecretsIntelPcs pcs,
   Map<String, String> trustedArks = tomSecretsAmdArkFingerprints,
   Set<String> trustedTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
+}) async {
+  try {
+    return await _checkConfidentialRequest(
+      m,
+      handshakeHash: handshakeHash,
+      expectation: expectation,
+      now: now,
+      kds: kds,
+      pcs: pcs,
+      trustedArks: trustedArks,
+      trustedTdxRoots: trustedTdxRoots,
+    );
+  } on TomSecretsConfidentialRefused {
+    rethrow;
+    // Why: a request comes from the network; a parser that reads past what
+    // it was given must refuse it, never fail the releasing party.
+  } on Object catch (e) {
+    if (e is! RangeError && e is! FormatException && e is! TypeError) {
+      rethrow;
+    }
+    throw TomSecretsConfidentialRefused(
+      'format',
+      'evidence that cannot be read: $e',
+    );
+  }
+}
+
+/// What a release request's check answers: the state its evidence matched,
+/// the report, what the collateral said and the guest's one-time recipient.
+typedef TomSecretsConfidentialCheck = ({
+  String state,
+  TomSecretsConfidentialReport report,
+  TomSecretsConfidentialTcb tcb,
+  TomSecretsAgeRecipient recipient,
+});
+
+Future<TomSecretsConfidentialCheck> _checkConfidentialRequest(
+  Map<String, Object?> m, {
+  required List<int> handshakeHash,
+  required TomSecretsConfidentialExpectation? expectation,
+  required DateTime now,
+  required TomSecretsAmdKds kds,
+  required TomSecretsIntelPcs pcs,
+  required Map<String, String> trustedArks,
+  required Set<String> trustedTdxRoots,
 }) async {
   if (expectation == null || expectation.slotSecret == null) {
     throw const TomSecretsConfidentialRefused(

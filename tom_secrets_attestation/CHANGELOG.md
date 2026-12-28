@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2
+
+- Evidence that cannot be read (too short, not base64, of the wrong type)
+  is refused as `format` (`TomSecretsConfidentialRefused`) instead of
+  failing the releasing party; `tomSecretsSevSnpProduct` answers null for
+  a short report. The check's answer is named
+  `TomSecretsConfidentialCheck`.
+
 ## 0.1.1
 
 - **[D]** `TomSecretsConfidentialExpectation.releaseServer` (`address`,

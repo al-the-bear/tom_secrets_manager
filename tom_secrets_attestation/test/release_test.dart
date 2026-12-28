@@ -185,6 +185,39 @@ void main() {
     );
   }
 
+  for (final platform in TomSecretsConfidentialPlatform.values) {
+    test('${platform.id}: evidence that cannot be read (too short, not '
+        'base64, of the wrong type) is refused as format', () async {
+      final guest = await TomSecretsMemberKey.generate();
+      final expectation = TomSecretsConfidentialExpectation(platform: platform)
+          .withNext(stateOf(platform), version: '1.0.0')
+          .withSlotSecret(Uint8List(32));
+      final good = await request(platform, guest.recipient, binding);
+      for (final evidence in <Object?>[
+        base64.encode(List.filled(64, 1)),
+        base64.encode(List.filled(4, 3)),
+        '',
+        'not base64 !',
+        42,
+      ]) {
+        await expectLater(
+          tomSecretsCheckConfidentialRequest(
+            {...good, 'evidence': evidence},
+            handshakeHash: binding,
+            expectation: expectation,
+            now: _now,
+            kds: kds,
+            pcs: pcs,
+            trustedArks: TomSecretsFakeConfidential.trustedArks,
+            trustedTdxRoots: TomSecretsFakeConfidential.trustedTdxRoots,
+          ),
+          _refused('format'),
+          reason: '$evidence',
+        );
+      }
+    });
+  }
+
   test('the PCK certificate\'s FMSPC is read from its SGX extension', () {
     final quote = TomSecretsFakeConfidential.tdxQuote(
       mrtd: List.filled(48, 1),
