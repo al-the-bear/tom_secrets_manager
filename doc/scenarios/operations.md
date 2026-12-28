@@ -67,8 +67,9 @@ programs ride out the restart:
 
 - **Confidential VM image** (`service-confidential`): The slot key released
   only to the attested launch measurement: the next image's measurement and
-  service version released beside the current ones first (tsm server confidential
-  --release), the server restarted on it, then the old one dropped (--finish).
+  service version released beside the current ones first (tsm server
+  confidential --release), the server restarted on it, then the old one
+  dropped (--finish).
 
 - **Replace the instance** (`service-replace`): A single instance (a tsm
   server, a controller, a pipeline's tool) replaced on its state; it migrates

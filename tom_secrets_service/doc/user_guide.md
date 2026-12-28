@@ -939,8 +939,9 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
   attaching, unencrypted swap). For a server at `measured` it is reduced:
   root reads the values its grants give the programs there, not the vaults
   whole. For a server at `confidential` it names the vaults as read by root
-  inside the VM, and says that the hypervisor and a disk copy get no key. It is acknowledged with `--accept-admin-risk` or a typed `yes`,
-  never by default.
+  inside the VM, and says that the hypervisor and a disk copy get no key.
+  It is acknowledged with `--accept-admin-risk` or a typed `yes`, never by
+  default.
 - **The acknowledgement** given on the server is kept in its data directory
   (`admin-risk.json`); the service reports it in `status.adminRisk` and
   audits it at every unlock with its protection level, and its approvers
