@@ -2513,8 +2513,22 @@ The live check on a Nitro instance is still to come.
   the accepted statuses for a server that should get its key only on a
   current platform.
 - **Where.** AWS (SEV-SNP), Google Cloud (SEV-SNP, TDX) through Linux's
-  configfs-tsm; Azure's confidential VMs hide the report behind their
-  paravisor's vTPM and are not supported.
+  configfs-tsm; Azure (SEV-SNP on DCasv5/ECasv5, TDX on DCesv5/ECesv5)
+  through the vTPM of its paravisor.
+- **Under Azure's paravisor** (`azure-snp`, `azure-tdx`) the hardware
+  report is the paravisor's (the HCL, in the vTPM's NV index
+  0x01400001): it vouches, through its report data, for the HCL's runtime
+  data, which names the vTPM's attestation key. The guest's own boot is in
+  the vTPM's PCRs, quoted under that key with the release's binding as
+  qualifying data. So the expectation names PCRs (`pcr4`, `pcr7`, ... as
+  the image's boot measures them), with or without the paravisor's
+  measurement, and the approver checks the hardware report as on any
+  SEV-SNP or TDX guest, the runtime data's hash in it, the quote's
+  signature and PCRs. Azure's paravisor is part of what is trusted: it
+  runs beside the guest inside the VM's protection, and it measures what
+  the vTPM reports. Tested with recorded evidence of Azure's confidential
+  VMs (a SEV-SNP report checked against AMD's chain, a TDX HCL report, a
+  vTPM quote) and fake evidence.
 
 **Updates.** A new service version has new measurements. Its release
 statement (protocol.md 6.31), signed by the release key, carries them, so

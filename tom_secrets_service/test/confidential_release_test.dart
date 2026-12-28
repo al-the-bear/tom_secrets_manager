@@ -41,7 +41,14 @@ final class _FakeGuest implements TomSecretsConfidentialGuest {
   List<int> measurement;
   int reports = 0;
 
-  String get state => platform == TomSecretsConfidentialPlatform.sevSnp
+  /// On Azure: the vTPM's PCRs ([measurement] is then the paravisor's).
+  Map<int, List<int>> pcrs = TomSecretsFakeConfidential.azurePcrs;
+
+  String get state => platform.isAzure
+      ? tomSecretsConfidentialState({
+          for (final MapEntry(:key, :value) in pcrs.entries) 'pcr$key': value,
+        })
+      : platform == TomSecretsConfidentialPlatform.sevSnp
       ? tomSecretsConfidentialState({'measurement': measurement})
       : tomSecretsConfidentialState({
           'mrtd': measurement,
@@ -53,6 +60,28 @@ final class _FakeGuest implements TomSecretsConfidentialGuest {
   @override
   Future<TomSecretsConfidentialEvidence> report(Uint8List reportData) async {
     reports++;
+    if (platform.isAzure) {
+      final e = TomSecretsFakeConfidential.azureEvidence(
+        platform: platform,
+        reportData: reportData,
+        measurement: measurement,
+        pcrs: pcrs,
+      );
+      final certs = TomSecretsFakeConfidential.snpCertificates;
+      return TomSecretsConfidentialEvidence(
+        platform,
+        e.hcl,
+        certificates: platform == TomSecretsConfidentialPlatform.azureSnp
+            ? {'vcek': certs[0], 'ask': certs[1], 'ark': certs[2]}
+            : const {},
+        azure: TomSecretsAzureVtpmEvidence(
+          tpmQuote: e.tpmQuote,
+          tpmSignature: e.tpmSignature,
+          pcrs: e.pcrs,
+          tdxQuote: e.tdxQuote,
+        ),
+      );
+    }
     if (platform == TomSecretsConfidentialPlatform.sevSnp) {
       final certs = TomSecretsFakeConfidential.snpCertificates;
       return TomSecretsConfidentialEvidence(
@@ -390,7 +419,7 @@ void main() {
         released.last.refs.where((r) => r.startsWith('unchecked:')),
         isEmpty,
       );
-      if (platform == TomSecretsConfidentialPlatform.tdx) {
+      if (platform.hardware == TomSecretsConfidentialPlatform.tdx) {
         expect(released.last.refs, contains('tcb: UpToDate'));
       }
       // It serves its vault with the released key.
@@ -608,6 +637,32 @@ void main() {
     expect(await kds.crl('Milan', kind: 'vlek'), [1, 2, 3]);
     expect(await server.kds.crl('Milan', kind: 'vlek'), [4]);
   });
+
+  for (final platform in [
+    TomSecretsConfidentialPlatform.azureSnp,
+    TomSecretsConfidentialPlatform.azureTdx,
+  ]) {
+    test('${platform.id}: another boot (another PCR 7) gets nothing; the '
+        'statement of that image releases', () async {
+      await pair(platform);
+      await expectAndEscrow();
+      final before = guest.state;
+      guest.pcrs = {...guest.pcrs, 7: List.filled(32, 0x77)};
+      expect(guest.state, isNot(before));
+      await refusedFor('measurement');
+      await adminA.request('host.confidential.set', {
+        'host': 'srv',
+        'release': await statement(guest.state, tomSecretsServiceVersion),
+      });
+      await adminB.request('unlock');
+      expect(srv.isLocked, isFalse);
+      final status = await adminB.request('status');
+      expect(
+        ((status['identity']! as Map)['confidential']! as Map)['platform'],
+        platform.id,
+      );
+    });
+  }
 
   test('refusals of the request itself: another platform, no group or '
       'unknown host, a release of another platform', () async {

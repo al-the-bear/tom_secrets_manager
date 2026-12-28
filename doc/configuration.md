@@ -802,6 +802,8 @@ takes:
 | Setting | Where | Meaning |
 | --- | --- | --- |
 | `/sys/kernel/config/tsm/report` | the VM (Linux 6.7 and later) | configfs-tsm, where the service makes its report (`inblob`, `outblob`, `auxblob`, `provider` `sev_guest` or `tdx_guest`); it needs root |
+| `/dev/tpmrm0`, `tpm2_nvread`, `tpm2_quote` | an Azure confidential VM (tpm2-tools) | where configfs-tsm gives no report: the vTPM's HCL report (NV index 0x01400001) and a quote of PCRs 0 to 23 under the attestation key 0x81000003; the TPM through the system install's group |
+| `http://169.254.169.254` | an Azure confidential VM | Azure's instance metadata service: the TD report's quote (`/acc/tdquote`, TDX), the VCEK and AMD's chain (`/metadata/THIM/amd/certification`, SEV-SNP; an approver fetches them from AMD otherwise) |
 | `approvalLink` | its device settings (`tsm pair --link`) | where it listens for its approvers at its start; or the relay its pairing agreed on |
 | `server.confidential` | its key file, written by `tsm server confidential` | `{platform, current, currentVersion, next?, nextVersion?, hostData?, tcb?, slotSecret, by, at}`: what its approvers expect, and its escrowed slot key |
 | `server.confidential.tcb` | its key file (`--minimum-tcb`, `--accept-tcb-status`, `--require-collateral`) | `{minimum?, accepted?, required?}`: the least SEV-SNP TCB per component (`bl`, `tee`, `snp`, `ucode`, `fmc`), the TDX statuses accepted (none named: every status but `Revoked`), and whether collateral that cannot be had refuses the release |

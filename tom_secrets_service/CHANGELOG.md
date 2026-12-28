@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.130.0
+
+- **[D]** A server on an Azure confidential VM (security.md, A
+  confidential VM (M2); protocol.md 6.11): where configfs-tsm gives no
+  report, `TomSecretsAzureVtpmGuest` takes its evidence from the vTPM of
+  Azure's paravisor (tpm2-tools: the HCL report at NV index 0x01400001, a
+  quote of PCRs 0 to 23 under the attestation key 0x81000003 with the
+  binding's SHA-256 as qualifying data) and Azure's instance metadata
+  service (the TD report's quote on TDX, the VCEK and AMD's chain on
+  SEV-SNP); `release_needed` carries it as `azure`
+  (`TomSecretsAzureVtpmEvidence`). The approver checks the hardware report
+  as before, then the HCL and the vTPM quote (`tom_secrets_core` 0.6.26),
+  against an expectation of PCRs (`azure-snp`, `azure-tdx`).
+  `tomSecretsDetectConfidentialGuest`.
+
 ## 0.129.1
 
 - **[D]** A SEV-SNP report the cloud's VLEK signed (AWS) is checked

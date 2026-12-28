@@ -30,6 +30,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
@@ -45,16 +46,76 @@ final class TomSecretsConfidentialEvidence {
     this.platform,
     this.evidence, {
     this.certificates = const {},
+    this.azure,
   });
 
   /// The platform.
   final TomSecretsConfidentialPlatform platform;
 
-  /// The report (SEV-SNP) or quote (TDX).
+  /// The report (SEV-SNP) or quote (TDX); on Azure the vTPM's HCL report.
   final Uint8List evidence;
 
   /// The certificates the host handed over (SEV-SNP).
   final Map<String, Uint8List> certificates;
+
+  /// On Azure: the vTPM quote and its PCRs, and on TDX the quote of the HCL
+  /// report's TD report.
+  final TomSecretsAzureVtpmEvidence? azure;
+}
+
+/// What a guest under Azure's paravisor adds to its HCL report: the vTPM
+/// quote under its attestation key ([tpmQuote], [tpmSignature]), the PCR
+/// values it covers ([pcrs], 32 bytes each in its order), and on TDX the
+/// quote Azure's instance metadata service made of the TD report
+/// ([tdxQuote]).
+final class TomSecretsAzureVtpmEvidence {
+  /// The parts.
+  const TomSecretsAzureVtpmEvidence({
+    required this.tpmQuote,
+    required this.tpmSignature,
+    required this.pcrs,
+    this.tdxQuote,
+  });
+
+  /// The TPMS_ATTEST the attestation key signed.
+  final Uint8List tpmQuote;
+
+  /// Its signature.
+  final Uint8List tpmSignature;
+
+  /// The PCR values.
+  final Uint8List pcrs;
+
+  /// TDX: the quote of the TD report.
+  final Uint8List? tdxQuote;
+
+  /// As a `release_needed` message carries it (`azure`).
+  Map<String, Object?> toJson() => {
+    'tpmQuote': base64.encode(tpmQuote),
+    'tpmSignature': base64.encode(tpmSignature),
+    'pcrs': base64.encode(pcrs),
+    if (tdxQuote case final q?) 'tdxQuote': base64.encode(q),
+  };
+
+  /// From [toJson]. Throws [TomSecretsConfidentialRefused] (`format`).
+  static TomSecretsAzureVtpmEvidence fromJson(Object? json) {
+    try {
+      final m = json! as Map;
+      return TomSecretsAzureVtpmEvidence(
+        tpmQuote: base64.decode(m['tpmQuote'] as String),
+        tpmSignature: base64.decode(m['tpmSignature'] as String),
+        pcrs: base64.decode(m['pcrs'] as String),
+        tdxQuote: m['tdxQuote'] == null
+            ? null
+            : base64.decode(m['tdxQuote'] as String),
+      );
+    } on Object {
+      throw const TomSecretsConfidentialRefused(
+        'format',
+        'Azure evidence names its vTPM quote, signature and PCRs',
+      );
+    }
+  }
 }
 
 /// Where a guest's evidence comes from.
@@ -147,6 +208,195 @@ final class TomSecretsConfigfsTsmGuest implements TomSecretsConfidentialGuest {
   }
 }
 
+/// Runs [executable] with [arguments] (a test passes its own).
+typedef TomSecretsCommandRunner = Future<ProcessResult> Function(
+  String executable,
+  List<String> arguments,
+);
+
+/// A guest under Azure's paravisor (DCasv5/ECasv5 SEV-SNP, DCesv5/ECesv5
+/// TDX): its evidence from the vTPM with tpm2-tools (`tpm2_nvread` the HCL
+/// report at NV index 0x01400001, `tpm2_quote` of PCRs 0 to 23 under the
+/// attestation key 0x81000003 with the binding's SHA-256 as qualifying
+/// data) and from Azure's instance metadata service: the VCEK and AMD's
+/// chain (SEV-SNP, best effort: an approver fetches them itself
+/// otherwise), the quote of the TD report (TDX). Needs the TPM (the system
+/// install's group) and the metadata service.
+final class TomSecretsAzureVtpmGuest implements TomSecretsConfidentialGuest {
+  TomSecretsAzureVtpmGuest._(this.platform, this._run, this.metadata);
+
+  @override
+  final TomSecretsConfidentialPlatform platform;
+
+  final TomSecretsCommandRunner _run;
+
+  /// Azure's instance metadata service.
+  final Uri metadata;
+
+  /// The PCRs quoted (SHA-256 bank).
+  static const List<int> quotedPcrs = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, //
+    12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  ];
+
+  /// The guest of this machine, or null where no vTPM holds an HCL report
+  /// (not an Azure confidential VM, tpm2-tools missing, or no access to
+  /// the TPM).
+  static Future<TomSecretsAzureVtpmGuest?> detect({
+    TomSecretsCommandRunner? run,
+    Uri? metadata,
+    String tpmDevice = '/dev/tpmrm0',
+  }) async {
+    if (run == null && (!Platform.isLinux || !File(tpmDevice).existsSync())) {
+      return null;
+    }
+    final probe = TomSecretsAzureVtpmGuest._(
+      TomSecretsConfidentialPlatform.azureSnp,
+      run ?? Process.run,
+      metadata ?? Uri.parse('http://169.254.169.254'),
+    );
+    try {
+      final hcl = TomSecretsAzureHclReport.parse(await probe._hcl());
+      return TomSecretsAzureVtpmGuest._(
+        hcl.hardware == TomSecretsConfidentialPlatform.sevSnp
+            ? TomSecretsConfidentialPlatform.azureSnp
+            : TomSecretsConfidentialPlatform.azureTdx,
+        probe._run,
+        probe.metadata,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<Uint8List> _hcl() => _inTemp((dir) async {
+    await _tool('tpm2_nvread', [
+      '-C', 'o', '-o', '${dir.path}/hcl.bin', //
+      '0x${tomSecretsAzureHclReportIndex.toRadixString(16).padLeft(8, '0')}',
+    ]);
+    return File('${dir.path}/hcl.bin').readAsBytesSync();
+  });
+
+  @override
+  Future<TomSecretsConfidentialEvidence> report(Uint8List reportData) async {
+    final hclBytes = await _hcl();
+    final hcl = TomSecretsAzureHclReport.parse(hclBytes);
+    final qualifying = crypto.sha256.convert(reportData).bytes;
+    final quote = await _inTemp((dir) async {
+      await _tool('tpm2_quote', [
+        '-c', '0x${tomSecretsAzureAkHandle.toRadixString(16)}', //
+        '-l', 'sha256:${quotedPcrs.join(',')}',
+        '-q', qualifying.map((b) => b.toRadixString(16).padLeft(2, '0')).join(),
+        '-m', '${dir.path}/quote.msg',
+        '-s', '${dir.path}/quote.sig',
+        '-o', '${dir.path}/quote.pcrs',
+        '-F', 'values', '-f', 'plain', '-g', 'sha256',
+      ]);
+      return (
+        message: File('${dir.path}/quote.msg').readAsBytesSync(),
+        signature: File('${dir.path}/quote.sig').readAsBytesSync(),
+        pcrs: File('${dir.path}/quote.pcrs').readAsBytesSync(),
+      );
+    });
+    final snp = hcl.hardware == TomSecretsConfidentialPlatform.sevSnp;
+    return TomSecretsConfidentialEvidence(
+      platform,
+      hclBytes,
+      certificates: snp ? await _thimCertificates() : const {},
+      azure: TomSecretsAzureVtpmEvidence(
+        tpmQuote: quote.message,
+        tpmSignature: quote.signature,
+        pcrs: quote.pcrs,
+        tdxQuote: snp ? null : await _tdQuote(hcl.hardwareReport),
+      ),
+    );
+  }
+
+  /// The quote Azure's instance metadata service makes of a TD report.
+  Future<Uint8List> _tdQuote(Uint8List tdReport) async {
+    final answer = await _metadataJson(
+      '/acc/tdquote',
+      body: {'report': base64Url.encode(tdReport).replaceAll('=', '')},
+    );
+    final quote = answer['quote'];
+    if (quote is! String) {
+      throw const FileSystemException('the metadata service made no TD quote');
+    }
+    return base64Url.decode(base64Url.normalize(quote));
+  }
+
+  /// The VCEK and AMD's chain from Azure's THIM, by kind; none when it does
+  /// not answer (the approver then fetches them from AMD).
+  Future<Map<String, Uint8List>> _thimCertificates() async {
+    try {
+      final answer = await _metadataJson('/metadata/THIM/amd/certification');
+      List<Uint8List> pems(Object? text) => [
+        for (final m in RegExp(
+          r'-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----',
+        ).allMatches('${text ?? ''}'))
+          base64.decode(m[1]!.replaceAll(RegExp(r'\s'), '')),
+      ];
+      final vcek = pems(answer['vcekCert']);
+      final chain = pems(answer['certificateChain']);
+      if (vcek.isEmpty || chain.length < 2) return const {};
+      return {'vcek': vcek.first, 'ask': chain[0], 'ark': chain[1]};
+    } on Object {
+      return const {};
+    }
+  }
+
+  Future<Map<String, Object?>> _metadataJson(
+    String path, {
+    Map<String, Object?>? body,
+  }) async {
+    final client = HttpClient();
+    try {
+      final uri = metadata.resolve(path);
+      final request = body == null
+          ? await client.getUrl(uri)
+          : await client.postUrl(uri);
+      request.headers
+        ..set('Metadata', 'true')
+        ..contentType = ContentType.json;
+      if (body != null) request.write(jsonEncode(body));
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      final text = await utf8.decodeStream(response);
+      if (response.statusCode != 200) {
+        throw HttpException('${response.statusCode} for $path');
+      }
+      return (jsonDecode(text) as Map).cast();
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _tool(String executable, List<String> arguments) async {
+    final r = await _run(executable, arguments);
+    if (r.exitCode != 0) {
+      throw ProcessException(executable, arguments, '${r.stderr}', r.exitCode);
+    }
+  }
+
+  /// [work] in a fresh private folder, removed after it.
+  static Future<T> _inTemp<T>(Future<T> Function(Directory dir) work) async {
+    final dir = await Directory.systemTemp.createTemp('tsm-vtpm-');
+    try {
+      return await work(dir);
+    } finally {
+      dir.deleteSync(recursive: true);
+    }
+  }
+}
+
+/// The confidential guest of this machine: configfs-tsm's (SEV-SNP or TDX
+/// directly), else the vTPM's under Azure's paravisor; null on neither.
+Future<TomSecretsConfidentialGuest?>
+tomSecretsDetectConfidentialGuest() async =>
+    await TomSecretsConfigfsTsmGuest.detect() ??
+    await TomSecretsAzureVtpmGuest.detect();
+
 /// The evidence as a `release_needed` message carries it.
 Map<String, Object?> tomSecretsConfidentialEvidenceToJson(
   TomSecretsConfidentialEvidence e,
@@ -158,6 +408,7 @@ Map<String, Object?> tomSecretsConfidentialEvidenceToJson(
       for (final MapEntry(:key, :value) in e.certificates.entries)
         key: base64.encode(value),
     },
+  if (e.azure case final a?) 'azure': a.toJson(),
 };
 
 /// What a server waits for at its start in confidential mode.
@@ -394,28 +645,53 @@ tomSecretsCheckReleaseRequest(
     );
   }
   final evidence = base64.decode(evidenceText);
-  final TomSecretsConfidentialReport report;
-  switch (platform!) {
+  final given = {
+    for (final MapEntry(:key, :value)
+        in ((m['certificates'] as Map?) ?? const {}).entries)
+      '$key': base64.decode('$value'),
+  };
+  // On Azure the evidence is the vTPM's HCL report: its hardware report is
+  // checked as on any SEV-SNP or TDX guest, then the HCL and the vTPM quote.
+  final hcl = platform!.isAzure
+      ? TomSecretsAzureHclReport.parse(evidence)
+      : null;
+  final azure = platform.isAzure
+      ? TomSecretsAzureVtpmEvidence.fromJson(m['azure'])
+      : null;
+  final snpReport = hcl?.hardwareReport ?? evidence;
+  final TomSecretsConfidentialReport hardware;
+  switch (platform.hardware) {
     case TomSecretsConfidentialPlatform.sevSnp:
-      final given = {
-        for (final MapEntry(:key, :value)
-            in ((m['certificates'] as Map?) ?? const {}).entries)
-          '$key': base64.decode('$value'),
-      };
-      report = await _verifySnp(
-        evidence,
+      hardware = await _verifySnp(
+        snpReport,
         given,
         now: now,
         kds: kds,
         trustedArks: trustedArks,
       );
-    case TomSecretsConfidentialPlatform.tdx:
-      report = tomSecretsVerifyTdxQuote(
-        evidence,
+    default:
+      final quote = platform.isAzure ? azure!.tdxQuote : evidence;
+      if (quote == null) {
+        throw const TomSecretsConfidentialRefused(
+          'format',
+          'Azure TDX evidence names the quote of its TD report',
+        );
+      }
+      hardware = tomSecretsVerifyTdxQuote(
+        quote,
         now: now,
         trustedRoots: trustedTdxRoots,
       );
   }
+  final report = hcl == null
+      ? hardware
+      : tomSecretsCheckAzureEvidence(
+          hcl: hcl,
+          hardware: hardware,
+          tpmQuote: azure!.tpmQuote,
+          tpmSignature: azure.tpmSignature,
+          pcrs: azure.pcrs,
+        );
   final state = tomSecretsCheckConfidentialRelease(
     report,
     reportData: tomSecretsConfidentialReportData(
@@ -427,17 +703,17 @@ tomSecretsCheckReleaseRequest(
     expected: expectation.expected,
     hostData: expectation.hostData,
   );
-  final tcb = switch (report.platform) {
+  final tcb = switch (report.platform.hardware) {
     TomSecretsConfidentialPlatform.sevSnp =>
       tomSecretsCheckConfidentialCollateral(
         report,
         now: now,
         policy: expectation.tcb,
         amdCrl: await _orNull(
-          kds.crl(report.product ?? 'Milan', kind: _snpSigningKey(evidence)),
+          kds.crl(report.product ?? 'Milan', kind: _snpSigningKey(snpReport)),
         ),
       ),
-    TomSecretsConfidentialPlatform.tdx => tomSecretsCheckConfidentialCollateral(
+    _ => tomSecretsCheckConfidentialCollateral(
       report,
       now: now,
       policy: expectation.tcb,

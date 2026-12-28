@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.129.1';
+const String tomSecretsServiceVersion = '0.130.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -226,7 +226,8 @@ final class TomSecretsServiceConfig {
 
   /// **[D]** Where a server on a confidential VM reads its evidence
   /// (security.md, Measured key release, M2); null: configfs-tsm
-  /// ([TomSecretsConfigfsTsmGuest.detect]).
+  /// ([TomSecretsConfigfsTsmGuest.detect]), else Azure's vTPM
+  /// ([TomSecretsAzureVtpmGuest.detect]).
   final TomSecretsConfidentialGuest? confidentialGuest;
 
   /// **[D]** How long a server on a confidential VM waits at its start for
@@ -1253,13 +1254,13 @@ final class TomSecretsService
   Future<void> _receiveConfidentialSlot(TomSecretsTrust trust) async {
     final platform = trust.confidential!;
     final guest =
-        config.confidentialGuest ?? await TomSecretsConfigfsTsmGuest.detect();
+        config.confidentialGuest ?? await tomSecretsDetectConfidentialGuest();
     if (guest == null || guest.platform.id != platform) {
       throw TomSecretsServerModeException(
         'confidential',
         'this server waits for its slot key released to its $platform '
             'attestation, and this machine gives no $platform evidence '
-            '(configfs-tsm, root)',
+            '(configfs-tsm or, on Azure, the vTPM; root)',
       );
     }
     final release = TomSecretsConfidentialRelease(
@@ -1314,11 +1315,12 @@ final class TomSecretsService
       );
     }
     final guest =
-        config.confidentialGuest ?? await TomSecretsConfigfsTsmGuest.detect();
+        config.confidentialGuest ?? await tomSecretsDetectConfidentialGuest();
     if (guest == null || guest.platform.id != platform) {
       throw TomSecretsConfidentialRefused(
         'platform',
-        'this machine gives no $platform evidence (configfs-tsm, root)',
+        'this machine gives no $platform evidence (configfs-tsm or, on '
+        'Azure, the vTPM; root)',
       );
     }
     // Evidence it can make: a report of zeros, sent nowhere.

@@ -838,7 +838,7 @@ measurements (`expectedPcrs`): an enclave KMS refuses then stops naming
 what it runs and what was expected, and a running one reports both in
 `status.identity.enclave`.
 
-### On a confidential VM (AWS, Google Cloud)
+### On a confidential VM (AWS, Google Cloud, Azure)
 
 A server in server mode on a confidential VM (AMD SEV-SNP, Intel TDX)
 keeps its slot key, which opens its key file and so its vaults' keys,
@@ -866,8 +866,15 @@ its pairing agreed on.
   chain from AMD's key distribution service.
 - **Google Cloud (TDX):** C3 with `--confidential-compute-type=TDX`; the
   quote carries its PCK chain.
-- **Azure:** its confidential VMs run a paravisor that hides the report
-  behind its vTPM: not supported.
+- **Azure (SEV-SNP, TDX):** DCasv5/ECasv5 (SEV-SNP) or DCesv5/ECesv5
+  (TDX) with `--security-type ConfidentialVM` and the vTPM on, and
+  tpm2-tools installed. The guest reaches the hardware report only through
+  its paravisor's vTPM: the service reads the HCL report and quotes the
+  vTPM's PCRs (platforms `azure-snp`, `azure-tdx`). What the approvers
+  expect is the image's boot as the PCRs measure it: read them once on a
+  VM of that image (`tpm2_pcrread sha256`) and sign the PCRs that identify
+  it, e.g. `tsm release sign --cvm-measurement "pcr4:<hex> pcr7:<hex>"
+  --platform azure-snp`.
 
 **Setting it up**, on an approver:
 
@@ -1066,7 +1073,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.129.1",
+    "service": "0.130.0",
     "protocol": 1,
     "features": [
       "binary",
