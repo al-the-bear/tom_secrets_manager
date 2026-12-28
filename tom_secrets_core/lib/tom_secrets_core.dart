@@ -60,6 +60,7 @@ export 'src/primary.dart';
 export 'src/keychain_stores.dart';
 export 'src/relay.dart';
 export 'src/releases.dart';
+export 'src/enclave_expectation.dart';
 export 'src/nitro_attestation.dart';
 export 'src/sigstore.dart';
 export 'src/state_version.dart';

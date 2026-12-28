@@ -23,9 +23,15 @@ library;
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
 import 'package:tom_secrets_age/tom_secrets_age.dart';
+import 'package:tom_secrets_client/admin.dart'
+    show
+        tomSecretsEnclavePlatform,
+        tomSecretsNitroPcrStatePattern,
+        tomSecretsNitroPcrsOfState;
 
 import 'server_groups.dart' show tomSecretsProductChild;
 
@@ -235,6 +241,16 @@ final class TomSecretsRelease {
   /// repository, its hashes image digests (`sha256:<hex>`).
   bool get isImage => platform == tomSecretsImagePlatform;
 
+  /// **[D]** An enclave release (platform `nitro`, security.md, Measured
+  /// key release): its program the enclave image's name, its hashes PCR
+  /// states (`pcr0:<hex> pcr1:<hex> ...`).
+  bool get isEnclave => platform == tomSecretsEnclavePlatform;
+
+  /// **[D]** An enclave release's measurements (index → 48 bytes), the
+  /// PCRs a KMS key policy releases its key to; null for another release.
+  Map<int, Uint8List>? get enclavePcrs =>
+      isEnclave ? tomSecretsNitroPcrsOfState(hash) : null;
+
   /// **[D]** An image release's further digests of the same build (the
   /// per-platform manifests of an index), beside [hash].
   List<String> get images => [
@@ -320,8 +336,13 @@ final class TomSecretsRelease {
     // An image release names image digests, a program release pinned
     // states (protocol.md 7.3).
     final image = json['platform'] == tomSecretsImagePlatform;
+    // An enclave release names PCR states (security.md, Measured key
+    // release).
+    final enclave = json['platform'] == tomSecretsEnclavePlatform;
     final state = image
         ? tomSecretsImageDigestPattern
+        : enclave
+        ? tomSecretsNitroPcrStatePattern
         : RegExp(r'^[0-9a-f]{64}( folder:[0-9a-f]{64})?$');
     if (!state.hasMatch(json['hash']! as String)) {
       throw const TomSecretsReleaseException('format', 'hash');
@@ -329,6 +350,16 @@ final class TomSecretsRelease {
     if (json['previousHash'] case final String previous
         when !state.hasMatch(previous)) {
       throw const TomSecretsReleaseException('format', 'previousHash');
+    }
+    if (enclave) {
+      try {
+        tomSecretsNitroPcrsOfState(json['hash']! as String);
+        if (json['previousHash'] case final String previous) {
+          tomSecretsNitroPcrsOfState(previous);
+        }
+      } on FormatException {
+        throw const TomSecretsReleaseException('format', 'hash');
+      }
     }
     final images = json['images'];
     if (images != null &&

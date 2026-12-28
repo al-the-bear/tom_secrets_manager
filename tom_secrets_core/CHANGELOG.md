@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.22
+
+- **[D]** Enclave release statements (protocol.md 6.31, security.md
+  Measured key release): platform `nitro`, the program the enclave image's
+  name (`tom-secrets-enclave`), `hash` and `previousHash` PCR states
+  (`pcr0:<hex> pcr1:<hex> ...`), still signed as `tsm-release-v1`;
+  `TomSecretsRelease.isEnclave` and `enclavePcrs`.
+- **[D]** A group's expected enclave (`TomSecretsEnclaveExpectation`: the
+  KMS key, its region, the parent's role, the current image's measurements
+  and, during an update, the next one's, each with its release version),
+  kept in the key file's `pins` as an entry marked `enclave`
+  (`TomSecretsHostKeys.enclave`, `withEnclave`, `withPins`).
+- **[D]** `tomSecretsNitroAttestationPcrState`: what an attestation
+  document says its PCRs are, read without a check.
+- `tomSecretsNitroKeyPolicyCondition` moved to tom_secrets_client 0.4.11
+  (re-exported here with the PCR state and the key policy writer).
+
 ## 0.6.21
 
 - **[D]** AWS Nitro Enclaves attestation documents are checked

@@ -58,6 +58,12 @@ void main() {
         ).pcrHex(0),
         a.pcrHex(0),
       );
+      // What it says it is, read without a check (an enclave names it when
+      // a release is refused).
+      final state = tomSecretsNitroAttestationPcrState(beta)!;
+      expect(state, startsWith('pcr0:${a.pcrHex(0)} pcr1:'));
+      expect(tomSecretsNitroPcrsOfState(state)[0], a.pcrs[0]);
+      expect(tomSecretsNitroAttestationPcrState(Uint8List(3)), isNull);
     });
 
     test('debug-mode enclaves (PCR0 to PCR2 zero) are refused unless '

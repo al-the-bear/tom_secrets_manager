@@ -1017,6 +1017,11 @@ final class TomSecretsHostKeys {
     pins: tomSecretsSetGroupPin(pins, grantId, state, by: by, at: at),
   );
 
+  /// **[D]** This content with [pins] as its pins (the program pins and
+  /// the expected enclave, protocol.md 6.11, 6.31).
+  TomSecretsHostKeys withPins(List<Map<String, Object?>> pins) =>
+      _copy(pins: pins);
+
   /// **[D]** This group's content with the enrollment [policy] (null:
   /// none).
   TomSecretsHostKeys withPolicy(Map<String, Object?>? policy) =>

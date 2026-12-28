@@ -27,8 +27,26 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:pointycastle/export.dart';
+import 'package:tom_secrets_client/admin.dart'
+    show tomSecretsNitroPcrState;
 
 import 'x509.dart';
+
+// The key policy's condition, the PCR state and the policy writer live in
+// tom_secrets_client, where tsm (which links no core) uses them too.
+export 'package:tom_secrets_client/admin.dart'
+    show
+        tomSecretsNitroKeyPolicyCondition,
+        tomSecretsNitroPcrState,
+        tomSecretsNitroPcrsOfState,
+        tomSecretsNitroPcrsOfJson,
+        tomSecretsNitroPcrStatePattern,
+        tomSecretsEnclaveKeyPolicy,
+        tomSecretsEnclavePolicyPcrs,
+        tomSecretsEnclavePlatform,
+        tomSecretsEnclaveProgram,
+        tomSecretsEnclavePolicySid,
+        tomSecretsEnclavePolicyNextSid;
 
 /// Why an attestation document, or a release to it, does not hold:
 /// [reason] is one of `format`, `algorithm`, `root`, `chain`, `expired`,
@@ -306,6 +324,29 @@ DateTime? tomSecretsNitroAttestationTimestamp(Uint8List document) {
   }
 }
 
+/// The PCRs [document] says it was made with, read without any check, as
+/// a PCR state (`pcr0:<hex> ...`, the non-zero ones and PCR0 to PCR2), so an
+/// enclave can name what it is when a release is refused; null when it
+/// cannot be read. Never a reason to trust anything in it.
+String? tomSecretsNitroAttestationPcrState(Uint8List document) {
+  try {
+    final cose = _Cbor(document).read();
+    final sign1 = (cose is _Tagged ? cose.value : cose)! as List;
+    final doc = _Cbor(sign1[2] as Uint8List).read()! as Map;
+    final pcrs = <int, List<int>>{
+      for (final MapEntry(:key, :value) in (doc['pcrs']! as Map).entries)
+        if (key is int &&
+            value is Uint8List &&
+            value.length == 48 &&
+            (key <= 2 || value.any((b) => b != 0)))
+          key: value,
+    };
+    return tomSecretsNitroPcrState(pcrs);
+  } on Object {
+    return null;
+  }
+}
+
 /// Why a key release to [attestation] is refused under a policy naming
 /// [expectedPcrs] (index → value), or null: every PCR named must be there
 /// and equal, as KMS's `kms:RecipientAttestation:PCR<n>` conditions decide.
@@ -322,23 +363,6 @@ String? tomSecretsNitroReleaseRefusal(
   }
   return null;
 }
-
-/// The condition of a KMS key policy statement that allows `kms:Decrypt`
-/// only for an enclave with [expectedPcrs] (index → value): the
-/// `StringEqualsIgnoreCase` block of `kms:RecipientAttestation:PCR<n>`
-/// keys (PCR0 as `ImageSha384` too).
-Map<String, Object?> tomSecretsNitroKeyPolicyCondition(
-  Map<int, Uint8List> expectedPcrs,
-) => {
-  'StringEqualsIgnoreCase': {
-    for (final MapEntry(:key, :value)
-        in (expectedPcrs.entries.toList()
-          ..sort((a, b) => a.key.compareTo(b.key))))
-      'kms:RecipientAttestation:PCR$key': _hex(value),
-    if (expectedPcrs[0] case final pcr0?)
-      'kms:RecipientAttestation:ImageSha384': _hex(pcr0),
-  },
-};
 
 /// Opens [ciphertextForRecipient], what KMS answers to a release to an
 /// attested enclave (`CiphertextForRecipient`): a CMS ContentInfo with

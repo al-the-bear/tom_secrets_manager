@@ -8,6 +8,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
@@ -361,6 +362,102 @@ void main() {
       tomSecretsImageRepository('ghcr.io/acme/web-api@$b'),
       'ghcr.io/acme/web-api',
     );
+  });
+
+  test('[D] an enclave release: PCR states for hashes; its measurements '
+      'taken, and kept as the group key file\'s expected enclave', () async {
+    Map<int, List<int>> pcrs(int image) => {
+      0: List.filled(48, image),
+      1: List.filled(48, 0x21),
+      2: List.filled(48, 0x32),
+      8: List.filled(48, 0x48),
+    };
+    final key = keyOf(pipeline, programs: const ['tom-secrets-enclave']);
+    final json = await TomSecretsRelease.sign(
+      pipeline,
+      id: 'tom-secrets-enclave-0-125-0-nitro',
+      program: tomSecretsEnclaveProgram,
+      platform: tomSecretsEnclavePlatform,
+      version: '0.125.0',
+      previousHash: tomSecretsNitroPcrState(pcrs(1)),
+      hash: tomSecretsNitroPcrState(pcrs(2)),
+      released: now.subtract(const Duration(minutes: 1)),
+    );
+    final r = await TomSecretsRelease.accept(json, [key], now: now);
+    expect(r.isEnclave, isTrue);
+    expect(r.enclavePcrs, pcrs(2));
+    expect(
+      r.carries(
+        path: tomSecretsEnclaveProgram,
+        platform: 'nitro',
+        recorded: 'a' * 64,
+        current: 'b' * 64,
+      ),
+      isFalse,
+      reason: 'it carries no grant\'s pin',
+    );
+    for (final bad in [
+      // A program's hash, a changed measurement, an index twice.
+      {...json, 'hash': 'a' * 64},
+      {...json, 'hash': tomSecretsNitroPcrState(pcrs(3))},
+      {...json, 'hash': 'pcr0:${'00' * 48} pcr0:${'11' * 48}'},
+    ]) {
+      await expectLater(
+        TomSecretsRelease.accept(bad, [key], now: now),
+        throwsA(isA<TomSecretsReleaseException>()),
+        reason: '${bad['hash']}',
+      );
+    }
+
+    // The expected enclave of a group's key file, from release statements.
+    var group = TomSecretsHostKeys.group('web-api');
+    expect(group.enclave, isNull);
+    final at = DateTime.utc(2026, 12, 28, 8);
+    var expected = TomSecretsEnclaveExpectation(
+      kmsKey: 'arn:aws:kms:eu-central-1:111122223333:key/demo',
+      region: 'eu-central-1',
+      principal: 'arn:aws:iam::111122223333:role/tsm-parent',
+      current: const {},
+    ).withNext(r.enclavePcrs!, version: r.version);
+    expect(expected.current, pcrs(2), reason: 'the first image is current');
+    expect(expected.next, isNull);
+    group = group.withEnclave(expected.writtenBy('mbp', at));
+    expect(group.enclave!.current, pcrs(2));
+    expect(group.enclave!.currentVersion, '0.125.0');
+    // An update: the next image beside it, then finished.
+    expected = group.enclave!.withNext({
+      for (final e in pcrs(3).entries) e.key: Uint8List.fromList(e.value),
+    }, version: '0.126.0');
+    group = group.withEnclave(
+      expected.writtenBy('mbp', at.add(const Duration(hours: 1))),
+    );
+    expect(group.enclave!.current, pcrs(2));
+    expect(group.enclave!.next, pcrs(3));
+    expect(group.enclave!.nextVersion, '0.126.0');
+    group = group.withEnclave(
+      group.enclave!.finished().writtenBy(
+        'mbp',
+        at.add(const Duration(hours: 2)),
+      ),
+    );
+    expect(group.enclave!.current, pcrs(3));
+    expect(group.enclave!.next, isNull);
+    expect(group.enclave!.currentVersion, '0.126.0');
+    // One entry, beside the program pins, which stay as they are.
+    final withPin = group.withPin('g-1', 'a' * 64, by: 'mbp', at: at);
+    expect(withPin.pins, hasLength(2));
+    expect(withPin.enclave!.current, pcrs(3));
+    expect(withPin.pinOf('g-1'), 'a' * 64);
+    // A merge keeps both writers' entries; the newest wins.
+    final older = TomSecretsEnclaveExpectation.inPins(
+      const [],
+      expected.writtenBy('bomber', at),
+    );
+    expect(
+      TomSecretsEnclaveExpectation.ofPins([...older, ...withPin.pins])!.current,
+      pcrs(3),
+    );
+    expect(withPin.withEnclave(null).enclave, isNull);
   });
 
   test('[D] a host\'s release keys in the primary, and a key file\'s next '

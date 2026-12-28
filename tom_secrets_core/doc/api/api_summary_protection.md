@@ -17,6 +17,7 @@
   - [TomSecretsOuterKeyText](#tomsecretsouterkeytext)
   - [TomSecretsNitroException](#tomsecretsnitroexception)
   - [TomSecretsNitroAttestation](#tomsecretsnitroattestation)
+  - [TomSecretsEnclaveExpectation](#tomsecretsenclaveexpectation)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -46,7 +47,8 @@ Object
 ├── TomSecretsSlotDirectory
 ├── TomSecretsOuterKeyText
 ├── TomSecretsNitroException
-└── TomSecretsNitroAttestation
+├── TomSecretsNitroAttestation
+└── TomSecretsEnclaveExpectation
 ```
 
 ---
@@ -246,6 +248,9 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 **[D]** A verified attestation document: `moduleId`, `timestamp`, `pcrs` (index → 48 bytes), `certificate` (the leaf's DER), `publicKey`, `userData`, `nonce` (each null when absent), `pcrHex(index)`, and `debugMode` (PCR0 to PCR2 all zero: an enclave started with `--debug-mode`).
 
+### TomSecretsEnclaveExpectation
+
+**[D]** What a group's approvers expect its enclave to be (`lib/src/enclave_expectation.dart`): `kmsKey`, `region`, `principal` (the parent's role), `current` and `next` measurements with `currentVersion`, `nextVersion`, `by`, `at`; `withNext(pcrs, version:)` (the current one when there is none yet), `finished()`, `withoutNext()`, `writtenBy(by, at)`; kept in the key file's `pins` (`toJson`, `fromPin`, `ofPins` the newest, `inPins`), read and written through `TomSecretsHostKeys.enclave` and `withEnclave`.
 ---
 
 ## Global Functions and Constants
@@ -282,6 +287,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsVerifyNitroAttestation` | `TomSecretsNitroAttestation tomSecretsVerifyNitroAttestation(Uint8List document, {required DateTime at, String root = tomSecretsNitroRootPem, Duration? maxAge, Uint8List? nonce, Map<int, Uint8List> expectedPcrs = const {}, bool allowDebug = false})` | **[D]** Checks an attestation document at `at`: the COSE_Sign1 (ES384) signed by its certificate, the chain from `root` valid then; no older than `maxAge`, carrying `nonce`, each PCR of `expectedPcrs` equal, not a debug-mode enclave unless `allowDebug`. Throws `TomSecretsNitroException`. |
 | `tomSecretsNitroAttestationTimestamp` | `DateTime? tomSecretsNitroAttestationTimestamp(Uint8List document)` | **[D]** When the document says it was signed, read without any check; null when it cannot be read. |
 | `tomSecretsNitroReleaseRefusal` | `String? tomSecretsNitroReleaseRefusal(TomSecretsNitroAttestation attestation, Map<int, Uint8List> expectedPcrs)` | **[D]** Why a key release to `attestation` is refused under a policy naming `expectedPcrs`, or null. |
-| `tomSecretsNitroKeyPolicyCondition` | `Map<String, Object?> tomSecretsNitroKeyPolicyCondition(Map<int, Uint8List> expectedPcrs)` | **[D]** The `StringEqualsIgnoreCase` condition of a KMS key policy statement that releases only to an enclave with `expectedPcrs` (`kms:RecipientAttestation:PCR<n>`, PCR0 also as `ImageSha384`). |
+| `tomSecretsNitroKeyPolicyCondition` | `Map<String, Object?> tomSecretsNitroKeyPolicyCondition(Map<int, List<int>> expectedPcrs)` | **[D]** The `StringEqualsIgnoreCase` condition of a KMS key policy statement that releases only to an enclave with `expectedPcrs`; from tom_secrets_client, re-exported with `tomSecretsNitroPcrState`, `tomSecretsNitroPcrsOfState`, `tomSecretsNitroPcrsOfJson` and `tomSecretsEnclaveKeyPolicy` (the policy with the enclave statements for the current and the next image). |
+| `tomSecretsNitroAttestationPcrState` | `String? tomSecretsNitroAttestationPcrState(Uint8List document)` | **[D]** What a document says its PCRs are, as a PCR state, read without any check; null when it cannot be read. |
 | `tomSecretsOpenNitroRecipientCiphertext` | `Uint8List tomSecretsOpenNitroRecipientCiphertext(Uint8List ciphertextForRecipient, RSAPrivateKey privateKey)` | **[D]** Opens KMS's `CiphertextForRecipient`: a CMS EnvelopedData whose content key is wrapped with RSAES-OAEP-SHA-256 to the enclave's key, the content AES-256-CBC. Throws `TomSecretsNitroException` (`recipient`). |
 | `tomSecretsCertificateFingerprint` | `String tomSecretsCertificateFingerprint(String pem)` | **[D]** The SHA-256 fingerprint of a PEM certificate, lower-case hex. |
