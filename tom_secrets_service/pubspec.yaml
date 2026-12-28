@@ -74,4 +74,7 @@ dev_dependencies:
   # mode's test).
   tom_pqc: ^0.1.2
   lints: ^6.0.0
+  # The tests against a real tsm server read and change its SQLite
+  # database (the head log, the realm's audit) as a dishonest server would.
+  sqlite3: ^3.9.4
   test: ^1.25.6

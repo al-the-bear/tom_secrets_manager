@@ -381,15 +381,16 @@ void main() {
     if (tsmRelayDir == null) return;
     await create();
     expect((await save('tsm-value-2'))['op'], 'ok');
-    // Stopped, the first leaf of the realm's log replaced, started again.
+    // Stopped, the first leaf of the realm's log (in its database)
+    // replaced, started again.
     relay = await relay.restart(
-      whileStopped: (data) {
-        final log = File('${data.path}/store/logs/$client/main.json');
-        final json = jsonDecode(log.readAsStringSync()) as Map;
-        final leaves = [...json['leaves'] as List];
-        leaves[0] = '00' * 32;
-        log.writeAsStringSync(jsonEncode({...json, 'leaves': leaves}));
-      },
+      whileStopped: (data) => tsmRelaySql(data, (db) {
+        db.execute(
+          'UPDATE tsm_head_leaf SET leaf = ? WHERE log_key = ? AND seq = 0',
+          ['00' * 32, '$client/main'],
+        );
+        expect(db.updatedRows, 1);
+      }),
     );
     // The log grows past the rewrite: the tree the service verified is no
     // prefix of it.

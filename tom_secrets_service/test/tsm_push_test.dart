@@ -277,19 +277,19 @@ void main() {
     final stores = ((await admin.request('audit.stores'))['stores']! as List)
         .cast<Map>();
     expect(stores.single.containsKey('problem'), isFalse);
-    // Acknowledged: the server keeps this device's mark.
+    // Acknowledged: the server keeps this device's mark (the realm audit's
+    // state in its database).
     await until(() async {
-      final state = relay.storage
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (f) => f.path
-                .replaceAll(r'\', '/')
-                .endsWith('$client/main.state.json'),
-          );
+      final state = tsmRelaySql(
+        relay.data,
+        (db) => db.select(
+          'SELECT state FROM tsm_realm_audit_state WHERE log_key = ?',
+          ['$client/main'],
+        ),
+      );
       if (state.isEmpty) return false;
       final acks =
-          (jsonDecode(state.single.readAsStringSync()) as Map)['acks'] as Map?;
+          (jsonDecode(state.single['state'] as String) as Map)['acks'] as Map?;
       return acks != null && acks.values.any((v) => v is int && v > 0);
     }, reason: 'the service acknowledged the audit');
   });

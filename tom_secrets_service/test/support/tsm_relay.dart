@@ -15,9 +15,22 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:sqlite3/sqlite3.dart' as sql;
 import 'package:tom_github_api/testing.dart';
 import 'package:tom_pqc/tom_pqc.dart';
 import 'package:tom_secure_link/tom_secure_link.dart' show tomLps;
+
+/// Runs [body] on the SQLite database of the tsm server whose data folder
+/// is [data] (`store/store.sqlite`: the tenancy, the head logs, the realms'
+/// audits), as a test reads or changes what the server keeps.
+T tsmRelaySql<T>(Directory data, T Function(sql.Database db) body) {
+  final db = sql.sqlite3.open('${data.path}/store/store.sqlite');
+  try {
+    return body(db);
+  } finally {
+    db.close();
+  }
+}
 
 /// The relay's checkout, or null: the tests are skipped.
 final String? tsmRelayDir = Platform.environment['TSM_RELAY_DIR'];
@@ -29,6 +42,10 @@ final class TsmRelay {
   final Process process;
   final int port;
   final Directory storage;
+
+  /// The server's data folder (`relay.storage`): its store, keys and
+  /// database under `store/`.
+  Directory get data => Directory('${storage.path}/data');
 
   String get address => 'http://127.0.0.1:$port';
 
