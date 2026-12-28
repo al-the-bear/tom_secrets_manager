@@ -237,6 +237,59 @@ void main() {
       expect((status['audit']! as Map)['acked'], isA<int>());
     });
 
+    test('a host\'s audit names its identity protection and the admin-breach '
+        'warning its operator acknowledged: written into its device record '
+        '(protocol.md 6.11)', () async {
+      await pair(link: true);
+      final audit = bigbeast.audit!;
+      final ack = {
+        'acknowledged': true,
+        'by': 'operator',
+        'at': '2026-12-28T10:00:00.000Z',
+        'level': 'system',
+        'vaults': ['team'],
+      };
+      bigbeast
+        ..auditAdd(
+          TomSecretsAuditRecord(
+            time: DateTime.now().toUtc(),
+            host: 'bigbeast',
+            identity: const {'kind': 'service'},
+            refs: const ['system'],
+            outcome: 'identity',
+          ),
+        )
+        ..auditAdd(
+          TomSecretsAuditRecord(
+            time: DateTime.now().toUtc(),
+            host: 'bigbeast',
+            identity: const {'kind': 'service'},
+            refs: [jsonEncode(ack)],
+            outcome: 'admin_risk',
+          ),
+        );
+      await bigbeast.auditNow();
+      await until(
+        () async => (await hostState())['seq'] == audit.seq,
+        'mbp holds bigbeast\'s chain',
+      );
+      Future<Map<Object?, Object?>> record() async {
+        final devices =
+            (await adminA.request('pair.list'))['devices']! as List;
+        return devices.cast<Map<Object?, Object?>>().firstWhere(
+          (d) => d['device'] == 'bigbeast',
+        );
+      }
+
+      await until(
+        () async => (await record())['adminRisk'] != null,
+        'mbp wrote bigbeast\'s acknowledgement',
+      );
+      final r = await record();
+      expect(r['adminRisk'], ack);
+      expect(r['identityProtection'], 'system');
+    });
+
     test('through the repository: a sealed batch, collected and deleted by '
         'the approver, the deletion counted as acknowledged', () async {
       await pair(link: false);

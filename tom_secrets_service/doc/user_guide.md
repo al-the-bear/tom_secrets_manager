@@ -582,9 +582,12 @@ records, its approvers' public keys and the configuration of its vaults
 - **Unlocking** takes no master password: `tsm start --unlock` or `tsm
   unlock`, also in an unattended start script, which keeps nothing secret
   for it. The device settings open under a key derived from the service's
-  identity key; on Linux that needs the system install (`sudo tsm install
-  --system`), and a service whose identity key is a plain file refuses
-  server mode (`identity_store`). The lock modes are as usual.
+  identity key. On the `production` profile a service whose identity key
+  only the user's account protects refuses to unlock (`identity_store`,
+  with the fix): a plain file (Linux without `sudo tsm install --system`)
+  or Windows DPAPI in the user's scope (without `tsm install --system
+  --user <name>`); see "What root on a server reads" below. The lock modes
+  are as usual.
 - **The key file** is opened with this device's slot key and taken only
   when an approver recorded at pairing signed it, it is this host's and it
   is not older than the one taken before. `tsm status` shows it on the
@@ -756,6 +759,50 @@ warnings too (`core_dumps`, `attach`). A desktop is not held to any of it.
 The warnings go into the server's audit at every unlock, which is how
 its approvers see them.
 
+### What root on a server reads
+
+The grants are enforced by the service; the keys protect the secrets. A
+rebuilt service run by another program of the user gets nothing where the
+identity key lies behind a boundary only the installed service passes:
+the Linux and Windows system installs, the macOS keychain item that
+trusts the service's signature. Root or an administrator of the machine
+reads every vault the server serves all the same.
+
+- **The protection level** is `status.identity.protection`, shown by `tsm
+  status` (`identity protection system`) and `tsm doctor`:
+
+  | Level | Where the identity key is |
+  | --- | --- |
+  | `measured` | released only to the measured service |
+  | `system` | behind the Linux or Windows system install (or a root service's file) |
+  | `tpm` | sealed to the TPM by the Windows system install |
+  | `signature` | the macOS keychain item that trusts the service's code signature |
+  | `user` | Windows DPAPI in the user's scope: any program of the user unseals it |
+  | `file` | a plain file any program of the user reads |
+
+- **Production refuses `user` and `file`:** `tsm start --unlock` exits with
+  `identity_store` and the fix (`sudo tsm install --system` on Linux, `tsm
+  install --system --user <name>` elevated on Windows). On `dev-server` and
+  `dev-workstation` the server runs with the warning `identity_store`. An
+  ad-hoc signed macOS service runs with the warning `identity_signature`:
+  an update asks for its keychain item again, and answering Allow hands
+  the key to the asking program, until the team-signed service is
+  installed.
+- **The admin-breach warning** comes at every server setup (`tsm pair
+  --server`, `tsm server make`, `tsm server switch`, `tsm install
+  --system`; the manager app's Pairing screen): who gains root or
+  administrator rights reads the vaults it serves, named; what stays safe;
+  what limits the damage. It is stronger when the setup weakens it further
+  (the key behind the user's account only, an ad-hoc signature, core dumps,
+  attaching, unencrypted swap). It is acknowledged with
+  `--accept-admin-risk` or a typed `yes`, never by default.
+- **The acknowledgement** given on the server is kept in its data directory
+  (`admin-risk.json`); the service reports it in `status.adminRisk` and
+  audits it at every unlock with its protection level, and its approvers
+  write both into its device record. When it serves more vaults than
+  acknowledged, or its protection drops, `tsm status` says so: acknowledge
+  again with `tsm server acknowledge-risk`.
+
 ## Security profiles
 
 Every device runs a security profile (protocol.md 6.12), shown by `tsm
@@ -837,6 +884,7 @@ $ tsm status --json
   "op": "statusReport",
   "locked": false,
   "realm": "default",
+  "host": "demo-host",
   "realms": [
     {
       "name": "default",
@@ -854,7 +902,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.121.0",
+    "service": "0.122.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -898,6 +946,7 @@ $ tsm status --json
   "identity": {
     "fingerprint": "5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e5c1e",
     "kept": "file",
+    "protection": "file",
     "words": "harbor-violet-cedar-lantern-maple-orbit-pebble-quill",
     "since": "2026-11-24T09:00:00.000Z"
   },

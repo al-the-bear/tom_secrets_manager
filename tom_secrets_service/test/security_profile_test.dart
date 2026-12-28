@@ -548,5 +548,228 @@ void main() {
       expect((status['securityProfile']! as Map)['refused'], 'ops');
       expect(srv.vaults.resolver!.stores, isEmpty);
     });
+
+    // ── The identity key's protection (protocol.md 6.11, tsm_next27) ──
+
+    Future<void> restartSrv({
+      bool identityFile = true,
+      TomSecretsIdentitySecretStore? store,
+      bool? adHoc,
+    }) async {
+      await adminB.close();
+      await srv.stop();
+      srv = await demoB.start(
+        transport: transport,
+        host: 'srv',
+        serverModeIdentityFile: identityFile,
+        identityStore: store,
+        adHocSigned: adHoc,
+      );
+      adminB = await TomSecretsAdminClient.connect(
+        demoB.runtime(transport),
+        demoB.adminKey,
+      );
+      addTearDown(adminB.close);
+    }
+
+    Future<void> makeDevServer() => adminA.requestSealed(
+      'device.profile',
+      fields: {'device': 'srv', 'profile': 'dev-server'},
+      sealed: {'password': utf8.encode(primaryPassword)},
+    );
+
+    // The fix this OS names for an identity key only the user protects.
+    final fix = Platform.isWindows
+        ? 'tsm install --system --user <name>'
+        : Platform.isMacOS
+        ? 'security unlock-keychain'
+        : 'sudo tsm install --system';
+
+    Matcher identityRefused(String kept) => throwsA(
+      isA<TomSecretsAdminException>()
+          .having((e) => e.kind, 'kind', 'unavailable')
+          .having((e) => e.details['reason'], 'reason', 'identity_store')
+          .having((e) => e.details['fix'], 'fix', fix)
+          .having((e) => e.message, 'message', contains('($kept)')),
+    );
+
+    List<Object?> warningKinds(Map<String, Object?> status) => [
+      for (final w in status['hardeningWarnings']! as List) (w as Map)['kind'],
+    ];
+
+    Map<String, Object?> identity(Map<String, Object?> status) =>
+        (status['identity']! as Map).cast<String, Object?>();
+
+    test('production refuses an identity key only the user\'s account '
+        'protects, naming the fix: a plain file, DPAPI per user', () async {
+      await restartSrv(identityFile: false);
+      await expectLater(adminB.request('unlock'), identityRefused('file'));
+      var status = await statusB();
+      expect(status['locked'], isTrue);
+      expect(identity(status)['protection'], 'file');
+      expect(srv.vaults.resolver?.stores ?? const [], isEmpty);
+
+      await restartSrv(
+        identityFile: false,
+        store: _MemoryIdentityStore('dpapi'),
+      );
+      await expectLater(adminB.request('unlock'), identityRefused('dpapi'));
+      status = await statusB();
+      expect(status['locked'], isTrue);
+      expect(identity(status)['kept'], 'dpapi');
+      expect(identity(status)['protection'], 'user');
+    });
+
+    test('a development profile runs both with the identity_store '
+        'warning', () async {
+      await makeDevServer();
+      for (final store in [null, _MemoryIdentityStore('dpapi')]) {
+        await restartSrv(identityFile: false, store: store);
+        await adminB.request('unlock');
+        final status = await statusB();
+        expect(status['locked'], isFalse);
+        expect(warningKinds(status), contains('identity_store'));
+        final warning = (status['hardeningWarnings']! as List)
+            .cast<Map<Object?, Object?>>()
+            .firstWhere((w) => w['kind'] == 'identity_store');
+        expect('${warning['message']}', contains(fix));
+        expect(srv.vaults.resolver!.stores.map((s) => s.name), ['team']);
+      }
+    });
+
+    test('an ad-hoc signed macOS service serves on production with the '
+        'identity_signature warning; a team-signed one without', () async {
+      await restartSrv(store: _MemoryIdentityStore('keychain'), adHoc: true);
+      await adminB.request('unlock');
+      var status = await statusB();
+      expect(status['locked'], isFalse);
+      expect(identity(status)['protection'], 'signature');
+      expect(identity(status)['adHocSigned'], isTrue);
+      expect(warningKinds(status), contains('identity_signature'));
+      expect(warningKinds(status), isNot(contains('identity_store')));
+
+      await restartSrv(store: _MemoryIdentityStore('keychain'), adHoc: false);
+      await adminB.request('unlock');
+      status = await statusB();
+      expect(identity(status).containsKey('adHocSigned'), isFalse);
+      expect(warningKinds(status), isNot(contains('identity_signature')));
+    });
+
+    test('status names the protection of a TPM-sealed key: tpm', () async {
+      await restartSrv(identityFile: false, store: _MemoryIdentityStore('tpm'));
+      await adminB.request('unlock');
+      final status = await statusB();
+      expect(status['locked'], isFalse);
+      expect(identity(status)['protection'], 'tpm');
+      expect(warningKinds(status), isNot(contains('identity_store')));
+    });
+
+    test('status.adminRisk: due without an acknowledgement, covered by one, '
+        'due again when a vault is added', () async {
+      Map<String, Object?> risk(Map<String, Object?> status) =>
+          (status['adminRisk']! as Map).cast<String, Object?>();
+      var status = await statusB();
+      expect(risk(status)['needed'], isTrue);
+      expect(risk(status)['reason'], 'unacknowledged');
+      expect(risk(status)['vaults'], ['ops', 'team']);
+      expect(risk(status)['level'], 'file');
+
+      final warning = TomSecretsAdminRiskWarning(
+        host: 'srv',
+        vaults: ['ops', 'team'],
+        protection: TomSecretsIdentityProtection.file,
+      );
+      tomSecretsWriteAdminRisk(
+        '${demoB.dir}/data',
+        warning.acknowledgement(by: 'operator', at: DateTime.utc(2026, 12)),
+      );
+      status = await statusB();
+      expect(risk(status)['needed'], isFalse);
+      expect(
+        (risk(status)['acknowledgement']! as Map)['by'],
+        'operator',
+      );
+
+      // Only `team` acknowledged: `ops` is a vault it did not name.
+      tomSecretsWriteAdminRisk(
+        '${demoB.dir}/data',
+        TomSecretsAdminRiskWarning(
+          host: 'srv',
+          vaults: ['team'],
+          protection: TomSecretsIdentityProtection.file,
+        ).acknowledgement(by: 'operator', at: DateTime.utc(2026, 12)),
+      );
+      status = await statusB();
+      expect(risk(status)['needed'], isTrue);
+      expect(risk(status)['reason'], 'vaults');
+    });
+
+    test('host.adminRisk: written into the server\'s record and audited; '
+        'a malformed one refused', () async {
+      final ack = TomSecretsAdminRiskWarning(
+        host: 'srv',
+        vaults: ['ops', 'team'],
+        protection: TomSecretsIdentityProtection.system,
+      ).acknowledgement(by: 'mbp', at: DateTime.utc(2026, 12, 28));
+      final answer = await adminA.request('host.adminRisk', {
+        'host': 'srv',
+        'adminRisk': ack,
+      });
+      expect(answer['changed'], isTrue);
+      final devices = (await adminA.request('pair.list'))['devices']! as List;
+      final record = devices.cast<Map<Object?, Object?>>().firstWhere(
+        (d) => d['device'] == 'srv',
+      );
+      expect(record['adminRisk'], ack);
+      final audit = await mbp.audit!.query(
+        from: DateTime.now().subtract(const Duration(hours: 1)),
+        to: DateTime.now().add(const Duration(hours: 1)),
+      );
+      expect(
+        audit.where((r) => r.outcome == 'admin_risk').single.refs,
+        ['host: srv', jsonEncode(ack)],
+      );
+      await expectLater(
+        adminA.request('host.adminRisk', {
+          'host': 'srv',
+          'adminRisk': {'acknowledged': false},
+        }),
+        _error('malformed', 'adminRisk'),
+      );
+      await expectLater(
+        adminB.request('host.adminRisk', {'host': 'x', 'adminRisk': ack}),
+        _error('unavailable', 'server_mode'),
+      );
+    });
   });
+}
+
+/// An identity store kept in memory, named as a platform's store is
+/// (`dpapi`, `keychain`, `tpm`, `system`).
+final class _MemoryIdentityStore implements TomSecretsIdentitySecretStore {
+  _MemoryIdentityStore(this.name);
+
+  static final Map<String, Uint8List> _secrets = {};
+
+  @override
+  final String name;
+
+  @override
+  Future<Map<String, Object?>> seal(Uint8List secret, File file) async {
+    _secrets[file.path] = Uint8List.fromList(secret);
+    return {'store': name};
+  }
+
+  @override
+  Future<Uint8List> open(Map<String, Object?> sealed, File file) async {
+    final secret = _secrets[file.path];
+    if (secret == null) {
+      throw const TomSecretsIdentityKeyUnavailable('not in memory');
+    }
+    return Uint8List.fromList(secret);
+  }
+
+  @override
+  Future<void> forget(Map<String, Object?> sealed, File file) async =>
+      _secrets.remove(file.path);
 }

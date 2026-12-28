@@ -368,8 +368,14 @@ void main() {
 
       // Nothing srv did changed a file of the repository but the key file,
       // which only mbp writes.
-      final after = repository()..remove(keyFileEntry());
-      expect(after, before..remove(keyFileEntry()));
+      // mbp writes srv's device record from its audit (how it protects its
+      // identity key, protocol.md 6.11) into the primary: an approver's
+      // write. srv itself writes nothing.
+      final primary = demoA.primaryPath.replaceAll(r'\', '/');
+      final after = repository()
+        ..remove(keyFileEntry())
+        ..remove(primary);
+      expect(after, before..remove(keyFileEntry())..remove(primary));
       expect(
         File('${demoA.dir}/${tomSecretsWaitingPath('srv')}').existsSync(),
         isFalse,

@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.121.0';
+const String tomSecretsServiceVersion = '0.122.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -112,18 +112,23 @@ Map<String, Object?> tomSecretsServiceVersions({
 /// server mode (protocol.md 6.11), derived from the service's identity key.
 const String tomSecretsServerContainerLabel = 'tsm-server-container-v1';
 
-/// Why server mode (protocol.md 6.11) cannot unlock: `identity_store` (the
-/// identity key is kept in a plain file), `host_keys` (the bootstrap's key
-/// file is not this host's `hosts/<host>.tsmx`).
+/// Why server mode (protocol.md 6.11) cannot unlock: `identity_store` (on
+/// `production`, the identity key protected only by the user's account: a
+/// plain file, Windows DPAPI in the user's scope), `host_keys` (the
+/// bootstrap's key file is not this host's `hosts/<host>.tsmx`), ...
 final class TomSecretsServerModeException implements Exception {
-  /// A refusal [reason] and [message].
-  const TomSecretsServerModeException(this.reason, this.message);
+  /// A refusal [reason] and [message], with the [fix] to name.
+  const TomSecretsServerModeException(this.reason, this.message, {this.fix});
 
   /// The reason.
   final String reason;
 
   /// What is wrong, for the operator.
   final String message;
+
+  /// What to do about it (`identity_store`: the install that protects the
+  /// key), or null.
+  final String? fix;
 
   @override
   String toString() => 'TomSecretsServerModeException($reason): $message';
@@ -198,6 +203,7 @@ final class TomSecretsServiceConfig {
     this.windowsSystem,
     this.inApp = false,
     this.serverModeIdentityFile = false,
+    this.adHocSigned,
     String? knownHostsFile,
     this.realmEngine = false,
     this.realmStartedAt,
@@ -296,6 +302,7 @@ final class TomSecretsServiceConfig {
     windowsSystem: windowsSystem,
     inApp: false,
     serverModeIdentityFile: serverModeIdentityFile,
+    adHocSigned: adHocSigned,
     knownHostsFile: knownHostsFile,
     realmEngine: true,
     realmStartedAt: startedAt,
@@ -470,6 +477,11 @@ final class TomSecretsServiceConfig {
   /// release refuses server mode with such a key, since the device settings
   /// container's key is derived from it.
   final bool serverModeIdentityFile;
+
+  /// Whether this macOS service is ad-hoc signed (its keychain item then
+  /// trusts a signature every build changes, protocol.md 6.11); null: read
+  /// from its executable's signature ([codeSigning]).
+  final bool? adHocSigned;
 
   /// Whether this service is a development build (`-Dtsm.development=true`,
   /// [tomSecretsDevelopmentBuild]): only then may the device setting
@@ -967,7 +979,105 @@ final class TomSecretsService
     if (securityProfile != TomSecretsSecurityProfile.production)
       for (final g in hardeningGaps) g.toJson(),
     ...?_serverHardening?.warnings,
+    // The identity key behind the user's account only: production refuses
+    // it, a development profile runs with this warning (protocol.md 6.11).
+    if (identityProtection.weak &&
+        !config.serverModeIdentityFile &&
+        securityProfile != TomSecretsSecurityProfile.production)
+      {
+        'kind': 'identity_store',
+        'message':
+            'the identity key is protected only by the user\'s account '
+            '(${_identityKey.keptIn}): a production server refuses this; '
+            '${_identityStoreFix()}',
+      },
+    if (adHocSigned)
+      {
+        'kind': 'identity_signature',
+        'message':
+            'the service is ad-hoc signed: an update asks for its keychain '
+            'item again, and a user who answers Allow hands the identity key '
+            'to the asking program, until the team-signed service is '
+            'installed',
+      },
   ];
+
+  /// How the identity key's secret is protected (`status.identity
+  /// .protection`, protocol.md 6.11).
+  TomSecretsIdentityProtection get identityProtection =>
+      TomSecretsIdentityProtection.fromKept(
+        _identityKey.keptIn,
+        rootKeepsFile: tomSecretsRootKeepsIdentityFile(),
+      );
+
+  bool? _adHocSigned;
+
+  /// Whether the identity key is in a macOS keychain item of an ad-hoc
+  /// signed service, whose signature every build changes.
+  bool get adHocSigned => _adHocSigned ??=
+      _identityKey.keptIn == 'keychain' &&
+      (config.adHocSigned ??
+          (TomSecretsCodeSigning.platform().signerOf(
+                Platform.resolvedExecutable,
+              ) ==
+              null));
+
+  /// The command that protects the identity key on this OS.
+  String _identityStoreFixCommand() => Platform.isWindows
+      ? 'tsm install --system --user <name>'
+      : Platform.isMacOS
+      ? 'security unlock-keychain'
+      : 'sudo tsm install --system';
+
+  /// What protects the identity key better on this OS, for the operator.
+  String _identityStoreFix() => Platform.isWindows
+      ? 'install the service as a Windows service: tsm install --system '
+            '--user <name> (elevated)'
+      : Platform.isMacOS
+      ? 'let the service keep it in the login keychain: unlock the keychain '
+            '(security unlock-keychain) and start the service again, which '
+            'moves the key there'
+      : 'install the service system-wide: sudo tsm install --system';
+
+  /// Refuses a production server whose identity key only the user's account
+  /// protects (a plain file, Windows DPAPI in the user's scope): any program
+  /// of the user reads or unseals it (protocol.md 6.11). Throws
+  /// [TomSecretsServerModeException] `identity_store`, naming the fix.
+  void _checkIdentityStore() {
+    if (!identityProtection.weak ||
+        config.serverModeIdentityFile ||
+        securityProfile != TomSecretsSecurityProfile.production) {
+      return;
+    }
+    log.info('identity_store_refused', {'kept': _identityKey.keptIn});
+    throw TomSecretsServerModeException(
+      'identity_store',
+      'a production server needs its identity key behind a boundary only '
+          'the installed service passes, not only the user\'s account '
+          '(${_identityKey.keptIn}): ${_identityStoreFix()}',
+      fix: _identityStoreFixCommand(),
+    );
+  }
+
+  /// `status.adminRisk` (server mode, protocol.md 6.11): the vaults served
+  /// and the protection level now, the acknowledgement the operator gave on
+  /// this machine, and whether one is due (`needed`, with its `reason`).
+  Map<String, Object?> get adminRiskStatus {
+    final ack = tomSecretsReadAdminRisk(config.bootstrap.dataDirectory);
+    final vaults = {for (final s in _vaults.status) s.name}.toList()..sort();
+    final raised = tomSecretsAdminRiskRaised(
+      ack,
+      vaults: vaults,
+      protection: identityProtection,
+    );
+    return {
+      'needed': raised != null,
+      'reason': ?raised,
+      'vaults': vaults,
+      'level': identityProtection.id,
+      'acknowledgement': ?ack,
+    };
+  }
 
   /// Each paired host's hardening warnings from its last server-mode
   /// unlock (its audit's `hardening` record), read lazily, dropped when its
@@ -1238,6 +1348,42 @@ final class TomSecretsService
     }
   }
 
+  /// A server's audit [entries] name how it protects its identity key
+  /// (`identity`) and the admin-breach warning its operator acknowledged
+  /// (`admin_risk`, protocol.md 6.11): the newest of each written into its
+  /// device record.
+  Future<void> _takeServerIdentityReports(
+    String host,
+    List<TomSecretsAuditEntry> entries,
+  ) async {
+    String? protection;
+    Map<String, Object?>? ack;
+    for (final e in entries) {
+      switch (e.record) {
+        case {'outcome': 'identity', 'refs': [final String level, ...]}:
+          protection = level;
+        case {'outcome': 'admin_risk', 'refs': [final String json]}:
+          try {
+            final decoded = jsonDecode(json);
+            if (decoded is Map) ack = decoded.cast<String, Object?>();
+          } on FormatException {
+            // Not one: ignored.
+          }
+      }
+    }
+    final primary = _vaults.primary;
+    if (primary == null || (protection == null && ack == null)) return;
+    final records = TomSecretsDeviceRecords(primary.file);
+    var changed = false;
+    if (protection != null) {
+      changed |= records.setIdentityProtection(host, protection, now: now);
+    }
+    if (ack != null && ack['acknowledged'] == true) {
+      changed |= records.setAdminRisk(host, ack, now: now);
+    }
+    if (changed) await savePrimary();
+  }
+
   /// The link address [address] (null: off) of the host [host] followed;
   /// whether it changed.
   bool _followLinkAddress(String host, String? address) {
@@ -1245,6 +1391,58 @@ final class TomSecretsService
     if (trust == null || !trust.setHostAddress(host, address)) return false;
     log.info('link_address_followed', {'host': host, 'address': ?address});
     return true;
+  }
+
+  /// This device's record names how its service protects its identity key
+  /// (protocol.md 6.11), which the app's admin-breach warning names when it
+  /// makes the device a server; whether the record changed. The app's own
+  /// service never says (a standalone service beside it does).
+  bool _recordIdentityProtection(KdbxFile primary) => config.inApp
+      ? false
+      : TomSecretsDeviceRecords(primary).setIdentityProtection(
+          _trust?.device ?? config.host,
+          identityProtection.id,
+          now: now,
+        );
+
+  /// Records [acknowledgement] of the admin-breach warning for the server
+  /// [host] (`host.adminRisk`, protocol.md 6.11) in its device record and
+  /// audits it; answers whether the record changed. Throws [StateError]
+  /// while locked or in server mode, [ArgumentError] for an
+  /// acknowledgement that is none.
+  Future<bool> recordAdminRisk(
+    String host,
+    Map<String, Object?> acknowledgement,
+  ) async {
+    final primary = _vaults.primary;
+    if (serverMode || primary == null) {
+      throw StateError('unlock the service on the primary first');
+    }
+    if (acknowledgement['acknowledged'] != true ||
+        TomSecretsIdentityProtection.of(
+              acknowledgement['level'] as String?,
+            ) ==
+            null ||
+        acknowledgement['vaults'] is! List ||
+        acknowledgement['by'] is! String) {
+      throw ArgumentError(
+        'adminRisk needs acknowledged: true, by, level and vaults',
+      );
+    }
+    final changed = TomSecretsDeviceRecords(
+      primary.file,
+    ).setAdminRisk(host, acknowledgement, now: now);
+    if (changed) await savePrimary();
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: ['host: $host', jsonEncode(acknowledgement)],
+        outcome: 'admin_risk',
+      ),
+    );
+    return changed;
   }
 
   /// This device's record names its service's identity key; whether the
@@ -3208,7 +3406,8 @@ final class TomSecretsService
               await _recordDeviceKeys(primary.file) |
               await _recordAddresses(primary.file) |
               _recordViaServer(primary.file) |
-              _recordLinkAddress(primary.file))) {
+              _recordLinkAddress(primary.file) |
+              _recordIdentityProtection(primary.file))) {
         await savePrimary();
       }
       // [D] The hosts this device approves for that moved their link since
@@ -3638,21 +3837,11 @@ final class TomSecretsService
 
   /// The device settings container's key in server mode: derived from the
   /// service's identity key, so it lies behind the identity key's boundary
-  /// (the macOS keychain item that trusts the service alone, DPAPI or the
-  /// TPM on Windows, the Linux system install's directory) and no master
-  /// password is needed. An identity key kept in a plain file (Linux without
-  /// the system install) refuses server mode.
+  /// (the macOS keychain item that trusts the service alone, the TPM or the
+  /// service account on Windows, the Linux system install's directory) and
+  /// no master password is needed. Whether a production server may use a
+  /// key only the user's account protects is [_checkIdentityStore]'s.
   String _serverContainerKey() {
-    if (_identityKey.keptIn == 'file' &&
-        !config.serverModeIdentityFile &&
-        !tomSecretsRootKeepsIdentityFile()) {
-      throw const TomSecretsServerModeException(
-        'identity_store',
-        'server mode needs the identity key behind the platform\'s boundary '
-            '(the macOS keychain, DPAPI or the TPM on Windows, the system '
-            'install on Linux: sudo tsm install --system)',
-      );
-    }
     final key = _identityKey.deriveKey(tomSecretsServerContainerLabel);
     try {
       return base64Url.encode(key);
@@ -3706,6 +3895,10 @@ final class TomSecretsService
       // before any store is, and once they are open, whether the key file
       // names a vault its profile may not serve.
       await _applyProfile();
+      // A production server serves nothing with its identity key behind the
+      // user's account only (a plain file, DPAPI per user); a development
+      // profile warns (protocol.md 6.11).
+      _checkIdentityStore();
       // A production server serves nothing without core dumps off and
       // attaching denied (tsm_vuln28); a development profile warns.
       final gaps = hardeningGaps;
@@ -3741,6 +3934,30 @@ final class TomSecretsService
           outcome: 'hardening',
         ),
       );
+      // How it protects its identity key, and the admin-breach warning its
+      // operator acknowledged on this machine (protocol.md 6.11): its
+      // approvers write both into its device record.
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: [identityProtection.id, if (adHocSigned) 'ad_hoc'],
+          outcome: 'identity',
+        ),
+      );
+      if (tomSecretsReadAdminRisk(config.bootstrap.dataDirectory)
+          case final ack?) {
+        auditAdd(
+          TomSecretsAuditRecord(
+            time: now,
+            host: config.host,
+            identity: const {'kind': 'service'},
+            refs: [jsonEncode(ack)],
+            outcome: 'admin_risk',
+          ),
+        );
+      }
       // [D] It writes no primary: its approvers learn where its approval
       // link listens (none: off) from its audit (protocol.md 9.8).
       auditAdd(
@@ -5651,6 +5868,9 @@ final class TomSecretsService
     // [D] The realm reported and, from the default realm's service, every
     // realm of the device (protocol.md 6.15).
     'realm': realmName,
+    // The device it runs as (its trust's name), which a server setup's
+    // admin-breach warning names (protocol.md 6.11).
+    'host': _trust?.device ?? config.host,
     if (_realmHost == null) 'realms': realmsReport(),
     // The protocol's letters (DP-14): (a) never relock, (b) on idle, (c) on
     // idle or at the screen lock (part-os-unlock).
@@ -5698,8 +5918,11 @@ final class TomSecretsService
     // The identity key the admins pinned (protocol.md 6.1).
     'identity': {
       'fingerprint': tomSecretsIdentityFingerprint(identityKey),
-      // Where its secret is kept: `keychain`, `dpapi`, `system`, `file`.
+      // Where its secret is kept: `keychain`, `dpapi`, `tpm`, `system`,
+      // `file`; how well that protects it (protocol.md 6.11).
       'kept': _identityKey.keptIn,
+      'protection': identityProtection.id,
+      if (adHocSigned) 'adHocSigned': true,
       'words': tomSecretsIdentityWords(identityKey),
       'since': _identityKey.created.toIso8601String(),
     },
@@ -5736,6 +5959,9 @@ final class TomSecretsService
     // Server mode (tsm_vuln28): the memory lock, swap, and on a development
     // profile the protections production requires.
     if (serverMode) 'hardeningWarnings': hardeningWarnings,
+    // What root or an administrator of this server reads, and whether its
+    // operator acknowledged it (protocol.md 6.11).
+    if (serverMode && !isLocked) 'adminRisk': adminRiskStatus,
     // The offline cache this start deleted when it applied the in-memory
     // default to settings stored before it (the app tells the user once).
     'offlineCacheRemoved': ?_offlineCacheRemoved?.toIso8601String(),
@@ -7022,6 +7248,7 @@ final class TomSecretsService
       await bootstrap.readAsString(),
       locator,
     );
+    _checkIdentityStore();
     final containerKey = _serverContainerKey();
     // Its key file must be there and open for it before anything changes.
     final read = await _vaults.readBesidePrimary(
@@ -11278,6 +11505,7 @@ final class TomSecretsService
         await writeTrust();
         _approverLinks?.refresh();
       }
+      await _takeServerIdentityReports(host, entries);
     }
     // A group member reports the new place of a moved key file (6.28).
     if (!taken.brokeNow && _groupOfServer(host) != null) {
@@ -16556,6 +16784,7 @@ final class _AdminSession {
           service.log.info('unlock_refused', {'reason': e.reason});
           connection.sendError(id, 'unavailable', e.message, {
             'reason': e.reason,
+            'fix': ?e.fix,
           });
           if (e.reason == 'hardening') {
             // The start fails (security.md, Process hardening): a
@@ -18309,6 +18538,39 @@ final class _AdminSession {
         } on TomSecretsSaveException catch (e) {
           connection.sendError(id, e.kind, e.message, {'reason': ?e.reason});
         }
+      // The admin-breach warning acknowledged for a server (protocol.md
+      // 6.11): written into its device record and audited.
+      case 'host.adminRisk':
+        final host = m['host'];
+        final ack = m['adminRisk'];
+        if (host is! String || ack is! Map) {
+          connection.sendError(
+            id,
+            'malformed',
+            'host.adminRisk names a host and its adminRisk',
+            {'reason': 'adminRisk'},
+          );
+          return;
+        }
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        try {
+          final changed = await service.recordAdminRisk(
+            host,
+            ack.cast<String, Object?>(),
+          );
+          connection.send({'op': 'ok', 'id': id, 'changed': changed});
+        } on ArgumentError catch (e) {
+          connection.sendError(id, 'malformed', '${e.message}', {
+            'reason': 'adminRisk',
+          });
+        } on StateError catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'server_mode',
+          });
+        }
       case 'host.serverMode':
         final host = m['host'];
         final names = m['vaults'];
@@ -18491,6 +18753,7 @@ final class _AdminSession {
           connection.sendError(id, 'denied', e.message, {
             'reason': 'server_mode',
             'serverMode': e.reason,
+            'fix': ?e.fix,
           });
           return;
         }

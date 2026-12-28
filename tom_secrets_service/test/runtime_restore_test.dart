@@ -70,12 +70,14 @@ void main() {
       1,
     );
     File(runtime.directory).deleteSync();
+    // The log line comes after the endpoints are bound: wait for it.
     await waitUntil(
-      () =>
-          FileSystemEntity.typeSync(runtime.adminSocket, followLinks: false) ==
-          FileSystemEntityType.unixDomainSock,
+      () => log.readAsStringSync().contains('runtime_restored'),
       'made again once it can be',
     );
-    expect(log.readAsStringSync(), contains('runtime_restored'));
+    expect(
+      FileSystemEntity.typeSync(runtime.adminSocket, followLinks: false),
+      FileSystemEntityType.unixDomainSock,
+    );
   });
 }

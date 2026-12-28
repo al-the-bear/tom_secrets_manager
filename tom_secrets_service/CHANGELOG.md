@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.122.0
+
+- **What root on a server reads (protocol.md 6.11):** a production server
+  whose identity key only the user's account protects refuses to unlock
+  (`identity_store`, now also Windows DPAPI in the user's scope, with
+  `fix`); a development profile runs with the warning `identity_store`;
+  an ad-hoc signed macOS service warns `identity_signature`.
+  `status.identity.protection` (`measured`, `system`, `tpm`, `signature`,
+  `user`, `file`), `status.host`, and in server mode `status.adminRisk`
+  (the acknowledgement of the admin-breach warning kept in
+  `admin-risk.json`, due again when the vaults grow or the level drops).
+  The server audits its level (`identity`) and acknowledgement
+  (`admin_risk`) at every unlock; its approvers write them into its device
+  record. `host.adminRisk` records an approver's acknowledgement. Every
+  desktop writes its own level into its record.
+
 ## 0.121.0
 
 - **The runtime directory by protocol.md 3.1's candidates**
