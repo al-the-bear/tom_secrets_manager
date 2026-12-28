@@ -1127,6 +1127,11 @@ One paired device.
 | `layout` | `TomSecretsServerLayout?` | A server: the layout its owner chose. |
 | `controlMovedFrom` | `String?` | A server whose control files moved: the old key file (the pointer), until the server reported the new place. |
 | `effectiveLayout` | `TomSecretsServerLayout?` | `layout`, else L0 for a server without a control location. |
+| `group` | `String?` | **[D]** A member of a server group (protocol.md 6.28): the group. |
+| `viaServer` | `List<String>?` | **[D]** The adopted repositories the device reaches through their tsm server; null when it never said. |
+| `linkAddress`, `linkAddressSeen` | `String?`, `DateTime?` | **[D]** Where its approval link listens, as the device last wrote it, and when (protocol.md 9.8). |
+| `adminRisk` | `Map<String, Object?>?` | **[D]** A server: the acknowledgement of the admin-breach warning, `{acknowledged, by, at, level, vaults}` (protocol.md 6.11; `tsm.admin-risk`). |
+| `identityProtection` | `String?` | **[D]** How its service protects its identity key (`measured`, `system`, `tpm`, `signature`, `user`, `file`), as it last reported it (`tsm.identity-protection`). |
 
 #### Methods
 
@@ -1173,6 +1178,9 @@ The device records of the primary vault `file`.
 | `revoke(device, at, {approval})` | `bool` | Marks `device` revoked at `at`, **[C]** with the approved device change; whether it had a record. |
 | `setDeviceKeys(device, {outerKey, approverKey, required now})` | `bool` | **[C]** Records `device`'s slot public key and approver public key; whether the record changed. |
 | `remove(device)` | `bool` | **[C]** Removes `device`'s record (a revoked device forgotten). |
+| `setAdminRisk(device, acknowledgement, {required now})` | `bool` | **[D]** Records the server `device`'s acknowledgement of the admin-breach warning when it differs; whether the record changed. |
+| `setIdentityProtection(device, protection, {required now})` | `bool` | **[D]** Records how `device`'s service protects its identity key when it changed; whether the record changed. |
+| `setLinkAddress(device, address, {required now})` | `bool` | **[D]** Records where `device`'s own approval link listens (null: off) when it changed or was never said. |
 | `primaryRekeyed(now)` | `bool` | The primary was re-keyed at `now`: the `heldPrimary` mark of every device moved into server mode before then is cleared. Whether a record changed. |
 
 ---

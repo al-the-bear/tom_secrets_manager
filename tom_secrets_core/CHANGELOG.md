@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.20
+
+- **[D]** A server's device record names its acknowledgement of the
+  admin-breach warning (`adminRisk`, `tsm.admin-risk`: `{acknowledged, by,
+  at, level, vaults}`) and every device's how its service protects its
+  identity key (`identityProtection`, `tsm.identity-protection`), written
+  with `setAdminRisk` and `setIdentityProtection` (protocol.md 6.11).
+
 ## 0.6.19
 
 - **[D]** A device record names where the device's approval link listens

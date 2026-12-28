@@ -131,4 +131,39 @@ void main() {
     expect(trust.host('legiondary01')!.linkKey.toJson(), linkKey.toJson());
     expect(trust.setHostAddress('nobody', '10.8.0.9:1'), isFalse);
   });
+
+  test('adminRisk and identityProtection: written once, through a save and '
+      'the wire, two entries joined', () async {
+    final v = DemoVault();
+    final records = TomSecretsDeviceRecords(v.file);
+    final ack = {
+      'acknowledged': true,
+      'by': 'mbp',
+      'at': '2026-12-05T10:00:00.000Z',
+      'level': 'system',
+      'vaults': ['ci'],
+    };
+    expect(records.setAdminRisk('build1', ack, now: now), isTrue);
+    expect(records.setAdminRisk('build1', {...ack}, now: now), isFalse);
+    expect(records.setIdentityProtection('build1', 'system', now: now), isTrue);
+    expect(
+      records.setIdentityProtection('build1', 'system', now: now),
+      isFalse,
+    );
+    final back = TomSecretsDeviceRecords(
+      await KdbxFormat().read(await v.file.save(), demoCredentials),
+    ).byDevice('build1')!;
+    expect(back.adminRisk, ack);
+    expect(back.identityProtection, 'system');
+    final again = TomSecretsDeviceRecord.fromJson(back.toJson());
+    expect(again.adminRisk, ack);
+    expect(again.identityProtection, 'system');
+    expect(TomSecretsDeviceRecords(v.file).byDevice('mbp'), isNull);
+    final later = {
+      ...ack,
+      'vaults': ['ci', 'deploy'],
+    };
+    expect(records.setAdminRisk('build1', later, now: now), isTrue);
+    expect(records.byDevice('build1')!.adminRisk, later);
+  });
 }

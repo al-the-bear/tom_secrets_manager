@@ -49,6 +49,8 @@ const _serverGroup = KdbxKey('tsm.server-group');
 const _viaServer = KdbxKey('tsm.via-server');
 const _linkAddress = KdbxKey('tsm.link-address');
 const _linkAddressSeen = KdbxKey('tsm.link-address-seen');
+const _adminRisk = KdbxKey('tsm.admin-risk');
+const _identityProtection = KdbxKey('tsm.identity-protection');
 
 /// What [TomSecretsDeviceRecord.copy] leaves as it is.
 const Object _keep = Object();
@@ -104,6 +106,8 @@ final class TomSecretsDeviceRecord {
     this.viaServer,
     this.linkAddress,
     this.linkAddressSeen,
+    this.adminRisk,
+    this.identityProtection,
   });
 
   /// The device's name.
@@ -230,6 +234,20 @@ final class TomSecretsDeviceRecord {
   /// said (the address given at the pairing holds).
   final DateTime? linkAddressSeen;
 
+  /// **[D]** For a server: the acknowledgement of the admin-breach warning
+  /// (protocol.md 6.11), `{acknowledged, by, at, level, vaults}`: who
+  /// acknowledged that root or an administrator of the machine reads the
+  /// vaults it serves, at which identity-key protection level, for which
+  /// vaults. Written by the approver that set the server up, or taken from
+  /// the server's own audit (`admin_risk`); null when nobody did.
+  final Map<String, Object?>? adminRisk;
+
+  /// **[D]** How the device's service protects its identity key
+  /// (`status.identity.protection`: `measured`, `system`, `tpm`,
+  /// `signature`, `user`, `file`), as it last reported it (a server
+  /// through its audit, `identity`); null when it never said.
+  final String? identityProtection;
+
   /// The layout that holds: [layout], else L0 for a server without a
   /// control location, else null.
   TomSecretsServerLayout? get effectiveLayout =>
@@ -260,6 +278,8 @@ final class TomSecretsDeviceRecord {
     Object? viaServer = _keep,
     Object? linkAddress = _keep,
     Object? linkAddressSeen = _keep,
+    Object? adminRisk = _keep,
+    Object? identityProtection = _keep,
     bool? serverMode,
     Object? heldPrimary = _keep,
     Object? compromised = _keep,
@@ -304,6 +324,8 @@ final class TomSecretsDeviceRecord {
       viaServer: pick(viaServer, this.viaServer),
       linkAddress: pick(linkAddress, this.linkAddress),
       linkAddressSeen: pick(linkAddressSeen, this.linkAddressSeen),
+      adminRisk: pick(adminRisk, this.adminRisk),
+      identityProtection: pick(identityProtection, this.identityProtection),
     );
   }
 
@@ -358,6 +380,8 @@ final class TomSecretsDeviceRecord {
     'linkAddress': ?linkAddress,
     if (linkAddressSeen != null)
       'linkAddressSeen': linkAddressSeen!.toUtc().toIso8601String(),
+    'adminRisk': ?adminRisk,
+    'identityProtection': ?identityProtection,
   };
 
   /// **[C]** The record of [json] as [toJson] writes it.
@@ -405,6 +429,8 @@ final class TomSecretsDeviceRecord {
       },
       linkAddress: json['linkAddress'] as String?,
       linkAddressSeen: time('linkAddressSeen'),
+      adminRisk: map('adminRisk'),
+      identityProtection: json['identityProtection'] as String?,
     );
   }
 }
@@ -506,6 +532,8 @@ final class TomSecretsDeviceRecords {
             ? r.linkAddress
             : joined.linkAddress,
         linkAddressSeen: r.linkAddressSeen ?? joined.linkAddressSeen,
+        adminRisk: r.adminRisk ?? joined.adminRisk,
+        identityProtection: r.identityProtection ?? joined.identityProtection,
       );
     }
     return joined;
@@ -590,6 +618,11 @@ final class TomSecretsDeviceRecords {
       );
       set(_linkAddress, record.linkAddress);
       set(_linkAddressSeen, time(record.linkAddressSeen));
+      set(
+        _adminRisk,
+        record.adminRisk == null ? null : jsonEncode(record.adminRisk),
+      );
+      set(_identityProtection, record.identityProtection);
     });
     target.history.clear();
   }
@@ -673,6 +706,49 @@ final class TomSecretsDeviceRecords {
     put(
       (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
         viaServer: sorted,
+      ),
+    );
+    return true;
+  }
+
+  /// **[D]** Records [acknowledgement] of the admin-breach warning
+  /// ([TomSecretsDeviceRecord.adminRisk]) for the server [device], when it
+  /// differs from the one held; a device without a record yet gets one,
+  /// paired at [now]. Whether the record changed.
+  bool setAdminRisk(
+    String device,
+    Map<String, Object?> acknowledgement, {
+    required DateTime now,
+  }) {
+    final record = byDevice(device);
+    if (record != null &&
+        jsonEncode(record.adminRisk) == jsonEncode(acknowledgement)) {
+      return false;
+    }
+    put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        adminRisk: acknowledgement,
+      ),
+    );
+    return true;
+  }
+
+  /// **[D]** Records how [device]'s service protects its identity key
+  /// ([TomSecretsDeviceRecord.identityProtection]) when it changed; a
+  /// device without a record yet gets one, paired at [now]. Whether the
+  /// record changed.
+  bool setIdentityProtection(
+    String device,
+    String protection, {
+    required DateTime now,
+  }) {
+    final record = byDevice(device);
+    if (record != null && record.identityProtection == protection) {
+      return false;
+    }
+    put(
+      (record ?? TomSecretsDeviceRecord(device: device, paired: now)).copy(
+        identityProtection: protection,
       ),
     );
     return true;
@@ -894,6 +970,8 @@ final class TomSecretsDeviceRecords {
       },
       linkAddress: text(_linkAddress),
       linkAddressSeen: time(_linkAddressSeen),
+      adminRisk: _json(text(_adminRisk)),
+      identityProtection: text(_identityProtection),
     );
   }
 
