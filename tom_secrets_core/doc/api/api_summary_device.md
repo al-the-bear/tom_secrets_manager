@@ -20,15 +20,21 @@
   - [TomSecretsDeviceContainer](#tomsecretsdevicecontainer)
   - [TomSecretsKeychainBundleStore](#tomsecretskeychainbundlestore)
   - [TomSecretsStagedSecretStore](#tomsecretsstagedsecretstore)
+  - [TomSecretsStateVersionException](#tomsecretsstateversionexception)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
 
 ## Overview
 
-The device module sets a machine up and keeps its local settings: the first run (the primary vault created or opened, its protection layers, the machine's settings, the keys in the device keychain, or everything taken from a pairing bundle) and the device settings container with its lock policies and the place its key is kept (OS keychain, primary vault or key file).
+The device module sets a machine up and keeps its local settings: the first run
+(the primary vault created or opened, its protection layers, the machine's
+settings, the keys in the device keychain, or everything taken from a pairing
+bundle) and the device settings container with its lock policies and the place
+its key is kept (OS keychain, primary vault or key file).
 
-Source files: `lib/src/first_run.dart`, `lib/src/github_primary_location.dart`, `lib/src/device_settings.dart`.
+Source files: `lib/src/first_run.dart`, `lib/src/github_primary_location.dart`,
+`lib/src/device_settings.dart`.
 
 ---
 
@@ -210,6 +216,7 @@ The first run of a machine, writing into `dataDirectory` and `keychain`.
 | `run(setup)` | `Future<TomSecretsFirstRunResult>` | Sets the machine up as `setup` says; see the library comment for the order. Throws `TomSecretsFirstRunException`; nothing is written to the keychain, the container or the bootstrap before the primary opened (or was written), and the bootstrap only when everything else succeeded. |
 | `runPaired(receipt, {masterPassword, settings, deviceKey})` | `Future<TomSecretsFirstRunResult>` | Sets the machine up from a pairing `receipt`: the bundle's primary opened with `masterPassword` and its keys and token from the bundle, `settings` and `deviceKey` as for `run`; then the keys of every further vault of the bundle and its tokens kept in the keychain, and this machine's trust material written into the device settings container with the giving device recorded: it approves for this machine, and this machine approves for it (its link key and address, the approval-token key the pairing derived). |
 | `runPairedServer(receipt, {containerKey, settings})` | `Future<TomSecretsFirstRunResult>` | Sets a server up in server mode from a server's pairing `receipt` (protocol.md 9.8), without a master password: the device settings container opened with `containerKey` (the identity key's derived key), holding `settings`, the trust material with the giving device recorded, the GitHub tokens (the container's server tokens) and the giver's versions; `bootstrap.yaml` naming the key file (`host_keys:`). |
+| `runEnrolled(bundle, {required device, required containerKey, settings})` | `Future<TomSecretsTrust>` | **[D]** Sets a machine up to join the server group of `bundle` by enrollment (protocol.md 6.27, E2 and E3), in server mode without a master password: fresh trust material for `device` (its own approver and slot keys), the bundle's approvers recorded as the only approvers it trusts, the bundle's read token for the control location kept as a server token, `settings` in the device settings container opened with `containerKey`; answers the trust material, whose keys the enrollment request names. |
 
 ---
 
@@ -305,7 +312,8 @@ The device settings container's key could not be had.
 
 ### TomSecretsDeviceSettings
 
-What the device settings hold. The keys of later parts (approver and approval-link keys, the audit-log key) are added by their parts.
+What the device settings hold. The keys of later parts (approver and
+approval-link keys, the audit-log key) are added by their parts.
 
 **Kind:** `final class`
 
@@ -466,13 +474,16 @@ callback says about the keychain the service will use.
 
 What a primary's place in a repository holds (the First run).
 
-**Kind:** `enum` · **Values:** `free` (reachable, nothing there: a new primary can be created), `vault` (a KDBX or `.tsmx` vault is there), `notAVault` (a file that is no vault)
+**Kind:** `enum` · **Values:** `free` (reachable, nothing there: a new primary
+can be created), `vault` (a KDBX or `.tsmx` vault is there), `notAVault` (a file
+that is no vault)
 
 ---
 
 ### TomSecretsGitHubPrimaryLocation
 
-The place a `github:` locator names, seen with a token (the First run's check and its new primary).
+The place a `github:` locator names, seen with a token (the First run's check
+and its new primary).
 
 **Kind:** `final class`
 
@@ -484,6 +495,23 @@ The place a `github:` locator names, seen with a token (the First run's check an
 | `inspect()` | `Future<TomSecretsGitHubLocationState>` | What the place holds; throws `TomSecretsFirstRunException` (`tokenRefused`, `repositoryNotFound`, `repositoryEmpty`, `unreachable`). |
 | `createPrimary(...)` | `Future<void>` | A new, empty primary there in one commit; `primaryExists` when the place is not free. |
 | `close()` | `void` | Ends the connections. |
+
+---
+
+### TomSecretsStateVersionException
+
+A state file written by a newer version than this code reads.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsStateVersionException(component, found, known, {service})` | const | `component`'s state is at `found`, this code reads up to `known`; `service`, when known, the service version that wrote it. |
+| `component` | `String` | The state component (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`). |
+| `found` | `int` | Its state version. |
+| `known` | `int` | The highest this code reads. |
+| `service` | `String?` | The service version that wrote it, when known. |
+| `message` | `String` | What to do, in words. |
 
 ---
 
@@ -500,6 +528,12 @@ The place a `github:` locator names, seen with a token (the First run's check an
 | `tomSecretsVersionsGroup` | `String` | The container's group of the highest version this device has seen of each vault (protocol.md 6.8). |
 | `tomSecretsServerTokensGroup` | `String` | The container's group of a server's GitHub tokens (server mode, protocol.md 6.11): `server-tokens`. |
 | `tomSecretsRevocationsGroup` | `String` | The container's group of the grant revocations this device has seen (protocol.md 7.3): kept, so a rolled-back vault cannot bring a revoked grant back. |
+| `tomSecretsStateGroup` | `String` | **[D]** The container's group holding its state versions (protocol.md 6.31): `{"stateVersion": {"container": n, "trust": n}}`, written with every save, read before anything else. |
+| `tomSecretsContainerStateVersion` | `int` | The device settings container's format (its `state` fragment). |
+| `tomSecretsTrustStateVersion` | `int` | The trust material's format (the container's `trust` fragment). |
+| `tomSecretsHostKeysStateVersion` | `int` | The server key file's format (`tsm-hostkeys-v1`, its `stateVersion`). |
+| `tomSecretsGroupKeysStateVersion` | `int` | The server group key file's format (`tsm-groupkeys-v1`, its `stateVersion`). |
+| `tomSecretsStoreHeadsStateVersion` | `int` | The store heads' format (`store-heads.json`, its `stateVersion`). |
 
 ### Functions
 
@@ -509,3 +543,6 @@ The place a `github:` locator names, seen with a token (the First run's check an
 | `tomSecretsLooksLikeVault` | `bool tomSecretsLooksLikeVault(String fileName, Uint8List bytes)` | Whether the file is a vault this product reads: KDBX by its signature, `.tsmx` by its outer header. |
 | `tomSecretsDefaultHost` | `String tomSecretsDefaultHost()` | The host name the service goes by when `bootstrap.yaml` names none: the machine's name up to its first dot, in lower case. |
 | `tomSecretsKeysDue` | `DateTime tomSecretsKeysDue(DateTime created, {int months = 24})` | The due date of keys created at `created`: `months` later, the day kept (the last of the month where that month is shorter). |
+| `tomSecretsReportedStateVersion` | `int tomSecretsReportedStateVersion(Map<String, Object?> versions, String component, {int fallback = 1})` | The state version `versions` (a member's or a service's reported `versions`, protocol.md 6.32) names for `component`: `state` as a map of components, or (an enrollment from before) one integer for all; `fallback` when it names none. |
+| `tomSecretsProtocolCompatible` | `bool tomSecretsProtocolCompatible(int ours, int theirs)` | Whether a member speaking protocol `theirs` works beside one speaking `ours`: a group tolerates versions n and n-1 (protocol.md 6.31). |
+| `tomSecretsSameVersions` | `bool tomSecretsSameVersions(Map<String, Object?> a, Map<String, Object?> b)` | Whether two reported `versions` (protocol.md 6.32) name the same service, protocol, features and state versions. |

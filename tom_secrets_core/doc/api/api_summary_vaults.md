@@ -17,6 +17,7 @@
   - [TomSecretsFileLocator](#tomsecretsfilelocator)
   - [TomSecretsGitHubLocator](#tomsecretsgithublocator)
   - [TomSecretsGitLocator](#tomsecretsgitlocator)
+  - [TomSecretsTsmLocator](#tomsecretstsmlocator)
   - [TomSecretsMetadataFields](#tomsecretsmetadatafields)
   - [TomSecretsVaultKind](#tomsecretsvaultkind)
   - [TomSecretsDevelopmentRelaxation](#tomsecretsdevelopmentrelaxation)
@@ -96,9 +97,25 @@
 
 ## Overview
 
-The vaults and resolution module covers what a vault is to the product and how a secret reference resolves: the shared configuration `tsm.config` with its dimensions and stores, vault locators (`file:`, `github:`, `git:`), the metadata entry `.tom-secrets`, the product's conventions on standard KDBX fields (flat key, entry type, attachments, passkey fields), new vaults keyed through Argon2id, stores indexed with their overlays, the resolver with its rank vectors and its explanation, TOTP codes in the three KDBX conventions, the password generator, the health report with its breach check, the maximum age of system secrets, auto-type's sequences and window matching, and the primary vault's list of further vaults.
+The vaults and resolution module covers what a vault is to the product and how a
+secret reference resolves: the shared configuration `tsm.config` with its
+dimensions and stores, vault locators (`file:`, `github:`, `git:`), the metadata
+entry `.tom-secrets`, the product's conventions on standard KDBX fields (flat
+key, entry type, attachments, passkey fields), new vaults keyed through
+Argon2id, stores indexed with their overlays, the resolver with its rank vectors
+and its explanation, TOTP codes in the three KDBX conventions, the password
+generator, the health report with its breach check, the maximum age of system
+secrets, auto-type's sequences and window matching, and the primary vault's list
+of further vaults.
 
-Source files: `lib/src/config.dart`, `lib/src/locator.dart`, `lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`, `lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`, `lib/src/password_generator.dart`, `lib/src/primary.dart`, `lib/src/url_match.dart`, `lib/src/ssh_key.dart`, `lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`, `lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`, `lib/src/kdf_policy.dart`, `lib/src/secret_age.dart`.
+Source files: `lib/src/config.dart`, `lib/src/locator.dart`,
+`lib/src/metadata.dart`, `lib/src/mapping.dart`, `lib/src/new_vault.dart`,
+`lib/src/store.dart`, `lib/src/resolution.dart`, `lib/src/totp.dart`,
+`lib/src/password_generator.dart`, `lib/src/primary.dart`,
+`lib/src/url_match.dart`, `lib/src/ssh_key.dart`,
+`lib/src/ssh_private_key.dart`, `lib/src/ssh_agent.dart`,
+`lib/src/bcrypt_pbkdf.dart`, `lib/src/health.dart`, `lib/src/auto_type.dart`,
+`lib/src/kdf_policy.dart`, `lib/src/secret_age.dart`.
 
 ---
 
@@ -294,7 +311,11 @@ One store of an environment: its name and where its file is.
 
 ### TomSecretsConfig
 
-The shared configuration. `dimensions` lists the dimensions in priority order. The built-in dimensions the list leaves out come first, in the default order `host`, `platform`, `env`, then the listed ones: a list that only sets `env`'s default or fallback keeps the default order, and a declared `region` ranks below the built-ins. Without a list the order is `host`, `platform`, `env`.
+The shared configuration. `dimensions` lists the dimensions in priority order.
+The built-in dimensions the list leaves out come first, in the default order
+`host`, `platform`, `env`, then the listed ones: a list that only sets `env`'s
+default or fallback keeps the default order, and a declared `region` ranks below
+the built-ins. Without a list the order is `host`, `platform`, `env`.
 
 **Kind:** `final class`
 
@@ -393,7 +414,8 @@ A KDBX file on this device.
 
 ### TomSecretsGitHubLocator
 
-A KDBX file in a private GitHub repository, read and written through the REST API.
+A KDBX file in a private GitHub repository, read and written through the REST
+API.
 
 **Kind:** `final class` · **Extends:** `TomSecretsVaultLocator`
 
@@ -423,7 +445,8 @@ A KDBX file in a private GitHub repository, read and written through the REST AP
 
 ### TomSecretsGitLocator
 
-A KDBX file on another git server over smart HTTP; recognised, not advertised in phase A.
+A KDBX file on another git server over smart HTTP; recognised, not advertised in
+phase A.
 
 **Kind:** `final class` · **Extends:** `TomSecretsVaultLocator`
 
@@ -440,6 +463,31 @@ A KDBX file on another git server over smart HTTP; recognised, not advertised in
 | `text` | `String` | The locator as written. |
 | `fileName` | `String` | The vault file's name (`fleet.kdbx`). |
 | `repositoryIdentity` | `String` | The identity of the repository the vault is in: its GitHub repository, or for a `file:` vault its folder. The outer layer's repository key belongs to it. |
+
+---
+
+### TomSecretsTsmLocator
+
+**[D]** A vault on a tsm server (protocol.md 6.16, 6.17): its blobs and write
+records kept by the server, read and written through the store API by a device
+listed for it.
+
+**Kind:** `final class` · **Extends:** `TomSecretsVaultLocator`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsTsmLocator({required address, required client, required realm, required path, tunnel, e2e, server})` | const | The vault `path` of `client`'s realm `realm` on the server at `address` (its origin); through a tunnel (`tunnel`) `address` is the relay and `server` the server's id; behind a third-party tunnel (`e2e`) `address` is the server's public address, reached end to end through `/v1/e2e` there. |
+| `TomSecretsTsmLocator.parse(text)` | factory | Reads `tsm:https://<host>[:<port>]/<client>/<realm>/<vault-path>`, `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<vault-path>` or `tsm:e2e+https://<host>[:<port>]/<client>/<realm>/<vault-path>`. |
+| `address` | `Uri` | The server's origin (`https://<host>[:<port>]`), or through a tunnel the relay's. |
+| `tunnel` | `bool` | Whether the server is reached through its tunnel at `address`. |
+| `e2e` | `bool` | Whether the server is behind a third-party tunnel at `address` and reached end to end through `/v1/e2e` there (R4). |
+| `server` | `String?` | Through a tunnel, the server's id (its identity key's fingerprint). |
+| `client` | `String` | The client's id. |
+| `realm` | `String` | The realm's id. |
+| `path` | `String` | The vault's path in the realm (`primary.kdbx`, `team/web.kdbx.tsmx`). |
+| `serverAddress` | `String` | The server's address as the store and the pins name it: the origin, `tunnel+https://<relay>/<server>`, or `e2e+https://<host>`. |
+| `withPath(path)` | `TomSecretsTsmLocator` | The same vault at another `path` of the realm. |
+| `text` / `fileName` / `repositoryIdentity` | `String` | As `TomSecretsVaultLocator`: `tsm:<serverAddress>/<client>/<realm>/<path>`, the path's last segment, and `tsm:<serverAddress>/<client>/<realm>` (the realm). |
 
 ---
 
@@ -486,7 +534,8 @@ What a vault is for.
 
 ### TomSecretsDevelopmentRelaxation
 
-A check a `development` vault relaxes for its secrets (protocol.md 7.1, 7.3), switched on or off per vault.
+A check a `development` vault relaxes for its secrets (protocol.md 7.1, 7.3),
+switched on or off per vault.
 
 **Kind:** `enum`
 
@@ -576,7 +625,8 @@ The content of a metadata entry.
 
 ### TomSecretsEntryFields
 
-The field names the product reserves (`tsm.` prefix) and the foreign conventions it reads.
+The field names the product reserves (`tsm.` prefix) and the foreign conventions
+it reads.
 
 **Kind:** `abstract final class`
 
@@ -637,7 +687,9 @@ What kind of secret an entry holds (`tsm.type`).
 
 ### TomSecretsFieldValue
 
-The value of one field of an entry: text (a string field, the TOTP code) or bytes (an attachment), held as a `TomProtectedValue` (masked, read through `withBytes`). `dispose` zeroes it.
+The value of one field of an entry: text (a string field, the TOTP code) or
+bytes (an attachment), held as a `TomProtectedValue` (masked, read through
+`withBytes`). `dispose` zeroes it.
 
 **Kind:** `final class`
 
@@ -728,7 +780,8 @@ A store: a KDBX file under its store name, with its metadata and index.
 
 ### TomSecretsResolveException
 
-A reference that does not resolve: `not_found`, `ambiguous`, `malformed` or `denied`, with the protocol's `details` (never a value).
+A reference that does not resolve: `not_found`, `ambiguous`, `malformed` or
+`denied`, with the protocol's `details` (never a value).
 
 **Kind:** `final class` · **Implements:** `Exception`
 
@@ -780,7 +833,9 @@ The machine a request is resolved for: its current value per dimension.
 
 ### TomSecretsRankedCandidate
 
-One kept candidate with its rank vector (one rank per dimension, in priority order: 2 bound to the request's value, 1 bound to `default` and kept by the fallback, 0 unbound).
+One kept candidate with its rank vector (one rank per dimension, in priority
+order: 2 bound to the request's value, 1 bound to `default` and kept by the
+fallback, 0 unbound).
 
 **Kind:** `final class`
 
@@ -817,7 +872,8 @@ A resolved reference: the winning entry and the field's value.
 
 ### TomSecretsExplainedCandidate
 
-One candidate of an explained request (step 1) and what step 2 did with it: kept with its rank vector, or dropped by one of its bindings.
+One candidate of an explained request (step 1) and what step 2 did with it: kept
+with its rank vector, or dropped by one of its bindings.
 
 **Kind:** `final class`
 
@@ -851,7 +907,9 @@ How an explained request ends (step 3).
 
 ### TomSecretsExplanation
 
-A request explained step by step (`TomSecretsResolver.explain`): the request's values, every candidate kept (best first) or dropped (in the order found), and the outcome with its winner or the tied candidates.
+A request explained step by step (`TomSecretsResolver.explain`): the request's
+values, every candidate kept (best first) or dropped (in the order found), and
+the outcome with its winner or the tied candidates.
 
 **Kind:** `final class`
 
@@ -988,7 +1046,9 @@ A TOTP secret with its parameters.
 
 ### TomSecretsTotpMigration
 
-Google Authenticator's export (`otpauth-migration://offline?data=…`): a protobuf `MigrationPayload` of accounts. Only its TOTP accounts are read; counter-based (HOTP) ones and MD5 are counted in `skipped`.
+Google Authenticator's export (`otpauth-migration://offline?data=…`): a protobuf
+`MigrationPayload` of accounts. Only its TOTP accounts are read; counter-based
+(HOTP) ones and MD5 are counted in `skipped`.
 
 **Kind:** `final class`
 
@@ -1033,7 +1093,9 @@ How closely an entry matches: `exactHost` before `domain`.
 
 ### TomSecretsSiteUrl
 
-A web URL as matching reads it: `http` or `https`, the host lower-case with non-ASCII labels as punycode, the port (null when the scheme's default) and the path (`/` at least); a text without a scheme is read as `https`.
+A web URL as matching reads it: `http` or `https`, the host lower-case with
+non-ASCII labels as punycode, the port (null when the scheme's default) and the
+path (`/` at least); a text without a scheme is read as `https`.
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -1046,13 +1108,16 @@ A web URL as matching reads it: `http` or `https`, the host lower-case with non-
 
 ### TomSecretsLoginMatch
 
-A login entry matching a page: `entry` (`TomSecretsIndexedEntry`), `matchedUrl` (the entry URL that matched, as written), `level`, and `title`, `userName`, `hasTotp`, `lastUsed` (its last access, else its last change).
+A login entry matching a page: `entry` (`TomSecretsIndexedEntry`), `matchedUrl`
+(the entry URL that matched, as written), `level`, and `title`, `userName`,
+`hasTotp`, `lastUsed` (its last access, else its last change).
 
 ---
 
 ### TomSecretsSshKeyFormat
 
-How a private key file is written: `openssh` (`openssh-key-v1`), `pkcs1` (`RSA PRIVATE KEY`), `sec1` (`EC PRIVATE KEY`), `pkcs8`, `pkcs8Encrypted`, `dsa`.
+How a private key file is written: `openssh` (`openssh-key-v1`), `pkcs1` (`RSA
+PRIVATE KEY`), `sec1` (`EC PRIVATE KEY`), `pkcs8`, `pkcs8Encrypted`, `dsa`.
 
 ---
 
@@ -1076,13 +1141,15 @@ What a private key file says about its key, read without its passphrase.
 
 ### TomSecretsSshKeyAlgorithm
 
-The algorithm of a generated key (DP-179): `ed25519` (the default) or `rsa` (4096 bits, for a tool that needs RSA).
+The algorithm of a generated key (DP-179): `ed25519` (the default) or `rsa`
+(4096 bits, for a tool that needs RSA).
 
 ---
 
 ### TomSecretsGeneratedSshKey
 
-A generated key: `privateKey` (the OpenSSH private key file, without a passphrase: the vault protects it) and `info`.
+A generated key: `privateKey` (the OpenSSH private key file, without a
+passphrase: the vault protects it) and `info`.
 
 ---
 
@@ -1127,13 +1194,16 @@ A certificate refused as unreadable: `message`.
 
 ### TomSecretsCertificateAlgorithm
 
-The key a certificate is generated with (DP-179): `ecdsaP384` (the default) or `rsa` (4096 bits, for a tool that needs RSA).
+The key a certificate is generated with (DP-179): `ecdsaP384` (the default) or
+`rsa` (4096 bits, for a tool that needs RSA).
 
 ---
 
 ### TomSecretsGeneratedCertificate
 
-A generated certificate: `certificatePem` (self-signed), `privateKeyPem` (unencrypted: the vault protects it), `csrPem` (a PKCS#10 request for a CA) and `info`.
+A generated certificate: `certificatePem` (self-signed), `privateKeyPem`
+(unencrypted: the vault protects it), `csrPem` (a PKCS#10 request for a CA) and
+`info`.
 
 ---
 
@@ -1145,7 +1215,9 @@ A PGP key refused as unreadable: `message`.
 
 ### TomSecretsPgpKeyInfo
 
-**[C]** What an OpenPGP key says (part-structure, DP-179), read from its packets as GnuPG reads it (signatures are not verified: the information describes the key, it vouches for nothing).
+**[C]** What an OpenPGP key says (part-structure, DP-179), read from its packets
+as GnuPG reads it (signatures are not verified: the information describes the
+key, it vouches for nothing).
 
 **Kind:** `final class`
 
@@ -1171,19 +1243,26 @@ A PGP key refused as unreadable: `message`.
 
 ### TomSecretsPgpKeyAlgorithm
 
-The key a PGP key is generated with (DP-179): `ecdsaP384` (with an ECDH subkey, the default) or `rsa` (4096 bits).
+The key a PGP key is generated with (DP-179): `ecdsaP384` (with an ECDH subkey,
+the default) or `rsa` (4096 bits).
 
 ---
 
 ### TomSecretsGeneratedPgpKey
 
-A generated PGP key: `privateArmored` (locked with `passphrase`), `publicArmored`, the generated `passphrase` and `info`.
+A generated PGP key: `privateArmored` (locked with `passphrase`),
+`publicArmored`, the generated `passphrase` and `info`.
 
 ---
 
 ### TomSecretsKeeAgentSettings
 
-KeePassXC's (and KeeAgent's) per-entry SSH agent settings, the `KeeAgent.settings` attachment: `allowUseOfSshKey`, `addAtDatabaseOpen`, `removeAtDatabaseClose`, `useConfirmConstraintWhenAdding`, `useLifetimeConstraintWhenAdding`, `lifetimeConstraintDuration`, `selectedType` (`attachment` or `file`), `attachmentName`, `saveAttachmentToTempFile`, `fileName`.
+KeePassXC's (and KeeAgent's) per-entry SSH agent settings, the
+`KeeAgent.settings` attachment: `allowUseOfSshKey`, `addAtDatabaseOpen`,
+`removeAtDatabaseClose`, `useConfirmConstraintWhenAdding`,
+`useLifetimeConstraintWhenAdding`, `lifetimeConstraintDuration`, `selectedType`
+(`attachment` or `file`), `attachmentName`, `saveAttachmentToTempFile`,
+`fileName`.
 
 | Member | Return Type | Description |
 | --- | --- | --- |
@@ -1196,7 +1275,11 @@ KeePassXC's (and KeeAgent's) per-entry SSH agent settings, the `KeeAgent.setting
 
 ### TomSecretsSshAgentServing
 
-Whether the ssh-agent serves an entry's key: `served`, `notSshKey`, `noKey`, `notAllowed` (KeeAgent's "allow" off), `notAdded` (KeeAgent's "add when the vault opens" off), `keyFileOutside` (the key is a file outside the vault), `unsupported` (DSA, security keys), `passphraseMissing` (an encrypted key without a `Password`).
+Whether the ssh-agent serves an entry's key: `served`, `notSshKey`, `noKey`,
+`notAllowed` (KeeAgent's "allow" off), `notAdded` (KeeAgent's "add when the
+vault opens" off), `keyFileOutside` (the key is a file outside the vault),
+`unsupported` (DSA, security keys), `passphraseMissing` (an encrypted key
+without a `Password`).
 
 ---
 
@@ -1217,13 +1300,22 @@ A decoded private key as the agent signs with it.
 
 ### TomSecretsSshKeyException
 
-A key file that cannot be used: `problem` (`TomSecretsSshKeyProblem`: `malformed`, `passphraseNeeded`, `wrongPassphrase`, `unsupported`) and `detail` (the type, cipher or OID; never key material).
+A key file that cannot be used: `problem` (`TomSecretsSshKeyProblem`:
+`malformed`, `passphraseNeeded`, `wrongPassphrase`, `unsupported`) and `detail`
+(the type, cipher or OID; never key material).
 
 ---
 
 ### TomSecretsSshAgentConnection
 
-One connection of the SSH agent protocol (draft-miller-ssh-agent) over a `TomSecretsSshAgentBackend` (`identities(bindings)`, `sign(request)`): `REQUEST_IDENTITIES`, `SIGN_REQUEST`, `session-bind@openssh.com` (the host key's signature of the session id checked; no binding after one for authentication; at most 16); everything else `FAILURE`. A user authentication on a bound connection must name the last binding's session (and, host-bound, its host key). `TomSecretsSshAgentFramer` splits a byte stream into messages (at most 256 KiB) and frames answers.
+One connection of the SSH agent protocol (draft-miller-ssh-agent) over a
+`TomSecretsSshAgentBackend` (`identities(bindings)`, `sign(request)`):
+`REQUEST_IDENTITIES`, `SIGN_REQUEST`, `session-bind@openssh.com` (the host key's
+signature of the session id checked; no binding after one for authentication; at
+most 16); everything else `FAILURE`. A user authentication on a bound connection
+must name the last binding's session (and, host-bound, its host key).
+`TomSecretsSshAgentFramer` splits a byte stream into messages (at most 256 KiB)
+and frames answers.
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -1231,9 +1323,13 @@ One connection of the SSH agent protocol (draft-miller-ssh-agent) over a `TomSec
 | `bindings` | `List<TomSecretsSshBinding>` | The connection's `session-bind`s: `hostKey`, `sessionId`, `forwarded`, `hostKeyFingerprint` |
 | `backend` | `TomSecretsSshAgentBackend` | The backend |
 
-`TomSecretsSshAgentIdentity(publicKeyBlob, comment)` is a key the agent offers: its public key in SSH's wire form and its comment (shown by `ssh-add -l`).
+`TomSecretsSshAgentIdentity(publicKeyBlob, comment)` is a key the agent offers:
+its public key in SSH's wire form and its comment (shown by `ssh-add -l`).
 
-`TomSecretsSshSignRequest` carries `publicKeyBlob`, `data`, `flags`, `bindings`, `purpose` (`TomSecretsSshSignPurpose`: `userAuth`, `sshSig`, `other`), `namespace` (an `SSHSIG`'s), `destination` (the last binding), `forwarded` (an earlier binding was) and `keyFingerprint`.
+`TomSecretsSshSignRequest` carries `publicKeyBlob`, `data`, `flags`, `bindings`,
+`purpose` (`TomSecretsSshSignPurpose`: `userAuth`, `sshSig`, `other`),
+`namespace` (an `SSHSIG`'s), `destination` (the last binding), `forwarded` (an
+earlier binding was) and `keyFingerprint`.
 
 ---
 
@@ -1259,7 +1355,8 @@ The agent protocol's message numbers.
 
 ### TomSecretsSshGrantSecret
 
-An agent grant's `secret` (protocol.md 7.6): `ssh-key [host <fingerprint>[,…]] [forward] <target>`.
+An agent grant's `secret` (protocol.md 7.6): `ssh-key [host <fingerprint>[,…]]
+[forward] <target>`.
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -1364,6 +1461,10 @@ The fields of a vault entry.
 | `nextOuterKey` | `KdbxKey` | **[C]** The next repository key (base64) of a guided rotation. |
 | `nextKeyFile` | `KdbxKey` | **[C]** The attachment holding the next key file of a guided rotation. |
 | `previousOuterKey` | `KdbxKey` | **[C]** The repository key (base64) the vault's file keeps a second slot for after a guided rotation's switch, until its finish. |
+| `serverIdentity` | `KdbxKey` | **[D]** A `tsm:` vault's server identity key (base64), `tsm.server-identity`: the key the user's devices pin for its server (protocol.md 6.1, 6.17). |
+| `realmDevice` | `KdbxKey` | **[D]** The device name a `tsm:` vault's realm key is listed under (`tsm.realm-device`). |
+| `realmKey` | `KdbxKey` | **[D]** The realm key of a `tsm:` vault (`tsm.realm-key`, base64 of its two 32-byte seeds, Ed25519 then ML-DSA-65): the approver key the user's devices authenticate to the realm with, listed in the vault's device list. |
+| `mirror` | `KdbxKey` | **[D]** A `tsm:` vault's mirror (`tsm.mirror`): a `github:` locator the device that writes a version to the server also pushes it to, for disaster recovery and a read-only fallback while the server is down (protocol.md 6.17). |
 
 ---
 
@@ -1398,12 +1499,16 @@ What the primary keeps about one further vault.
 | `hasNext` | `bool` | **[C]** Whether a guided rotation prepared next keys for it. |
 | `writtenOuterKeys` | `String?` | **[C]** The repository keys its file is written with: `outerKey`, and `previousOuterKey` during a migration period (`,`-separated, the newest first). |
 | `credentials` | `Credentials` | The credentials that open the vault (`Credentials.composite` takes the key file's bytes and derives the key itself). |
+| `serverIdentity` | `String?` | **[D]** A `tsm:` vault's server identity key (base64), or null. |
+| `realmDevice` | `String?` | **[D]** The device name its realm key is listed under, or null. |
+| `realmKey` | `String?` | **[D]** Its realm key's seeds (base64, 64 bytes), or null. |
+| `mirror` | `String?` | **[D]** A `tsm:` vault's mirror (a `github:` locator), or null. |
 
 #### Methods
 
 | Method | Return Type | Description |
 | --- | --- | --- |
-| `copyWith({githubToken, githubTokenExpires, password, keyFile, removeKeyFile, outerKey, nextPassword, nextKeyFile, nextOuterKey, clearNext, previousOuterKey, clearPrevious, expires})` | `TomSecretsVaultKeys` | **[C]** The same keys with the changes given; `clearNext` drops the next keys, `clearPrevious` the previous repository key. |
+| `copyWith({githubToken, githubTokenExpires, removeGitHubToken, password, keyFile, removeKeyFile, outerKey, nextPassword, nextKeyFile, nextOuterKey, clearNext, previousOuterKey, clearPrevious, expires, locator, serverIdentity, realmDevice, realmKey, mirror, removeMirror})` | `TomSecretsVaultKeys` | **[C]** The same keys with the changes given; `clearNext` drops the next keys, `clearPrevious` the previous repository key, `removeGitHubToken` the token, **[D]** `removeMirror` the mirror. |
 
 ---
 
@@ -1443,7 +1548,10 @@ A primary vault's further vaults.
 
 ### TomSecretsPrimaryNextKeys
 
-**[C]** The primary vault's own keys during a guided rotation: the new key file and repository key every device takes into its keychain before the switch, and after the switch the old repository key its file keeps a slot for until the finish; the entry `primary` of `.tom-secrets/next-keys`.
+**[C]** The primary vault's own keys during a guided rotation: the new key file
+and repository key every device takes into its keychain before the switch, and
+after the switch the old repository key its file keeps a slot for until the
+finish; the entry `primary` of `.tom-secrets/next-keys`.
 
 **Kind:** `final class`
 
@@ -1615,7 +1723,9 @@ The health report: its findings by issue, then by store and title.
 
 ### TomSecretsBreachCheck
 
-The breach check over the Have I Been Pwned range API: only a password's five-character SHA-1 prefix leaves the device, with `Add-Padding: true`; counts cached per hash in memory.
+The breach check over the Have I Been Pwned range API: only a password's
+five-character SHA-1 prefix leaves the device, with `Add-Padding: true`; counts
+cached per hash in memory.
 
 **Kind:** `final class`
 
@@ -1724,7 +1834,8 @@ One step of a parsed auto-type sequence.
 
 **Kind:** `sealed class`
 
-Subclasses: `TomSecretsAutoTypeText`, `TomSecretsAutoTypeKeyPress`, `TomSecretsAutoTypeDelay`, `TomSecretsAutoTypeKeyDelay`.
+Subclasses: `TomSecretsAutoTypeText`, `TomSecretsAutoTypeKeyPress`,
+`TomSecretsAutoTypeDelay`, `TomSecretsAutoTypeKeyDelay`.
 
 ---
 
@@ -1836,7 +1947,9 @@ An entry auto-type may type into a window, and why.
 
 ### TomSecretsKdf
 
-The key derivation a KDBX file's header names, read before the key is derived (`tomSecretsKdfOf`); checked against the floor and the ceiling every vault open holds (`tomSecretsReadVault`).
+The key derivation a KDBX file's header names, read before the key is derived
+(`tomSecretsKdfOf`); checked against the floor and the ceiling every vault open
+holds (`tomSecretsReadVault`).
 
 **Kind:** `final class`
 
@@ -1860,7 +1973,11 @@ The key derivation a KDBX file's header names, read before the key is derived (`
 
 ### TomSecretsSecretAge
 
-One entry's age against its maximum (configuration.md, The maximum age of system secrets): every entry of a `system` vault has one, its own `tsm.maxAgeDays`, else the vault's, else 365 days; a device's `secretMaxAgeDays` only shortens it. The age counts from the last change of the entry's secret material (`tomSecretsSecretChanged`).
+One entry's age against its maximum (configuration.md, The maximum age of system
+secrets): every entry of a `system` vault has one, its own `tsm.maxAgeDays`,
+else the vault's, else 365 days; a device's `secretMaxAgeDays` only shortens it.
+The age counts from the last change of the entry's secret material
+(`tomSecretsSecretChanged`).
 
 **Kind:** `final class`
 

@@ -13,7 +13,8 @@
   - [TomSecretsGrantStore](#tomsecretsgrantstore)
   - [TomSecretsGrantsGroup](#tomsecretsgrantsgroup)
   - [TomSecretsLinkException](#tomsecretslinkexception)
-  - [The link's keys, handshake and channels](#the-links-keys-handshake-and-channels)
+  - [The link's keys, handshake and
+    channels](#the-links-keys-handshake-and-channels)
   - [TomSecretsLinkSession](#tomsecretslinksession)
   - [TomSecretsAdminLink](#tomsecretsadminlink)
   - [TomSecretsPairingCode](#tomsecretspairingcode)
@@ -79,15 +80,59 @@
   - [TomSecretsHostApprover](#tomsecretshostapprover)
   - [TomSecretsHostKeys](#tomsecretshostkeys)
   - [TomSecretsHostKeysException](#tomsecretshostkeysexception)
+  - [TomSecretsServerRealm](#tomsecretsserverrealm)
+  - [TomSecretsServerRealms](#tomsecretsserverrealms)
+  - [TomSecretsServerGroup](#tomsecretsservergroup)
+  - [TomSecretsServerGroups](#tomsecretsservergroups)
+  - [TomSecretsEnrollTokenKeys](#tomsecretsenrolltokenkeys)
+  - [TomSecretsGroupMember](#tomsecretsgroupmember)
+  - [TomSecretsGroupMemberToken](#tomsecretsgroupmembertoken)
+  - [TomSecretsEnrollTokenRecord](#tomsecretsenrolltokenrecord)
+  - [TomSecretsEnrollToken](#tomsecretsenrolltoken)
+  - [TomSecretsEnrollRequest](#tomsecretsenrollrequest)
+  - [TomSecretsEnrollmentBundle](#tomsecretsenrollmentbundle)
+  - [TomSecretsEnrollmentException](#tomsecretsenrollmentexception)
+  - [TomSecretsPlatformProofKind](#tomsecretsplatformproofkind)
+  - [TomSecretsEnrollRule](#tomsecretsenrollrule)
+  - [TomSecretsEnrollPolicy](#tomsecretsenrollpolicy)
+  - [TomSecretsPlatformProofs](#tomsecretsplatformproofs)
+  - [TomSecretsSyncDestination](#tomsecretssyncdestination)
+  - [TomSecretsSyncTarget](#tomsecretssynctarget)
+  - [TomSecretsSyncItem](#tomsecretssyncitem)
+  - [TomSecretsSyncRefusal](#tomsecretssyncrefusal)
+  - [TomSecretsSyncPlan](#tomsecretssyncplan)
+  - [TomSecretsStoreSubscription](#tomsecretsstoresubscription)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
 
 ## Overview
 
-The sharing module holds everything one device of the user's fleet needs to trust another: a device's trust material (approver, link and audit-log keys, the approvers and hosts it recorded) with key rotation; signed objects (grants, revocations, approval records, key-change statements) signed with Ed25519 and ML-DSA-65; the grants group of the primary vault; the approval code and its single-use token; the approval link (Noise KK with ML-KEM-768 paired to every Diffie-Hellman, ChaCha20-Poly1305 transport); pairing by a short code through SPAKE2 (RFC 9382) with an ML-KEM-768 exchange inside; the device records of the primary vault; and, for sharing with people (phase C), the member keys: hybrid `age` v1.3 identities and recipients (`age1pq1…`, X25519 + ML-KEM-768), other people's classical recipients for exports, the published key file, and the `member-key` and `member` entries of the primary vault's `tsm.sharing` group; the `age` v1 file format (hybrid and classical recipients, a passphrase, armour); shared vaults with their recipients file; the rotation records of the guided rotation with a migration period; and single-entry exports (shares) with the inbox folders that carry them.
+The sharing module holds everything one device of the user's fleet needs to
+trust another: a device's trust material (approver, link and audit-log keys, the
+approvers and hosts it recorded) with key rotation; signed objects (grants,
+revocations, approval records, key-change statements) signed with Ed25519 and
+ML-DSA-65; the grants group of the primary vault; the approval code and its
+single-use token; the approval link (Noise KK with ML-KEM-768 paired to every
+Diffie-Hellman, ChaCha20-Poly1305 transport); pairing by a short code through
+SPAKE2 (RFC 9382) with an ML-KEM-768 exchange inside; the device records of the
+primary vault; and, for sharing with people (phase C), the member keys: hybrid
+`age` v1.3 identities and recipients (`age1pq1…`, X25519 + ML-KEM-768), other
+people's classical recipients for exports, the published key file, and the
+`member-key` and `member` entries of the primary vault's `tsm.sharing` group;
+the `age` v1 file format (hybrid and classical recipients, a passphrase,
+armour); shared vaults with their recipients file; the rotation records of the
+guided rotation with a migration period; and single-entry exports (shares) with
+the inbox folders that carry them.
 
-Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`, `lib/src/grants.dart`, `lib/src/approval_code.dart`, `lib/src/approval_link.dart`, `lib/src/admin_link.dart`, `lib/src/waiting_requests.dart`, `lib/src/host_keys.dart`, `lib/src/pairing.dart`, `lib/src/pairing_setup.dart`, `lib/src/pairing_words.dart`, `lib/src/device_records.dart`, `lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`, `lib/src/rotation.dart`.
+Source files: `lib/src/trust.dart`, `lib/src/signed_objects.dart`,
+`lib/src/grants.dart`, `lib/src/approval_code.dart`,
+`lib/src/approval_link.dart`, `lib/src/admin_link.dart`,
+`lib/src/waiting_requests.dart`, `lib/src/host_keys.dart`,
+`lib/src/pairing.dart`, `lib/src/pairing_setup.dart`,
+`lib/src/pairing_words.dart`, `lib/src/device_records.dart`,
+`lib/src/member_keys.dart`, `lib/src/age.dart`, `lib/src/shared_vault.dart`,
+`lib/src/rotation.dart`.
 
 ---
 
@@ -256,6 +301,8 @@ A device's trust material.
 | `clientTokens` | `Map<String, TomSecretsClientTokenRecord>` | The client tokens of this host's `exe-token` grants (token id → record): only the token's hash, never the token. |
 | `linkKeyPending` | `List<TomSecretsRecordedHost>` | The hosts the current link key has not reached yet while the previous one is in use. |
 | `realm` | `String?` | **[D]** The uid of the realm this trust material is of (protocol.md 6.15), or null for a legacy realm: recorded once (from the primary's `tsm.realm` at its first unlock, or from the pairing or enrollment that set the device up) and authoritative from then on. |
+| `nextPins` | `Map<String, String>` | **[D]** The next version approved ahead for a pinned grant of this host (grant id → pinned state, or an image digest for a pod's grant; protocol.md 7.3, `grants.prepare`): its first request records it as the grant's pin, and the entry goes. |
+| `confidential` | `String?` | **[D]** The confidential VM platform whose release gives this server its slot secret (security.md, M2), or null; while set the slot secret is held in memory only, never written with the trust material. |
 
 #### Methods
 
@@ -280,13 +327,18 @@ A device's trust material.
 | `grantKeys()` | `Future<List<TomSecretsApproverPublicKey>>` | The approver keys a grant on this host may be signed by: every recorded approver's, and this device's own (the attached app approves through this service, which signs). |
 | `approver(device)` | `TomSecretsRecordedApprover?` | The recorded approver of `device`, or null. |
 | `host(host)` | `TomSecretsRecordedHost?` | The recorded host `host`, or null. |
+| `enterConfidential(platform, {forget})` | `void` | **[D]** Enters the confidential mode of `platform`: the slot secret is left out of what is written (an approver holds it in escrow), and dropped from memory too when `forget` (default true). The caller writes the trust back. |
+| `leaveConfidential(secret, now)` | `void` | **[D]** Leaves the confidential mode with `secret` (the escrowed slot secret given back), kept at rest again. |
+| `setHostAddress(host, address)` | `bool` | **[D]** Sets the link address of the recorded host `host` to `address` (null: its link is off), as the host reported it after the pairing; its link keys stay those pinned at the pairing. Whether it changed. |
 | `toJson()` | `Map<String, Object?>` | The stored JSON. |
 
 ---
 
 ### TomSecretsClientTokenRecord
 
-What a host keeps of a client token: its `hash`, when it was `created`, and the identity of the client that first and last brought it in `hello.clientToken` (so access can later be narrowed to it).
+What a host keeps of a client token: its `hash`, when it was `created`, and the
+identity of the client that first and last brought it in `hello.clientToken` (so
+access can later be narrowed to it).
 
 **Kind:** `final class`
 
@@ -347,7 +399,9 @@ The kind of a signed object in the grants group.
 
 ### TomSecretsGrantStore
 
-Where the signed objects of a host's allow list are kept: the primary's `tsm.grants/<host>` (`TomSecretsGrantsGroup`) or a server's key file (`TomSecretsHostKeysGrants`).
+Where the signed objects of a host's allow list are kept: the primary's
+`tsm.grants/<host>` (`TomSecretsGrantsGroup`) or a server's key file
+(`TomSecretsHostKeysGrants`).
 
 **Kind:** `abstract interface class`
 
@@ -386,6 +440,7 @@ The grants group of a primary vault `file`.
 | `write(host, kind, object)` | `void` | Writes `object` (of `kind`, signed) into `host`'s subgroup, replacing an entry for the same object. |
 | `setLastUsed(host, grantId, time)` | `bool` | Sets the unsigned `lastUsed` of the grant `grantId` in `host`'s subgroup; whether the grant was there. |
 | `remove(host, kind, o)` | `bool` | Removes `kind`'s entry of `title` (as `read` names it) from `host`'s subgroup; whether one was there. |
+| `forgetSignedBy(device)` | `int` | **[D]** Removes the grants and approval records `device` signed, of every host (after it was paired again with a new approver key); revocations and key-change statements stay. How many were removed. |
 
 ---
 
@@ -411,13 +466,24 @@ The handshake or the transport failed: the link closes.
 
 ### The link's keys, handshake and channels
 
-The approval link's and the admin link's static keys, Noise KK handshake (X25519 and ML-KEM-768), transport cipher, byte channels and framing are `tom_secure_link`'s: `TomLinkKey` (`fromSeeds`), `TomLinkPublicKey` (`{x25519, mlKem768}` in base64, `sameAs`), `TomLinkRandom` / `TomSystemLinkRandom`, `TomKkInitiator` / `TomKkResponder` under `tomSecretsLinkProtocolName` or `tomSecretsAdminLinkProtocolName`, `TomLinkCipher` (ChaCha20-Poly1305 with a counter nonce, `rekey`), `TomLinkChannel`, `TomSocketChannel` (`package:tom_secure_link/io.dart`), `tomLinkFrame` and `TomLinkFrameReader` (frames of at most 1 MiB). This library keeps the approval link's JSON session (`TomSecretsLinkSession`, `rekey` in band) and the admin link (`TomSecretsAdminLink` over `TomKkLink`).
+The approval link's and the admin link's static keys, Noise KK handshake (X25519
+and ML-KEM-768), transport cipher, byte channels and framing are
+`tom_secure_link`'s: `TomLinkKey` (`fromSeeds`), `TomLinkPublicKey` (`{x25519,
+mlKem768}` in base64, `sameAs`), `TomLinkRandom` / `TomSystemLinkRandom`,
+`TomKkInitiator` / `TomKkResponder` under `tomSecretsLinkProtocolName` or
+`tomSecretsAdminLinkProtocolName`, `TomLinkCipher` (ChaCha20-Poly1305 with a
+counter nonce, `rekey`), `TomLinkChannel`, `TomSocketChannel`
+(`package:tom_secure_link/io.dart`), `tomLinkFrame` and `TomLinkFrameReader`
+(frames of at most 1 MiB). This library keeps the approval link's JSON session
+(`TomSecretsLinkSession`, `rekey` in band) and the admin link
+(`TomSecretsAdminLink` over `TomKkLink`).
 
 ---
 
 ### TomSecretsLinkSession
 
-An established approval link: JSON messages both ways, encrypted per direction, `rekey` handled, closed on any failure.
+An established approval link: JSON messages both ways, encrypted per direction,
+`rekey` handled, closed on any failure.
 
 **Kind:** `final class`
 
@@ -456,9 +522,13 @@ An established approval link: JSON messages both ways, encrypted per direction, 
 
 ### TomSecretsAdminLink
 
-An established remote admin link (protocol.md 6.9) as the byte channel the admin protocol runs over: each piece of bytes one encrypted frame, `rekey` handled. Its handshake is the approval link's Noise KK hybrid under `tomSecretsAdminLinkProtocolName`.
+An established remote admin link (protocol.md 6.9) as the byte channel the admin
+protocol runs over: each piece of bytes one encrypted frame, `rekey` handled.
+Its handshake is the approval link's Noise KK hybrid under
+`tomSecretsAdminLinkProtocolName`.
 
-**Kind:** `final class` · **Implements:** `TomSecretsByteChannel` (`tom_secrets_client`)
+**Kind:** `final class` · **Implements:** `TomSecretsByteChannel`
+(`tom_secrets_client`)
 
 #### Static Properties
 
@@ -497,9 +567,14 @@ An established remote admin link (protocol.md 6.9) as the byte channel the admin
 
 ### TomSecretsPairingCode
 
-A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tom_secure_link`'s `tomPairingWords`. Through a relay three words, and on a relay server the relay's join ticket after the number (`7kqfm-guitar-orbit-maple`).
+A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number
+1..999 (it finds the giving side, e.g. in its mDNS record), the words from
+`tom_secure_link`'s `tomPairingWords`. Through a relay three words, and on a
+relay server the relay's join ticket after the number
+(`7kqfm-guitar-orbit-maple`).
 
-**Kind:** `typedef` of `tom_secure_link`'s `TomPairingCode` (its `w(labels)` is SPAKE2's password scalar under `tomSecretsPairingProtocol.labels`)
+**Kind:** `typedef` of `tom_secure_link`'s `TomPairingCode` (its `w(labels)` is
+SPAKE2's password scalar under `tomSecretsPairingProtocol.labels`)
 
 #### Constructors
 
@@ -525,7 +600,8 @@ A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..
 
 ### TomSecretsPairingVault
 
-One vault the bundle hands over: its locator and the keys a device needs beyond the master password.
+One vault the bundle hands over: its locator and the keys a device needs beyond
+the master password.
 
 **Kind:** `final class`
 
@@ -556,7 +632,8 @@ One vault the bundle hands over: its locator and the keys a device needs beyond 
 
 ### TomSecretsPairingToken
 
-A GitHub token the user pasted on the giving side for the receiving device: never the giving side's own.
+A GitHub token the user pasted on the giving side for the receiving device:
+never the giving side's own.
 
 **Kind:** `final class`
 
@@ -585,7 +662,9 @@ A GitHub token the user pasted on the giving side for the receiving device: neve
 
 ### TomSecretsPairingPeerKeys
 
-A device's public keys for the approvals: its approver key pair (null when it is no approver) and its approval-link key, with the address its link listens on (null when it does not listen).
+A device's public keys for the approvals: its approver key pair (null when it is
+no approver) and its approval-link key, with the address its link listens on
+(null when it does not listen).
 
 **Kind:** `final class`
 
@@ -622,7 +701,10 @@ A device's public keys for the approvals: its approver key pair (null when it is
 
 ### TomSecretsPairingBundle
 
-What the giving side hands over (the pairing bundle): the vaults chosen with their keys, the shared configuration, a token pasted for this device, and the giving device's public keys. Never a private approver or link key, a master password, the allow list or the audit log.
+What the giving side hands over (the pairing bundle): the vaults chosen with
+their keys, the shared configuration, a token pasted for this device, and the
+giving device's public keys. Never a private approver or link key, a master
+password, the allow list or the audit log.
 
 **Kind:** `final class`
 
@@ -674,7 +756,10 @@ Why a pairing ended without a result.
 
 ### TomSecretsPairingRefusal
 
-Thrown by a receiving side's `keysFor` that cannot take the bundle (a new machine needs the primary, a `github:` primary its token): the giving side is told `reason` and the pairing ends with `TomSecretsPairingFailure.refused` on both sides.
+Thrown by a receiving side's `keysFor` that cannot take the bundle (a new
+machine needs the primary, a `github:` primary its token): the giving side is
+told `reason` and the pairing ends with `TomSecretsPairingFailure.refused` on
+both sides.
 
 **Kind:** `final class` · **Implements:** `Exception`
 
@@ -749,7 +834,12 @@ What a pairing gave the giving side.
 
 ### TomSecretsPairingWindow
 
-The giving side's pairing window: it listens on the addresses given (the LAN and VPN ones, `tomSecretsPairingAddresses`) and, when given, waits on a relay channel hosted under the code's number; it takes the first device that comes and runs `tomSecretsGivePairing` with it. Anything after is refused (the other way is closed), and the window closes after that one attempt (the code is burnt, right or wrong) or when `window` ends.
+The giving side's pairing window: it listens on the addresses given (the LAN and
+VPN ones, `tomSecretsPairingAddresses`) and, when given, waits on a relay
+channel hosted under the code's number; it takes the first device that comes and
+runs `tomSecretsGivePairing` with it. Anything after is refused (the other way
+is closed), and the window closes after that one attempt (the code is burnt,
+right or wrong) or when `window` ends.
 
 **Kind:** `final class`
 
@@ -779,7 +869,8 @@ The giving side's pairing window: it listens on the addresses given (the LAN and
 
 ### TomSecretsPairingServerRealm
 
-**[D]** The tsm server realm a giving device's realm lives in (protocol.md 6.15, 9.8).
+**[D]** The tsm server realm a giving device's realm lives in (protocol.md 6.15,
+9.8).
 
 **Kind:** `final class`
 
@@ -793,11 +884,15 @@ The giving side's pairing window: it listens on the addresses given (the LAN and
 
 ### TomSecretsPairingStoreKeys
 
-**[D]** A receiving device's public keys for a server realm: `approverKey` (`TomSecretsApproverPublicKey`) and `slotKey` (base64); `tryParse(json)`, `toJson()`.
+**[D]** A receiving device's public keys for a server realm: `approverKey`
+(`TomSecretsApproverPublicKey`) and `slotKey` (base64); `tryParse(json)`,
+`toJson()`.
 
 ### TomSecretsPairingReceipt
 
-A pairing received by a machine being set up, held in memory until the setup: the bundle, the approval-token key, and this machine's fresh trust material (whose public keys the giving side recorded).
+A pairing received by a machine being set up, held in memory until the setup:
+the bundle, the approval-token key, and this machine's fresh trust material
+(whose public keys the giving side recorded).
 
 **Kind:** `final class`
 
@@ -827,7 +922,8 @@ A pairing received by a machine being set up, held in memory until the setup: th
 
 ### TomSecretsRemoteAdminDevicePaired
 
-What the service learns from a remote-admin pairing: the app device's name and its admin link key.
+What the service learns from a remote-admin pairing: the app device's name and
+its admin link key.
 
 **Kind:** `final class`
 
@@ -842,7 +938,8 @@ What the service learns from a remote-admin pairing: the app device's name and i
 
 ### TomSecretsRemoteAdminServicePaired
 
-What the app learns from a remote-admin pairing: the service's name, identity key (to pin, protocol.md 6.1) and admin link key.
+What the app learns from a remote-admin pairing: the service's name, identity
+key (to pin, protocol.md 6.1) and admin link key.
 
 **Kind:** `final class`
 
@@ -858,7 +955,9 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayService
 
-**[C]** What a relay offers (part-relay): `pairing` (a rendezvous of two online devices), `mailbox` (store and forward of `age` packages), `link` (a standing channel for the approval link).
+**[C]** What a relay offers (part-relay): `pairing` (a rendezvous of two online
+devices), `mailbox` (store and forward of `age` packages), `link` (a standing
+channel for the approval link).
 
 **Kind:** `enum`
 
@@ -866,7 +965,9 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayKind
 
-**[C]** A relay's kind from its id's scheme, with the services it offers: `server` (`tsm:`, all three), `wormhole` (`wormhole:`, pairing), `github` (`github:`, pairing and mailbox).
+**[C]** A relay's kind from its id's scheme, with the services it offers:
+`server` (`tsm:`, all three), `wormhole` (`wormhole:`, pairing), `github`
+(`github:`, pairing and mailbox).
 
 **Kind:** `enum`
 
@@ -881,7 +982,9 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayId
 
-**[C]** A relay's id: `tsm:https://relay.example`, `wormhole:wss://…`, `github:<owner>/<repo>`; it names the relay in the settings, the pairing QR code and a shared vault's metadata.
+**[C]** A relay's id: `tsm:https://relay.example`, `wormhole:wss://…`,
+`github:<owner>/<repo>`; it names the relay in the settings, the pairing QR code
+and a shared vault's metadata.
 
 **Kind:** `final class`
 
@@ -900,7 +1003,11 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayException
 
-**[C]** A relay that failed or refused, naming it (`relay`, the id), so the app says which relay failed; `unsupported` for a service the relay lacks; `failure` (a `TomSecretsRelayFailure`) with `params` says why for the app to word in its language; `message` is the same in English, for developers and logs (and what is shown where no `failure` is given).
+**[C]** A relay that failed or refused, naming it (`relay`, the id), so the app
+says which relay failed; `unsupported` for a service the relay lacks; `failure`
+(a `TomSecretsRelayFailure`) with `params` says why for the app to word in its
+language; `message` is the same in English, for developers and logs (and what is
+shown where no `failure` is given).
 
 **Kind:** `final class`
 
@@ -908,7 +1015,19 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayFailure
 
-**[C]** Why a relay failed or refused, for the app to word in its own language (i18n.md § 5), each value with the `params` it names: `timeout` (`seconds`), `unreachable`, `connectionRefused`, `refused` (the relay's own words), `broke`, `closed`, `githubFailed`, `packageRefused`, `mailboxFailed`, `proofFailed`, `refusesClients`, `permissionUnavailable`, `bindingRefused`, `noNameplate` (`detail`); `notANameplate`, `noPairingWaits`, `pairingFull`, `pairingGone`, `nameplateOutOfRange` (`nameplate`); `nobodyJoined` (`nameplate`, `minutes`); `notALinkId` (`link`); `notAMemberId` (`member`); `itemExists`, `itemGone` (`item`); `rateLimited` (`until`); `noServedVault` (`address`); and without values `noFreeNameplate`, `pairingReclaimed`, `codeWithoutTicket`, `itemTooLong`, `proofForeign`, `limitsReached`, `tokenNeeded`, `addressNotServed`, `githubTokenNeeded`, `githubNoLink`, `wormholeNoLink`, `wormholeNoMailbox`.
+**[C]** Why a relay failed or refused, for the app to word in its own language
+(i18n.md § 5), each value with the `params` it names: `timeout` (`seconds`),
+`unreachable`, `connectionRefused`, `refused` (the relay's own words), `broke`,
+`closed`, `githubFailed`, `packageRefused`, `mailboxFailed`, `proofFailed`,
+`refusesClients`, `permissionUnavailable`, `bindingRefused`, `noNameplate`
+(`detail`); `notANameplate`, `noPairingWaits`, `pairingFull`, `pairingGone`,
+`nameplateOutOfRange` (`nameplate`); `nobodyJoined` (`nameplate`, `minutes`);
+`notALinkId` (`link`); `notAMemberId` (`member`); `itemExists`, `itemGone`
+(`item`); `rateLimited` (`until`); `noServedVault` (`address`); and without
+values `noFreeNameplate`, `pairingReclaimed`, `codeWithoutTicket`,
+`itemTooLong`, `proofForeign`, `limitsReached`, `tokenNeeded`,
+`addressNotServed`, `githubTokenNeeded`, `githubNoLink`, `wormholeNoLink`,
+`wormholeNoMailbox`.
 
 **Kind:** `enum`
 
@@ -916,7 +1035,10 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsPairingChannel
 
-**[C]** A pairing's or the approval link's byte channel through a relay: a `TomLinkChannel` (so the pairing runs over it unchanged) with its `nameplate`, and `joined`, completing when the other side's first bytes arrived (failing with the relay's error).
+**[C]** A pairing's or the approval link's byte channel through a relay: a
+`TomLinkChannel` (so the pairing runs over it unchanged) with its `nameplate`,
+and `joined`, completing when the other side's first bytes arrived (failing with
+the relay's error).
 
 **Kind:** `abstract interface class`
 
@@ -924,7 +1046,8 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsMailboxItem
 
-**[C]** A mailbox item to put: the `age` package `bytes` for the member `recipient` (its member id) under `itemId`, kept until `expires`.
+**[C]** A mailbox item to put: the `age` package `bytes` for the member
+`recipient` (its member id) under `itemId`, kept until `expires`.
 
 **Kind:** `final class`
 
@@ -932,7 +1055,8 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsMailboxEntry
 
-**[C]** A mailbox item waiting: `itemId`, `size` (0 when unknown), `received` and `expires` when the relay says.
+**[C]** A mailbox item waiting: `itemId`, `size` (0 when unknown), `received`
+and `expires` when the relay says.
 
 **Kind:** `final class`
 
@@ -940,7 +1064,8 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelay
 
-**[C]** A relay (part-relay): one interface, the transports behind it. A service it lacks throws `TomSecretsRelayException` with `unsupported`.
+**[C]** A relay (part-relay): one interface, the transports behind it. A service
+it lacks throws `TomSecretsRelayException` with `unsupported`.
 
 **Kind:** `abstract interface class`
 
@@ -962,7 +1087,12 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsRelayFolder
 
-**[C]** The files the GitHub relay keeps in a repository: `revisionOf(folder)` (cheap, null when nothing is there), `list(folder)` (paths relative to it with revisions), `read(path)`, `create(path, bytes, message:)` (one commit; `TomSecretsRelayFileExists` when there), `deleteFolder(folder)`, `deleteFile(path)`. The app reaches it through the service (`relay.*`), a machine being set up directly.
+**[C]** The files the GitHub relay keeps in a repository: `revisionOf(folder)`
+(cheap, null when nothing is there), `list(folder)` (paths relative to it with
+revisions), `read(path)`, `create(path, bytes, message:)` (one commit;
+`TomSecretsRelayFileExists` when there), `deleteFolder(folder)`,
+`deleteFile(path)`. The app reaches it through the service (`relay.*`), a
+machine being set up directly.
 
 **Kind:** `abstract interface class`
 
@@ -978,7 +1108,10 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsStorageRelayFolder
 
-**[C]** A `TomSecretsRelayFolder` over a `tom_core_storage` backend: the files under `base`, a container locator such as `github:<owner>/<repo>[@<branch>]`; through `TomGitHubStorage`, an unchanged branch is answered by a conditional request.
+**[C]** A `TomSecretsRelayFolder` over a `tom_core_storage` backend: the files
+under `base`, a container locator such as `github:<owner>/<repo>[@<branch>]`;
+through `TomGitHubStorage`, an unchanged branch is answered by a conditional
+request.
 
 **Kind:** `final class`
 
@@ -994,7 +1127,11 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsGitHubRelay
 
-**[C]** GitHub as the relay (part-relay 3.): pairing at the repository's root (`relay/pair/<nameplate>/offer`, frames `h-0001`…/`j-0001`… polled every 2 seconds, end markers, the second side to end deletes the folder, folders older than an hour deleted by the next host), the mailbox on a shared vault's inbox folders; no link.
+**[C]** GitHub as the relay (part-relay 3.): pairing at the repository's root
+(`relay/pair/<nameplate>/offer`, frames `h-0001`…/`j-0001`… polled every 2
+seconds, end markers, the second side to end deletes the folder, folders older
+than an hour deleted by the next host), the mailbox on a shared vault's inbox
+folders; no link.
 
 **Kind:** `final class`
 
@@ -1014,7 +1151,17 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsServerRelay
 
-**[C]** The own relay server as the relay (`tsm:<url>`, part-relay 1.): all three services over `tom_core_relay_client`'s `TomRelayClient` (the relay's `/v1` API); this class keeps the relay id, the member key's `age` proof and the failures in tsm's words. Pairing: `POST /v1/pair` allocates the nameplate, both sides open the WebSocket `/v1/pair/<nameplate>`. Link: the WebSocket `/v1/link/<link-id>` with the instance token. Mailbox: `PUT` with the instance token and `Tsm-Expires`; listing, fetching and deleting with the recipient's proof (the relay's challenge decrypted with the member key, kept 4 minutes, asked again once when refused). Credentials travel as `Authorization: Bearer`. Every request and WebSocket opened waits for its turn on the relay's `TomRelayPacer`; a `429` with `Retry-After` is waited out and asked again once.
+**[C]** The own relay server as the relay (`tsm:<url>`, part-relay 1.): all
+three services over `tom_core_relay_client`'s `TomRelayClient` (the relay's
+`/v1` API); this class keeps the relay id, the member key's `age` proof and the
+failures in tsm's words. Pairing: `POST /v1/pair` allocates the nameplate, both
+sides open the WebSocket `/v1/pair/<nameplate>`. Link: the WebSocket
+`/v1/link/<link-id>` with the instance token. Mailbox: `PUT` with the instance
+token and `Tsm-Expires`; listing, fetching and deleting with the recipient's
+proof (the relay's challenge decrypted with the member key, kept 4 minutes,
+asked again once when refused). Credentials travel as `Authorization: Bearer`.
+Every request and WebSocket opened waits for its turn on the relay's
+`TomRelayPacer`; a `429` with `Retry-After` is waited out and asked again once.
 
 **Kind:** `final class`
 
@@ -1040,7 +1187,21 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsWormholeRelay
 
-**[C]** A magic-wormhole mailbox server as a relay (`wormhole:<ws(s) url>`, part-relay, DP-66, DP-180): pairing only, on the existing servers unchanged (the public one or a self-hosted `magic-wormhole-mailbox-server`), speaking only the mailbox protocol a client needs (`bind`, `allocate`, `claim`, `open`, `add`, `release`, `close`, `ping`; the welcome's `error` read, a Hashcash proof of work answered with `submit-permissions`) with the app's own application id. The hosting side allocates the nameplate (the code's number), claims it, opens its mailbox and adds a first message (phase `host`); the joining side claims and opens it and finds no pairing when that message is missing; each `send` is one mailbox message (hex, a phase counting up), so the pairing's SPAKE2 with ML-KEM-768 inside runs in the mailbox unchanged; a side that closes adds a last message (phase `close`). The nameplate is released once both sides have the mailbox; the hosting side closes its mailbox (`lonely`) after `lifetime` without the other side. `link`, `put`, `list`, `fetch` and `delete` throw `TomSecretsRelayException` with `unsupported`.
+**[C]** A magic-wormhole mailbox server as a relay (`wormhole:<ws(s) url>`,
+part-relay, DP-66, DP-180): pairing only, on the existing servers unchanged (the
+public one or a self-hosted `magic-wormhole-mailbox-server`), speaking only the
+mailbox protocol a client needs (`bind`, `allocate`, `claim`, `open`, `add`,
+`release`, `close`, `ping`; the welcome's `error` read, a Hashcash proof of work
+answered with `submit-permissions`) with the app's own application id. The
+hosting side allocates the nameplate (the code's number), claims it, opens its
+mailbox and adds a first message (phase `host`); the joining side claims and
+opens it and finds no pairing when that message is missing; each `send` is one
+mailbox message (hex, a phase counting up), so the pairing's SPAKE2 with
+ML-KEM-768 inside runs in the mailbox unchanged; a side that closes adds a last
+message (phase `close`). The nameplate is released once both sides have the
+mailbox; the hosting side closes its mailbox (`lonely`) after `lifetime` without
+the other side. `link`, `put`, `list`, `fetch` and `delete` throw
+`TomSecretsRelayException` with `unsupported`.
 
 **Kind:** `final class` (implements `TomSecretsRelay`)
 
@@ -1057,7 +1218,8 @@ What the app learns from a remote-admin pairing: the service's name, identity ke
 
 ### TomSecretsServiceIdentityKey
 
-The identity key pair of a secrets service (protocol.md 6.1): ML-DSA-65 with Ed25519 as one composite signature, with the statements of the keys it replaced.
+The identity key pair of a secrets service (protocol.md 6.1): ML-DSA-65 with
+Ed25519 as one composite signature, with the statements of the keys it replaced.
 
 **Kind:** `final class`
 
@@ -1078,7 +1240,15 @@ The identity key pair of a secrets service (protocol.md 6.1): ML-DSA-65 with Ed2
 | `deriveKey(label)` | `Uint8List` | A 32-byte key derived from the secret key for `label` (HKDF-SHA-256): what the service seals its own files under that must open before the unlock, behind the same boundary as this key (the remote admin state, protocol.md 6.9). A rotated key derives another. |
 | `dispose()` | `void` | Wipes the secret key. |
 
-`TomSecretsIdentitySecretStore` is where a store keeps the secret half (`name`, `seal(secret, file)`, `open(sealed, file)`, `forget(sealed, file)`; the service implements the macOS keychain and DPAPI); `TomSecretsIdentityKeyUnavailable` is the error a store answers when it cannot take or give the key. `TomSecretsOneTimeKey` is the one-time key of one admin connection (ML-KEM-768 with X25519): `generate()`, `publicKey`, `decapsulate(ciphertext)`, `dispose()`. `TomSecretsPqcIdentityCrypto` runs an admin's two identity primitives in this process; `tomSecretsIdentityHelperAnswer(request)` answers one request of the service executable's identity helper mode.
+`TomSecretsIdentitySecretStore` is where a store keeps the secret half (`name`,
+`seal(secret, file)`, `open(sealed, file)`, `forget(sealed, file)`; the service
+implements the macOS keychain and DPAPI); `TomSecretsIdentityKeyUnavailable` is
+the error a store answers when it cannot take or give the key.
+`TomSecretsOneTimeKey` is the one-time key of one admin connection (ML-KEM-768
+with X25519): `generate()`, `publicKey`, `decapsulate(ciphertext)`, `dispose()`.
+`TomSecretsPqcIdentityCrypto` runs an admin's two identity primitives in this
+process; `tomSecretsIdentityHelperAnswer(request)` answers one request of the
+service executable's identity helper mode.
 
 ---
 
@@ -1182,12 +1352,27 @@ The device records of the primary vault `file`.
 | `setIdentityProtection(device, protection, {required now})` | `bool` | **[D]** Records how `device`'s service protects its identity key when it changed; whether the record changed. |
 | `setLinkAddress(device, address, {required now})` | `bool` | **[D]** Records where `device`'s own approval link listens (null: off) when it changed or was never said. |
 | `primaryRekeyed(now)` | `bool` | The primary was re-keyed at `now`: the `heldPrimary` mark of every device moved into server mode before then is cleared. Whether a record changed. |
+| `setViaServer(device, repositories, {required now})` | `bool` | **[D]** Records the adopted `repositories` `device` reaches through their tsm server (sorted, unique) when they changed; a device without a record gets one, paired at `now`. Whether the record changed. |
+| `compact()` | `bool` | **[D]** Leaves one entry per device and no history: the entries two devices made for one device are written back as one, and the older states kept in an entry's history (earlier pairings with their keys) are dropped. Whether anything changed. |
 
 ---
 
 ### Device changes (`device_change.dart`)
 
-**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`), `TomSecretsDeviceChangeBy` (`device`, `masterPassword`); `tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver, key, by})` (signed by the approver's key), `tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or null: signed with both algorithms by the signer, approved by neither the device it changes nor the one that asked, or by the master password on the one that asked), `tomSecretsSlotDeviceSet(records, {unapproved})` (who a format-2 write gives a slot: `devices` for every vault, a revoked device left out only for an accepted revocation; a server in server mode in `scoped` instead, under each vault its record lists as served), `tomSecretsSlotDevices(records, {unapproved})` (its `devices`), `tomSecretsRevocationProblem(record, byDevice)` (why a revoked device's revocation is not accepted, or null when it stands).
+**[C]** `TomSecretsDeviceChangeAction` (`revoke`, `slot`, `forget`),
+`TomSecretsDeviceChangeBy` (`device`, `masterPassword`);
+`tomSecretsDeviceChange({action, device, preparedBy, created, outerKey, id})` (a
+change prepared, unsigned), `tomSecretsApproveDeviceChange(change, {approver,
+key, by})` (signed by the approver's key),
+`tomSecretsDeviceChangeProblem(change, {signerKey})` (why it is not accepted, or
+null: signed with both algorithms by the signer, approved by neither the device
+it changes nor the one that asked, or by the master password on the one that
+asked), `tomSecretsSlotDeviceSet(records, {unapproved})` (who a format-2 write
+gives a slot: `devices` for every vault, a revoked device left out only for an
+accepted revocation; a server in server mode in `scoped` instead, under each
+vault its record lists as served), `tomSecretsSlotDevices(records,
+{unapproved})` (its `devices`), `tomSecretsRevocationProblem(record, byDevice)`
+(why a revoked device's revocation is not accepted, or null when it stands).
 
 ---
 
@@ -1230,7 +1415,8 @@ A received public key in the primary vault (a `member` entry).
 
 ### TomSecretsSharedVaultMember
 
-One member a shared vault's recipients file is written for: `({String name, TomSecretsAgeRecipient recipient})`.
+One member a shared vault's recipients file is written for: `({String name,
+TomSecretsAgeRecipient recipient})`.
 
 **Kind:** `typedef`
 
@@ -1270,7 +1456,8 @@ A refused recipients file or member change.
 
 ### TomSecretsSharedVaultKeys
 
-What a shared vault's recipients file holds: the vault's keys (a key file, a repository key when outer encrypted) and its members.
+What a shared vault's recipients file holds: the vault's keys (a key file, a
+repository key when outer encrypted) and its members.
 
 **Kind:** `final class`
 
@@ -1298,7 +1485,11 @@ What a shared vault's recipients file holds: the vault's keys (a key file, a rep
 
 ---
 
-**[D]** `tomSecretsNewSharedVaultServer(identity)` → `TomSecretsSharedVaultServer` (`({identity, device, seeds})`): a key of the vault's own on a tsm server, its device `tsm-shared-<8 hex>` (`tomSecretsSharedRealmDevicePrefix`), never the realm key of the user's other vaults there.
+**[D]** `tomSecretsNewSharedVaultServer(identity)` →
+`TomSecretsSharedVaultServer` (`({identity, device, seeds})`): a key of the
+vault's own on a tsm server, its device `tsm-shared-<8 hex>`
+(`tomSecretsSharedRealmDevicePrefix`), never the realm key of the user's other
+vaults there.
 
 ### TomSecretsRotationKind
 
@@ -1315,7 +1506,8 @@ The kind of key a rotation replaces.
 | `vaultKeys` | `vault-keys`: a vault's key file or master password (target: its store). |
 | `repositoryKey` | `repository-key`: a repository's outer key (target: `owner/repository`). |
 
-`TomSecretsRotationKind.of(name)` answers the kind of a record's name, null for one this version does not know; `wireName` is that name.
+`TomSecretsRotationKind.of(name)` answers the kind of a record's name, null for
+one this version does not know; `wireName` is that name.
 
 ---
 
@@ -1337,7 +1529,9 @@ A rotation that cannot start or go on.
 
 ### TomSecretsRotation
 
-One rotation record: its kind and target, the old and new key ids, when it started and switched, when its migration period ends, who started it, who is still to take up the new key.
+One rotation record: its kind and target, the old and new key ids, when it
+started and switched, when its migration period ends, who started it, who is
+still to take up the new key.
 
 **Kind:** `final class`
 
@@ -1362,7 +1556,8 @@ One rotation record: its kind and target, the old and new key ids, when it start
 
 ### TomSecretsRotations
 
-The rotation records of a vault (the primary, or a shared vault): the group `.tom-secrets/rotations`; the record is the lock, one rotation per target.
+The rotation records of a vault (the primary, or a shared vault): the group
+`.tom-secrets/rotations`; the record is the lock, one rotation per target.
 
 **Kind:** `final class`
 
@@ -1381,7 +1576,8 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 
 ### TomSecretsServedSecret
 
-**[C]** A secret a device's audit shows it served (protocol.md 6.13): what "This device was compromised" lists as certain.
+**[C]** A secret a device's audit shows it served (protocol.md 6.13): what "This
+device was compromised" lists as certain.
 
 **Kind:** `final class`
 
@@ -1402,7 +1598,8 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 
 ### TomSecretsLiveDerived
 
-**[C]** A derived credential (protocol.md 5.2) a device handed out that is still within its lifetime.
+**[C]** A derived credential (protocol.md 5.2) a device handed out that is still
+within its lifetime.
 
 **Kind:** `final class`
 
@@ -1422,7 +1619,10 @@ The rotation records of a vault (the primary, or a shared vault): the group `.to
 
 ### TomSecretsCompromiseReport
 
-**[C]** The report of "This device was compromised" (protocol.md 6.13): what the device served (certain), what it could reach (worst case), whether the served list may be incomplete, and what was done (grants revoked, rotations started, entries marked, sources named, its GitHub access).
+**[C]** The report of "This device was compromised" (protocol.md 6.13): what the
+device served (certain), what it could reach (worst case), whether the served
+list may be incomplete, and what was done (grants revoked, rotations started,
+entries marked, sources named, its GitHub access).
 
 **Kind:** `final class`
 
@@ -1499,7 +1699,8 @@ One attachment of a shared entry: `({Uint8List bytes, bool protected})`.
 
 ### TomSecretsSharedEntry
 
-One entry of a share: its fields (the title, `tsm.type` and `tsm.key` among them), tags, attachments and expiry.
+One entry of a share: its fields (the title, `tsm.type` and `tsm.key` among
+them), tags, attachments and expiry.
 
 **Kind:** `final class`
 
@@ -1519,7 +1720,8 @@ One entry of a share: its fields (the title, `tsm.type` and `tsm.key` among them
 
 ### TomSecretsShareSender
 
-Who sent a share, as the sender says: `({String name, String fingerprint})`, the fingerprint of their member key.
+Who sent a share, as the sender says: `({String name, String fingerprint})`, the
+fingerprint of their member key.
 
 **Kind:** `typedef`
 
@@ -1527,7 +1729,9 @@ Who sent a share, as the sender says: `({String name, String fingerprint})`, the
 
 ### TomSecretsReceivedMemberCard
 
-One public key read from a published key file, with what its comments say: `({TomSecretsAgeRecipient recipient, String? name, String? signingKey})`; `signingKey` is the id on its `# signing-key:` line, null in a file without one.
+One public key read from a published key file, with what its comments say:
+`({TomSecretsAgeRecipient recipient, String? name, String? signingKey})`;
+`signingKey` is the id on its `# signing-key:` line, null in a file without one.
 
 **Kind:** `typedef`
 
@@ -1535,7 +1739,8 @@ One public key read from a published key file, with what its comments say: `({To
 
 ### TomSecretsShareSignature
 
-A share's signature as read: the signing key its body names and whether both signatures verify.
+A share's signature as read: the signing key its body names and whether both
+signatures verify.
 
 **Kind:** `final class`
 
@@ -1552,7 +1757,8 @@ A share's signature as read: the signing key its body names and whether both sig
 
 ### TomSecretsShareTrust
 
-How far a received share can be trusted to come from the member it names (`tomSecretsShareTrust`).
+How far a received share can be trusted to come from the member it names
+(`tomSecretsShareTrust`).
 
 **Kind:** `enum`
 
@@ -1571,7 +1777,9 @@ How far a received share can be trusted to come from the member it names (`tomSe
 
 ### TomSecretsShare
 
-A share (single-entry export): entries for another person, who sent them, when; its JSON document `{"format": "tsm.share", "version": 2, "body": "...", "signatures": [...]}`, the body signed by the sender's member signing key.
+A share (single-entry export): entries for another person, who sent them, when;
+its JSON document `{"format": "tsm.share", "version": 2, "body": "...",
+"signatures": [...]}`, the body signed by the sender's member signing key.
 
 **Kind:** `final class`
 
@@ -1592,7 +1800,8 @@ A share (single-entry export): entries for another person, who sent them, when; 
 
 ### TomSecretsWaitingList
 
-A host's waiting requests as a watcher read them (protocol.md 7.5, the approval watch).
+A host's waiting requests as a watcher read them (protocol.md 7.5, the approval
+watch).
 
 **Kind:** `final class`
 
@@ -1622,7 +1831,9 @@ Why a waiting-requests file was not taken.
 
 ### TomSecretsHostVault
 
-One vault of a server's key file (protocol.md 6.10): its keys as the primary keeps them, or its removal, with the key file's version it was last written at. `toString` never shows a key.
+One vault of a server's key file (protocol.md 6.10): its keys as the primary
+keeps them, or its removal, with the key file's version it was last written at.
+`toString` never shows a key.
 
 **Kind:** `final class`
 
@@ -1638,7 +1849,8 @@ One vault of a server's key file (protocol.md 6.10): its keys as the primary kee
 
 ### TomSecretsHostApprover
 
-An approver of the server as its key file lists it: who may write the file, and whose slot it is sealed to.
+An approver of the server as its key file lists it: who may write the file, and
+whose slot it is sealed to.
 
 **Kind:** `final class`
 
@@ -1653,7 +1865,8 @@ An approver of the server as its key file lists it: who may write the file, and 
 
 ### TomSecretsHostKeys
 
-What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly what the server serves and decides with, in place of the primary vault.
+What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly
+what the server serves and decides with, in place of the primary vault.
 
 **Kind:** `final class`
 
@@ -1683,12 +1896,39 @@ What a server's key file `hosts/<host>.tsmx` holds (protocol.md 6.10): exactly w
 | `pointerTo(locator)` | `TomSecretsHostKeys` | The pointer a move leaves at the old place: no vault, grant or configuration, the approvers kept, `moved` naming `locator`. |
 | `withoutPointer()` | `TomSecretsHostKeys` | Without `moved`. |
 | `atVersion(version)` | `TomSecretsHostKeys` | At `version` (the file at its new place is written one above the pointer). |
+| `TomSecretsHostKeys.group(group)` | factory | **[D]** An empty key file of the server group `group` (protocol.md 6.28). |
+| `group` | `String?` | **[D]** The group, when this is a group's key file, else null. |
+| `isGroup` | `bool` | **[D]** Whether this is a group's key file. |
+| `members` | `List<TomSecretsGroupMember>` | **[D]** The group's members, every state (a removed one stays listed, so a merge does not bring it back). |
+| `activeMembers` | `List<TomSecretsGroupMember>` | **[D]** The members the file is sealed to. |
+| `member(device)` | `TomSecretsGroupMember?` | **[D]** The member `device`, or null. |
+| `tokens` | `List<TomSecretsEnrollTokenRecord>` | **[D]** The group's enrollment tokens. |
+| `pins` | `List<Map<String, Object?>>` | **[D]** The group's program pins and signers (protocol.md 6.31). |
+| `versionsSeen` | `Map<String, int>` | **[D]** The highest version seen of each vault (6.8): what a fresh member takes. |
+| `policy` | `Map<String, Object?>?` | **[D]** The group's enrollment policy (`tsm-enroll-policy-v1`), or null. |
+| `memberStatement` | `Map<String, Object?>?` | **[D]** A group's key file: the approvers' signed member statement `tsm-groupmembers-v1` written with it, which a member hands to whoever talks to it (a gateway's function, 6.30), or null. |
+| `releaseKeys` | `List<Map<String, Object?>>` | **[D]** The group's release keys (protocol.md 6.31). |
+| `writeStateVersion` | `int` | **[D]** The format its writers write (6.31): for a group the lowest every active member reports reading, at most this code's; a single server's file at the format every server reads. |
+| `writeStateVersionReading(known)` | `int` | `writeStateVersion` for a writer that reads up to `known`. |
+| `withMember(member)` | `TomSecretsHostKeys` | **[D]** With `member` added (or replaced). |
+| `withMemberState(device, state)` | `TomSecretsHostKeys` | **[D]** With the member `device` in `state` (`removed`, `compromised`): the next write seals it without its slot. |
+| `withMemberToken(device, token)` | `TomSecretsHostKeys` | **[D]** With the member `device`'s own GitHub `token` (null: none). |
+| `withToken(record)` | `TomSecretsHostKeys` | **[D]** With the enrollment token `record` (replacing one of its id). |
+| `withVersionsSeen(seen)` | `TomSecretsHostKeys` | **[D]** With the vaults' highest versions seen raised to `seen` (never lowered). |
+| `pinOf(grantId)` | `String?` | **[D]** The pinned state the approvers wrote for the group's grant `grantId` (`<sha256>[ folder:<sha256>]`), or null. |
+| `withPin(grantId, state, {required by, required at})` | `TomSecretsHostKeys` | **[D]** With the pin of the grant `grantId` set to `state` (null: removed) by the approver `by` at `at`. |
+| `nextPinOf(grantId)` | `String?` | **[D]** The next version approved ahead for the grant `grantId` (a group's or a server's; protocol.md 7.3, `grants.prepare`): a pinned state or an image digest, or null. |
+| `withNextPin(grantId, next, {required by, required at})` | `TomSecretsHostKeys` | **[D]** With the next version of the grant `grantId` set to `next` (null: none); its pin kept. |
+| `withPins(pins)` | `TomSecretsHostKeys` | **[D]** With `pins` as its pins (the program pins and the expected enclave, protocol.md 6.11, 6.31). |
+| `withPolicy(policy)` | `TomSecretsHostKeys` | **[D]** With the enrollment `policy` (null: none). |
+| `withReleaseKey({entry, removeKeyId})` | `TomSecretsHostKeys` | **[D]** With the release key `entry` added (replacing one of its `keyId`), or with `removeKeyId` removed (protocol.md 6.31). |
 
 ---
 
 ### TomSecretsHostKeysServer
 
-The key file's server section (protocol.md 6.14); members it does not read are kept in `other` and written again.
+The key file's server section (protocol.md 6.14); members it does not read are
+kept in `other` and written again.
 
 **Kind:** `final class`
 
@@ -1701,6 +1941,8 @@ The key file's server section (protocol.md 6.14); members it does not read are k
 | `relays` | `List<TomSecretsServerRelayGrant>` | The relay servers (`tsm:`) whose mailboxes it puts into, each with its instance token. |
 | `auditAcks` | `List<TomSecretsAuditAck>` | Per approver device, how far it holds the server's audit chain. |
 | `token` | `TomSecretsServerToken?` | The server's own GitHub token, or null. |
+| `confidential` | `TomSecretsConfidentialExpectation?` | **[D]** What its approvers expect of it on a confidential VM, with its escrowed slot secret (security.md, M2); null for a server on none. |
+| `withConfidential(expectation)` | `TomSecretsHostKeysServer` | **[D]** With `expectation` as its confidential VM's (null: removed). |
 | `auditAcked` | `int` | The highest acknowledged entry, or 0. |
 | `copyWith({readOnly, relays, auditAcks, layout, control, token})` | `TomSecretsHostKeysServer` | With those replaced. |
 | `acknowledged(device, seq)` | `TomSecretsHostKeysServer` | With `device`'s acknowledgement at `seq` (itself when it acknowledged as far already). |
@@ -1711,7 +1953,8 @@ The key file's server section (protocol.md 6.14); members it does not read are k
 
 ### TomSecretsServerToken
 
-A server's own GitHub token (protocol.md 6.14, `server.token`): one fine-grained token per server machine, checked on an approving device.
+A server's own GitHub token (protocol.md 6.14, `server.token`): one fine-grained
+token per server machine, checked on an approving device.
 
 **Kind:** `final class`
 
@@ -1740,12 +1983,14 @@ A server's own GitHub token (protocol.md 6.14, `server.token`): one fine-grained
 
 ### Server mail
 
-`lib/src/server_mail.dart`: what a read-only server sends its approvers through their relay mailboxes (protocol.md 6.14), each package an `age` file to one approver device's slot key as a recipient.
+`lib/src/server_mail.dart`: what a read-only server sends its approvers through
+their relay mailboxes (protocol.md 6.14), each package an `age` file to one
+approver device's slot key as a recipient.
 
 | Member | Type | Description |
 | --- | --- | --- |
 | `TomSecretsServerMailKind` | enum | `waiting`, `withdrawn`, `audit`; `of(text)`. |
-| `TomSecretsServerMail` | final class | `host`, `kind`, `sent`, `waiting` (the signed `tsm-waiting-v1`), `approvalIds`, `entries`, `heads`; factories `waiting(host, object, {sent})`, `withdrawn(host, ids, {sent})`, `audit(host, entries, heads, {sent})`; `toJson()` / `fromJson(json)` (`serverMail`). |
+| `TomSecretsServerMail` | final class | `host`, `kind`, `sent`, `waiting` (the signed `tsm-waiting-v1`), `approvalIds`, `entries`, `heads`; factories `waiting(host, object, {sent})`, `withdrawn(host, ids, {sent})`, `audit(host, entries, heads, {sent})`, **[D]** `enroll(device, request, {sent})` (a machine's enrollment request, protocol.md 6.27); `toJson()` / `fromJson(json)` (`serverMail`). |
 | `TomSecretsServerMailException` | final class | `reason` (`no_slot`, `malformed`), `message`. |
 | `tomSecretsSlotRecipient(slot)` | `TomSecretsAgeRecipient` | A slot public key as a hybrid `age` recipient. |
 | `tomSecretsSlotMailbox(slot)` | `String` | The relay mailbox of that device: the recipient's fingerprint. |
@@ -1775,7 +2020,9 @@ A server's own GitHub token (protocol.md 6.14, `server.token`): one fine-grained
 
 ### TomSecretsHostKeysGrants
 
-The grants list of a server's key file as a `TomSecretsGrantStore` (protocol.md 6.10): what an approver changes before it seals the file again; only its own host's objects.
+The grants list of a server's key file as a `TomSecretsGrantStore` (protocol.md
+6.10): what an approver changes before it seals the file again; only its own
+host's objects.
 
 **Kind:** `final class` · **Implements:** `TomSecretsGrantStore`
 
@@ -1785,6 +2032,8 @@ The grants list of a server's key file as a `TomSecretsGrantStore` (protocol.md 
 | `changed` | `bool` | Whether a `write` or `remove` changed the list. |
 | `keys` | `TomSecretsHostKeys` | The content with the list as changed. |
 | `read(host, kind)` / `write(host, kind, object)` / `remove(host, kind, o)` | — | As `TomSecretsGrantStore`; `write` for another host throws `ArgumentError`. |
+| `setPin(grantId, state, {required by, required at})` | `void` | **[D]** A group's file: the pin of its grant `grantId` set to `state` (null: removed) by `by` at `at`; throws `StateError` on a server's own file. |
+| `setNextPin(grantId, next, {required by, required at})` | `void` | **[D]** A group's or a server's file: the next version of its grant `grantId` set to `next` (null: none), protocol.md 7.3. |
 
 ---
 
@@ -1804,74 +2053,806 @@ Why a server's key file was not taken or not written.
 
 ### Security profiles
 
-A device's security profile (protocol.md 6.12) and its rules, as one table in code.
+A device's security profile (protocol.md 6.12) and its rules, as one table in
+code.
 
-- `TomSecretsSecurityProfile` (enum: `production`, `devServer` `dev-server`, `devWorkstation` `dev-workstation`): `id`; `parse(id)` (`production` for null or an unknown id), `of(id)` (null for an unknown one); `isDevelopment`; `servedKinds` and `serves(kind)` (the vault kinds a device of the profile serves: every kind, `development` only, or `development`, `personal` and `shared`); `allowed` (the relaxations it allows: none, every one but `keepDevelopmentAuditLocal`, every one).
-- `TomSecretsProfileRelaxation` (enum: `injectionVariables`, `folderPin`, `pins`, `tsmRunCommand`, `prompts`, `folderDecision`, `serveDerivationSource`, `quieterAlerts`, `noAgeReminders`, `keepDevelopmentAuditLocal`): `setting` (the device setting `security.<feature>`), `development` (the `TomSecretsDevelopmentRelaxation` it is, or null), `relaxedValue`, `defaultRelaxed`, `workstationOnly`; `ofSetting(setting)`.
-- `tomSecretsEffectiveRelaxations(profile, security, {ignored})` → `Set<TomSecretsProfileRelaxation>`: the relaxations in effect with the device settings `security` (full setting name → bool); a setting looser than the profile is ignored and named in `ignored`.
-- `tomSecretsProfileDevelopmentRelaxations(vault, effective)` → `Set<TomSecretsDevelopmentRelaxation>`: a request's development relaxations that the device's effective ones allow.
-- `tomSecretsAllowedInjectionVariables(allowed, {profile, vault})` → `Set<String>`: the names of the device setting `allowedInjectionVariables` a value request may carry: all of [allowed] when its vaults' common relaxations relax the injection check and the profile allows that relaxation, else none (protocol.md decision 83).
-- `tomSecretsAllowedInjectionVariablesSetting` → `'allowedInjectionVariables'`: the setting's name as `status.securityProfile.ignored` names it on `production`.
-- `tomSecretsSignSecurityProfile({device, profile, approver, key, set})` → `Future<Map<String, Object?>>`: the signed statement; `tomSecretsIsSecurityProfileStatement(object)` → `bool`.
-- `TomSecretsVerifiedProfile` (typedef `({profile, approver, set})`); `tomSecretsVerifySecurityProfile(device, statements, keyOf)` → `Future<TomSecretsVerifiedProfile?>` (the newest statement for `device` verified by the approver key `keyOf` gives; null: `production`); `tomSecretsRecordedSecurityProfile(device, records)` → `Future<TomSecretsVerifiedProfile?>` (from the primary's device records, the approver's key read from its own record, not revoked).
+- `TomSecretsSecurityProfile` (enum: `production`, `devServer` `dev-server`,
+  `devWorkstation` `dev-workstation`): `id`; `parse(id)` (`production` for null
+  or an unknown id), `of(id)` (null for an unknown one); `isDevelopment`;
+  `servedKinds` and `serves(kind)` (the vault kinds a device of the profile
+  serves: every kind, `development` only, or `development`, `personal` and
+  `shared`); `allowed` (the relaxations it allows: none, every one but
+  `keepDevelopmentAuditLocal`, every one).
+- `TomSecretsProfileRelaxation` (enum: `injectionVariables`, `folderPin`,
+  `pins`, `tsmRunCommand`, `prompts`, `folderDecision`, `serveDerivationSource`,
+  `quieterAlerts`, `noAgeReminders`, `keepDevelopmentAuditLocal`): `setting`
+  (the device setting `security.<feature>`), `development` (the
+  `TomSecretsDevelopmentRelaxation` it is, or null), `relaxedValue`,
+  `defaultRelaxed`, `workstationOnly`; `ofSetting(setting)`.
+- `tomSecretsEffectiveRelaxations(profile, security, {ignored})` →
+  `Set<TomSecretsProfileRelaxation>`: the relaxations in effect with the device
+  settings `security` (full setting name → bool); a setting looser than the
+  profile is ignored and named in `ignored`.
+- `tomSecretsProfileDevelopmentRelaxations(vault, effective)` →
+  `Set<TomSecretsDevelopmentRelaxation>`: a request's development relaxations
+  that the device's effective ones allow.
+- `tomSecretsAllowedInjectionVariables(allowed, {profile, vault})` →
+  `Set<String>`: the names of the device setting `allowedInjectionVariables` a
+  value request may carry: all of [allowed] when its vaults' common relaxations
+  relax the injection check and the profile allows that relaxation, else none
+  (protocol.md decision 83).
+- `tomSecretsAllowedInjectionVariablesSetting` → `'allowedInjectionVariables'`:
+  the setting's name as `status.securityProfile.ignored` names it on
+  `production`.
+- `tomSecretsSignSecurityProfile({device, profile, approver, key, set})` →
+  `Future<Map<String, Object?>>`: the signed statement;
+  `tomSecretsIsSecurityProfileStatement(object)` → `bool`.
+- `TomSecretsVerifiedProfile` (typedef `({profile, approver, set})`);
+  `tomSecretsVerifySecurityProfile(device, statements, keyOf)` →
+  `Future<TomSecretsVerifiedProfile?>` (the newest statement for `device`
+  verified by the approver key `keyOf` gives; null: `production`);
+  `tomSecretsRecordedSecurityProfile(device, records)` →
+  `Future<TomSecretsVerifiedProfile?>` (from the primary's device records, the
+  approver's key read from its own record, not revoked).
 
 ### Derived credentials
 
-Short-lived credentials derived from a source entry (protocol.md 5.2, decision 78): the service answers a program with them, never with the source.
+Short-lived credentials derived from a source entry (protocol.md 5.2, decision
+78): the service answers a program with them, never with the source.
 
-- `TomSecretsDeriveFields` (constants): `kind` (`tsm.derive`, the mark `aws` or `github`), `prefix`, `awsRoleArn`, `awsExternalId`, `awsDurationSeconds`, `awsRegion`, `githubAppId`, `githubInstallationId`, `githubRepositories`, `githubPermissions`, `source` (a login's `tsm.derive.source`), `serveSource` (`tsm.derive.serveSource`), `githubPem` (the attachment `github-app.pem`).
+- `TomSecretsDeriveFields` (constants): `kind` (`tsm.derive`, the mark `aws` or
+  `github`), `prefix`, `awsRoleArn`, `awsExternalId`, `awsDurationSeconds`,
+  `awsRegion`, `githubAppId`, `githubInstallationId`, `githubRepositories`,
+  `githubPermissions`, `source` (a login's `tsm.derive.source`), `serveSource`
+  (`tsm.derive.serveSource`), `githubPem` (the attachment `github-app.pem`).
 - `TomSecretsDerivationKind` (enum: `aws`, `github`): `wireName`.
-- `TomSecretsDeriveException(message, {config})`: a derivation refused; `config` when the source entry's fields are wrong rather than the endpoint.
-- `TomSecretsDerivationSource` (sealed): `kind`; `isSource(entry)` (its mark or a field of one), `allowsServingSource(entry)`, `of(entry)` → the source or null (throws `TomSecretsDeriveException` with `config` for fields that make no source).
-- `TomSecretsAwsSource({accessKeyId, secretAccessKey, roleArn, externalId, durationSeconds, region})`: `defaultDuration` (3600), `minDuration` (900), `maxDuration` (43200); without `roleArn` `GetSessionToken`.
-- `TomSecretsGitHubAppSource({appId, installationId, privateKey, repositories, permissions})`: the App's id, the installation, its private key (PEM) and the narrowing.
-- `TomSecretsDerivedCredential({kind, value, expires})`: what the program gets (AWS: the `credential_process` JSON; GitHub: the token) and when it stops working.
-- `tomSecretsDerivationSessionName(host, program)` → `String`: `tsm-<host>-<program>` in the characters STS takes, at most 64.
-- `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`: `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS `AssumeRole` / `GetSessionToken` through `tom_core_cloud_credentials`' `TomAwsSts`, signed with SigV4; or GitHub's installation token through `tom_github_api`'s `GitHubAppClient`, from the App's RS256 JWT); throws `TomSecretsDeriveException`.
-- `TomSecretsDerivationCache({now})`: `margin` (5 minutes), `key(program, store, entry)`, `get(key)` (null within `margin` of the expiry), `put(key, credential)`, `clear()`, `length`.
+- `TomSecretsDeriveException(message, {config})`: a derivation refused; `config`
+  when the source entry's fields are wrong rather than the endpoint.
+- `TomSecretsDerivationSource` (sealed): `kind`; `isSource(entry)` (its mark or
+  a field of one), `allowsServingSource(entry)`, `of(entry)` → the source or
+  null (throws `TomSecretsDeriveException` with `config` for fields that make no
+  source).
+- `TomSecretsAwsSource({accessKeyId, secretAccessKey, roleArn, externalId,
+  durationSeconds, region})`: `defaultDuration` (3600), `minDuration` (900),
+  `maxDuration` (43200); without `roleArn` `GetSessionToken`.
+- `TomSecretsGitHubAppSource({appId, installationId, privateKey, repositories,
+  permissions})`: the App's id, the installation, its private key (PEM) and the
+  narrowing.
+- `TomSecretsDerivedCredential({kind, value, expires})`: what the program gets
+  (AWS: the `credential_process` JSON; GitHub: the token) and when it stops
+  working.
+- `tomSecretsDerivationSessionName(host, program)` → `String`:
+  `tsm-<host>-<program>` in the characters STS takes, at most 64.
+- `TomSecretsDeriver({client, stsEndpoint, githubApi, now, timeout})`:
+  `derive(source, {sessionName})` → `Future<TomSecretsDerivedCredential>` (STS
+  `AssumeRole` / `GetSessionToken` through `tom_core_cloud_credentials`'
+  `TomAwsSts`, signed with SigV4; or GitHub's installation token through
+  `tom_github_api`'s `GitHubAppClient`, from the App's RS256 JWT); throws
+  `TomSecretsDeriveException`.
+- `TomSecretsDerivationCache({now})`: `margin` (5 minutes), `key(program, store,
+  entry)`, `get(key)` (null within `margin` of the expiry), `put(key,
+  credential)`, `clear()`, `length`.
 
 ### The audit chain
 
-A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with signed heads, the repository batch, and the approver's view of a host.
+A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with
+signed heads, the repository batch, and the approver's view of a host.
 
-- `tomSecretsAuditGenesis` (64 zeros), `tomSecretsAuditFolderSuffix` (`.audit`), `tomSecretsAuditBatchMax` (1,000), `tomSecretsAuditUnsignedAfter` (10 minutes), `tomSecretsAuditLagProduction` (24 hours), `tomSecretsAuditLagDevelopment` (7 days).
-- `tomSecretsAuditFolder(host)` → `hosts/<host>.audit`; `tomSecretsAuditBatchPath(host, from, to)` → `hosts/<host>.audit/<from>-<to>.tsmx` (12 digits); `tomSecretsAuditBatchRange(path)` → `({from, to})?`.
-- `tomSecretsCanonicalJson(value)` → `String`: members sorted at every depth, no white space.
-- `TomSecretsAuditEntry({seq, prev, record})`: `hash` (SHA-256 hex of the canonical `{seq, prev, record}`), `toJson()`, `fromJson(json)` (throws `FormatException`), `after(seq, prev, record)`.
-- `TomSecretsAuditHead`: `host`, `seq`, `hash`, `time`, `object`; `parse(object)` (no signature check); `tomSecretsSignAuditHead({host, seq, hash, time, key})` → the signed `tsm-audithead-v1` object; `tomSecretsVerifyAuditHead(object, {host, key})` → `Future<TomSecretsAuditHead?>`.
-- `TomSecretsAuditBreak` (enum: `gap`, `reordered`, `changed`, `badHead` `bad_head`): `wireName`, `of(name)`.
-- `tomSecretsVerifyAuditChain(entries, {host, afterSeq, afterHash, heads, hostKey, signedSeq, signedTime})` → `Future<TomSecretsAuditVerification>`: `accepted`, `seq`, `hash`, `signedSeq`, `signedTime`, `broken` (`({seq, reason})?`).
-- `tomSecretsSealAuditBatch({host, entries, heads, readers})` → `Future<({path, bytes})>`; `tomSecretsOpenAuditBatch(file, {host, path, secret})` → `Future<({entries, heads})>`; `TomSecretsAuditException(reason, message)` (`no_slot`, `malformed`).
-- `TomSecretsAuditAlertKind` (enum: `lag`, `broken`, `unsigned`): `wireName`; `TomSecretsAuditAlert` (typedef `({host, kind, message})`).
-- `TomSecretsAuditHostState(host, {since})`: `baseSeq`, `seq`, `hash`, `signedSeq`, `signedTime`, `received`, `unsignedSince`, `broken`; `take(verification, now, {base})`; `alert(now, {lagAfter})` → `TomSecretsAuditAlert?`; `toJson()`, `fromJson(json)`.
+- `tomSecretsAuditGenesis` (64 zeros), `tomSecretsAuditFolderSuffix` (`.audit`),
+  `tomSecretsAuditBatchMax` (1,000), `tomSecretsAuditUnsignedAfter` (10
+  minutes), `tomSecretsAuditLagProduction` (24 hours),
+  `tomSecretsAuditLagDevelopment` (7 days).
+- `tomSecretsAuditFolder(host)` → `hosts/<host>.audit`;
+  `tomSecretsAuditBatchPath(host, from, to)` →
+  `hosts/<host>.audit/<from>-<to>.tsmx` (12 digits);
+  `tomSecretsAuditBatchRange(path)` → `({from, to})?`.
+- `tomSecretsCanonicalJson(value)` → `String`: members sorted at every depth, no
+  white space.
+- `TomSecretsAuditEntry({seq, prev, record})`: `hash` (SHA-256 hex of the
+  canonical `{seq, prev, record}`), `toJson()`, `fromJson(json)` (throws
+  `FormatException`), `after(seq, prev, record)`.
+- `TomSecretsAuditHead`: `host`, `seq`, `hash`, `time`, `object`;
+  `parse(object)` (no signature check); `tomSecretsSignAuditHead({host, seq,
+  hash, time, key})` → the signed `tsm-audithead-v1` object;
+  `tomSecretsVerifyAuditHead(object, {host, key})` →
+  `Future<TomSecretsAuditHead?>`.
+- `TomSecretsAuditBreak` (enum: `gap`, `reordered`, `changed`, `badHead`
+  `bad_head`): `wireName`, `of(name)`.
+- `tomSecretsVerifyAuditChain(entries, {host, afterSeq, afterHash, heads,
+  hostKey, signedSeq, signedTime})` → `Future<TomSecretsAuditVerification>`:
+  `accepted`, `seq`, `hash`, `signedSeq`, `signedTime`, `broken` (`({seq,
+  reason})?`).
+- `tomSecretsSealAuditBatch({host, entries, heads, readers})` → `Future<({path,
+  bytes})>`; `tomSecretsOpenAuditBatch(file, {host, path, secret})` →
+  `Future<({entries, heads})>`; `TomSecretsAuditException(reason, message)`
+  (`no_slot`, `malformed`).
+- `TomSecretsAuditAlertKind` (enum: `lag`, `broken`, `unsigned`): `wireName`;
+  `TomSecretsAuditAlert` (typedef `({host, kind, message})`).
+- `TomSecretsAuditHostState(host, {since})`: `baseSeq`, `seq`, `hash`,
+  `signedSeq`, `signedTime`, `received`, `unsignedSince`, `broken`;
+  `take(verification, now, {base})`; `alert(now, {lagAfter})` →
+  `TomSecretsAuditAlert?`; `toJson()`, `fromJson(json)`.
 - `TomSecretsSignedLabels.auditHead` (`tsm-audithead-v1`).
 
 ### Invitations and the store client
 
-**[D]** A device admitted to a tsm server by an invitation (protocol.md 6.19), and its client of the server's store (6.17). The handshake itself is `tom_secrets_age`'s (`tomSecretsInvitationRedeem`).
+**[D]** A device admitted to a tsm server by an invitation (protocol.md 6.19),
+and its client of the server's store (6.17). The handshake itself is
+`tom_secrets_age`'s (`tomSecretsInvitationRedeem`).
 
-- `tomSecretsRealmDeviceTitle` (`realm-device`): the entry under `.tom-secrets` of a realm's primary that keeps the device's realm keys; `tomSecretsRealmPrimaryVault` (`primary.kdbx`): the primary's vault path on the server.
-- `tomSecretsInvitationNormalCode(typed)` → `String?`: the code's normal form (8 digits, or 4 identity words), null when it is no code.
-- `tomSecretsInvitationAddress(link, [address])` → `Uri`: where the server is reached (`address` another address of it; `http` only on a loopback address); throws `TomSecretsInvitationException` for a tunnel link.
-- `TomSecretsInvitationServer`: `address` (where it is reached: the server, or a tunnel proxy on the loopback address), `publicAddress` (the link's, or `tunnel+https://<relay>/<server>`), `identity`, `fingerprint`, `close()` (ends a tunnel's proxy); `TomSecretsInvitationServer.reached(address, publicAddress, identity, [proxy])` for an admission by files; `tomSecretsInvitationServer(link, {address})` → `Future<TomSecretsInvitationServer>`: `GET /v1/identity`, its fingerprint checked against the link's before anything else is sent (`service_impostor`).
-- `TomSecretsRealmDeviceKeys`: `approver` (`TomSecretsApproverKey`), `slot` (`TomSecretsSlotKeyPair`); `generate()`, `fromSecretJson(json)`, `toSecretJson()` (the seeds and slot secret, kept only in the realm's primary), `enrolKeys()` (the public halves an enrolment sends).
-- `TomSecretsInvitationCreate({realm, storage, repository, token})`: the first realm to create (`local`, or `github` with its repository and token); `toJson()`.
-- `TomSecretsInvitationAdmission`: `server`, `device`, `keys`, `enrolled` (the server's answer), `client`, `realm`; `TomSecretsInvitationAdmission.byFile({server, device, keys, enrolled})` from an admission answer. The caller closes `server` after the realm's first write.
-- `tomSecretsAdmitByInvitation({link, code, device, platform, create, address, server, timeout})` → `Future<TomSecretsInvitationAdmission>`: the server's key checked against the link, then the redemption over `wss://…/v1/invite/<invitation>` with new realm keys; throws `TomSecretsInvitationException`.
-- `TomSecretsInvitedRealm`: `locator` (`tsm:<the link's address>/<client>/<realm>/primary.kdbx`), `version`, `blob`; `tomSecretsWriteInvitedPrimary(admission, {password, argon2})` → `Future<TomSecretsInvitedRealm>`: the realm's empty primary under `password`, keeping the device's realm keys, written with a signed write, then its first device list signed by the device as a client admin.
-- `tomSecretsRealmDeviceKeysOf(file)` → `Future<TomSecretsRealmDeviceKeys?>`: the device keys kept in a realm's primary.
-- `TomSecretsStoreClientException(kind, message, {reason, status})`: a refused store request (`service_impostor` when the server did not prove its key).
+- `tomSecretsRealmDeviceTitle` (`realm-device`): the entry under `.tom-secrets`
+  of a realm's primary that keeps the device's realm keys;
+  `tomSecretsRealmPrimaryVault` (`primary.kdbx`): the primary's vault path on
+  the server.
+- `tomSecretsInvitationNormalCode(typed)` → `String?`: the code's normal form (8
+  digits, or 4 identity words), null when it is no code.
+- `tomSecretsInvitationAddress(link, [address])` → `Uri`: where the server is
+  reached (`address` another address of it; `http` only on a loopback address);
+  throws `TomSecretsInvitationException` for a tunnel link.
+- `TomSecretsInvitationServer`: `address` (where it is reached: the server, or a
+  tunnel proxy on the loopback address), `publicAddress` (the link's, or
+  `tunnel+https://<relay>/<server>`), `identity`, `fingerprint`, `close()` (ends
+  a tunnel's proxy); `TomSecretsInvitationServer.reached(address, publicAddress,
+  identity, [proxy])` for an admission by files;
+  `tomSecretsInvitationServer(link, {address})` →
+  `Future<TomSecretsInvitationServer>`: `GET /v1/identity`, its fingerprint
+  checked against the link's before anything else is sent (`service_impostor`).
+- `TomSecretsRealmDeviceKeys`: `approver` (`TomSecretsApproverKey`), `slot`
+  (`TomSecretsSlotKeyPair`); `generate()`, `fromSecretJson(json)`,
+  `toSecretJson()` (the seeds and slot secret, kept only in the realm's
+  primary), `enrolKeys()` (the public halves an enrolment sends),
+  `approverSeeds` (the approver key's two 32-byte seeds, Ed25519 then ML-DSA-65,
+  which a server realm's record keeps as `TomSecretsServerRealm.realmKey`).
+- `TomSecretsInvitationCreate({realm, storage, repository, token})`: the first
+  realm to create (`local`, or `github` with its repository and token);
+  `toJson()`.
+- `TomSecretsInvitationAdmission`: `server`, `device`, `keys`, `enrolled` (the
+  server's answer), `client`, `realm`;
+  `TomSecretsInvitationAdmission.byFile({server, device, keys, enrolled})` from
+  an admission answer. The caller closes `server` after the realm's first write.
+- `tomSecretsAdmitByInvitation({link, code, device, platform, create, address,
+  server, timeout})` → `Future<TomSecretsInvitationAdmission>`: the server's key
+  checked against the link, then the redemption over
+  `wss://…/v1/invite/<invitation>` with new realm keys; throws
+  `TomSecretsInvitationException`.
+- `TomSecretsInvitedRealm`: `locator` (`tsm:<the link's
+  address>/<client>/<realm>/primary.kdbx`), `version`, `blob`;
+  `tomSecretsWriteInvitedPrimary(admission, {password, argon2})` →
+  `Future<TomSecretsInvitedRealm>`: the realm's empty primary under `password`,
+  keeping the device's realm keys, written with a signed write, then its first
+  device list signed by the device as a client admin.
+- `tomSecretsRealmDeviceKeysOf(file)` → `Future<TomSecretsRealmDeviceKeys?>`:
+  the device keys kept in a realm's primary.
+- `TomSecretsStoreClientException(kind, message, {reason, status})`: a refused
+  store request (`service_impostor` when the server did not prove its key).
 - `TomSecretsStoreClientSession`: `token`, `client`, `realm`, `device`, `key`.
-- `TomSecretsHeadBook` (protocol.md 6.21): `fromJson(json)`, `toJson()`; `realmKeyOf(object)` (static, `server/client/realm`); `treeHeadOf(realmKey)`, `takeTreeHead(sth)`; `mineOf(realmKey)`, `takeMine(realmKey, leaf)`; `takeHead(realmKey, vault, head, {now})` → the split view a fork opens, or null; `raise(realmKey, vault, reason, heads, {now})`; `openSplitView(realmKey, vault)` (the vault's or the realm's), `openSplitViewOf(realmKey, vault)` (exactly that one); `latestHeads(realmKey)` (the device-signed heads of each vault's newest version: the gossip); `resolve(realmKey, vault)`; `splitViews`, `realmKeys`.
-- `TomSecretsSplitView`: `realmKey`, `vault` (`*` the whole realm), `reason` (`fork`, `inconsistent`, `missing`, `rolled_back`), `heads`, `raised`, `resolved`; `fromJson`, `toJson`.
-- `TomSecretsStoreClient(address, identity, {origin, http})`: `origin` (the address the server signs challenges for, default `address`), `server` (the fingerprint); `getJson(url, {http})` (static); `open({client, realm, device, key})` → a session after the server signed a fresh challenge under its pinned key; `write(session, {vault, bytes, version, previousBlob})` → the blob's SHA-256 (uploaded, then the signed write); `setDevices(session, {vault, devices, version})` (a device list signed by the session's device as a client admin); `lastTreeHead` (the head log's tree head the last `heads` answered); `logProof(session, {from, to, leaves})` (`store.log.proof`: the consistency path and audit paths); `putHeads(session, heads)` (`store.heads.put`); `signHead(session, {vault, version, blob})` (a `tsm-store-head-v1` signed with the session's key); `proveIdentity()` (the challenge alone, before an owner's first request); `postJson(url, body, {http})` (static).
+- `TomSecretsHeadBook` (protocol.md 6.21): `fromJson(json)`, `toJson()`;
+  `realmKeyOf(object)` (static, `server/client/realm`); `treeHeadOf(realmKey)`,
+  `takeTreeHead(sth)`; `mineOf(realmKey)`, `takeMine(realmKey, leaf)`;
+  `takeHead(realmKey, vault, head, {now})` → the split view a fork opens, or
+  null; `raise(realmKey, vault, reason, heads, {now})`; `openSplitView(realmKey,
+  vault)` (the vault's or the realm's), `openSplitViewOf(realmKey, vault)`
+  (exactly that one); `latestHeads(realmKey)` (the device-signed heads of each
+  vault's newest version: the gossip); `resolve(realmKey, vault)`; `splitViews`,
+  `realmKeys`; **[D]** `restart(realmKey)` (the realm's book started again: its
+  tree head, the heads seen and handed over and its split views forgotten, for a
+  server restored from a vault's mirror, which begins a new head log).
+- `TomSecretsSplitView`: `realmKey`, `vault` (`*` the whole realm), `reason`
+  (`fork`, `inconsistent`, `missing`, `rolled_back`), `heads`, `raised`,
+  `resolved`; `fromJson`, `toJson`; `toWire({required stores, held, realm})`
+  (the split view as the `split_view` event and `status.splitViews` name it, in
+  the device realm `realm` (default `default`): `stores` the device's stores of
+  its server realm by vault path, `held` the revision of a store's copy).
+- `TomSecretsStoreClient(address, identity, {origin, http})`: `origin` (the
+  address the server signs challenges for, default `address`), `server` (the
+  fingerprint); `getJson(url, {http})` (static); `open({client, realm, device,
+  key})` → a session after the server signed a fresh challenge under its pinned
+  key; `write(session, {vault, bytes, version, previousBlob})` → the blob's
+  SHA-256 (uploaded, then the signed write); `setDevices(session, {vault,
+  devices, version})` (a device list signed by the session's device as a client
+  admin); `lastTreeHead` (the head log's tree head the last `heads` answered);
+  `logProof(session, {from, to, leaves})` (`store.log.proof`: the consistency
+  path and audit paths); `putHeads(session, heads)` (`store.heads.put`);
+  `signHead(session, {vault, version, blob})` (a `tsm-store-head-v1` signed with
+  the session's key); `proveIdentity()` (the challenge alone, before an owner's
+  first request); `postJson(url, body, {http})` (static).
+  - **[D]** The realm's mode the last `heads` answered: `lastMode` (`direct`,
+    `serverOnly`, `migrating`, or null before any) and `lastParallel` (whether
+    devices may still reach the realm's repository directly, protocol.md 6.20).
+  - **[D]** Lists (protocol.md 6.17): `deviceLists(session, {vault})` →
+    `{admins, lists[]}`, the client's admin list and one vault's or every
+    vault's device list (each `tsm-store-devices-v1` with its `version` and
+    `devices`); `setAdmins(session, {required admins, required version})` (the
+    client's admin list, signed by the session's device as a current client
+    admin, `tsm-store-admins-v1`); `signDeviceList({client, realm, vault,
+    device, key, devices, version})` (a vault's device list signed by the client
+    admin `device`, for a realm created or adopted with it).
+  - **[D]** Client-admin requests (`store.signed`, protocol.md 6.18), the
+    server's identity proved once per client before anything is sent:
+    `adminRequest({client, device, key, body})` (the signed request, answering
+    the server's JSON); `realms({client, device, key})` (the realm names as the
+    admin sees them); `realmList({client, device, key})` (each realm with its
+    storage, mode, vault count, bytes, repository, and `parallel`, `adopted`,
+    `outsideWrites` where they apply); `createRealm({client, realm, device, key,
+    storage, repository, token, devices})` (a `local` realm, or a `github` realm
+    in `repository` with `token`, checked by the server; answers the realms);
+    `adoptRealm({client, realm, device, key, repository, token, devices})` →
+    `({realms, heads})` (a direct-access repository adopted as the client's
+    `github` realm without copying, protocol.md 6.20); `setServerOnly({client,
+    realm, device, key, on})` (parallel access ended, or allowed again);
+    `migrateRealm({client, realm, device, key, storage, repository, token,
+    dryRun})` → the server's `store.migration` (`from`, `to`, `vaults`, `loss`
+    and, after a move, `realms`; with `dryRun` only what is left behind).
+  - **[D]** Enrollment (protocol.md 6.27): `enroll(request, {client, realm})` →
+    `({id, state})` (`POST /v1/enroll`, after the server proved its key);
+    `enrollStatus(id)` → `({state, groupKeys})` (`POST /v1/enroll/status`:
+    `waiting`, `approved` with the group key file's locator, `refused`,
+    `expired`); `enrollments(session)` (the requests waiting for a client
+    admin's client: `{id, realm, request, received}` each);
+    `enrollAnswer(session, id, {approve, groupKeys})` (approved with the group
+    key file's locator, or refused).
+  - **[D]** The realm's audit and pushes (protocol.md 6.17): `auditAck(session,
+    upTo)` (this client admin's device holds the realm's audit up to `upTo`);
+    `subscribe(session, {timeout})` → `TomSecretsStoreSubscription` (`GET
+    /v1/store/subscribe`, a WebSocket of new heads, device lists, the device's
+    revocation, alerts and, to a client admin, the audit); throws
+    `TomSecretsStoreClientException` when refused or unreachable (the caller
+    keeps its normal refresh).
 
-- **An owner's client** (protocol.md 6.18, 6.26): `TomSecretsOwnerSigningKey` (`generate()`, `fromKeyFile(text)` — the file `tom_secrets_relay owner keygen` writes; a wrapped or mismatched key refused with `FormatException` —, `toKeyFile()`, `publicKey`, `fingerprint`, `words`, `sign(message, context)`, `dispose()`); `TomSecretsOwnerClient.lookUp(address, {http})` → `TomSecretsOwnerServerInfo` (`address`, `identity`, `fingerprint`, `words`, `owners`) from `GET /v1/identity`, to compare its words before pinning; `TomSecretsOwnerClient(server, key, {http})`: the server proves its pinned key over a fresh challenge before the first request; `send(request)` → `TomSecretsOwnerResult` (`answer`, `applied`, or the `proposal` it became); `clients()`, `realms({client})`, `invitations({client})`, `proposals()` → `(owners, proposals)`, `cosign(proposal)`; `signRequest(key, server, request, {now})` and `cosignRequest(key, server, proposal)` (static: the envelopes). `TomSecretsWaitingOwnerRequest` (`id`, `request`, `op`, `signers`, `signerLabels`, `proposedBy`, `needed`, `threshold`, `created`, `expires`, `signedBy(fingerprint)`); `TomSecretsServerOwners` (`keys` of `TomSecretsServerOwnerKey(label, fingerprint)`, `threshold`, `labelOf(fingerprint)`); `tomSecretsOwnerRequestBytes(server, body, nonce, time)`, `tomSecretsOwnerRequestContext`, `tomSecretsOwnerReads`.
+- **An owner's client** (protocol.md 6.18, 6.26): `TomSecretsOwnerSigningKey`
+  (`generate()`, `fromKeyFile(text)` — the file `tom_secrets_relay owner keygen`
+  writes; a wrapped or mismatched key refused with `FormatException` —,
+  `toKeyFile()`, `publicKey`, `fingerprint`, `words`, `sign(message, context)`,
+  `dispose()`); `TomSecretsOwnerClient.lookUp(address, {http})` →
+  `TomSecretsOwnerServerInfo` (`address`, `identity`, `fingerprint`, `words`,
+  `owners`) from `GET /v1/identity`, to compare its words before pinning;
+  `TomSecretsOwnerClient(server, key, {http})`: the server proves its pinned key
+  over a fresh challenge before the first request; `send(request)` →
+  `TomSecretsOwnerResult` (`answer`, `applied`, or the `proposal` it became);
+  `clients()`, `realms({client})`, `invitations({client})`, `proposals()` →
+  `(owners, proposals)`, `cosign(proposal)`, **[D]** `backups()` (the backup
+  exports the server keeps, newest first, `owner.backups`, protocol.md 6.25:
+  `{file, size, created, sealed}` each); `signRequest(key, server, request,
+  {now})` and `cosignRequest(key, server, proposal)` (static: the envelopes).
+  `TomSecretsWaitingOwnerRequest` (`id`, `request`, `op`, `signers`,
+  `signerLabels`, `proposedBy`, `needed`, `threshold`, `created`, `expires`,
+  `signedBy(fingerprint)`); `TomSecretsServerOwners` (`keys` of
+  `TomSecretsServerOwnerKey(label, fingerprint)`, `threshold`,
+  `labelOf(fingerprint)`); `tomSecretsOwnerRequestBytes(server, body, nonce,
+  time)`, `tomSecretsOwnerRequestContext`, `tomSecretsOwnerReads`.
 
-- **R3, the tunnel** (protocol.md 6.22): `TomSecretsTunnelProxy.open({relay, server, identity, timeout})` → a proxy on the loopback address (`address`, `publicAddress`, `identity`, `close()`) whose every connection is one stream through the relay's `/v1/tunnel/<server>`, the relay's `tunnel.server` checked against the server id (and the pinned identity key) before anything is sent, then the end-to-end handshake to the server link key; `TomSecretsTunnelUnavailable(message, {impostor})` when the relay refuses, the server is not connected or another server is named.
-- **R4, a third-party tunnel** (protocol.md 6.22): `TomSecretsTunnelProxy.openE2e({host, server, identity, knownAs, timeout})` → the same proxy (`e2e` true) whose every connection is one WebSocket `/v1/e2e` at `host` carrying the end-to-end stream; the server key read from `GET /v1/server-key` there and used only when its identity key has the fingerprint `server` (and is `identity` when given) and the statement verifies under it (else `TomSecretsTunnelUnavailable`, `impostor`); `publicAddress` is `e2e+<knownAs or host>`. A `TomSecretsTsmLocator` with `e2e` reads `tsm:e2e+https://<host>/<client>/<realm>/<vault>` (`serverAddress` `e2e+https://<host>`).
-- **R5, offline admission** (6.23): `TomSecretsInvitationFile.parse(text)` (`link`, `identity`, `serverKey`, `statement`: an invitation file whose identity key has the link's fingerprint and whose link key statement verifies); `tomSecretsWriteAdmissionRequest({invitation, code, device, platform, create, dataDirectory})` → `TomSecretsAdmissionRequestFile` (`name` `<invitation>.tsm-admission`, `text` the armoured `age` file to the link key, `pending` the pending file whose keys are sealed under a key from K); `tomSecretsPendingAdmissions(dataDirectory)` (the folder), `tomSecretsPendingAdmission(dataDirectory, invitation)`, `tomSecretsPendingInvitations(dataDirectory)`; `tomSecretsImportAdmissionAnswer({text, invitation, code, dataDirectory, address})` → `TomSecretsAdmissionImported` (`admission`, `locator`, `reach`): the answer opened with the slot key and checked (the pinned identity key's signature, the proof under K, the invitation and device), the server reached by `reach`; `tomSecretsForgetPendingAdmission(dataDirectory, invitation)`.
-- The store client verifies a challenge over the address the server names (`address` of `store.challenged`), which must be the one it knows the server by (a tunnel's `tunnel+https://<relay>/<server>`, a third-party tunnel's `e2e+https://<host>`).
+- **R3, the tunnel** (protocol.md 6.22): `TomSecretsTunnelProxy.open({relay,
+  server, identity, timeout})` → a proxy on the loopback address (`address`,
+  `publicAddress`, `identity`, `close()`) whose every connection is one stream
+  through the relay's `/v1/tunnel/<server>`, the relay's `tunnel.server` checked
+  against the server id (and the pinned identity key) before anything is sent,
+  then the end-to-end handshake to the server link key;
+  `TomSecretsTunnelUnavailable(message, {impostor})` when the relay refuses, the
+  server is not connected or another server is named.
+- **R4, a third-party tunnel** (protocol.md 6.22):
+  `TomSecretsTunnelProxy.openE2e({host, server, identity, knownAs, timeout})` →
+  the same proxy (`e2e` true) whose every connection is one WebSocket `/v1/e2e`
+  at `host` carrying the end-to-end stream; the server key read from `GET
+  /v1/server-key` there and used only when its identity key has the fingerprint
+  `server` (and is `identity` when given) and the statement verifies under it
+  (else `TomSecretsTunnelUnavailable`, `impostor`); `publicAddress` is
+  `e2e+<knownAs or host>`. A `TomSecretsTsmLocator` with `e2e` reads
+  `tsm:e2e+https://<host>/<client>/<realm>/<vault>` (`serverAddress`
+  `e2e+https://<host>`).
+- **R5, offline admission** (6.23): `TomSecretsInvitationFile.parse(text)`
+  (`link`, `identity`, `serverKey`, `statement`: an invitation file whose
+  identity key has the link's fingerprint and whose link key statement
+  verifies); `tomSecretsWriteAdmissionRequest({invitation, code, device,
+  platform, create, dataDirectory})` → `TomSecretsAdmissionRequestFile` (`name`
+  `<invitation>.tsm-admission`, `text` the armoured `age` file to the link key,
+  `pending` the pending file whose keys are sealed under a key from K);
+  `tomSecretsPendingAdmissions(dataDirectory)` (the folder),
+  `tomSecretsPendingAdmission(dataDirectory, invitation)`,
+  `tomSecretsPendingInvitations(dataDirectory)`;
+  `tomSecretsImportAdmissionAnswer({text, invitation, code, dataDirectory,
+  address})` → `TomSecretsAdmissionImported` (`admission`, `locator`, `reach`):
+  the answer opened with the slot key and checked (the pinned identity key's
+  signature, the proof under K, the invitation and device), the server reached
+  by `reach`; `tomSecretsForgetPendingAdmission(dataDirectory, invitation)`.
+- The store client verifies a challenge over the address the server names
+  (`address` of `store.challenged`), which must be the one it knows the server
+  by (a tunnel's `tunnel+https://<relay>/<server>`, a third-party tunnel's
+  `e2e+https://<host>`).
+
+### TomSecretsServerRealm
+
+**[D]** A repository adopted as a server's `github` realm.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerRealm({required repository, required address, required client, required realm, required serverIdentity, required realmDevice, required realmKey, serverOnly, adopted})` | const | `repository` (`owner/name`) served as `realm` of `client` by the tsm server at `address` (`https://<host>[:<port>]`, or `tunnel+https://<relay>/<server>`), whose identity key (base64) is `serverIdentity`; every device of the user opens it with the realm key `realmDevice` / `realmKey` (base64 seeds). |
+| `TomSecretsServerRealm.fromJson(json)` | factory | From its JSON; throws `FormatException` for a record without its fields. |
+| `repository` | `String` | `owner/name`. |
+| `address` | `String` | The server's address. |
+| `client` | `String` | The client on the server. |
+| `realm` | `String` | The realm of `client`. |
+| `serverIdentity` | `String` | The server's identity key (base64), pinned. |
+| `realmDevice` | `String` | The realm key's device name. |
+| `realmKey` | `String` | The realm key's seeds (base64). |
+| `serverOnly` | `bool` | Whether only the server reaches the repository now. |
+| `adopted` | `DateTime?` | When it was adopted. |
+| `realmLocator` | `String` | `tsm:<address>/<client>/<realm>`: the realm's locator without a path. |
+| `tsmLocatorFor(locator)` | `String?` | The `tsm:` locator the vault at `locator` is served under, or null when `locator` is no vault of this repository (another repository, another branch than the default, not a `github:` locator). |
+| `withServerOnly(serverOnly)` | `TomSecretsServerRealm` | This record with `serverOnly` set. |
+| `toJson()` | `Map<String, Object?>` | Its JSON (holding the realm key: kept protected). |
+
+---
+
+### TomSecretsServerRealms
+
+**[D]** The adopted realms' records in the primary vault `file`: one entry per
+repository in `.tom-secrets/server-realms`, the record's JSON its password.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerRealms(file)` | constructor | The records of `file`. |
+| `file` | `KdbxFile` | The primary vault. |
+| `list()` | `List<TomSecretsServerRealm>` | Every record; an entry that does not read is left out. |
+| `of(repository)` | `TomSecretsServerRealm?` | The record of `repository` (`owner/name`), or null. |
+| `put(record)` | `bool` | Keeps `record` (replacing the one of its repository); whether anything changed. |
+| `remove(repository)` | `bool` | Removes the record of `repository`; whether there was one. |
+
+---
+
+### TomSecretsServerGroup
+
+**[D]** A server group as the approvers record it: its `control` location (a
+folder locator; null beside the primary), `layout`, whether its members are
+`readOnly` servers, when and by whom it was created, and a move of its control
+location in progress.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerGroup({required group, required created, required createdBy, control, layout, readOnly, store, movedFrom, followed})` | const | The group `group`. |
+| `group` | `String` | Its id. |
+| `control` | `String?` | The control location, or null (beside the primary). |
+| `layout` | `TomSecretsServerLayout?` | The layout of the control location. |
+| `readOnly` | `bool` | Whether its members write to no repository. |
+| `store` | `TomSecretsEnrollStore?` | **[D]** The tsm server whose client admins take its machines' enrollment requests (`POST /v1/enroll`, protocol.md 6.27), or null. |
+| `movedFrom` | `String?` | **[D]** While its control location moves (protocol.md 6.28): the group key file's old locator, where a pointer to the new one waits until every active member reported the new place; else null. |
+| `followed` | `List<String>` | **[D]** The members that reported the new place of a move in progress. |
+| `copyWith({control, layout, movedFrom, followed})` | `TomSecretsServerGroup` | This record with `control`, `layout`, `movedFrom` and `followed`. |
+| `created` | `DateTime` | When it was created. |
+| `createdBy` | `String` | The device that created it. |
+
+---
+
+### TomSecretsServerGroups
+
+**[D]** The server groups of the primary vault `file`.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsServerGroups(file)` | constructor | The groups of `file`. |
+| `file` | `KdbxFile` | The primary vault. |
+| `list()` | `List<TomSecretsServerGroup>` | Every group, by id. |
+| `of(group)` | `TomSecretsServerGroup?` | The group `group`, or null. |
+| `put(record)` | `void` | Keeps `record` (replacing the group's). |
+| `remove(group)` | `bool` | Removes the group `group`; whether there was one. |
+
+---
+
+### TomSecretsEnrollTokenKeys
+
+**[D]** The proof keys of the enrollment tokens in the primary vault `file`
+(`.tom-secrets/enroll-tokens`).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollTokenKeys(file)` | constructor | The proof keys of `file`. |
+| `file` | `KdbxFile` | The primary vault. |
+| `list()` | `List<TomSecretsEnrollTokenKey>` | Every proof key. |
+| `of(id)` | `TomSecretsEnrollTokenKey?` | The proof key of token `id`, or null. |
+| `put(id, {required group, required proofKey, required expires})` | `void` | Keeps the proof key of token `id` of `group`, expiring `expires`. |
+| `remove(id)` | `bool` | Removes the proof key of token `id` (used, or expired); whether there was one. |
+| `prune(now)` | `int` | Removes the proof keys expired at `now`; how many. |
+
+---
+
+### TomSecretsGroupMember
+
+**[D]** A member of a server group as its key file lists it (protocol.md 6.28):
+the machine's `device` name, its service `identity` (the fingerprint), its
+approver key (which signs only its own requests, waiting lists and audit heads),
+its slot key (the file is sealed to it while it is `state` `active`), when and
+by whom it was added, and the versions it reported.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsGroupMember({required device, required identity, required approverKey, required slotKey, required added, required addedBy, state, versions, token, byPolicy})` | const | The member `device`. |
+| `device` | `String` | Its name. |
+| `identity` | `String` | Its service identity's fingerprint (lower-case hex). |
+| `approverKey` | `TomSecretsApproverPublicKey` | Its approver public key. |
+| `slotKey` | `TomSecretsSlotPublicKey` | Its slot public key. |
+| `added` | `DateTime` | When it was added. |
+| `addedBy` | `String` | The approver device that added it. |
+| `state` | `String` | `active`, `removed` or `compromised`: only an active member has a slot. |
+| `versions` | `Map<String, Object?>` | The versions it runs (service, protocol, state). |
+| `token` | `TomSecretsGroupMemberToken?` | **[D]** Its own GitHub token (`tsm-<device>`, protocol.md 6.28), sealed to its slot key alone, with its reach; null when it reads with the token its pairing or bundle gave. |
+| `byPolicy` | `({String policy, String proof, String principal})?` | **[D]** How a policy admitted it (protocol.md 6.27), or null when a person did: the policy's id, the proof's kind and the platform principal it showed; only such a member is removed when it goes unseen. |
+| `active` | `bool` | Whether the file is sealed to it. |
+| `withState(state)` | `TomSecretsGroupMember` | This member in `state`. |
+| `withToken(token)` | `TomSecretsGroupMember` | **[D]** This member with its own `token` (null: none). |
+| `withVersions(versions)` | `TomSecretsGroupMember` | **[D]** This member reporting `versions` (protocol.md 6.32). |
+| `toJson()` | `Map<String, Object?>` | The member as the file (and `groupMembers`) holds it. |
+| `TomSecretsGroupMember.fromJson(j)` | factory | The member of `j`. |
+
+---
+
+### TomSecretsGroupMemberToken
+
+**[D]** A group member's own GitHub token as the group key file keeps it
+(protocol.md 6.28): the token itself in `sealed`, an `age` package to the
+member's slot key alone (the other members and the approvers cannot read it),
+and its reach in the clear for the reminders, the approvers' screens and the
+compromise report.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsGroupMemberToken({required sealed, required set, expires, readOnly, writes, repositories})` | const | The token sealed in `sealed`, expiring at `expires`, that reached `repositories` when it was checked at `set`. |
+| `sealed` | `Uint8List` | The token, sealed to the member's slot key. |
+| `set` | `DateTime` | When it was set. |
+| `expires` | `DateTime?` | When it expires, or null. |
+| `readOnly` | `bool` | Whether it could not write when it was checked. |
+| `writes` | `bool` | Whether it can write and was taken anyway for a read-only group. |
+| `repositories` | `List<String>` | The repositories it reached when it was checked. |
+| `reach()` | `Map<String, Object?>` | Its reach without the token, as `TomSecretsServerToken.reach` says it. |
+| `reachToken()` | `TomSecretsServerToken` | Its reach as a `TomSecretsServerToken` whose token is empty (for the approvers' reminders and compromise report). |
+| `toJson()` | `Map<String, Object?>` | The token as the member's record holds it. |
+| `fromJson(json)` | `static TomSecretsGroupMemberToken?` | The token of `json`, or null when it is none. |
+| `seal(token, {required slotKey, required set})` | `static Future<TomSecretsGroupMemberToken>` | `token` sealed to the member whose slot key is `slotKey`. |
+| `open(pair)` | `Future<TomSecretsServerToken>` | The token, opened with the member's slot key pair `pair`. |
+
+---
+
+### TomSecretsEnrollTokenRecord
+
+**[D]** An enrollment token as a group key file records it (protocol.md 6.27):
+its `id`, when it `expires`, and the member that `used` it (null while it is
+open). Its proof key is never in the file.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollTokenRecord({required id, required expires, used})` | const | The record of token `id`. |
+| `id` | `String` | The token's id. |
+| `expires` | `DateTime` | When it expires. |
+| `used` | `String?` | The device that used it, or null. |
+| `openAt(now)` | `bool` | Whether it may still enroll a machine at `now`. |
+| `toJson()` | `Map<String, Object?>` | The record as the file holds it. |
+| `TomSecretsEnrollTokenRecord.fromJson(j)` | factory | The record of `j`. |
+
+---
+
+### TomSecretsEnrollToken
+
+An enrollment token `tsmenroll1.<group>.<id>.<secret>` (protocol.md 6.27):
+`<id>` 10 random bytes in lower-case base32, `<secret>` 32 random bytes in
+base64url without padding.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollToken({required group, required id, required secret})` | const | The token of `group` with `id` and `secret` (base64url). |
+| `TomSecretsEnrollToken.generate(group, {random})` | factory | A new token of `group`. |
+| `TomSecretsEnrollToken.parse(text)` | factory | The token of `text`. |
+| `group` | `String` | The group it enrolls into. |
+| `id` | `String` | Its id (what the group key file records). |
+| `secret` | `String` | Its secret, base64url without padding. |
+| `text` | `String` | The token's text. |
+| `proofKey()` | `Uint8List` | Its proof key: HKDF-SHA-256 over the 32 secret bytes, salt `tsm-enroll-token-v1`, 32 bytes. |
+
+---
+
+### TomSecretsEnrollRequest
+
+An enrollment request (protocol.md 6.27): the machine's public keys, signed by
+its new approver key, with its proof.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `json` | `Map<String, Object?>` | The request as it travels (`enrollRequest`, common.json). |
+| `make({required group, required device, required identity, required approver, required slotKey, required platform, required versions, required created, token, platformProof, random})` | `static Future<TomSecretsEnrollRequest>` | A request of `device` for `group`: `identity` its service identity public key, `approver` its new approver key (which signs it), `slotKey` its slot public key; with `token` the token's proof, with `platformProof` the platform proof it makes for the request's binding (E4, `tomSecretsMakePlatformProof`), else a proof of kind `none` (an approver checks the machine by its words). |
+| `TomSecretsEnrollRequest.fromJson(json)` | factory | The request of `json` (its shape checked, not its signatures: see `selfSigned`). |
+| `TomSecretsEnrollRequest.parse(text)` | factory | The request of the text `text` (a request file). |
+| `group` | `String` | The group it asks to join. |
+| `device` | `String` | The machine's name. |
+| `identity` | `Uint8List` | The service identity public key. |
+| `approverKey` | `TomSecretsApproverPublicKey` | The machine's approver public key. |
+| `slotKey` | `TomSecretsSlotPublicKey` | The machine's slot public key. |
+| `platform` | `String` | Its platform (`linux`, ...). |
+| `versions` | `Map<String, Object?>` | The versions it runs. |
+| `created` | `DateTime` | When it was made. |
+| `proofKind` | `String` | Its proof's kind (`none`, `token`, ...). |
+| `tokenId` | `String?` | The token id its proof names, or null. |
+| `signedBytes` | `Uint8List` | Its signed bytes (protocol.md 9.4). |
+| `binding` | `String` | The binding a platform proof carries: SHA-256 of the signed bytes, lower-case hex. |
+| `id` | `String` | Its id: the first 32 hex digits of the binding (what an approver answers with `group.enroll.answer`). |
+| `selfSigned()` | `Future<bool>` | Whether it carries its own approver key's signatures (both algorithms): the machine holds the key it names. |
+| `tokenMacValid(proofKey)` | `bool` | Whether its token proof is the HMAC under `proofKey`. |
+| `toText()` | `String` | The request file's text. |
+
+---
+
+### TomSecretsEnrollmentBundle
+
+What a machine needs to join a group by E2 or E3 (protocol.md 6.27): the group,
+where its key file is read (the control location's locator of
+`hosts/groups/<group>.tsmx`), its approvers' public keys (the only keys it
+trusts with the file: a public trust anchor, never a secret), and the relay
+servers whose mailboxes its request goes to with their instance tokens. `tsm
+groups bundle` writes it; the deployment gives it with the token
+(`TSM_ENROLL_BUNDLE`), a person carries it for E2.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollmentBundle({required group, required keyFile, required approvers, relays, readToken, store, writable, realmUid})` | const | The bundle of `group`. |
+| `group` | `String` | The group. |
+| `realmUid` | `String?` | **[D]** The uid of the realm whose approvers run the group (protocol.md 6.15), or null for a legacy realm: the machine records it and checks its group key file in that realm. |
+| `keyFile` | `String` | The locator of the group key file. |
+| `approvers` | `List<TomSecretsEnrollApprover>` | The group's approvers. |
+| `relays` | `List<({String relay, String token})>` | The relays (`tsm:<url>`) the request goes through, with their instance tokens. |
+| `readToken` | `String?` | A read-only GitHub token for the control location, or null (a `file:` location, or a token the machine gets otherwise). |
+| `store` | `TomSecretsEnrollStore?` | **[D]** The tsm server a request may be posted to, or null. |
+| `writable` | `bool` | **[D]** Whether the group's members may write its control location: then a request may be written there (`enroll/<group>/<device>.json`). |
+| `toJson()` | `Map<String, Object?>` | The bundle as its file holds it. |
+| `TomSecretsEnrollmentBundle.fromJson(json)` | factory | The bundle of `json`. |
+| `TomSecretsEnrollmentBundle.parse(text)` | factory | The bundle of the text `text`. |
+
+---
+
+### TomSecretsEnrollmentException
+
+Why an enrollment token, request or bundle was not taken.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollmentException(reason, message)` | const | A refusal: `reason` and `message`. |
+| `reason` | `String` | `format` (no token, request or bundle), `signature` (the request does not carry its own key's signatures), `enroll_token` (an unknown, used, expired or wrong token), `group` (another group's). |
+| `message` | `String` | What is wrong. |
+
+---
+
+### TomSecretsPlatformProofKind
+
+The platform proof kinds (protocol.md 6.27).
+
+**Kind:** `abstract final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `awsSts` | const | A signed `sts:GetCallerIdentity` request. |
+| `awsIid` | const | An EC2 instance identity document's PKCS#7 signature. |
+| `gcp` | const | A Google identity token. |
+| `azure` | const | An Azure managed identity token. |
+| `kubernetes` | const | A Kubernetes projected service-account token. |
+| `all` | const | Every kind. |
+| `platformOf(kind)` | `static String?` | The platform of `kind` (`aws`, `gcp`, `azure`, `kubernetes`), or null for a kind that is none. |
+| `gcpAudience(binding)` | `static String` | The audience a `gcp` token for `binding` carries. |
+| `azureAudience` | const | The resource (audience) an `azure` token is requested for. |
+| `kubernetesAudience` | const | The audience of a `kubernetes` token. |
+
+---
+
+### TomSecretsEnrollRule
+
+**[D]** One rule of an enrollment policy: a `platform`, the identity values that
+must all be equal (`match`) and the trust material its proofs need.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnrollRule({required platform, required match, proofs, regions, certificates, jwks})` | constructor | A rule for `platform` accepting the identities `match` names. |
+| `knownValues` | `Map<String, Set<String>>` | The values a rule of each platform may name. |
+| `requiredValues` | `Map<String, List<String>>` | The values a rule of each platform must name, so no rule accepts a whole cloud. |
+| `platform` | `String` | `aws`, `gcp`, `azure` or `kubernetes`. |
+| `match` | `Map<String, String>` | The identity values that must all be equal. |
+| `proofs` | `List<String>` | For `aws`: the proofs taken (empty: both). |
+| `regions` | `List<String>` | For `aws-sts`: the STS regions asked (empty: `us-east-1`). |
+| `certificates` | `List<String>` | For `aws-iid`: AWS's PEM certificates for the accepted regions. |
+| `jwks` | `Map<String, Object?>?` | For `kubernetes`: the cluster's key set, for an issuer that cannot be reached; null to discover it from the issuer. |
+| `covers(kind)` | `bool` | Whether a proof of `kind` may be matched against this rule. |
+| `matches(shows)` | `bool` | Whether every value of `match` is the one `shows` names. |
+| `toJson()` | `Map<String, Object?>` | The rule as the policy holds it. |
+| `TomSecretsEnrollRule.fromJson(json)` | factory | The rule of `json`. |
+| `TomSecretsEnrollRule.parse(text)` | factory | A rule from its command-line form `<platform>:<name>=<value>,...` (e.g. `kubernetes:issuer=https://…,namespace=web`). |
+
+---
+
+### TomSecretsEnrollPolicy
+
+**[D]** A group's enrollment policy, the signed object `tsm-enroll-policy-v1`
+(protocol.md 6.27, 9.4).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `json` | `Map<String, Object?>` | The policy as signed. |
+| `rules` | `List<TomSecretsEnrollRule>` | Its rules. |
+| `defaultStaleAfter` | `Duration` | How long a member enrolled by a policy may go unseen by default. |
+| `minimumStaleAfter` | `Duration` | The shortest `staleAfter` a policy may name. |
+| `id` | `String` | Its id. |
+| `group` | `String` | The group it admits into. |
+| `issuer` | `String` | The approver device that signed it. |
+| `created` | `DateTime` | When it was made. |
+| `expires` | `DateTime?` | When it ends, or null. |
+| `tokens` | `String` | `approve` (a token's request waits for a person) or `auto`. |
+| `agents` | `List<String>` | The approver key ids that may admit members under it. |
+| `maxMembers` | `int` | The most active members the group may have. |
+| `confirm` | `bool` | Whether an approver confirms each enrollment it covers. |
+| `staleAfter` | `Duration` | How long a member enrolled by it may go unseen before it is removed. |
+| `expiredAt(now)` | `bool` | Whether it has ended at `now`. |
+| `defaultConfirm(rules, {autoscaling})` | `static bool` | The default of `confirm`: none for Kubernetes and autoscaling groups (instances come and go without a person), a person otherwise. |
+| `sign({required group, required issuer, required signer, required rules, required maxMembers, required created, expires, tokens, agents, confirm, autoscaling, staleAfter, random, realm})` | `static Future<TomSecretsEnrollPolicy>` | A policy for `group` with `rules`, signed by `signer` as the approver device `issuer` at `created`. |
+| `verify(json, trusted, {realm})` | `static Future<TomSecretsEnrollPolicy>` | The policy of `json`, signed by one of `trusted` (the approver keys the reader trusts as key file signers). |
+| `fromJson(json)` | `static TomSecretsEnrollPolicy` | The policy of `json`, its shape checked, not its signatures. |
+
+---
+
+### TomSecretsPlatformProofs
+
+**[D]** Verifies requests' platform proofs against a group's policy with
+tom_core's verifiers. One per approver device: its `replayGuard` remembers the
+proofs taken, so a replayed one is refused.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsPlatformProofs({httpClient, clock, replayGuard})` | constructor | The verifier: `httpClient` reaches STS and the key sets, `clock` reads the time. |
+| `replayGuard` | `TomWorkloadReplayGuard` | The proofs taken. |
+| `kubernetesLifetime` | `Duration` | The longest a `kubernetes` token may live. |
+| `instanceWindow` | `Duration` | How long after its launch an instance may enroll by `aws-iid`. |
+| `verify(request, policy)` | `Future<TomSecretsPlatformAdmission>` | `request`'s platform proof verified and matched against `policy`. |
+| `verifyProof({required kind, required proof, required binding, required group, required policy})` | `Future<TomSecretsPlatformAdmission>` | **[D]** A platform `proof` of `kind` whose binding is `binding` (an enrollment request's, or a gateway session's, protocol.md 6.30) verified and matched against `policy` for `group`. |
+
+---
+
+### TomSecretsSyncDestination
+
+Where a sync writes (`tsm sync --to <id>`).
+
+**Kind:** `enum`
+
+**Values:** `kubernetes`, `awsSecretsManager`, `awsSsm`, `gcpSecretManager`,
+`azureKeyVault`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSyncDestination(id, exceptionKind)` | const | The destination `id`, its exceptions' subjects of `exceptionKind`. |
+| `id` | `String` | Its id: `tsm sync --to`, the field's suffix. |
+| `exceptionKind` | `String` | The kind of its exceptions' subject. |
+| `isCloud` | `bool` | Whether it is a cloud's secret store (no namespaces). |
+| `field` | `KdbxKey` | The entry field naming the target. |
+| `keysField` | `KdbxKey` | The entry field mapping its keys to the entry's fields. |
+| `byId(id)` | `static TomSecretsSyncDestination?` | The destination of `id`, or `null`. |
+
+---
+
+### TomSecretsSyncTarget
+
+Where an entry is synced: a Kubernetes Secret `namespace`/`name`, or a cloud
+store's secret `name` (`namespace` empty); each key of `keys` holding the entry
+field it names. A `single` target (a cloud store's without `.keys`) holds the
+one value, not an object.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSyncTarget({required namespace, required name, required keys, destination, single})` | const | A target. |
+| `namespace` | `String` | The namespace (Kubernetes), else empty. |
+| `name` | `String` | The Secret's (or the cloud secret's) name. |
+| `keys` | `Map<String, String>` | Secret key to entry field, in order. |
+| `destination` | `TomSecretsSyncDestination` | Where it is. |
+| `single` | `bool` | Whether it holds the one value of `keys`, not an object of them. |
+| `path` | `String` | `<namespace>/<name>`, or a cloud secret's name. |
+| `parseFor(destination, target, {keys})` | `static TomSecretsSyncTarget` | The target of `target` at `destination` and `keys` (`key=Field,...`; default `value=Password`, which a cloud store holds as the one value); throws `FormatException` for a name or key the destination does not take. |
+| `parse(target, {keys})` | `static TomSecretsSyncTarget` | The target of `target` (`<namespace>/<name>`) and `keys` (`key=Field,...`, default `value=Password`); throws `FormatException` for a namespace, name or key Kubernetes does not take. |
+
+---
+
+### TomSecretsSyncItem
+
+One Secret of a plan: `entry` of a vault of `development` kind (or not) synced
+into `target`; `reference` the entry's path reference, `uuidReference` its
+`<store>/~<uuid>` reference.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSyncItem({required entry, required target, required reference, required uuidReference, required development})` | const | An item. |
+| `entry` | `TomSecretsIndexedEntry` | The entry. |
+| `target` | `TomSecretsSyncTarget` | Its Secret. |
+| `reference` | `String` | Its path reference (`<store>/<group>/.../<title>`). |
+| `uuidReference` | `String` | Its UUID reference (`<store>/~<uuid>`). |
+| `development` | `bool` | Whether it is in a `development` vault (no exception needed). |
+| `version` | `String` | Its version: the entry's last modification. |
+
+---
+
+### TomSecretsSyncRefusal
+
+An entry asking to be synced that is not: `reason` `production` (no exception),
+`invalid` (its fields cannot be read), `duplicate` (another entry names the same
+Secret).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSyncRefusal({required reference, required reason, target, message})` | const | A refusal. |
+| `reference` | `String` | The entry's reference. |
+| `reason` | `String` | Why. |
+| `target` | `String?` | The Secret it named, when it could be read. |
+| `message` | `String?` | What was wrong, for `invalid`. |
+| `toJson()` | `Map<String, Object?>` | As JSON. |
+
+---
+
+### TomSecretsSyncPlan
+
+A sync plan: the Secrets to write (`items`), the entries refused.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSyncPlan({required items, required refused})` | const | A plan. |
+| `items` | `List<TomSecretsSyncItem>` | The Secrets to write, each named once. |
+| `refused` | `List<TomSecretsSyncRefusal>` | The entries refused. |
+
+---
+
+### TomSecretsStoreSubscription
+
+**[D]** A device's subscription to its realm (protocol.md 6.17): the server's
+messages as `events` (`store.subscribed` first, then `store.push` with `kind`
+head, deleted, devices, admins, revoked, session_ended, alert or audit); the
+keepalive `ping` is dropped. Ends when the server closes it (`closeCode` 4401:
+revoked or the session ended) or the connection is lost.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `session` | `TomSecretsStoreClientSession` | The session it was opened with. |
+| `events` | `Stream<Map<String, Object?>>` | The server's messages, until the subscription ends. |
+| `closeCode` | `int?` | Why the server closed it (4401: revoked or the session ended), or null. |
+| `ack(upTo)` | `void` | Tells the server this client admin's device holds the realm's audit up to `upTo`. |
+| `close()` | `Future<void>` | Ends it. |
+
+---
 
 ## Global Functions and Constants
 
@@ -1922,6 +2903,19 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsHostKeysMaxApprovers` | `int` | At most this many approvers in one key file (64). |
 | `tomSecretsHostKeysMaxConfigBytes` | `int` | At most this many bytes of the shared configuration (64 KiB). |
 | `tomSecretsHostKeysMaxBytes` | `int` | At most this many bytes of the signed object's JSON (4 MiB). |
+| `tomSecretsGroupIdPattern` | `RegExp` | A server group's id (`groupId`, common.json): 3 to 32 of `a-z 0-9 -`, starting with a letter or digit. |
+| `tomSecretsEnrollTokenSalt` | `String` | The salt of an enrollment token's proof key. |
+| `tomSecretsEnrollTokenMaxTtl` | `Duration` | An enrollment token's longest life (protocol.md 6.27: 1,440 minutes). |
+| `tomSecretsGroupPinPattern` | `RegExp` | **[D]** A pinned state as a group's pin holds it: the file's SHA-256, and the folder's when the folder is pinned too. |
+| `tomSecretsSyncKubernetesField` | `KdbxKey` | The entry field naming the Secret an entry is synced into. |
+| `tomSecretsSyncKubernetesKeysField` | `KdbxKey` | The entry field mapping the Secret's keys to the entry's fields. |
+| `tomSecretsSyncExceptionKind` | `String` | The grant subject kind of a sync exception: `k8s-sync <cluster>/<namespace>`. |
+| `tomSecretsCloudSyncExceptionKind` | `String` | The grant subject kind of a cloud sync exception: `cloud-sync <store>/<name>`. |
+| `tomSecretsServerGroupsGroup` | `String` | The group below the product group the server groups go to. |
+| `tomSecretsEnrollTokensGroup` | `String` | The group below the product group the tokens' proof keys go to. |
+| `tomSecretsServerRealmsGroup` | `String` | The group below the product group the adopted realms' records go to. |
+| `tomSecretsServerRealmsIndexHandle` | `String` | **[D]** The keychain handle of the list of the repositories (or server realms) a device keeps a record of (`tomSecretsServerRealmHandle`), a JSON list. |
+| `tomSecretsServerReachFile` | `String` | **[D]** The file in a data directory naming the addresses its tsm servers are reached at when not at their public addresses (protocol.md 6.22 R2): `{<public address>: <address>}`. No secret. |
 
 ### Functions
 
@@ -2017,3 +3011,36 @@ A device's audit shipped to its approvers (protocol.md 7.7): a hash chain with s
 | `tomSecretsSealHostKeys` | `Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealHostKeys(TomSecretsHostKeys content, {required String writer, required TomSecretsApproverKey signer, required TomSecretsSlotPublicKey serverSlot, required DateTime written})` | The key file of `content`: its version raised by one, signed by the approver `writer` (`tsm-hostkeys-v1`) and encrypted as a format-2 outer file to the server's slot key and every approver's, the path bound in; throws `TomSecretsHostKeysException` (`too_large`). Answers the file and the content as written. |
 | `tomSecretsOpenHostKeys` | `Future<TomSecretsHostKeys> tomSecretsOpenHostKeys(Uint8List file, {required String host, required TomSecretsSlotKeyPair secret, required Iterable<TomSecretsApproverPublicKey> trusted, int versionSeen = 0})` | A server's key file opened with this device's slot secret, taken only when one of the `trusted` approver keys (the reader's own records, never the file's list) signed it, it names `host` and it is not older than `versionSeen`; throws `TomSecretsHostKeysException`. |
 | `tomSecretsMergeHostKeys` | `TomSecretsHostKeys tomSecretsMergeHostKeys(TomSecretsHostKeys a, TomSecretsHostKeys b)` | Two writers' key files of one host merged: per vault the entry or removal of the higher version; grants, revocations and approval records together, a revoked grant left out, a grant written twice by its later expiry; approvers together; the newer file's configuration and version. Throws `ArgumentError` for two hosts. |
+| `tomSecretsEnrollShows` | `Map<String, String> tomSecretsEnrollShows(String kind, TomWorkloadIdentity identity, {String? issuer})` | **[D]** What a verified platform proof shows, by the names a rule matches (protocol.md 6.27): `aws` `account`, `arn`, `role`, `userId`, `instanceId`, `region`; `gcp` `project`, `serviceAccount`, `instance`, `zone`; `azure` `tenant`, `principal`, `subscription`, `resourceGroup`, `resourceId`; `kubernetes` `issuer`, `namespace`, `serviceAccount`, `pod`, `podUid`. |
+| `tomSecretsMakePlatformProof` | `Future<Map<String, Object?>> tomSecretsMakePlatformProof(String kind, String binding, {Map<String, String> environment = const {}, http.Client? httpClient, Future<String> Function(String path)? readFile, DateTime Function()? clock})` | **[D]** The machine's side of E4: the platform proof of `kind` for the request whose binding is `binding`, made from what the machine's platform gives it. `environment` names the platform's endpoints and files (`AWS_*`, `AZURE_CLIENT_ID`, `GCE_METADATA_HOST`, `TSM_ENROLL_AWS_REGION`, `TSM_ENROLL_TOKEN_PATH`); `httpClient` reaches them. Throws `TomSecretsEnrollmentException` (`platform`). |
+| `tomSecretsEnrollProofKey` | `Uint8List tomSecretsEnrollProofKey(String secret)` | The proof key of a token's `secret` (base64url). |
+| `tomSecretsGroupHost` | `String tomSecretsGroupHost(String group)` | The grant host of a group: a grant whose host is it holds on every member (protocol.md 6.28). |
+| `tomSecretsGroupOfHost` | `String? tomSecretsGroupOfHost(String host)` | The group a grant host names (`group:<group>`), or null. |
+| `tomSecretsEnrollFilePath` | `String tomSecretsEnrollFilePath(String group, String device)` | The path of `device`'s request in a group's control location (a writable group, protocol.md 6.27): `enroll/<group>/<device>.json`. |
+| `tomSecretsGroupOfKeyFile` | `String? tomSecretsGroupOfKeyFile(String locator)` | The group whose key file `locator` names (`…/hosts/groups/<group>.tsmx`), or null. |
+| `tomSecretsGroupKeysPath` | `String tomSecretsGroupKeysPath(String group)` | The key file of `group` in its control location (protocol.md 6.28). |
+| `tomSecretsSealGroupKeys` | `Future<({Uint8List file, TomSecretsHostKeys keys})> tomSecretsSealGroupKeys(TomSecretsHostKeys content, {required String writer, required TomSecretsApproverKey signer, required DateTime written, int? stateVersion, String? realm})` | **[D]** The key file of a server group (protocol.md 6.28) of `content` sealed by the approver `writer` with its approver key `signer`: the version raised by one, the signed object `tsm-groupkeys-v1`, sealed to every active member's slot key and every approver's, the path `hosts/groups/<group>.tsmx` bound in, `written` then, in the format `stateVersion` (default `TomSecretsHostKeys.writeStateVersion`, what every member reads; protocol.md 6.31). Throws `TomSecretsHostKeysException` (`too_large`), `ArgumentError` for a file with no slot to seal to. |
+| `tomSecretsGroupMembersObject` | `Map<String, Object?> tomSecretsGroupMembersObject({required String group, required int version, required List<TomSecretsGroupMember> members, required List<String> approvers, required DateTime written, required String writer})` | **[D]** The unsigned `tsm-groupmembers-v1` object (protocol.md 6.28): the group's `members` as `{device, identity, state}`, the approver key ids that may sign it, its `version` (the key file's), when and by whom it was `written`. |
+| `tomSecretsOpenGroupKeys` | `Future<TomSecretsHostKeys> tomSecretsOpenGroupKeys(Uint8List file, {required String group, required TomSecretsSlotKeyPair secret, required Iterable<TomSecretsApproverPublicKey> trusted, int versionSeen = 0, String? realm})` | **[D]** The key file of the server group `group` from its `file`, opened with this device's slot `secret` (a member's, or an approver's), taken only when one of `trusted` (the approver keys the reader recorded: a member its enrollment's or pairing's, never the file's own list) signed it, and not older than `versionSeen`. Throws `TomSecretsHostKeysException`. |
+| `tomSecretsGroupPinEntries` | `Map<String, Map<String, Object?>> tomSecretsGroupPinEntries(List<Map<String, Object?>> pins)` | **[D]** A group's pins (protocol.md 6.31) by grant id: of several entries of one grant the newest (`at`) wins. Entries without a grant id (a signer's, kept as they are) are left out. |
+| `tomSecretsGroupPinState` | `String? tomSecretsGroupPinState(Map<String, Object?>? entry)` | **[D]** The state of a group's pin `entry`, or null (none, or removed). |
+| `tomSecretsSetGroupPin` | `List<Map<String, Object?>> tomSecretsSetGroupPin(List<Map<String, Object?>> pins, String grantId, String? state, {required String by, required DateTime at})` | **[D]** `pins` with the pin of grant `grantId` set to `state` (null: removed, kept as an entry so a merge does not bring it back) by `by` at `at`; one entry per grant. |
+| `tomSecretsSetNextPin` | `List<Map<String, Object?>> tomSecretsSetNextPin(List<Map<String, Object?>> pins, String grantId, String? next, {required String by, required DateTime at})` | **[D]** `pins` with the next version of grant `grantId` set to `next` (null: none) by `by` at `at`; the grant's pin (or its removal) kept. |
+| `tomSecretsKubernetesSyncPlan` | `TomSecretsSyncPlan tomSecretsKubernetesSyncPlan({required List<TomSecretsStore> stores, required Set<String> namespaces, required bool Function(String namespace, String reference, String uuidReference) exception})` | The plan of a sync into `namespaces` over `stores`: every entry whose `tsm.sync.kubernetes` names a Secret in one of them. An entry outside a `development` vault is planned only when `exception` holds for its reference (path or UUID) and namespace; else refused `production`. Two entries naming the same Secret are both refused (`duplicate`). |
+| `tomSecretsSyncPlan` | `TomSecretsSyncPlan tomSecretsSyncPlan({required List<TomSecretsStore> stores, required TomSecretsSyncDestination destination, Set<String> namespaces = const {}, required bool Function(String namespace, String reference, String uuidReference) exception})` | The plan of a sync to `destination` over `stores`: every entry whose `tsm.sync.<destination>` names a target there (for Kubernetes, in one of `namespaces`). An entry outside a `development` vault is planned only when `exception` holds for its reference (path or UUID) and its namespace (empty for a cloud store); else refused `production`. Two entries naming the same target are both refused (`duplicate`). |
+| `tomSecretsIsSyncException` | `bool tomSecretsIsSyncException({required String subject, required String secret, required String decision, required DateTime? expires, required String cluster, required String namespace, required String reference, required String uuidReference, required DateTime now})` | Whether a grant (its `subject`, `secret`, `decision` and `expires`) is a sync exception for `reference` / `uuidReference` (canonical) into `namespace` of `cluster` at `now`: subject `k8s-sync <cluster>/<namespace>`, the one secret named exactly (never `all` or a whole store), `allow`, not yet expired. |
+| `tomSecretsSyncExceptionSubject` | `String tomSecretsSyncExceptionSubject(TomSecretsSyncDestination destination, String scope, {String namespace = ''})` | The subject a sync exception to `destination` names: for Kubernetes `k8s-sync <scope>/<namespace>` (`scope` the cluster), for a cloud store `cloud-sync <store>/<scope>` (`scope` the store's name). |
+| `tomSecretsIsSyncExceptionFor` | `bool tomSecretsIsSyncExceptionFor({required String subject, required String secret, required String decision, required DateTime? expires, required String expectedSubject, required String reference, required String uuidReference, required DateTime now})` | Whether a grant is a sync exception whose subject is `expectedSubject` (as `tomSecretsSyncExceptionSubject` writes it) for `reference` / `uuidReference` at `now`: the one secret named exactly, `allow`, not yet expired. |
+| `tomSecretsIsSyncExceptionSubject` | `bool tomSecretsIsSyncExceptionSubject(String subject)` | Whether `subject` is a sync exception's subject: `k8s-sync <cluster>/<namespace>` or `cloud-sync <store>/<name>`. |
+| `tomSecretsIsTsmVaultPath` | `bool tomSecretsIsTsmVaultPath(String path)` | **[D]** Whether `path` is a vault path of a tsm server's realm (protocol.md 6.16): segments of `[A-Za-z0-9._-]`, none `.` or `..`, at most 255 bytes in all. |
+| `tomSecretsProductChild` | `KdbxGroup? tomSecretsProductChild(KdbxFile file, String name, {bool create = false})` | The group `name` below the primary vault `file`'s `.tom-secrets`, or null; with `create` made when missing. |
+| `tomSecretsServerRealmHandle` | `String tomSecretsServerRealmHandle(String repository)` | The keychain handle of the record a device that uses the server keeps for `repository` (`owner/name`). |
+
+### Typedefs
+
+| Typedef | Definition | Description |
+| --- | --- | --- |
+| `TomSecretsPlatformAdmission` | `({String kind, TomSecretsEnrollRule rule, TomWorkloadIdentity identity, Map<String, String> shows})` | **[D]** A platform proof verified and matched: the `rule` that admits it, the `identity` it established and what it `shows`. |
+| `TomSecretsEnrollApprover` | `({String device, TomSecretsApproverPublicKey approverKey, TomSecretsSlotPublicKey slotKey})` | One approver of a group as a machine records it from its enrollment bundle: its approver key verifies the group key file, its slot key names its relay mailbox. |
+| `TomSecretsEnrollStore` | `({Uri server, Uint8List identity, String client, String realm})` | **[D]** The tsm server an enrollment request may be posted to (`POST /v1/enroll`, protocol.md 6.27): its address, pinned identity key, and the client and realm whose admins answer it. |
+| `TomSecretsEnrollTokenKey` | `({String id, String group, Uint8List proofKey, DateTime expires})` | **[D]** An enrollment token's proof key as the approvers keep it. |

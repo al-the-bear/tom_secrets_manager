@@ -18,17 +18,39 @@
   - [TomSecretsNitroException](#tomsecretsnitroexception)
   - [TomSecretsNitroAttestation](#tomsecretsnitroattestation)
   - [TomSecretsEnclaveExpectation](#tomsecretsenclaveexpectation)
+  - [TomSecretsReleaseKey](#tomsecretsreleasekey)
+  - [TomSecretsRelease](#tomsecretsrelease)
+  - [TomSecretsHostReleaseKeys](#tomsecretshostreleasekeys)
+  - [TomSecretsReleaseException](#tomsecretsreleaseexception)
+  - [TomSecretsSigstoreException](#tomsecretssigstoreexception)
+  - [TomSecretsSigstoreTrustRoot](#tomsecretssigstoretrustroot)
+  - [TomSecretsCosignSignature](#tomsecretscosignsignature)
+  - [TomSecretsSigstoreFixture](#tomsecretssigstorefixture)
+  - [TomSecretsHostKeysEnclave](#tomsecretshostkeysenclave)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
 
 ## Overview
 
-The protection module holds the layers around a vault's KDBX encryption: KeePass 2.0 XML key files (the composite key KeePass and KeePassXC read), the outer encryption that stores a vault as `<vault>.kdbx.tsmx` under one or more repository keys (format 1) or **[C]** a slot per device and one for a recovery key (format 2, MLKEM768-X25519 key pairs; protocol.md 6.6) (XChaCha20-Poly1305 by default, AES-256-GCM selectable), and the codecs that read and write a vault file as its store keeps it.
+The protection module holds the layers around a vault's KDBX encryption: KeePass
+2.0 XML key files (the composite key KeePass and KeePassXC read), the outer
+encryption that stores a vault as `<vault>.kdbx.tsmx` under one or more
+repository keys (format 1) or **[C]** a slot per device and one for a recovery
+key (format 2, MLKEM768-X25519 key pairs; protocol.md 6.6) (XChaCha20-Poly1305
+by default, AES-256-GCM selectable), and the codecs that read and write a vault
+file as its store keeps it.
 
-**[D]** It also checks AWS Nitro Enclaves attestation documents and opens what AWS KMS releases to an attested enclave. A confidential VM's evidence (AMD SEV-SNP, Intel TDX, under Azure's paravisor), the platform's collateral and what its approvers expect are `tom_secrets_attestation`'s, which this package re-exports (its API summary: `tom_secrets_attestation/doc/api/api_summary_attestation.md`).
+**[D]** It also checks AWS Nitro Enclaves attestation documents and opens what
+AWS KMS releases to an attested enclave. A confidential VM's evidence (AMD
+SEV-SNP, Intel TDX, under Azure's paravisor), the platform's collateral and what
+its approvers expect are `tom_secrets_attestation`'s, which this package
+re-exports (its API summary:
+`tom_secrets_attestation/doc/api/api_summary_attestation.md`).
 
-Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`, `lib/src/stored_vault.dart`, `lib/src/nitro_attestation.dart`, `lib/confidential_testing.dart` (re-exports `tom_secrets_attestation`'s fakes).
+Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`,
+`lib/src/stored_vault.dart`, `lib/src/nitro_attestation.dart`,
+`lib/confidential_testing.dart` (re-exports `tom_secrets_attestation`'s fakes).
 
 ---
 
@@ -136,7 +158,9 @@ The content and slot cipher of a repository.
 
 ### TomSecretsOuterException
 
-A file that is not a `.tsmx` file, of a format or cipher this library does not read, or that fails its authentication (altered, truncated, or moved to another path).
+A file that is not a `.tsmx` file, of a format or cipher this library does not
+read, or that fails its authentication (altered, truncated, or moved to another
+path).
 
 **Kind:** `final class` · **Implements:** `Exception`
 
@@ -187,7 +211,9 @@ A 256-bit repository key.
 
 ### TomSecretsOuterCodec
 
-The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` has a slot, encrypts with a slot for each of `keys` under `cipher`, for the file at `path` in its repository.
+The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys`
+has a slot, encrypts with a slot for each of `keys` under `cipher`, for the file
+at `path` in its repository.
 
 **Kind:** `final class` · **Implements:** `TomSecretsVaultCodec`
 
@@ -217,7 +243,9 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 ### TomSecretsSlotKeyPair
 
-**[C]** A format-2 slot key pair (MLKEM768-X25519): a device's own (secret in its keychain and trust material) or a vault's recovery key (secret only on the emergency sheet).
+**[C]** A format-2 slot key pair (MLKEM768-X25519): a device's own (secret in
+its keychain and trust material) or a vault's recovery key (secret only on the
+emergency sheet).
 
 | Member | Type | Description |
 | --- | --- | --- |
@@ -230,27 +258,216 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 ### TomSecretsSlotPublicKey
 
-**[C]** A slot's public key (1,216 bytes): `fromBytes`, `fromBase64`, `bytes`, `keyId`, `keyIdHex`, `toBase64()`; equal by key id.
+**[C]** A slot's public key (1,216 bytes): `fromBytes`, `fromBase64`, `bytes`,
+`keyId`, `keyIdHex`, `toBase64()`; equal by key id.
 
 ### TomSecretsSlotDirectory
 
-**[C]** What a service holds for format-2 files while it runs: `selfSecret` (this device's slot secret), `devices` (the slot public keys every write carries) and `scoped` (vault identity → the slot public keys only that vault's writes carry: the servers in server mode, each in the vaults it serves); `devicesFor(vault)` (`devices` and the vault's scoped ones; none of them for a null vault); `clear()` at the lock. Every codec made with it reads it at each decode and encode.
+**[C]** What a service holds for format-2 files while it runs: `selfSecret`
+(this device's slot secret), `devices` (the slot public keys every write
+carries) and `scoped` (vault identity → the slot public keys only that vault's
+writes carry: the servers in server mode, each in the vaults it serves);
+`devicesFor(vault)` (`devices` and the vault's scoped ones; none of them for a
+null vault); `clear()` at the lock. Every codec made with it reads it at each
+decode and encode.
 
 ### TomSecretsOuterKeyText
 
-**[C]** The parts of an outer key text: `parse(text)`, `repositoryKeys`, `recovery` (`rec:`), `devices` (`dev:`), `selfSecrets` (`self:`), `format1` (`fmt:1`); `recoveryItem`, `deviceItem`, `selfItem`, `format1Item`; `withoutDeviceItems(text)` (what is kept for a vault).
+**[C]** The parts of an outer key text: `parse(text)`, `repositoryKeys`,
+`recovery` (`rec:`), `devices` (`dev:`), `selfSecrets` (`self:`), `format1`
+(`fmt:1`); `recoveryItem`, `deviceItem`, `selfItem`, `format1Item`;
+`withoutDeviceItems(text)` (what is kept for a vault).
 
 ### TomSecretsNitroException
 
-**[D]** Why an attestation document, or a release to it, does not hold: `reason` (`format`, `algorithm`, `root`, `chain`, `expired`, `signature`, `stale`, `nonce`, `debug`, `pcr`, `recipient`) and `message`.
+**[D]** Why an attestation document, or a release to it, does not hold: `reason`
+(`format`, `algorithm`, `root`, `chain`, `expired`, `signature`, `stale`,
+`nonce`, `debug`, `pcr`, `recipient`) and `message`.
 
 ### TomSecretsNitroAttestation
 
-**[D]** A verified attestation document: `moduleId`, `timestamp`, `pcrs` (index → 48 bytes), `certificate` (the leaf's DER), `publicKey`, `userData`, `nonce` (each null when absent), `pcrHex(index)`, and `debugMode` (PCR0 to PCR2 all zero: an enclave started with `--debug-mode`).
+**[D]** A verified attestation document: `moduleId`, `timestamp`, `pcrs` (index
+→ 48 bytes), `certificate` (the leaf's DER), `publicKey`, `userData`, `nonce`
+(each null when absent), `pcrHex(index)`, and `debugMode` (PCR0 to PCR2 all
+zero: an enclave started with `--debug-mode`).
 
 ### TomSecretsEnclaveExpectation
 
-**[D]** What a group's approvers expect its enclave to be (`lib/src/enclave_expectation.dart`): `kmsKey`, `region`, `principal` (the parent's role), `current` and `next` measurements with `currentVersion`, `nextVersion`, `by`, `at`; `withNext(pcrs, version:)` (the current one when there is none yet), `finished()`, `withoutNext()`, `writtenBy(by, at)`; kept in the key file's `pins` (`toJson`, `fromPin`, `ofPins` the newest, `inPins`), read and written through `TomSecretsHostKeys.enclave` and `withEnclave`.
+**[D]** What a group's approvers expect its enclave to be
+(`lib/src/enclave_expectation.dart`): `kmsKey`, `region`, `principal` (the
+parent's role), `current` and `next` measurements with `currentVersion`,
+`nextVersion`, `by`, `at`; `withNext(pcrs, version:)` (the current one when
+there is none yet), `finished()`, `withoutNext()`, `writtenBy(by, at)`; kept in
+the key file's `pins` (`toJson`, `fromPin`, `ofPins` the newest, `inPins`), read
+and written through `TomSecretsHostKeys.enclave` and `withEnclave`.
+
+### TomSecretsReleaseKey
+
+A group's release key: what it may speak for.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsReleaseKey({required key, required programs, expires, added, addedBy})` | constructor | A key: its public half, the programs it may speak for, until when. |
+| `key` | `TomSecretsApproverPublicKey` | The key pair's public half. |
+| `programs` | `List<String>` | The program path patterns it may speak for (`tomSecretsProgramMatches`). |
+| `expires` | `DateTime?` | When it stops counting, or null. |
+| `added` | `DateTime?` | When an approver registered it, and which device. |
+| `addedBy` | `String?` | The device that registered it. |
+| `keyId` | `String` | Its key id. |
+| `covers(path)` | `bool` | Whether it covers the program `path`. |
+| `expiredAt(now)` | `bool` | Whether it has expired at `now`. |
+| `toJson()` | `Map<String, Object?>` | The entry of the group key file's `releaseKeys`. |
+| `TomSecretsReleaseKey.fromJson(json)` | factory | From `toJson`. |
+| `listOf(entries)` | `static List<TomSecretsReleaseKey>` | The keys of a group key file's `releaseKeys` that read; the others are left out. |
+
+---
+
+### TomSecretsRelease
+
+A taken release statement (`tsm-release-v1`, or `tsm-release-v2` with further
+digests).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `json` | `Map<String, Object?>` | The statement as signed. |
+| `key` | `TomSecretsReleaseKey` | The release key that signed it. |
+| `id` | `String` | Its id. |
+| `program` | `String` | The program it is for: its path (or a pattern the key's scope covers). |
+| `platform` | `String` | The platform (`<os>-<arch>`, `tomSecretsReleasePlatform`). |
+| `version` | `String` | The version, as the pipeline names it. |
+| `previousHash` | `String?` | The pinned state of the version it follows, or null (any). |
+| `hash` | `String` | The pinned state of the new version: the program file's SHA-256, or `<sha256> folder:<sha256>` with its folder (protocol.md 7.3). |
+| `released` | `DateTime` | When it was released. |
+| `isImage` | `bool` | **[D]** An image release (platform `oci`): its program is the image repository, its hashes image digests (`sha256:<hex>`). |
+| `isEnclave` | `bool` | **[D]** An enclave release (platform `nitro`, security.md, Measured key release): its program the enclave image's name, its hashes PCR states (`pcr0:<hex> pcr1:<hex> ...`). |
+| `enclavePcrs` | `Map<int, Uint8List>?` | **[D]** An enclave release's measurements (index → 48 bytes), the PCRs a KMS key policy releases its key to; null for another release. |
+| `isConfidential` | `bool` | **[D]** A confidential VM's release (platform `sev-snp` or `tdx`, security.md, Measured key release, M2): its program the VM image's name, its hashes launch measurement states (`measurement:<hex>`, `mrtd:<hex> rtmr0:<hex> ...`), its version the service version the image runs. |
+| `images` | `List<String>` | **[D]** An image release's further digests of the same build (the per-platform manifests of an index), beside `hash`. |
+| `carriesImage({required repository, required recorded, required current})` | `bool` | **[D]** Whether this image release carries a pod grant pinned to the image digest `recorded` over to `current`, for a container of the image repository `repository` (protocol.md 6.31): the repository its program (or matched by it) and covered by its key's scope, its `previousHash` (when named) `recorded`, and `current` its `hash` or one of its `images`. |
+| `carries({required path, required platform, required recorded, required current})` | `bool` | Whether it carries a pin recorded as `recorded` over to `current`, for the program at `path` on `platform`: the program and platform its own and covered by its key's scope, its `previousHash` (when named) the recorded file's, and its `hash` the current state: the whole state (`<file> folder:<folder>`) when the current one pins the folder too, else the file's hash. |
+| `accept(json, keys, now)` | `static Future<TomSecretsRelease>` | The statement `json` checked against a group's `keys` at `now`: signed by one of them with both algorithms, its program in that key's scope, the key not expired, the statement released. |
+| `sign(releaseKey, {required id, required program, required platform, required version, required hash, previousHash, scope, images, required released})` | `static Future<Map<String, Object?>>` | A statement signed by `releaseKey` (the pipeline's): `program` (a path, or a pattern its scope covers) on `platform` at `version`, the new `hash` and, optionally, the `previousHash` it follows. |
+| `acceptAll(texts, keys, {required now, refused})` | `static Future<List<TomSecretsRelease>>` | The statements of `texts` (the files of a group's release folder) that `keys` accept at `now`, newest first, at most `tomSecretsReleasesKept`; each refused one is handed to `refused` with its reason. |
+
+---
+
+### TomSecretsHostReleaseKeys
+
+**[D]** The release keys of hosts kept in the primary vault `file`
+(`.tom-secrets/release-keys`): a desktop or a host whose grants live in
+`tsm.grants/<host>`; its statements lie beside the primary in `releases/<host>/`
+(protocol.md 6.31).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsHostReleaseKeys(file)` | constructor | The release keys of `file`. |
+| `file` | `KdbxFile` | The primary vault. |
+| `of(host)` | `List<Map<String, Object?>>` | The release keys of `host` (each `{keyId, key, scope, added?, addedBy?}`, as a group key file's `releaseKeys`). |
+| `hosts()` | `List<String>` | The hosts with release keys. |
+| `set(host, {entry, removeKeyId})` | `void` | `host`'s keys with `entry` added (replacing one of its `keyId`), or with `removeKeyId` removed. |
+
+---
+
+### TomSecretsReleaseException
+
+Why a release key or statement is refused.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsReleaseException(reason, message)` | const | A refusal: `reason` is `format`, `unknown_key`, `signature`, `release_scope`, `expired` or `not_yet`. |
+| `reason` | `String` | The reason. |
+| `message` | `String` | What happened. |
+
+---
+
+### TomSecretsSigstoreException
+
+Why a Sigstore signature does not hold.
+
+**Kind:** `final class` · **Implements:** `Exception`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSigstoreException(reason, message)` | const | Refused for `reason` (`format`, `chain`, `signature`, `digest`, `rekor`, `entry`, `validity`, `trust_root`). |
+| `reason` | `String` | The reason. |
+| `message` | `String` | In words. |
+
+---
+
+### TomSecretsSigstoreTrustRoot
+
+**[D]** The trust root: Fulcio's certificates and Rekor's public keys, each
+usable within its validity window, as a node service is configured with them
+(`TSM_SIGSTORE_TRUST_ROOT`): either `{fulcio: [PEM], rekor: [PEM]}`, or
+Sigstore's own `trusted_root.json` (media type
+`application/vnd.dev.sigstore.trustedroot+json`), whose certificate authorities
+and transparency logs are read with their `validFor` windows; keys of another
+kind than ECDSA (a log's Ed25519 key) are left out.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSigstoreTrustRoot({required fulcio, required rekor})` | constructor | The roots `fulcio` (certificates) and `rekor` (public keys), PEM, valid at any time. |
+| `TomSecretsSigstoreTrustRoot.fromJson(json)` | factory | From its JSON: `{fulcio: [PEM], rekor: [PEM]}` or Sigstore's `trusted_root.json`. |
+
+---
+
+### TomSecretsCosignSignature
+
+**[D]** A cosign signature of an image, as its `.sig` artifact holds it.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsCosignSignature({required payload, required signature, required certificate, chain, required bundle})` | const | The signature of `payload` (`signature`, DER, base64 in the artifact), `certificate` and `chain` (PEM) and the Rekor `bundle` (JSON). |
+| `payload` | `Uint8List` | The simple-signing payload (JSON bytes). |
+| `signature` | `String` | The signature (base64, as the annotation holds it). |
+| `certificate` | `String` | The leaf certificate (PEM). |
+| `chain` | `String` | Its chain up to the root (PEM), or empty. |
+| `bundle` | `Map<String, Object?>` | The Rekor bundle: `{SignedEntryTimestamp, Payload {body, integratedTime, logIndex, logID}}`. |
+
+---
+
+### TomSecretsSigstoreFixture
+
+A test Sigstore: its trust root and its signatures.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsSigstoreFixture.create(label)` | factory | A fixture whose keys derive from `label`. |
+| `fulcioPem` | `String` | The Fulcio root certificate (PEM). |
+| `rekorPem` | `String` | The Rekor public key (PEM). |
+| `trustRootJson` | `Map<String, Object?>` | The trust root `{fulcio, rekor}` as a node service reads it. |
+| `trustedRootJson({fulcioFrom, fulcioUntil, rekorFrom, rekorUntil})` | `Map<String, Object?>` | The trust root in Sigstore's `trusted_root.json` form: the Fulcio root as a certificate authority valid from `fulcioFrom` (to `fulcioUntil`), the Rekor key as an ECDSA P-256 log key valid from `rekorFrom` (to `rekorUntil`), and an Ed25519 log key beside it, which a reader leaves out. |
+| `trustRoot` | `TomSecretsSigstoreTrustRoot` | The trust root. |
+| `sign({required digest, required identity, required issuer, reference, notBefore, validity, integrated, tamper})` | `TomSecretsCosignSignature` | A signature of `digest` (`sha256:<hex>`, of the image `reference`) by `identity` with `issuer`: the certificate valid from `notBefore` for `validity` (ten minutes, as Fulcio's), the Rekor entry at `integrated` (default a minute after `notBefore`). |
+
+---
+
+### TomSecretsHostKeysEnclave
+
+**[D]** A key file's expected enclave (protocol.md 6.11).
+
+**Kind:** `extension`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `enclave` | `TomSecretsEnclaveExpectation?` | Its expected enclave, or null. |
+| `withEnclave(expectation)` | `TomSecretsHostKeys` | This content with `expectation` as its expected enclave (null: removed). |
+
+---
 
 ## Global Functions and Constants
 
@@ -263,6 +480,10 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsOuterVersionDevices` | `int` | **[C]** The format version with per-device slots and a recovery slot, 2. |
 | `tomSecretsNitroRootPem` | `String` | **[D]** The AWS Nitro Enclaves root certificate (G1) as AWS publishes it. |
 | `tomSecretsNitroRootFingerprint` | `String` | **[D]** Its SHA-256 fingerprint, lower-case hex. |
+| `tomSecretsReleasesKept` | `int` | The most statements a member takes from a group's folder (the newest by `released`). |
+| `tomSecretsImagePlatform` | `String` | **[D]** The platform of an image release (protocol.md 6.31). |
+| `tomSecretsImageDigestPattern` | `RegExp` | **[D]** An image digest as an image release names it. |
+| `tomSecretsReleaseKeysGroup` | `String` | **[D]** The primary's group of release keys for hosts that are no server group member and no server with a key file (protocol.md 6.31): `.tom-secrets/release-keys`, one entry per host. |
 
 ### Functions
 
@@ -286,7 +507,31 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsVerifyNitroAttestation` | `TomSecretsNitroAttestation tomSecretsVerifyNitroAttestation(Uint8List document, {required DateTime at, String root = tomSecretsNitroRootPem, Duration? maxAge, Uint8List? nonce, Map<int, Uint8List> expectedPcrs = const {}, bool allowDebug = false})` | **[D]** Checks an attestation document at `at`: the COSE_Sign1 (ES384) signed by its certificate, the chain from `root` valid then; no older than `maxAge`, carrying `nonce`, each PCR of `expectedPcrs` equal, not a debug-mode enclave unless `allowDebug`. Throws `TomSecretsNitroException`. |
 | `tomSecretsNitroAttestationTimestamp` | `DateTime? tomSecretsNitroAttestationTimestamp(Uint8List document)` | **[D]** When the document says it was signed, read without any check; null when it cannot be read. |
 | `tomSecretsNitroReleaseRefusal` | `String? tomSecretsNitroReleaseRefusal(TomSecretsNitroAttestation attestation, Map<int, Uint8List> expectedPcrs)` | **[D]** Why a key release to `attestation` is refused under a policy naming `expectedPcrs`, or null. |
-| `tomSecretsNitroKeyPolicyCondition` | `Map<String, Object?> tomSecretsNitroKeyPolicyCondition(Map<int, List<int>> expectedPcrs)` | **[D]** The `StringEqualsIgnoreCase` condition of a KMS key policy statement that releases only to an enclave with `expectedPcrs`; from tom_secrets_client, re-exported with `tomSecretsNitroPcrState`, `tomSecretsNitroPcrsOfState`, `tomSecretsNitroPcrsOfJson` and `tomSecretsEnclaveKeyPolicy` (the policy with the enclave statements for the current and the next image). |
 | `tomSecretsNitroAttestationPcrState` | `String? tomSecretsNitroAttestationPcrState(Uint8List document)` | **[D]** What a document says its PCRs are, as a PCR state, read without any check; null when it cannot be read. |
 | `tomSecretsOpenNitroRecipientCiphertext` | `Uint8List tomSecretsOpenNitroRecipientCiphertext(Uint8List ciphertextForRecipient, RSAPrivateKey privateKey)` | **[D]** Opens KMS's `CiphertextForRecipient`: a CMS EnvelopedData whose content key is wrapped with RSAES-OAEP-SHA-256 to the enclave's key, the content AES-256-CBC. Throws `TomSecretsNitroException` (`recipient`). |
 | `tomSecretsCertificateFingerprint` | `String tomSecretsCertificateFingerprint(String pem)` | **[D]** The SHA-256 fingerprint of a PEM certificate, lower-case hex. |
+| `tomSecretsReleaseLabel` | `String tomSecretsReleaseLabel(Map<String, Object?> json)` | **[D]** The label a release statement `json` is signed under: `tsm-release-v2` when it names further digests (`images`, protocol.md 6.31), else `tsm-release-v1`. |
+| `tomSecretsReleasesFolder` | `String tomSecretsReleasesFolder(String group)` | The folder of a group's release statements in its control location. |
+| `tomSecretsReleaseFilePath` | `String tomSecretsReleaseFilePath(String group, String id)` | The file of release statement `id` of `group`. |
+| `tomSecretsReleasePlatform` | `String tomSecretsReleasePlatform()` | The platform names of a release statement: `<os>-<arch>`, e.g. `linux-x64`, `macos-arm64`, `windows-x64`. |
+| `tomSecretsImageRepository` | `String tomSecretsImageRepository(String image)` | **[D]** The repository of the image reference `image` (`ghcr.io/acme/web-api:2.4.1`, `...@sha256:<hex>`): without its digest and tag. |
+| `tomSecretsProgramMatches` | `bool tomSecretsProgramMatches(String pattern, String path)` | Whether `path` (a program's absolute path, `/` separated) matches `pattern`: `*` matches within one path segment, `**` across segments, anything else literally. Windows paths are compared with `/` and in lower case. |
+| `tomSecretsVerifyCosign` | `TomSecretsSigstoreSigner tomSecretsVerifyCosign(TomSecretsCosignSignature signature, {required String digest, required TomSecretsSigstoreTrustRoot root})` | **[D]** Verifies `signature` of the image `digest` (`sha256:<hex>`) against `root`; answers its signer. Throws `TomSecretsSigstoreException`. |
+
+**Re-exported from `tom_secrets_client`**
+(`package:tom_secrets_client/admin.dart`, where `tsm`, which links no core, uses
+them too): `tomSecretsNitroKeyPolicyCondition(expectedPcrs)` (**[D]** the
+`StringEqualsIgnoreCase` condition of a KMS key policy statement that releases
+only to an enclave with `expectedPcrs`), `tomSecretsNitroPcrState`,
+`tomSecretsNitroPcrsOfState`, `tomSecretsNitroPcrsOfJson`,
+`tomSecretsNitroPcrStatePattern`, `tomSecretsEnclaveKeyPolicy` (the policy with
+the enclave statements for the current and the next image),
+`tomSecretsEnclavePolicyPcrs`, `tomSecretsEnclavePlatform`,
+`tomSecretsEnclaveProgram`, `tomSecretsEnclavePolicySid`,
+`tomSecretsEnclavePolicyNextSid`. Their summary is `tom_secrets_client`'s.
+
+### Typedefs
+
+| Typedef | Definition | Description |
+| --- | --- | --- |
+| `TomSecretsSigstoreSigner` | `({String identity, String issuer, String digest, DateTime integratedTime})` | **[D]** What a verified signature says. |
