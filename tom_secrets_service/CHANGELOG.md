@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.126.0
+
+- **Security:** on tom_secrets_core 0.6.23, a member takes an image
+  release's further digests (`images`) only when the release key signed
+  them (`tsm-release-v2`); a statement with a digest added after signing is
+  refused and audited (`release_refused:signature`). The helper mode
+  (`tsm release sign --digest ...`) signs such statements as
+  `tsm-release-v2`.
+
 ## 0.125.0
 
 - **A group's expected Nitro enclave** (security.md, Measured key release;
