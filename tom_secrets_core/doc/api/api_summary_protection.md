@@ -15,6 +15,8 @@
   - [TomSecretsSlotPublicKey](#tomsecretsslotpublickey)
   - [TomSecretsSlotDirectory](#tomsecretsslotdirectory)
   - [TomSecretsOuterKeyText](#tomsecretsouterkeytext)
+  - [TomSecretsNitroException](#tomsecretsnitroexception)
+  - [TomSecretsNitroAttestation](#tomsecretsnitroattestation)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -23,7 +25,9 @@
 
 The protection module holds the layers around a vault's KDBX encryption: KeePass 2.0 XML key files (the composite key KeePass and KeePassXC read), the outer encryption that stores a vault as `<vault>.kdbx.tsmx` under one or more repository keys (format 1) or **[C]** a slot per device and one for a recovery key (format 2, MLKEM768-X25519 key pairs; protocol.md 6.6) (XChaCha20-Poly1305 by default, AES-256-GCM selectable), and the codecs that read and write a vault file as its store keeps it.
 
-Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`, `lib/src/stored_vault.dart`.
+**[D]** It also checks AWS Nitro Enclaves attestation documents and opens what AWS KMS releases to an attested enclave (security.md, Measured key release; protocol.md 6.11).
+
+Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`, `lib/src/stored_vault.dart`, `lib/src/nitro_attestation.dart`.
 
 ---
 
@@ -40,7 +44,9 @@ Object
 ├── TomSecretsSlotKeyPair
 ├── TomSecretsSlotPublicKey
 ├── TomSecretsSlotDirectory
-└── TomSecretsOuterKeyText
+├── TomSecretsOuterKeyText
+├── TomSecretsNitroException
+└── TomSecretsNitroAttestation
 ```
 
 ---
@@ -232,6 +238,14 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 **[C]** The parts of an outer key text: `parse(text)`, `repositoryKeys`, `recovery` (`rec:`), `devices` (`dev:`), `selfSecrets` (`self:`), `format1` (`fmt:1`); `recoveryItem`, `deviceItem`, `selfItem`, `format1Item`; `withoutDeviceItems(text)` (what is kept for a vault).
 
+### TomSecretsNitroException
+
+**[D]** Why an attestation document, or a release to it, does not hold: `reason` (`format`, `algorithm`, `root`, `chain`, `expired`, `signature`, `stale`, `nonce`, `debug`, `pcr`, `recipient`) and `message`.
+
+### TomSecretsNitroAttestation
+
+**[D]** A verified attestation document: `moduleId`, `timestamp`, `pcrs` (index → 48 bytes), `certificate` (the leaf's DER), `publicKey`, `userData`, `nonce` (each null when absent), `pcrHex(index)`, and `debugMode` (PCR0 to PCR2 all zero: an enclave started with `--debug-mode`).
+
 ---
 
 ## Global Functions and Constants
@@ -243,6 +257,8 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsOuterSuffix` | `String` | The suffix of an outer-encrypted vault file. |
 | `tomSecretsOuterVersion` | `int` | The `.tsmx` format version with repository-key slots, 1. |
 | `tomSecretsOuterVersionDevices` | `int` | **[C]** The format version with per-device slots and a recovery slot, 2. |
+| `tomSecretsNitroRootPem` | `String` | **[D]** The AWS Nitro Enclaves root certificate (G1) as AWS publishes it. |
+| `tomSecretsNitroRootFingerprint` | `String` | **[D]** Its SHA-256 fingerprint, lower-case hex. |
 
 ### Functions
 
@@ -263,3 +279,9 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsCompositeKey` | `Uint8List tomSecretsCompositeKey({String? password, Uint8List? keyFile})` | The 32-byte composite key of a password and a key file: what the OS unlock keeps instead of the password text; valid across saves, changed by a re-key. |
 | `tomSecretsDecodeStored` | `Future<KdbxFile> tomSecretsDecodeStored(String locator, Uint8List stored, Credentials credentials, {String? outerKey})` | `stored`, the file at `locator` as its store keeps it, opened with `credentials` (and `outerKey` for a `.tsmx` file). Throws `KdbxInvalidKeyException` for wrong credentials, `TomKeyRequiredException` (`tom_core_storage`) when no outer key given opens it, and `TomSecretsOuterException` for a damaged outer layer. |
 | `tomSecretsEncodeStored` | `Future<Uint8List> tomSecretsEncodeStored(String locator, KdbxFile file, {String? outerKey, Uint8List? like, TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305})` | `file` saved as the store at `locator` keeps it: its KDBX bytes, under the outer layer with `outerKey` for a `.tsmx` file. The outer layer keeps the cipher of `like` (the file as stored before, so a rewrite never switches the repository's cipher), else uses `cipher`. |
+| `tomSecretsVerifyNitroAttestation` | `TomSecretsNitroAttestation tomSecretsVerifyNitroAttestation(Uint8List document, {required DateTime at, String root = tomSecretsNitroRootPem, Duration? maxAge, Uint8List? nonce, Map<int, Uint8List> expectedPcrs = const {}, bool allowDebug = false})` | **[D]** Checks an attestation document at `at`: the COSE_Sign1 (ES384) signed by its certificate, the chain from `root` valid then; no older than `maxAge`, carrying `nonce`, each PCR of `expectedPcrs` equal, not a debug-mode enclave unless `allowDebug`. Throws `TomSecretsNitroException`. |
+| `tomSecretsNitroAttestationTimestamp` | `DateTime? tomSecretsNitroAttestationTimestamp(Uint8List document)` | **[D]** When the document says it was signed, read without any check; null when it cannot be read. |
+| `tomSecretsNitroReleaseRefusal` | `String? tomSecretsNitroReleaseRefusal(TomSecretsNitroAttestation attestation, Map<int, Uint8List> expectedPcrs)` | **[D]** Why a key release to `attestation` is refused under a policy naming `expectedPcrs`, or null. |
+| `tomSecretsNitroKeyPolicyCondition` | `Map<String, Object?> tomSecretsNitroKeyPolicyCondition(Map<int, Uint8List> expectedPcrs)` | **[D]** The `StringEqualsIgnoreCase` condition of a KMS key policy statement that releases only to an enclave with `expectedPcrs` (`kms:RecipientAttestation:PCR<n>`, PCR0 also as `ImageSha384`). |
+| `tomSecretsOpenNitroRecipientCiphertext` | `Uint8List tomSecretsOpenNitroRecipientCiphertext(Uint8List ciphertextForRecipient, RSAPrivateKey privateKey)` | **[D]** Opens KMS's `CiphertextForRecipient`: a CMS EnvelopedData whose content key is wrapped with RSAES-OAEP-SHA-256 to the enclave's key, the content AES-256-CBC. Throws `TomSecretsNitroException` (`recipient`). |
+| `tomSecretsCertificateFingerprint` | `String tomSecretsCertificateFingerprint(String pem)` | **[D]** The SHA-256 fingerprint of a PEM certificate, lower-case hex. |

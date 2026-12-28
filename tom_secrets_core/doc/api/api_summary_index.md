@@ -241,6 +241,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsOuterException` | final class | A file that is not a `.tsmx` file, of a format or cipher this library does not read, or that fails its authentication (altered, truncated, or moved to another path). | [→](api_summary_protection.md#tomsecretsouterexception) |
 | `TomSecretsRepositoryKey` | final class | A 256-bit repository key. | [→](api_summary_protection.md#tomsecretsrepositorykey) |
 | `TomSecretsOuterCodec` | final class | The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` has a slot, encrypts with a slot for each of `keys` under `cipher`, for the file at `path` in its repository. | [→](api_summary_protection.md#tomsecretsoutercodec) |
+| `TomSecretsNitroException` | final class | **[D]** Why a Nitro attestation document, or a release to it, does not hold. | [→](api_summary_protection.md#tomsecretsnitroexception) |
+| `TomSecretsNitroAttestation` | final class | **[D]** A verified Nitro attestation document. | [→](api_summary_protection.md#tomsecretsnitroattestation) |
 
 ### Functions
 
@@ -249,6 +251,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsOuterCipherOf` | The cipher of the `.tsmx` `file`, read from its header without decrypting anything: a rewrite of the file keeps it (the cipher is the repository's). | [→](api_summary_protection.md#functions) |
 | `tomSecretsOuterKeyIds` | The key ids of the slots of a `.tsmx` file, without decrypting anything. | [→](api_summary_protection.md#functions) |
 | `tomSecretsOuterEncrypt` | Encrypts `content` (the KDBX bytes) as a `.tsmx` file for `path`, with a fresh random file key wrapped under each of `keys` (phase A and B write one; the guided rotation writes two). | [→](api_summary_protection.md#functions) |
+| `tomSecretsVerifyNitroAttestation` | **[D]** Checks an AWS Nitro attestation document against the pinned root, its signature, freshness, nonce and PCRs. | [→](api_summary_protection.md#functions) |
+| `tomSecretsNitroKeyPolicyCondition` | **[D]** The KMS key-policy condition that releases only to an enclave with the expected PCRs. | [→](api_summary_protection.md#functions) |
+| `tomSecretsOpenNitroRecipientCiphertext` | **[D]** Opens what KMS releases to an attested enclave. | [→](api_summary_protection.md#functions) |
 | `tomSecretsOuterDecrypt` | Decrypts the `.tsmx` `file` for `path` with whichever of `keys` has a slot. | [→](api_summary_protection.md#functions) |
 | `tomSecretsOuterCodecFor` | The outer layer of a vault file named `fileName`: a `.tsmx` file opened with `outerKey` (base64), written under `cipher` until it decodes a file (then under that file's), or null for a plain `.kdbx`. | [→](api_summary_protection.md#functions) |
 | `tomSecretsVaultCredentials` | The credentials of a vault with `password` and the bytes of a `keyFile`, either of them optional, or of its `compositeKey`. | [→](api_summary_protection.md#functions) |

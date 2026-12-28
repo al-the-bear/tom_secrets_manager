@@ -5,7 +5,7 @@
 
 | Material | Licence | Where | Used for |
 | --- | --- | --- | --- |
-| [The Public Suffix List](https://publicsuffix.org/) | Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/) | `lib/src/public_suffix_list.g.dart`: the list's rules as published, unmodified but for non-ASCII labels written as punycode; the file keeps the list's licence notice | the registrable domain in URL matching (`tomSecretsRegistrableDomain`) |
+| [The Public Suffix List](https://publicsuffix.org/) | Mozilla Public License 2.0 (<https://mozilla.org/MPL/2.0/>) | `lib/src/public_suffix_list.g.dart`: the list's rules as published, unmodified but for non-ASCII labels written as punycode; the file keeps the list's licence notice | the registrable domain in URL matching (`tomSecretsRegistrableDomain`) |
 
 The list is regenerated with `tool/update_public_suffix_list.py`, which
 fetches it from publicsuffix.org, the one place its maintainers ask it to be
@@ -19,3 +19,8 @@ requests and their keys, and `dart_pg` (BSD 3-Clause) generates and reads
 OpenPGP keys; `dart_pg` brings `pinenacl` (MIT), `sign_dart` (BSD 3-Clause)
 and `sha3` (MIT). None is copyleft (the repository's licence-boundary check
 holds every closure to that).
+
+Its tests carry three AWS Nitro Enclaves attestation documents recorded by
+[evervault's attestation-doc-validation](https://github.com/evervault/attestation-doc-validation)
+(Apache License 2.0), unchanged, in `test/fixtures/nitro/`; they are test
+data, not part of the library.

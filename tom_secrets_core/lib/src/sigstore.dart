@@ -24,7 +24,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-import 'package:pointycastle/export.dart';
+
+import 'x509.dart';
 
 /// Why a Sigstore signature does not hold.
 final class TomSecretsSigstoreException implements Exception {
@@ -237,7 +238,7 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
   // its end).
   if (!root
       ._rekorAt(at)
-      .any((k) => _verifyEcdsa(_SpkiKey.parse(k.der), signed, setBytes))) {
+      .any((k) => _rekorKeyVerifies(k.der, signed, setBytes))) {
     throw const TomSecretsSigstoreException(
       'rekor',
       'no Rekor key of the trust root signed the entry',
@@ -370,220 +371,70 @@ Uint8List _single(String pem) {
 
 /// A DER element: its [tag], where it starts, where its content starts
 /// and where it ends.
-final class _Der {
-  _Der(this.bytes, this.tag, this.start, this.content, this.end);
-
-  final Uint8List bytes;
-  final int tag;
-  final int start;
-  final int content;
-  final int end;
-
-  static _Der at(Uint8List b, int i) {
-    if (i + 2 > b.length) {
-      throw const TomSecretsSigstoreException('format', 'truncated DER');
-    }
-    final tag = b[i];
-    var len = b[i + 1];
-    var at = i + 2;
-    if (len & 0x80 != 0) {
-      final n = len & 0x7f;
-      if (n == 0 || n > 4 || at + n > b.length) {
-        throw const TomSecretsSigstoreException('format', 'a DER length');
-      }
-      len = 0;
-      for (var k = 0; k < n; k++) {
-        len = (len << 8) | b[at + k];
-      }
-      at += n;
-    }
-    if (at + len > b.length) {
-      throw const TomSecretsSigstoreException('format', 'truncated DER');
-    }
-    return _Der(b, tag, i, at, at + len);
-  }
-
-  List<_Der> get children {
-    final out = <_Der>[];
-    var i = content;
-    while (i < end) {
-      final c = _Der.at(bytes, i);
-      out.add(c);
-      i = c.end;
-    }
-    return out;
-  }
-
-  Uint8List get value => Uint8List.sublistView(bytes, content, end);
-  Uint8List get whole => Uint8List.sublistView(bytes, start, end);
-
-  String get oid {
-    final v = value;
-    final parts = <int>[v[0] ~/ 40, v[0] % 40];
-    var n = 0;
-    for (var i = 1; i < v.length; i++) {
-      n = (n << 7) | (v[i] & 0x7f);
-      if (v[i] & 0x80 == 0) {
-        parts.add(n);
-        n = 0;
-      }
-    }
-    return parts.join('.');
-  }
-
-  DateTime get time {
-    final s = ascii.decode(value);
-    final full = tag == 0x18
-        ? s
-        : '${int.parse(s.substring(0, 2)) < 50 ? '20' : '19'}$s';
-    return DateTime.utc(
-      int.parse(full.substring(0, 4)),
-      int.parse(full.substring(4, 6)),
-      int.parse(full.substring(6, 8)),
-      int.parse(full.substring(8, 10)),
-      int.parse(full.substring(10, 12)),
-      int.parse(full.substring(12, 14)),
-    );
-  }
-}
-
-/// An EC public key of a SubjectPublicKeyInfo.
-final class _SpkiKey {
-  _SpkiKey(this.point, this.curve);
-
-  final Uint8List point;
-  final String curve;
-
-  static _SpkiKey parse(Uint8List der) => fromElement(_Der.at(der, 0));
-
-  static _SpkiKey fromElement(_Der spki) {
-    final parts = spki.children;
-    final alg = parts[0].children;
-    if (alg.length < 2 || alg[0].oid != '1.2.840.10045.2.1') {
-      throw const TomSecretsSigstoreException('format', 'no EC public key');
-    }
-    final curve = switch (alg[1].oid) {
-      '1.2.840.10045.3.1.7' => 'secp256r1',
-      '1.3.132.0.34' => 'secp384r1',
-      final other => throw TomSecretsSigstoreException(
-        'format',
-        'curve $other',
-      ),
-    };
-    return _SpkiKey(Uint8List.sublistView(parts[1].value, 1), curve);
-  }
-}
-
-/// A certificate, read as far as the checks need it.
+/// A certificate as the checks read it: the shared reading
+/// ([TomSecretsCertificate]) with Fulcio's identity and issuer.
 final class _Cert {
-  _Cert(
-    this.der,
-    this.tbs,
-    this.signature,
-    this.sha,
-    this.key,
-    this.notBefore,
-    this.notAfter,
-    this.identity,
-    this.issuer,
-  );
+  _Cert(this.c, this.identity, this.issuer);
 
-  final Uint8List der;
-  final Uint8List tbs;
-  final Uint8List signature;
-  final int sha;
-  final _SpkiKey key;
-  final DateTime notBefore;
-  final DateTime notAfter;
+  final TomSecretsCertificate c;
+
+  /// Its first URI or e-mail subject alternative name.
   final String? identity;
+
+  /// Fulcio's OIDC issuer extension (`.1.8`, else `.1.1`).
   final String? issuer;
+
+  Uint8List get der => c.der;
+  Uint8List get tbs => c.tbs;
+  Uint8List get signature => c.signature;
+  int get sha => c.sha;
+  TomSecretsEcPublicKey get key => c.key;
+  DateTime get notBefore => c.notBefore;
+  DateTime get notAfter => c.notAfter;
 
   static _Cert parse(Uint8List der) {
     try {
-      final cert = _Der.at(der, 0);
-      final top = cert.children;
-      final tbs = top[0];
-      final sha = switch (top[1].children.first.oid) {
-        '1.2.840.10045.4.3.2' => 256,
-        '1.2.840.10045.4.3.3' => 384,
-        final other => throw TomSecretsSigstoreException(
-          'format',
-          'signature algorithm $other',
-        ),
-      };
-      final fields = tbs.children;
-      var i = fields.first.tag == 0xa0 ? 1 : 0;
-      i += 2; // serial, signature algorithm
-      i += 1; // issuer
-      final validity = fields[i++].children;
-      i += 1; // subject
-      final key = _SpkiKey.fromElement(fields[i++]);
+      final c = TomSecretsCertificate.parse(der);
       String? identity;
-      String? issuerV1;
-      String? issuerV2;
-      for (final f in fields.skip(i)) {
-        if (f.tag != 0xa3) continue;
-        for (final ext in f.children.first.children) {
-          final parts = ext.children;
-          final value = parts.last.value;
-          switch (parts.first.oid) {
-            case '2.5.29.17':
-              for (final name in _Der.at(value, 0).children) {
-                if ((name.tag == 0x86 || name.tag == 0x81) &&
-                    identity == null) {
-                  identity = utf8.decode(name.value);
-                }
-              }
-            case '1.3.6.1.4.1.57264.1.8':
-              issuerV2 = utf8.decode(_Der.at(value, 0).value);
-            case '1.3.6.1.4.1.57264.1.1':
-              issuerV1 = utf8.decode(value);
+      if (c.extensions['2.5.29.17'] case final san?) {
+        for (final name in TomSecretsDer.at(san, 0).children) {
+          if ((name.tag == 0x86 || name.tag == 0x81) && identity == null) {
+            identity = utf8.decode(name.value);
           }
         }
       }
+      final v2 = c.extensions['1.3.6.1.4.1.57264.1.8'];
+      final v1 = c.extensions['1.3.6.1.4.1.57264.1.1'];
       return _Cert(
-        Uint8List.fromList(der),
-        Uint8List.fromList(tbs.whole),
-        Uint8List.fromList(Uint8List.sublistView(top[2].value, 1)),
-        sha,
-        key,
-        validity[0].time,
-        validity[1].time,
+        c,
         identity,
-        issuerV2 ?? issuerV1,
+        v2 != null
+            ? utf8.decode(TomSecretsDer.at(v2, 0).value)
+            : v1 == null
+            ? null
+            : utf8.decode(v1),
       );
-    } on TomSecretsSigstoreException {
-      rethrow;
-    } on Object {
-      throw const TomSecretsSigstoreException(
+    } on Object catch (e) {
+      throw TomSecretsSigstoreException(
         'format',
-        'a malformed certificate',
+        e is FormatException ? e.message : 'a malformed certificate',
       );
     }
   }
 }
 
-/// Whether [signature] (DER `Ecdsa-Sig-Value`) holds over [message] with
-/// [key], hashed with SHA-[sha].
 bool _verifyEcdsa(
-  _SpkiKey key,
+  TomSecretsEcPublicKey key,
   Uint8List message,
   Uint8List signature, {
   int sha = 256,
-}) {
+}) => tomSecretsVerifyEcdsa(key, message, signature, sha: sha);
+
+/// Whether a Rekor key ([der], a SubjectPublicKeyInfo) signed [message].
+bool _rekorKeyVerifies(Uint8List der, Uint8List message, Uint8List sig) {
   try {
-    final params = ECDomainParameters(key.curve);
-    final q = params.curve.decodePoint(key.point);
-    final rs = _Der.at(signature, 0).children;
-    BigInt big(Uint8List v) =>
-        v.fold(BigInt.zero, (a, b) => (a << 8) | BigInt.from(b));
-    final signer = ECDSASigner(sha == 384 ? SHA384Digest() : SHA256Digest())
-      ..init(false, PublicKeyParameter(ECPublicKey(q, params)));
-    return signer.verifySignature(
-      message,
-      ECSignature(big(rs[0].value), big(rs[1].value)),
-    );
-  } on Object {
+    return _verifyEcdsa(TomSecretsEcPublicKey.parse(der), message, sig);
+  } on FormatException {
     return false;
   }
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.21
+
+- **[D]** AWS Nitro Enclaves attestation documents are checked
+  (`tomSecretsVerifyNitroAttestation`: the COSE_Sign1 ES384 signature, the
+  chain to the pinned AWS Nitro root, validity, age, nonce, PCRs, debug
+  mode refused), a KMS key policy's release condition is written from the
+  expected PCRs (`tomSecretsNitroKeyPolicyCondition`), and what KMS
+  releases to an attested enclave is opened
+  (`tomSecretsOpenNitroRecipientCiphertext`: CMS EnvelopedData,
+  RSAES-OAEP-SHA-256, AES-256-CBC; security.md, Measured key release).
+- The DER and X.509 reading and ECDSA checks the Sigstore signatures use
+  are shared with them (`x509.dart`); a Rekor key that is no EC key no
+  longer matches instead of failing the check.
+
 ## 0.6.20
 
 - **[D]** A server's device record names its acknowledgement of the
