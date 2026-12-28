@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.129.1
+
+- **[D]** A SEV-SNP report the cloud's VLEK signed (AWS) is checked
+  against AMD's VLEK revocation list (`/vlek/v1/<product>/crl`,
+  `TomSecretsAmdKds.crl(kind:)`), not the VCEK's.
+
 ## 0.129.0
 
 - **[D]** A confidential VM's release also checks the platform's TCB and

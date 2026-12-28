@@ -1066,7 +1066,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.129.0",
+    "service": "0.129.1",
     "protocol": 1,
     "features": [
       "binary",

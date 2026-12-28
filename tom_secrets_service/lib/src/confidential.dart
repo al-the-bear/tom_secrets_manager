@@ -433,7 +433,9 @@ tomSecretsCheckReleaseRequest(
         report,
         now: now,
         policy: expectation.tcb,
-        amdCrl: await _orNull(kds.crl(report.product ?? 'Milan')),
+        amdCrl: await _orNull(
+          kds.crl(report.product ?? 'Milan', kind: _snpSigningKey(evidence)),
+        ),
       ),
     TomSecretsConfidentialPlatform.tdx => tomSecretsCheckConfidentialCollateral(
       report,
@@ -452,6 +454,13 @@ tomSecretsCheckReleaseRequest(
   final sealed = await tomSecretsAgeEncrypt(secret, [to]);
   return (sealed: sealed, state: state, report: report, tcb: tcb);
 }
+
+/// The kind of key that signed a SEV-SNP [report] (its signer info's
+/// bits 2 to 4): `vlek` the cloud's, else `vcek` the chip's.
+String _snpSigningKey(Uint8List report) =>
+    (ByteData.sublistView(report).getUint32(0x48, Endian.little) >> 2) & 7 == 1
+    ? 'vlek'
+    : 'vcek';
 
 /// [f]'s value, or null when it fails: collateral that could not be had is
 /// named by the check, not thrown.
@@ -579,19 +588,20 @@ final class TomSecretsAmdKds {
     ];
   }
 
-  /// AMD's revocation list (DER) of [product]'s ASKs and VCEKs, signed by
-  /// its ARK.
-  Future<Uint8List> crl(String product) async {
-    final kept = _crls[product];
+  /// AMD's revocation list (DER) of [product]'s ASKs and VCEKs (or, for
+  /// [kind] `vlek`, its ASVKs and VLEKs), signed by its ARK.
+  Future<Uint8List> crl(String product, {String kind = 'vcek'}) async {
+    final key = '$kind/$product';
+    final kept = _crls[key];
     final now = DateTime.now();
     if (kept != null && now.difference(kept.at) < keptFor) {
       return kept.body;
     }
     final body = (await _fetch(
       _client,
-      base.resolve('/vcek/v1/$product/crl'),
+      base.resolve('/$kind/v1/$product/crl'),
     )).body;
-    _crls[product] = (body: body, at: now);
+    _crls[key] = (body: body, at: now);
     return body;
   }
 

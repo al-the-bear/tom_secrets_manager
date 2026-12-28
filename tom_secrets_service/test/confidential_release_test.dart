@@ -87,6 +87,7 @@ final class _CollateralServer {
 
   final HttpServer _server;
   Uint8List? snpCrl = TomSecretsFakeConfidential.snpCrl();
+  Uint8List? vlekCrl;
   TomSecretsTdxCollateral? tdx = TomSecretsFakeConfidential.tdxCollateral();
 
   Uri get base => Uri.parse('http://127.0.0.1:${_server.port}');
@@ -116,6 +117,7 @@ final class _CollateralServer {
       String? value,
     ) = switch (request.uri.path) {
       '/vcek/v1/Milan/crl' => (snpCrl, null, null),
+      '/vlek/v1/Milan/crl' => (vlekCrl, null, null),
       '/tdx/certification/v4/tcb' => (
         t?.tcbInfo == null ? null : utf8.encode(t!.tcbInfo!),
         'TCB-Info-Issuer-Chain',
@@ -591,6 +593,20 @@ void main() {
       }),
       throwsA(isA<TomSecretsAdminException>()),
     );
+  });
+
+  test('AMD\'s lists: the VCEK\'s and the VLEK\'s apart, kept for the '
+      'time asked', () async {
+    final server = await _CollateralServer.start();
+    addTearDown(server.close);
+    server.vlekCrl = Uint8List.fromList([1, 2, 3]);
+    final kds = TomSecretsAmdKds(base: server.base);
+    expect(await kds.crl('Milan'), server.snpCrl);
+    expect(await kds.crl('Milan', kind: 'vlek'), [1, 2, 3]);
+    // Kept: a changed list is not asked for within the hour.
+    server.vlekCrl = Uint8List.fromList([4]);
+    expect(await kds.crl('Milan', kind: 'vlek'), [1, 2, 3]);
+    expect(await server.kds.crl('Milan', kind: 'vlek'), [4]);
   });
 
   test('refusals of the request itself: another platform, no group or '

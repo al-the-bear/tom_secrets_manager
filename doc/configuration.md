@@ -814,7 +814,7 @@ the platform's collateral, kept for an hour:
 
 | What | From |
 | --- | --- |
-| AMD's revocation list of the product | `https://kdsintf.amd.com/vcek/v1/<product>/crl` |
+| AMD's revocation list of the product | `https://kdsintf.amd.com/vcek/v1/<product>/crl` (a report signed by the cloud's VLEK: `/vlek/v1/<product>/crl`) |
 | Intel's TCB info of the FMSPC, the TD QE identity, the PCK CA's revocation list | `https://api.trustedservices.intel.com` (`/tdx/certification/v4/tcb`, `/tdx/certification/v4/qe/identity`, `/sgx/certification/v4/pckcrl`) |
 | Intel's root CA revocation list | `https://certificates.trustedservices.intel.com/IntelSGXRootCA.der` |
 
