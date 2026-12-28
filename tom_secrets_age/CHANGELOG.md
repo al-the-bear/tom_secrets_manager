@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6
+
+- `TomSecretsWorkloadLabels.releaseImages` (`tsm-release-v2`): a release
+  statement naming further digests (an image release's `images`, protocol.md
+  6.31) is signed with them, so none can be added after signing; its
+  signed members are those of `tsm-release-v1`, then `images`.
+
 ## 0.5.5
 
 - Realm uids (protocol.md 6.15): `tomSecretsNewRealmUid` (16 random bytes,

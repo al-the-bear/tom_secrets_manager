@@ -49,6 +49,11 @@ void main() {
       'groupMembersSignedBytesHex',
     ),
     (TomSecretsWorkloadLabels.release, 'release', 'releaseSignedBytesHex'),
+    (
+      TomSecretsWorkloadLabels.releaseImages,
+      'releaseImages',
+      'releaseImagesSignedBytesHex',
+    ),
   ]) {
     test('$label: the signed bytes', () {
       expect(

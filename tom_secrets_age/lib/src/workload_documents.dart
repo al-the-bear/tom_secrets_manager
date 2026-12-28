@@ -34,6 +34,10 @@ abstract final class TomSecretsWorkloadLabels {
 
   /// A release statement (6.31).
   static const release = 'tsm-release-v1';
+
+  /// A release statement naming further digests (an image release's
+  /// `images`, 6.31): signed with them, so none is added after signing.
+  static const releaseImages = 'tsm-release-v2';
 }
 
 /// The members each document is signed over, in order (9.4).
@@ -99,6 +103,18 @@ const Map<String, List<String>> tomSecretsWorkloadFields = {
     'hash',
     'released',
     'releaseKey',
+  ],
+  TomSecretsWorkloadLabels.releaseImages: [
+    'id',
+    'scope',
+    'program',
+    'platform',
+    'version',
+    'previousHash',
+    'hash',
+    'released',
+    'releaseKey',
+    'images',
   ],
 };
 
