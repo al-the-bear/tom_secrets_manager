@@ -25,12 +25,26 @@
 ///   escrowed slot secret to the guest's key.
 library;
 
+// The fetchers, the Azure evidence and the release check moved to
+// tom_secrets_attestation (the tsm server releases too); kept in this
+// package's API under the same names.
+export 'package:tom_secrets_attestation/release.dart'
+    show
+        TomSecretsAmdKds,
+        TomSecretsIntelPcs,
+        TomSecretsAzureVtpmEvidence,
+        tomSecretsPckFmspc,
+        tomSecretsCollateralKeptFor,
+        tomSecretsCheckConfidentialRequest,
+        tomSecretsConfidentialServerBinding;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:tom_secrets_attestation/release.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 
@@ -61,61 +75,6 @@ final class TomSecretsConfidentialEvidence {
   /// On Azure: the vTPM quote and its PCRs, and on TDX the quote of the HCL
   /// report's TD report.
   final TomSecretsAzureVtpmEvidence? azure;
-}
-
-/// What a guest under Azure's paravisor adds to its HCL report: the vTPM
-/// quote under its attestation key ([tpmQuote], [tpmSignature]), the PCR
-/// values it covers ([pcrs], 32 bytes each in its order), and on TDX the
-/// quote Azure's instance metadata service made of the TD report
-/// ([tdxQuote]).
-final class TomSecretsAzureVtpmEvidence {
-  /// The parts.
-  const TomSecretsAzureVtpmEvidence({
-    required this.tpmQuote,
-    required this.tpmSignature,
-    required this.pcrs,
-    this.tdxQuote,
-  });
-
-  /// The TPMS_ATTEST the attestation key signed.
-  final Uint8List tpmQuote;
-
-  /// Its signature.
-  final Uint8List tpmSignature;
-
-  /// The PCR values.
-  final Uint8List pcrs;
-
-  /// TDX: the quote of the TD report.
-  final Uint8List? tdxQuote;
-
-  /// As a `release_needed` message carries it (`azure`).
-  Map<String, Object?> toJson() => {
-    'tpmQuote': base64.encode(tpmQuote),
-    'tpmSignature': base64.encode(tpmSignature),
-    'pcrs': base64.encode(pcrs),
-    if (tdxQuote case final q?) 'tdxQuote': base64.encode(q),
-  };
-
-  /// From [toJson]. Throws [TomSecretsConfidentialRefused] (`format`).
-  static TomSecretsAzureVtpmEvidence fromJson(Object? json) {
-    try {
-      final m = json! as Map;
-      return TomSecretsAzureVtpmEvidence(
-        tpmQuote: base64.decode(m['tpmQuote'] as String),
-        tpmSignature: base64.decode(m['tpmSignature'] as String),
-        pcrs: base64.decode(m['pcrs'] as String),
-        tdxQuote: m['tdxQuote'] == null
-            ? null
-            : base64.decode(m['tdxQuote'] as String),
-      );
-    } on Object {
-      throw const TomSecretsConfidentialRefused(
-        'format',
-        'Azure evidence names its vTPM quote, signature and PCRs',
-      );
-    }
-  }
 }
 
 /// Where a guest's evidence comes from.
@@ -426,7 +385,17 @@ final class TomSecretsConfidentialRelease {
     this.relayFor,
     TomSecretsLinkStates? states,
     this.retry = const Duration(seconds: 5),
+    this.server,
+    this.serverAfter = const Duration(seconds: 30),
   }) : states = states ?? TomSecretsLinkStates();
+
+  /// The tsm server that releases the slot key too, asked when no approver
+  /// released it within [serverAfter] and again after each [serverAfter];
+  /// null: approver devices only.
+  final TomSecretsConfidentialServerAsk? server;
+
+  /// How long approver devices are waited for before [server] is asked.
+  final Duration serverAfter;
 
   /// The trust material (approvers, link keys).
   final TomSecretsTrust trust;
@@ -507,7 +476,11 @@ final class TomSecretsConfidentialRelease {
       log.info('confidential_waiting', {
         'platform': guest.platform.id,
         'address': ?server?.address,
+        'releaseServer': ?this.server?.address,
       });
+      if (this.server case final ask?) {
+        unawaited(_askServer(ask, key, recipient, released));
+      }
       return await released.future.timeout(timeout);
     } on TimeoutException {
       throw TimeoutException(
@@ -523,6 +496,44 @@ final class TomSecretsConfidentialRelease {
         await s.close();
       }
       key.dispose();
+    }
+  }
+
+  /// Asks the tsm server [ask] after [serverAfter], and again after each
+  /// [serverAfter], until the slot key is released.
+  Future<void> _askServer(
+    TomSecretsConfidentialServerAsk ask,
+    TomSecretsMemberKey key,
+    String recipient,
+    Completer<Uint8List> released,
+  ) async {
+    while (!released.isCompleted) {
+      await Future<void>.delayed(serverAfter);
+      if (released.isCompleted) return;
+      try {
+        final secret = await ask.release(
+          guest: guest,
+          key: key,
+          recipient: recipient,
+          version: version,
+        );
+        releasedBy = 'tsm server ${ask.address}';
+        log.info('confidential_released', {'server': ask.address});
+        if (!released.isCompleted) released.complete(secret);
+      } on TomSecretsConfidentialRefused catch (e) {
+        refusals.add('${e.reason}: ${e.message}');
+        log.info('confidential_refused', {
+          'server': ask.address,
+          'reason': e.reason,
+          'message': e.message,
+        });
+      } on Object catch (e) {
+        refusals.add('the tsm server ${ask.address}: $e');
+        log.info('confidential_server_failed', {
+          'server': ask.address,
+          'error': e.runtimeType.toString(),
+        });
+      }
     }
   }
 
@@ -594,12 +605,11 @@ final class TomSecretsConfidentialRelease {
   }
 }
 
-/// The approver's check of a `release_needed` message [m] from [host] over
-/// [session], against [expectation] (null: none written): the evidence,
-/// the expected measurement and version, then the platform against AMD's
-/// ([kds]) or Intel's ([pcs]) collateral under the expectation's TCB
-/// policy. Answers the slot secret sealed to the guest's key with the state
-/// it matched and what the collateral said, or throws
+/// The approver's check of a `release_needed` message [m] over [session]
+/// (`tomSecretsCheckConfidentialRequest`, its evidence bound to the
+/// session's handshake hash), against [expectation] (null: none written).
+/// Answers the slot secret sealed to the guest's key with the state it
+/// matched, the report and what the collateral said, or throws
 /// [TomSecretsConfidentialRefused].
 Future<
   ({
@@ -619,396 +629,158 @@ tomSecretsCheckReleaseRequest(
   Map<String, String> trustedArks = tomSecretsAmdArkFingerprints,
   Set<String> trustedTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
 }) async {
-  final secret = expectation?.slotSecret;
-  if (expectation == null || secret == null) {
-    throw const TomSecretsConfidentialRefused(
-      'expectation',
-      'its key file holds no escrowed slot key: no confidential release '
-          'was set up for it',
+  final checked = await tomSecretsCheckConfidentialRequest(
+    m,
+    handshakeHash: session.handshakeHash,
+    expectation: expectation,
+    now: now,
+    kds: kds,
+    pcs: pcs,
+    trustedArks: trustedArks,
+    trustedTdxRoots: trustedTdxRoots,
+  );
+  final sealed = await tomSecretsAgeEncrypt(expectation!.slotSecret!, [
+    checked.recipient,
+  ]);
+  return (
+    sealed: sealed,
+    state: checked.state,
+    report: checked.report,
+    tcb: checked.tcb,
+  );
+}
+
+/// **[D]** A confidential server's request to the tsm server that releases
+/// its slot key too (protocol.md 6.11): a single-use challenge
+/// (`POST /v1/confidential/challenge`), evidence binding it with the
+/// server's fingerprint ([tomSecretsConfidentialServerBinding]), the release
+/// request (`POST /v1/confidential/release`) naming its [client], [realm]
+/// and [host]; the answer, the slot key sealed to the one-time key, opened.
+final class TomSecretsConfidentialServerAsk {
+  /// Asks the server at [address] (its base URL) for [host]'s escrow in
+  /// [client]'s [realm].
+  TomSecretsConfidentialServerAsk({
+    required this.address,
+    required this.client,
+    required this.realm,
+    required this.host,
+    HttpClient? httpClient,
+  }) : _http = httpClient;
+
+  /// The server's base URL.
+  final String address;
+
+  /// The client the escrow is kept for.
+  final String client;
+
+  /// Its realm.
+  final String realm;
+
+  /// This server.
+  final String host;
+
+  final HttpClient? _http;
+
+  /// The ask read from what the key file names (`releaseServer`): null when
+  /// it names none.
+  static TomSecretsConfidentialServerAsk? of(
+    Map<String, Object?>? server, {
+    required String host,
+  }) {
+    final address = server?['address'];
+    final client = server?['client'];
+    final realm = server?['realm'];
+    if (address is! String || client is! String || realm is! String) {
+      return null;
+    }
+    return TomSecretsConfidentialServerAsk(
+      address: address,
+      client: client,
+      realm: realm,
+      host: host,
     );
   }
-  final platform = TomSecretsConfidentialPlatform.of(m['platform'] as String?);
-  if (platform != expectation.platform) {
-    throw TomSecretsConfidentialRefused(
-      'platform',
-      'its approvers expect ${expectation.platform.id}, it sent '
-          '${m['platform']}',
+
+  /// The slot secret the server releases to [guest]'s evidence, sealed to
+  /// [key] ([recipient]). Throws [TomSecretsConfidentialRefused] with the
+  /// server's reason when it refuses.
+  Future<Uint8List> release({
+    required TomSecretsConfidentialGuest guest,
+    required TomSecretsMemberKey key,
+    required String recipient,
+    required String version,
+  }) async {
+    final challenge = await _post('/v1/confidential/challenge', const {
+      'op': 'confidential.challenge',
+    });
+    final server = challenge['server'];
+    final nonce = challenge['nonce'];
+    if (server is! String || nonce is! String) {
+      throw const FormatException('the server answered no challenge');
+    }
+    final evidence = await guest.report(
+      tomSecretsConfidentialReportData(
+        handshakeHash: tomSecretsConfidentialServerBinding(
+          server: server,
+          nonce: base64Url.decode(base64Url.normalize(nonce)),
+        ),
+        recipient: recipient,
+        version: version,
+      ),
     );
+    final answer = await _post('/v1/confidential/release', {
+      'op': 'confidential.release',
+      'client': client,
+      'realm': realm,
+      'host': host,
+      'nonce': nonce,
+      ...tomSecretsConfidentialEvidenceToJson(evidence),
+      'recipient': recipient,
+      'version': version,
+    });
+    final sealed = answer['sealed'];
+    if (sealed is! String) {
+      throw const FormatException('the server answered no sealed key');
+    }
+    final secret = await tomSecretsAgeDecrypt(base64.decode(sealed), [
+      TomSecretsAgeHybridIdentity(key),
+    ]);
+    if (secret.length != 32) {
+      throw const FormatException('a slot secret is 32 bytes');
+    }
+    return secret;
   }
-  final recipient = m['recipient'];
-  final version = m['version'];
-  final evidenceText = m['evidence'];
-  if (recipient is! String || version is! String || evidenceText is! String) {
-    throw const TomSecretsConfidentialRefused(
-      'format',
-      'a release request names evidence, recipient and version',
-    );
-  }
-  final evidence = base64.decode(evidenceText);
-  final given = {
-    for (final MapEntry(:key, :value)
-        in ((m['certificates'] as Map?) ?? const {}).entries)
-      '$key': base64.decode('$value'),
-  };
-  // On Azure the evidence is the vTPM's HCL report: its hardware report is
-  // checked as on any SEV-SNP or TDX guest, then the HCL and the vTPM quote.
-  final hcl = platform!.isAzure
-      ? TomSecretsAzureHclReport.parse(evidence)
-      : null;
-  final azure = platform.isAzure
-      ? TomSecretsAzureVtpmEvidence.fromJson(m['azure'])
-      : null;
-  final snpReport = hcl?.hardwareReport ?? evidence;
-  final TomSecretsConfidentialReport hardware;
-  switch (platform.hardware) {
-    case TomSecretsConfidentialPlatform.sevSnp:
-      hardware = await _verifySnp(
-        snpReport,
-        given,
-        now: now,
-        kds: kds,
-        trustedArks: trustedArks,
+
+  Future<Map<String, Object?>> _post(
+    String path,
+    Map<String, Object?> body,
+  ) async {
+    final client = _http ?? HttpClient();
+    try {
+      final request = await client.postUrl(Uri.parse(address).resolve(path));
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+      final response = await request.close().timeout(
+        const Duration(seconds: 60),
       );
-    default:
-      final quote = platform.isAzure ? azure!.tdxQuote : evidence;
-      if (quote == null) {
-        throw const TomSecretsConfidentialRefused(
-          'format',
-          'Azure TDX evidence names the quote of its TD report',
+      final text = await utf8.decodeStream(response);
+      final json = text.isEmpty
+          ? const <String, Object?>{}
+          : (jsonDecode(text) as Map).cast<String, Object?>();
+      if (response.statusCode == 403 && json['kind'] == 'denied') {
+        throw TomSecretsConfidentialRefused(
+          '${(json['details'] as Map?)?['reason'] ?? 'denied'}',
+          '${json['message'] ?? 'refused'}',
         );
       }
-      hardware = tomSecretsVerifyTdxQuote(
-        quote,
-        now: now,
-        trustedRoots: trustedTdxRoots,
-      );
-  }
-  final report = hcl == null
-      ? hardware
-      : tomSecretsCheckAzureEvidence(
-          hcl: hcl,
-          hardware: hardware,
-          tpmQuote: azure!.tpmQuote,
-          tpmSignature: azure.tpmSignature,
-          pcrs: azure.pcrs,
+      if (response.statusCode != 200) {
+        throw HttpException(
+          '${response.statusCode} for $path: ${json['message'] ?? text}',
         );
-  final state = tomSecretsCheckConfidentialRelease(
-    report,
-    reportData: tomSecretsConfidentialReportData(
-      handshakeHash: session.handshakeHash,
-      recipient: recipient,
-      version: version,
-    ),
-    version: version,
-    expected: expectation.expected,
-    hostData: expectation.hostData,
-  );
-  final tcb = switch (report.platform.hardware) {
-    TomSecretsConfidentialPlatform.sevSnp =>
-      tomSecretsCheckConfidentialCollateral(
-        report,
-        now: now,
-        policy: expectation.tcb,
-        amdCrl: await _orNull(
-          kds.crl(report.product ?? 'Milan', kind: _snpSigningKey(snpReport)),
-        ),
-      ),
-    _ => tomSecretsCheckConfidentialCollateral(
-      report,
-      now: now,
-      policy: expectation.tcb,
-      tdx: await pcs.collateral(report),
-      trustedTdxRoots: trustedTdxRoots,
-    ),
-  };
-  final TomSecretsAgeRecipient to;
-  try {
-    to = TomSecretsAgeRecipient.parse(recipient);
-  } on Object {
-    throw const TomSecretsConfidentialRefused('format', 'the recipient');
-  }
-  final sealed = await tomSecretsAgeEncrypt(secret, [to]);
-  return (sealed: sealed, state: state, report: report, tcb: tcb);
-}
-
-/// The kind of key that signed a SEV-SNP [report] (its signer info's
-/// bits 2 to 4): `vlek` the cloud's, else `vcek` the chip's.
-String _snpSigningKey(Uint8List report) =>
-    (ByteData.sublistView(report).getUint32(0x48, Endian.little) >> 2) & 7 == 1
-    ? 'vlek'
-    : 'vcek';
-
-/// [f]'s value, or null when it fails: collateral that could not be had is
-/// named by the check, not thrown.
-Future<T?> _orNull<T>(Future<T> f) async {
-  try {
-    return await f;
-  } on Object {
-    return null;
-  }
-}
-
-/// How long fetched collateral is kept before it is asked again.
-const Duration tomSecretsCollateralKeptFor = Duration(hours: 1);
-
-/// A GET of [uri] with [client] (or one of its own): the body and the
-/// headers; throws [HttpException] for an answer that is not 200.
-Future<({Uint8List body, HttpHeaders headers})> _fetch(
-  HttpClient? client,
-  Uri uri,
-) async {
-  final c = client ?? HttpClient();
-  try {
-    final request = await c.getUrl(uri);
-    final response = await request.close().timeout(const Duration(seconds: 20));
-    final body = BytesBuilder(copy: false);
-    await response.forEach(body.add);
-    if (response.statusCode != 200) {
-      throw HttpException('${response.statusCode} for ${uri.path}');
-    }
-    return (body: body.takeBytes(), headers: response.headers);
-  } finally {
-    if (client == null) c.close();
-  }
-}
-
-Future<TomSecretsConfidentialReport> _verifySnp(
-  Uint8List evidence,
-  Map<String, Uint8List> given, {
-  required DateTime now,
-  required TomSecretsAmdKds kds,
-  required Map<String, String> trustedArks,
-}) async {
-  final leaf = given['vlek'] ?? given['vcek'];
-  final chain = [?given['ask'], ?given['ark']];
-  if (leaf != null && chain.length == 2) {
-    return tomSecretsVerifySevSnpReport(
-      evidence,
-      certificates: [leaf, ...chain],
-      now: now,
-      trustedArks: trustedArks,
-    );
-  }
-  // What the guest did not hand over, from AMD's key distribution service:
-  // the product from the report, else each in turn.
-  final named = tomSecretsSevSnpProduct(evidence);
-  TomSecretsConfidentialRefused? last;
-  for (final product in [
-    ?named,
-    if (named == null) ...['Milan', 'Genoa', 'Turin'],
-  ]) {
-    try {
-      final vcek = leaf ?? await kds.vcek(evidence, product);
-      if (vcek == null) continue;
-      final kind = given['vlek'] != null ? 'vlek' : 'vcek';
-      return tomSecretsVerifySevSnpReport(
-        evidence,
-        certificates: [
-          vcek,
-          ...await kds.chain(product, kind: kind),
-        ],
-        now: now,
-        trustedArks: trustedArks,
-      );
-    } on TomSecretsConfidentialRefused catch (e) {
-      last = e;
-    } on Object catch (e) {
-      last = TomSecretsConfidentialRefused(
-        'chain',
-        'AMD\'s key distribution service did not answer: $e',
-      );
+      }
+      return json;
+    } finally {
+      if (_http == null) client.close();
     }
   }
-  throw last ??
-      const TomSecretsConfidentialRefused('chain', 'no VCEK for this report');
-}
-
-/// AMD's key distribution service (KDS): a VCEK by chip and TCB, and the
-/// ASK and ARK of a product, kept per path for the process; a product's
-/// revocation list, kept for [tomSecretsCollateralKeptFor].
-final class TomSecretsAmdKds {
-  /// The service at [base] (default AMD's); a revocation list kept for
-  /// [keptFor].
-  TomSecretsAmdKds({
-    Uri? base,
-    HttpClient? client,
-    this.keptFor = tomSecretsCollateralKeptFor,
-  }) : base = base ?? Uri.parse('https://kdsintf.amd.com'),
-       _client = client; // ignore: prefer_initializing_formals
-
-  /// How long a revocation list is kept.
-  final Duration keptFor;
-
-  /// Where it is.
-  final Uri base;
-
-  final HttpClient? _client;
-  final Map<String, Uint8List> _cache = {};
-  final Map<String, ({Uint8List body, DateTime at})> _crls = {};
-
-  /// The VCEK (DER) of [report] for [product], or null for a report a VCEK
-  /// does not sign.
-  Future<Uint8List?> vcek(Uint8List report, String product) async {
-    final path = tomSecretsSevSnpVcekPath(report, product);
-    return path == null ? null : _get(path);
-  }
-
-  /// The ASK (or ASVK for [kind] `vlek`) and ARK (DER) of [product].
-  Future<List<Uint8List>> chain(String product, {String kind = 'vcek'}) async {
-    final pem = utf8.decode(await _get('/$kind/v1/$product/cert_chain'));
-    return [
-      for (final m in RegExp(
-        r'-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----',
-      ).allMatches(pem))
-        base64.decode(m[1]!.replaceAll(RegExp(r'\s'), '')),
-    ];
-  }
-
-  /// AMD's revocation list (DER) of [product]'s ASKs and VCEKs (or, for
-  /// [kind] `vlek`, its ASVKs and VLEKs), signed by its ARK.
-  Future<Uint8List> crl(String product, {String kind = 'vcek'}) async {
-    final key = '$kind/$product';
-    final kept = _crls[key];
-    final now = DateTime.now();
-    if (kept != null && now.difference(kept.at) < keptFor) {
-      return kept.body;
-    }
-    final body = (await _fetch(
-      _client,
-      base.resolve('/$kind/v1/$product/crl'),
-    )).body;
-    _crls[key] = (body: body, at: now);
-    return body;
-  }
-
-  Future<Uint8List> _get(String path) async {
-    final kept = _cache[path];
-    if (kept != null) return kept;
-    return _cache[path] = (await _fetch(_client, base.resolve(path))).body;
-  }
-}
-
-/// Intel's Provisioning Certification Service (PCS): the collateral of a
-/// TDX quote (the TCB info of its FMSPC, the TD QE identity, the PCK CA's
-/// revocation list) and the root CA's revocation list; each kept for
-/// [tomSecretsCollateralKeptFor].
-final class TomSecretsIntelPcs {
-  /// The service at [base] (default Intel's), the root CA's list at
-  /// [rootCrl]; what it answers kept for [keptFor].
-  TomSecretsIntelPcs({
-    Uri? base,
-    Uri? rootCrl,
-    HttpClient? client,
-    this.keptFor = tomSecretsCollateralKeptFor,
-  }) : base = base ?? Uri.parse('https://api.trustedservices.intel.com'),
-       rootCrl =
-           rootCrl ??
-           Uri.parse(
-             'https://certificates.trustedservices.intel.com/IntelSGXRootCA.der',
-           ),
-       _client = client; // ignore: prefer_initializing_formals
-
-  /// Where it is.
-  final Uri base;
-
-  /// Where the root CA's revocation list is.
-  final Uri rootCrl;
-
-  /// How long an answer is kept.
-  final Duration keptFor;
-
-  final HttpClient? _client;
-  final Map<Uri, ({Uint8List body, HttpHeaders headers, DateTime at})> _kept =
-      {};
-
-  /// The collateral of [report] (a checked TDX quote); a part that could not
-  /// be had is null.
-  Future<TomSecretsTdxCollateral> collateral(
-    TomSecretsConfidentialReport report,
-  ) async {
-    final pck = report.chain.isEmpty ? null : report.chain.first;
-    final fmspc = pck == null ? null : tomSecretsPckFmspc(pck);
-    final ca = pck != null && _contains(pck, ascii.encode('PCK Processor CA'))
-        ? 'processor'
-        : 'platform';
-    final results = await Future.wait([
-      fmspc == null
-          ? Future.value(null)
-          : _orNull(
-              _get(base.resolve('/tdx/certification/v4/tcb?fmspc=$fmspc')),
-            ),
-      _orNull(_get(base.resolve('/tdx/certification/v4/qe/identity'))),
-      _orNull(
-        _get(base.resolve('/sgx/certification/v4/pckcrl?ca=$ca&encoding=der')),
-      ),
-      _orNull(_get(rootCrl)),
-    ]);
-    List<Uint8List> chain(
-      ({Uint8List body, HttpHeaders headers})? r,
-      String header,
-    ) {
-      final h = r?.headers.value(header);
-      return h == null ? const [] : TomSecretsTdxCollateral.issuerChain(h);
-    }
-
-    final (tcb, qe, pckCrl, root) = (
-      results[0],
-      results[1],
-      results[2],
-      results[3],
-    );
-    return TomSecretsTdxCollateral(
-      tcbInfo: tcb == null ? null : utf8.decode(tcb.body),
-      tcbInfoChain: chain(tcb, 'TCB-Info-Issuer-Chain'),
-      qeIdentity: qe == null ? null : utf8.decode(qe.body),
-      qeIdentityChain: chain(qe, 'SGX-Enclave-Identity-Issuer-Chain'),
-      pckCrl: pckCrl?.body,
-      rootCrl: root?.body,
-    );
-  }
-
-  Future<({Uint8List body, HttpHeaders headers})> _get(Uri uri) async {
-    final now = DateTime.now();
-    final kept = _kept[uri];
-    if (kept != null && now.difference(kept.at) < keptFor) {
-      return (body: kept.body, headers: kept.headers);
-    }
-    final r = await _fetch(_client, uri);
-    _kept[uri] = (body: r.body, headers: r.headers, at: now);
-    return r;
-  }
-}
-
-/// The FMSPC (12 hex digits) a PCK certificate (DER) names in its SGX
-/// extension (OID 1.2.840.113741.1.13.1.4, an OCTET STRING of 6 bytes), or
-/// null.
-String? tomSecretsPckFmspc(Uint8List pck) {
-  const oid = [
-    0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf8, 0x4d, 0x01, 0x0d, 0x01, 0x04, //
-    0x04, 0x06,
-  ];
-  for (var i = 0; i + oid.length + 6 <= pck.length; i++) {
-    var hit = true;
-    for (var k = 0; k < oid.length && hit; k++) {
-      hit = pck[i + k] == oid[k];
-    }
-    if (hit) {
-      return [
-        for (final b in pck.sublist(i + oid.length, i + oid.length + 6))
-          b.toRadixString(16).padLeft(2, '0'),
-      ].join();
-    }
-  }
-  return null;
-}
-
-bool _contains(Uint8List haystack, List<int> needle) {
-  for (var i = 0; i + needle.length <= haystack.length; i++) {
-    var hit = true;
-    for (var k = 0; k < needle.length && hit; k++) {
-      hit = haystack[i + k] == needle[k];
-    }
-    if (hit) return true;
-  }
-  return false;
 }

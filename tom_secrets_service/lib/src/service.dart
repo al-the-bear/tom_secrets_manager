@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.130.0';
+const String tomSecretsServiceVersion = '0.131.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -212,6 +212,7 @@ final class TomSecretsServiceConfig {
     this.stateStoreFor,
     this.confidentialGuest,
     this.confidentialReleaseTimeout = const Duration(minutes: 10),
+    this.confidentialServerAfter = const Duration(seconds: 30),
     this.amdKds,
     this.intelPcs,
     this.confidentialArks = tomSecretsAmdArkFingerprints,
@@ -233,6 +234,11 @@ final class TomSecretsServiceConfig {
   /// **[D]** How long a server on a confidential VM waits at its start for
   /// an approver to release its slot key.
   final Duration confidentialReleaseTimeout;
+
+  /// **[D]** How long a server on a confidential VM waits for an approver
+  /// device before it asks the tsm server its key file names
+  /// (`releaseServer`), and between its asks.
+  final Duration confidentialServerAfter;
 
   /// **[D]** AMD's key distribution service, for the VCEKs and chains a
   /// guest did not hand over; null: AMD's own.
@@ -1273,6 +1279,11 @@ final class TomSecretsService
       relayFor: linkRelay,
       states: _linkStates,
       retry: config.approverLinkRetry,
+      server: TomSecretsConfidentialServerAsk.of(
+        _readConfidentialServer(),
+        host: config.host,
+      ),
+      serverAfter: config.confidentialServerAfter,
     );
     final Uint8List secret;
     try {
@@ -1364,9 +1375,44 @@ final class TomSecretsService
   /// it is held in memory only (the trust material written without it), and
   /// released by an approver at each start (security.md, Measured key
   /// release, M2).
+  /// **[D]** Where a confidential server keeps the tsm server its key file
+  /// names as releasing its slot key too (`releaseServer`: address, client,
+  /// realm), read at its next start before the key file opens.
+  File get _confidentialServerFile => File(
+    '${config.bootstrap.dataDirectory}${Platform.pathSeparator}'
+    'confidential-server.json',
+  );
+
+  Map<String, Object?>? _readConfidentialServer() {
+    try {
+      final f = _confidentialServerFile;
+      return f.existsSync()
+          ? (jsonDecode(f.readAsStringSync()) as Map).cast()
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+
   Future<void> _takeConfidentialEscrow() async {
     final trust = _trust;
     final expectation = _hostKeys?.server?.confidential;
+    // The releasing tsm server its key file names, for its next start.
+    if (serverMode && _hostKeys != null) {
+      final server = expectation?.releaseServer;
+      final f = _confidentialServerFile;
+      if (server == null) {
+        if (f.existsSync()) f.deleteSync();
+      } else {
+        await f.writeAsString(
+          jsonEncode({
+            'address': server['address'],
+            'client': server['client'],
+            'realm': server['realm'],
+          }),
+        );
+      }
+    }
     final secret = expectation?.slotSecret;
     if (trust == null || trust.confidential != null || secret == null) return;
     if (base64.encode(secret) != trust.slotSecretBase64) return;
@@ -9280,6 +9326,26 @@ final class TomSecretsService
     );
   }
 
+  /// **[D]** A client-admin request of the confidential releases on the
+  /// server at [address] (protocol.md 6.11): [request] `{op:
+  /// confidential.set | confidential.get | confidential.remove, realm,
+  /// host, expectation?}` signed as this device, a client admin of [client].
+  Future<Map<String, Object?>> serverConfidentialRequest({
+    required String address,
+    required String client,
+    required String serverIdentity,
+    required Map<String, Object?> request,
+  }) => _tsmOpener.asClientAdmin(
+    _realmBase(address, client, 'realms'),
+    _serverKeyOf(serverIdentity),
+    (c, device, key) => c.adminRequest(
+      client: client,
+      device: device,
+      key: key,
+      body: {...request, 'client': client},
+    ),
+  );
+
   /// **[D]** Creates [client]'s realm [realm] on the server at [address]
   /// (`serverRealm.create`): in `local` storage, or `github` in [repository]
   /// with [token], which the server checks with a short-lived branch and
@@ -15592,6 +15658,18 @@ final class _AdminSession {
           final release = m['release'];
           final hostData = m['hostData'];
           final platform = m['platform'];
+          final releaseServer = m['releaseServer'];
+          if (releaseServer != null &&
+              releaseServer != false &&
+              (releaseServer is! Map ||
+                  ['address', 'client', 'realm', 'serverIdentity'].any(
+                    (k) => releaseServer[k] is! String,
+                  ))) {
+            return malformed(
+              'releaseServer {address, client, realm, serverIdentity}, or '
+              'false',
+            );
+          }
           final minimumTcb = m['minimumTcb'];
           final accepted = m['acceptedTcbStatuses'];
           final requireCollateral = m['requireCollateral'];
@@ -15622,6 +15700,10 @@ final class _AdminSession {
             ),
             acceptedTcbStatuses: (accepted as List?)?.cast<String>(),
             requireCollateral: requireCollateral as bool?,
+            releaseServer: releaseServer is Map
+                ? releaseServer.map((k, v) => MapEntry('$k', '$v'))
+                : null,
+            removeReleaseServer: releaseServer == false,
           );
           connection.send({
             'op': 'confidential',

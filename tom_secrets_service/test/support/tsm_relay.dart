@@ -41,6 +41,7 @@ final class TsmRelay {
     int? watchSeconds,
     int? port,
     Directory? storage,
+    String storeExtra = '',
   }) async {
     storage ??= await Directory.systemTemp.createTemp('tsm_relay_e2e');
     if (port == null) {
@@ -55,7 +56,7 @@ host: 127.0.0.1
 logLevel: warn
 store:
   enabled: true
-${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? '' : '  watchSeconds: $watchSeconds\n'}relay:
+${githubApi == null ? '' : '  githubApi: $githubApi\n'}${watchSeconds == null ? '' : '  watchSeconds: $watchSeconds\n'}${storeExtra}relay:
   mode: open
   storage: ${storage.path}/data
 ${publicUrl == null ? '' : '  publicUrl: $publicUrl\n'}  dos:

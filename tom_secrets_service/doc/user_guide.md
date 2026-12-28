@@ -899,6 +899,19 @@ its pairing agreed on.
    `binding`, `debug`, `chain`, ...); the approver's audit records each
    release and refusal.
 
+**Without an approver on line.** A server whose approvers may all be off
+line at its restart names a tsm server that releases its key too: on an
+approver that is an admin of a client on that server, `tsm server
+confidential <host> --release-server https://tsm.example.org
+--release-client <client> --release-realm <realm>` (the server's words
+compared). The approver keeps the escrow there as well; the server learns
+the address from its key file and asks it 30 seconds into its start when
+no approver has released the key. The tsm server runs the same check and
+records each release and refusal in the realm's audit; `tsm status` then
+names `tsm server <address>` as who released it. Whoever controls that
+tsm server can release the key to a VM of the expected image: name one
+protected at least as well as the approvers (security.md).
+
 **The platform's TCB.** At each release the approver also checks the
 platform against what AMD and Intel publish: AMD's revocation list, or
 Intel's revocation lists, TCB info and Quoting Enclave identity. A revoked
@@ -1073,7 +1086,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.130.0",
+    "service": "0.131.0",
     "protocol": 1,
     "features": [
       "binary",

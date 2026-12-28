@@ -434,6 +434,7 @@ final class Demo {
     // guest, the approver's trust in the fake chains, the wait.
     TomSecretsConfidentialGuest? confidentialGuest,
     Duration confidentialReleaseTimeout = const Duration(seconds: 30),
+    Duration confidentialServerAfter = const Duration(seconds: 30),
     bool fakeConfidentialRoots = false,
     TomSecretsAmdKds? amdKds,
     TomSecretsIntelPcs? intelPcs,
@@ -541,6 +542,7 @@ final class Demo {
         stateStoreFor: stateStoreFor,
         confidentialGuest: confidentialGuest,
         confidentialReleaseTimeout: confidentialReleaseTimeout,
+        confidentialServerAfter: confidentialServerAfter,
         // Fake roots: the collateral from the test's own server, or from no
         // server at all (never AMD's or Intel's).
         amdKds:

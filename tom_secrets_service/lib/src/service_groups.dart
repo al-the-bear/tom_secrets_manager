@@ -1602,6 +1602,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
     Map<String, int>? minimumTcb,
     List<String>? acceptedTcbStatuses,
     bool? requireCollateral,
+    Map<String, String>? releaseServer,
+    bool removeReleaseServer = false,
   }) async {
     _requireSingleServer(host);
     final current = await hostConfidential(host);
@@ -1667,6 +1669,23 @@ extension TomSecretsServiceGroups on TomSecretsService {
           ),
         );
       }
+      if (releaseServer != null) {
+        final url = Uri.tryParse(releaseServer['address'] ?? '');
+        if (url == null || !url.hasScheme) {
+          throw ArgumentError.value(
+            releaseServer['address'],
+            'releaseServer.address',
+            'the tsm server\'s address (https://...)',
+          );
+        }
+        e = e.withReleaseServer({
+          'address': releaseServer['address']!,
+          'client': releaseServer['client']!,
+          'realm': releaseServer['realm']!,
+          'identity': releaseServer['serverIdentity']!,
+        });
+      }
+      if (removeReleaseServer) e = e.withReleaseServer(null);
       if (escrow && e.slotSecret == null) {
         final links = _approverLinks;
         if (links == null) throw StateError('no approval links');
@@ -1675,6 +1694,47 @@ extension TomSecretsServiceGroups on TomSecretsService {
         );
       }
       next = e.writtenBy(trust.device, now);
+    }
+    // The releasing tsm server keeps the escrow too: written there first
+    // (refused there, nothing is written here), dropped where it is no
+    // longer named.
+    final before = current?.releaseServer;
+    final after = next?.releaseServer;
+    if (after != null && next?.slotSecret != null) {
+      await serverConfidentialRequest(
+        address: after['address']!,
+        client: after['client']!,
+        serverIdentity: after['identity']!,
+        request: {
+          'op': 'confidential.set',
+          'realm': after['realm'],
+          'host': host,
+          'expectation': next!.toJson(),
+        },
+      );
+    }
+    if (before != null &&
+        (after == null ||
+            after['address'] != before['address'] ||
+            after['client'] != before['client'] ||
+            after['realm'] != before['realm'])) {
+      try {
+        await serverConfidentialRequest(
+          address: before['address']!,
+          client: before['client']!,
+          serverIdentity: before['identity']!,
+          request: {
+            'op': 'confidential.remove',
+            'realm': before['realm'],
+            'host': host,
+          },
+        );
+      } on Object catch (e) {
+        log.info('confidential_server_remove_failed', {
+          'host': host,
+          'error': e.runtimeType.toString(),
+        });
+      }
     }
     await updateServerKeys(
       host,
@@ -1693,6 +1753,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
           if (next?.current case final c?) 'current: $c',
           if (next?.next case final n?) 'next: $n',
           if (next?.slotSecret != null) 'escrowed',
+          if (next?.releaseServer case final r?)
+            'releaseServer: ${r['address']} ${r['client']}/${r['realm']}',
           if (next != null && !next.tcb.isDefault)
             'tcb: ${jsonEncode(next.tcb.toJson())}',
         ],

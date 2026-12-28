@@ -807,7 +807,9 @@ takes:
 | `approvalLink` | its device settings (`tsm pair --link`) | where it listens for its approvers at its start; or the relay its pairing agreed on |
 | `server.confidential` | its key file, written by `tsm server confidential` | `{platform, current, currentVersion, next?, nextVersion?, hostData?, tcb?, slotSecret, by, at}`: what its approvers expect, and its escrowed slot key |
 | `server.confidential.tcb` | its key file (`--minimum-tcb`, `--accept-tcb-status`, `--require-collateral`) | `{minimum?, accepted?, required?}`: the least SEV-SNP TCB per component (`bl`, `tee`, `snp`, `ucode`, `fmc`), the TDX statuses accepted (none named: every status but `Revoked`), and whether collateral that cannot be had refuses the release |
+| `server.confidential.releaseServer` | its key file (`--release-server`, `--release-client`, `--release-realm`) | `{address, client, realm, identity}`: the tsm server that releases its slot key too when no approver answers; the escrow is kept there |
 | `confidential` | its trust material | the platform once its key file holds the escrow: its slot key is then written nowhere |
+| `confidential-server.json` | its data directory | `{address, client, realm}`: the release server its key file named, read at its start before the key file opens |
 
 It waits up to 10 minutes at each start for an approver to release its
 slot key. An approver fetches a VCEK and AMD's chain the VM did not hand
@@ -822,6 +824,12 @@ the platform's collateral, kept for an hour:
 
 An approver that cannot reach them releases anyway, naming what was not
 checked in its audit, unless the server's expectation requires collateral.
+
+With a release server, the server asks it 30 seconds into its start when
+no approver has released its key, and every 30 seconds after. The tsm
+server fetches the same collateral, from the services its
+`store.confidential` names (the relay's operator guide, "Releasing a
+confidential VM's slot key").
 
 ## Environment variables
 

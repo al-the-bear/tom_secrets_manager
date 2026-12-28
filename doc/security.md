@@ -2276,9 +2276,10 @@ them.
   on a measured platform. Only an enclave narrows root, and only to the values
   a grant gives: see "Measured key release" below. The level is `measured`
   (protocol.md 6.11): a server in a Nitro enclave reports it. A server on a
-  confidential VM whose slot key an approver releases to its attested launch
-  measurement reports `confidential`: the cloud's hypervisor and a copy of
-  its disk get nothing, root inside the VM still reads every served vault.
+  confidential VM whose slot key an approver (or the tsm server of its realm)
+  releases to its attested launch measurement reports `confidential`: the
+  cloud's hypervisor and a copy of its disk get nothing, root inside the VM
+  still reads every served vault.
 
 **Per form of the identity key** (`status.identity.protection`, as `tsm
 status` and the app's server line show it):
@@ -2364,7 +2365,7 @@ value it takes is recorded where it cannot erase the record.
 | M1a: the identity key sealed to the TPM alone | a copy of the identity file (a backup, a snapshot, a disk) used on another machine | root on this machine: it unseals as the service does, or reads the memory | **Built**: the Linux system install (`tpm`), as the Windows system install |
 | M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
 | M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
-| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended; built** for a single server, with an approver releasing (the tsm server releasing and the live checks on a cloud account still to come): the approver checks the report (SEV-SNP signed by the VCEK or VLEK of AMD's chain, TDX a DCAP quote of Intel's chain); the level `confidential` |
+| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended; built** for a single server, with an approver or the tsm server of its realm releasing (the live checks on a cloud account still to come): the approver checks the report (SEV-SNP signed by the VCEK or VLEK of AMD's chain, TDX a DCAP quote of Intel's chain); the level `confidential` |
 | M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; built** (its live check on an EC2 instance is still to come): the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
 
 **The enclave and its parent (M3).** What the release rests on is built
@@ -2458,8 +2459,9 @@ The live check on a Nitro instance is still to come.
 - **An approver over the approval link** (M2, built): it checks the
   report against the expected measurements its approvers wrote into the
   server's key file, then sends the slot key sealed to the report's key.
-- **The tsm server** (M2, for a realm on it; not built): the same check,
-  against the expected measurements a client admin set.
+- **The tsm server** (M2, for a realm on it; built): the same check,
+  against the expected measurements a client admin wrote there, when no
+  approver releases the key in time (below).
 
 **A confidential VM (M2).**
 
@@ -2501,6 +2503,29 @@ The live check on a Nitro instance is still to come.
   file; from then on the server writes it nowhere. At each start it waits
   for an approver, makes a report for that session and gets the key sealed
   to its one-time key, held in memory only.
+- **The tsm server as the releasing party.** An approver may name a tsm
+  server for the release (`tsm server confidential <host> --release-server
+  <url> --release-client <client> --release-realm <realm>`, the server's
+  words compared): it writes the expectation with the escrowed slot key
+  into that realm as the client's admin, and the confidential server, which
+  learns the address from its key file, asks the tsm server when no
+  approver has released the key 30 seconds into its start. The tsm server
+  runs the same check, the challenge it gave and its own identity bound
+  into the report in place of a link's handshake hash, and answers the key
+  sealed to the guest's one-time key. Every release and refusal goes into
+  the realm's audit, which its client admins hold. So a confidential server
+  restarts unattended with no approver device on line.
+- **What the tsm server then holds.** The escrowed slot key, sealed in its
+  secret store under its identity key (with K4, a key the cloud's KMS
+  wraps), never answered back to anyone. Whoever controls the tsm server
+  can release it to a VM of the expected image, as an approver device can:
+  its owner, root on its host, whoever reads its secret store's key (with
+  K4, the KMS key's administrators and the server's cloud identity). It
+  does not get the key to a copy of the disk elsewhere, nor to an image the
+  expectation does not name, since the evidence is checked the same way.
+  Name a tsm server only where it is protected at least as well as the
+  approver devices, ideally run by the client itself or on a confidential
+  VM of its own; without one, a restart waits for an approver.
 - **What it stops.** The cloud's hypervisor and its operators read nothing
   of the VM's memory; a copy of its disk holds no slot key and, started
   anywhere but in a confidential VM of the expected image, gets none. A

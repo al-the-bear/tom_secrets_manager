@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.131.0
+
+- **[D]** A confidential server's slot key released by the tsm server
+  when no approver answers (protocol.md 6.11): `host.confidential.set`
+  takes `releaseServer {address, client, realm, serverIdentity}` (or
+  `false`); the approver, a client admin there, writes the expectation
+  with the escrowed slot key into that realm (`confidential.set`) before
+  it writes the key file, and removes it from a tsm server it replaces.
+  The server keeps the address its key file names in
+  `confidential-server.json` and, when no approver has released its key
+  30 seconds into its start (`confidentialServerAfter`), asks the tsm
+  server every 30 seconds (`TomSecretsConfidentialServerAsk`): a
+  challenge, then evidence binding it and the server's identity;
+  `releasedBy` then names `tsm server <address>`.
+- The evidence checks live in `tom_secrets_attestation` 0.1.3, which the
+  tsm server shares: `tomSecretsCheckConfidentialRequest` (the checks
+  without the sealing; `tomSecretsCheckReleaseRequest` seals what it
+  answers), `tomSecretsConfidentialServerBinding`, `TomSecretsAmdKds`,
+  `TomSecretsIntelPcs`, `TomSecretsAzureVtpmEvidence`, re-exported from
+  here. Core 0.6.27.
+
 ## 0.130.0
 
 - **[D]** A server on an Azure confidential VM (security.md, A

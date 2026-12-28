@@ -21,6 +21,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -29,6 +30,7 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 import 'support/setup.dart';
+import 'support/tsm_relay.dart';
 
 /// A fake guest of [platform], measuring [measurement] (48 bytes; TDX its
 /// MRTD).
@@ -225,7 +227,10 @@ void main() {
 
   /// mbp and srv paired over an approval link, srv in server mode on a
   /// fake guest of [platform] serving the vault `team`.
-  Future<void> pair(TomSecretsConfidentialPlatform platform) async {
+  Future<void> pair(
+    TomSecretsConfidentialPlatform platform, {
+    Duration serverAfter = const Duration(seconds: 30),
+  }) async {
     demoA = await Demo.create();
     demoB = await Demo.create();
     demoB.bootstrap = TomSecretsBootstrap(
@@ -249,6 +254,7 @@ void main() {
       identityStore: _SystemIdentityStore(),
       confidentialGuest: guest,
       confidentialReleaseTimeout: const Duration(seconds: 20),
+      confidentialServerAfter: serverAfter,
     );
     adminA = await TomSecretsAdminClient.connect(
       demoA.runtime(transport),
@@ -663,6 +669,109 @@ void main() {
       );
     });
   }
+
+  test('the tsm server releases the slot key when no approver device '
+      'answers; another image gets nothing; the escrow, the release and the '
+      'refusal in the realm\'s audit (the real relay)', () async {
+    if (tsmRelayDir == null) markTestSkipped('TSM_RELAY_DIR is not set');
+    if (tsmRelayDir == null) return;
+    final ark = TomSecretsFakeConfidential.trustedArks['Milan']!;
+    final root = TomSecretsFakeConfidential.trustedTdxRoots.single;
+    final relay = await TsmRelay.start(
+      storeExtra:
+          '  confidential:\n'
+          '    kds: http://127.0.0.1:9\n'
+          '    pcs: http://127.0.0.1:9\n'
+          '    pcsRootCrl: http://127.0.0.1:9/root.crl\n'
+          '    amdArks:\n'
+          '      Milan: $ark\n'
+          '    tdxRoots:\n'
+          '      - $root\n',
+    );
+    addTearDown(relay.stop);
+    final identity = base64.encode(await relay.identity());
+    await pair(
+      TomSecretsConfidentialPlatform.sevSnp,
+      serverAfter: const Duration(seconds: 1),
+    );
+    // mbp is the admin of a client of the tsm server, with a realm.
+    final me = await adminA.request('pair.identity');
+    final client = 'cvm-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
+    await relay.owner({
+      'op': 'owner.client.create',
+      'client': client,
+      'name': 'CVM',
+      'policy': {
+        'maxRealms': 1,
+        'storageKinds': ['local'],
+      },
+      'admin': {'device': me['device'], 'approverKey': me['approverKey']},
+    });
+    await adminA.request('serverRealm.create', {
+      'server': relay.address,
+      'client': client,
+      'serverIdentity': identity,
+      'realm': 'cvm',
+    });
+    final set = await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'platform': 'sev-snp',
+      'release': await statement(guest.state, tomSecretsServiceVersion),
+      'escrow': true,
+      'releaseServer': {
+        'address': relay.address,
+        'client': client,
+        'realm': 'cvm',
+        'serverIdentity': identity,
+      },
+    });
+    expect(
+      ((set['confidential']! as Map)['releaseServer']! as Map)['realm'],
+      'cvm',
+    );
+    // The tsm server holds the escrow and never answers it back.
+    final held = await mbp.serverConfidentialRequest(
+      address: relay.address,
+      client: client,
+      serverIdentity: identity,
+      request: {'op': 'confidential.get', 'realm': 'cvm', 'host': 'srv'},
+    );
+    final kept = held['confidential']! as Map;
+    expect(kept['escrowed'], isTrue);
+    expect(kept.containsKey('slotSecret'), isFalse);
+    // srv reads its key file: it learns which tsm server releases it too.
+    await adminB.request('reload');
+    expect(srv.trust.confidential, 'sev-snp');
+    // No approver device answers any more.
+    await mbp.stop();
+    await restart();
+    expect(srv.isLocked, isFalse);
+    final status = await adminB.request('status');
+    expect(
+      ((status['identity']! as Map)['confidential']! as Map)['releasedBy'],
+      contains('tsm server'),
+    );
+    // Another image: the tsm server refuses it, the start stops.
+    guest.measurement = List.filled(48, 0x22);
+    await expectLater(restart(), throwsA(isA<TomSecretsAdminException>()));
+    expect(srv.isLocked, isTrue);
+    final audit = await relay.owner({
+      'op': 'owner.audit',
+      'target': 'realm',
+      'key': '$client/cvm',
+    });
+    final events = [
+      for (final r in audit['records']! as List) (r as Map)['event'],
+    ];
+    expect(
+      events,
+      containsAll([
+        'confidential_set',
+        'confidential_release',
+        'confidential_refused:measurement',
+      ]),
+    );
+  });
 
   test('refusals of the request itself: another platform, no group or '
       'unknown host, a release of another platform', () async {
