@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.23
+
+- **Security:** an image release statement's further digests (`images`)
+  are signed (protocol.md 6.31, 9.4). A statement naming them is signed as
+  `tsm-release-v2` (tom_secrets_age 0.5.6), whose signed members end with
+  `images`, and verified only under that label
+  (`tomSecretsReleaseLabel`): a digest added to a signed statement, one
+  taken away, or digests under a `tsm-release-v1` signature are refused
+  (`signature`). Before, `images` was outside the signature, so whoever
+  could write the release folder could add a digest and have a pod grant
+  carried to an image of their own. Statements without `images` stay
+  `tsm-release-v1`.
+
 ## 0.6.22
 
 - **[D]** Enclave release statements (protocol.md 6.31, security.md

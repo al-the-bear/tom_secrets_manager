@@ -3447,7 +3447,10 @@ keys work as a group's. A desktop's live in the primary vault, where
 anyone who can write the primary can add one; that is no more than they
 can do already by writing grants there. An image release carries a pod's
 grant only from the image digest it names to the new one, never a grant
-of another repository or service account.
+of another repository or service account. Every digest it names is signed:
+the build's further digests (`images`) are signed with the rest
+(`tsm-release-v2`), so whoever can write the release folder cannot add
+the digest of an image of their own to a signed statement.
 
 **State that survives an image.** A state volume keeps the device's keys
 where they were, so it adds nothing to protect: the volume is as sensitive

@@ -3,7 +3,7 @@ description: >-
   The core of the Tom Secrets Manager: secret stores over KDBX files,
   overlays, dimensions and the resolution of secret references, the GitHub
   vault cycle and the outer encryption.
-version: 0.6.22
+version: 0.6.23
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
@@ -60,7 +60,7 @@ dependencies:
   tom_core_kernel: ^1.20.0
   # The age format and the member keys, without the vault format (shared
   # with the relay server, which must not reach KDBX).
-  tom_secrets_age: ^0.5.5
+  tom_secrets_age: ^0.5.6
   # The `.tsmx` key-slot envelope, the signed objects, SPAKE2 and the
   # Noise channels of pairing, the approval link and the admin link.
   tom_secure_link: ^0.2.2

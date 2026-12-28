@@ -339,6 +339,48 @@ void main() {
       r.carries(path: '/x', platform: 'oci', recorded: a, current: b),
       isFalse,
     );
+    // Signed with its digests (tsm-release-v2): a digest added after
+    // signing, one taken away, or the digests signed as tsm-release-v1
+    // (before they were signed) break its signatures.
+    expect(tomSecretsReleaseLabel(json), 'tsm-release-v2');
+    final forged = 'sha256:${'f0' * 32}';
+    for (final changed in [
+      {
+        ...json,
+        'images': [arm, forged],
+      },
+      {...json}..remove('images'),
+      await tomSecretsSignWorkload(pipeline, 'tsm-release-v1', {
+        ...json,
+      }..remove('signatures')),
+    ]) {
+      await expectLater(
+        TomSecretsRelease.accept(changed, [key], now: now),
+        throwsA(
+          isA<TomSecretsReleaseException>().having(
+            (e) => e.reason,
+            'reason',
+            'signature',
+          ),
+        ),
+      );
+    }
+    // A statement without further digests is still tsm-release-v1.
+    final single = await TomSecretsRelease.sign(
+      pipeline,
+      id: 'web-api-1-6',
+      program: 'registry.example/web-api',
+      platform: 'oci',
+      version: '1.6',
+      previousHash: b,
+      hash: arm,
+      released: now.subtract(const Duration(minutes: 1)),
+    );
+    expect(tomSecretsReleaseLabel(single), 'tsm-release-v1');
+    expect(
+      (await TomSecretsRelease.accept(single, [key], now: now)).images,
+      isEmpty,
+    );
     // A program's state in an image release, or images on a program's, is
     // malformed.
     for (final bad in [

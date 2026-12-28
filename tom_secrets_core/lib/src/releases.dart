@@ -205,7 +205,16 @@ final class TomSecretsReleaseKey {
   }
 }
 
-/// A taken release statement (`tsm-release-v1`).
+/// **[D]** The label a release statement [json] is signed under:
+/// `tsm-release-v2` when it names further digests (`images`, protocol.md
+/// 6.31), else `tsm-release-v1`.
+String tomSecretsReleaseLabel(Map<String, Object?> json) =>
+    json.containsKey('images')
+    ? TomSecretsWorkloadLabels.releaseImages
+    : TomSecretsWorkloadLabels.release;
+
+/// A taken release statement (`tsm-release-v1`, or `tsm-release-v2` with
+/// further digests).
 final class TomSecretsRelease {
   TomSecretsRelease._(this.json, this.key);
 
@@ -381,11 +390,12 @@ final class TomSecretsRelease {
         'no release key of the group signed it',
       );
     }
-    if (await tomSecretsWorkloadSignedBy(
-          TomSecretsWorkloadLabels.release,
-          json,
-          [key.key],
-        ) ==
+    // A statement naming further digests is signed with them
+    // (`tsm-release-v2`) and verified only under that label: a digest added
+    // to a signed statement, or one taken away, breaks its signatures.
+    if (await tomSecretsWorkloadSignedBy(tomSecretsReleaseLabel(json), json, [
+          key.key,
+        ]) ==
         null) {
       throw const TomSecretsReleaseException(
         'signature',
@@ -436,18 +446,24 @@ final class TomSecretsRelease {
     String? scope,
     List<String> images = const [],
     required DateTime released,
-  }) => tomSecretsSignWorkload(releaseKey, TomSecretsWorkloadLabels.release, {
-    'id': id,
-    if (images.isNotEmpty) 'images': images,
-    'scope': ?scope,
-    'program': program,
-    'platform': platform,
-    'version': version,
-    'previousHash': ?previousHash,
-    'hash': hash,
-    'released': released.toUtc().toIso8601String(),
-    'releaseKey': releaseKey.keyId,
-  });
+  }) => tomSecretsSignWorkload(
+    releaseKey,
+    images.isEmpty
+        ? TomSecretsWorkloadLabels.release
+        : TomSecretsWorkloadLabels.releaseImages,
+    {
+      'id': id,
+      if (images.isNotEmpty) 'images': images,
+      'scope': ?scope,
+      'program': program,
+      'platform': platform,
+      'version': version,
+      'previousHash': ?previousHash,
+      'hash': hash,
+      'released': released.toUtc().toIso8601String(),
+      'releaseKey': releaseKey.keyId,
+    },
+  );
 
   /// The statements of [texts] (the files of a group's release folder)
   /// that [keys] accept at [now], newest first, at most
