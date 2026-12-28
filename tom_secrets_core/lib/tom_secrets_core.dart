@@ -64,6 +64,7 @@ export 'src/releases.dart';
 // expect, shared with the tsm server without the vault format.
 export 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 export 'src/enclave_expectation.dart';
+export 'src/env_profile.dart';
 export 'src/nitro_attestation.dart';
 export 'src/sigstore.dart';
 export 'src/state_version.dart';

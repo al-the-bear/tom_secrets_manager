@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.28
+
+- **[D]** Environment profiles (protocol.md 5.9): the entry type
+  `env-profile` and its definition in `tsm.profile`
+  (`TomSecretsEnvProfile`: variables with their delivery `env`, `file` or
+  `pipe`, dimensions required, limited or defaulted, includes, a
+  description), and `tomSecretsResolveProfile`, which resolves a profile
+  into its plan without reading a value: the dimension rules, the
+  profile's own overlay, its includes (a cycle refused), each variable
+  once, each reference resolving; `tomSecretsProfileDigest`, what a
+  `tsm-env` grant names.
+
 ## 0.6.27
 
 - **[D]** A confidential VM's evidence, its collateral, what its approvers

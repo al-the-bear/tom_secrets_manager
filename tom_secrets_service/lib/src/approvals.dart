@@ -544,10 +544,22 @@ String tomSecretsGrantSubject(
 ///   working directory, starting that command with those arguments;
 /// - `tsm-get <launcher> => <caller> => <tsm>`: `tsm get` called by that
 ///   program (its script for an interpreter), which that launcher started
-///   (`-` when it could not be read).
+///   (`-` when it could not be read);
+/// - **[D]** `tsm-env <digest> <tsm> => <cwd> => <command> => <arguments>`:
+///   `tsm env` (or `tsm run --profile`) starting that command with the
+///   environment profile whose plan has that digest (protocol.md 5.9): the
+///   profile, its dimensions and every variable's reference and delivery,
+///   so a changed profile asks again.
 String? tomSecretsTsmSubject(TomSecretsIdentity i) {
   if (!i.productTsm || i.args.isEmpty || tomSecretsIsHelperCall(i)) {
     return null;
+  }
+  if (i.profileDigest case final digest?
+      when const {'env', 'run'}.contains(i.args.first)) {
+    final command = i.command;
+    if (command == null || i.cwd.isEmpty) return null;
+    return 'tsm-env $digest ${i.exe} => ${i.cwd} => $command => '
+        '${i.args.join(' ')}';
   }
   switch (i.args.first) {
     case 'run':
@@ -991,7 +1003,7 @@ final class TomSecretsApprovals
     'k8s' => 3,
     'exe-from-extension' || 'exe-from-chain' => 5,
     'exe-from' => 4,
-    'tsm-run' || 'tsm-get' => 5,
+    'tsm-run' || 'tsm-get' || 'tsm-env' => 5,
     'exe' || 'script' || 'exe-token' => 3,
     'folder' => 2,
     'interpreter' => 1,
@@ -1059,10 +1071,25 @@ final class TomSecretsApprovals
     if (identity.productTsm &&
         !(tomSecretsIsHelperCall(identity)
             ? const {'exe-from-chain', 'exe-from'}.contains(kind)
-            : const {'tsm-run', 'tsm-get'}.contains(kind))) {
+            : const {'tsm-run', 'tsm-get', 'tsm-env'}.contains(kind))) {
       return false;
     }
+    // A run with a profile only a grant naming that profile's plan covers.
+    if (kind == 'tsm-run' && identity.profile != null) return false;
     switch (kind) {
+      case 'tsm-env':
+        // `tsm-env <digest> <tsm> => <cwd> => <command> => <arguments>`.
+        final cut = rest.indexOf(' ');
+        if (cut <= 0 || !identity.productTsm) return false;
+        final parts = rest.substring(cut + 1).split(' => ');
+        if (parts.length < 4) return false;
+        return identity.args.isNotEmpty &&
+            const {'env', 'run'}.contains(identity.args.first) &&
+            identity.profileDigest == rest.substring(0, cut) &&
+            identity.exe == parts[0] &&
+            identity.cwd == parts[1] &&
+            identity.command == parts[2] &&
+            identity.args.join(' ') == parts.sublist(3).join(' => ');
       case 'tsm-run':
         // `tsm-run <tsm> => <cwd> => <command> => <arguments>`.
         final parts = rest.split(' => ');
@@ -1150,7 +1177,7 @@ final class TomSecretsApprovals
   static String _pinnedFile(String subject, TomSecretsIdentity identity) =>
       switch (subject.split(' ').first) {
         'script' || 'folder' => identity.script ?? identity.exe,
-        'tsm-run' => identity.command ?? identity.exe,
+        'tsm-run' || 'tsm-env' => identity.command ?? identity.exe,
         'tsm-get' => identity.caller ?? identity.exe,
         _ => identity.exe,
       };
@@ -1347,7 +1374,8 @@ final class TomSecretsApprovals
       );
     }
     if (relaxations.contains(TomSecretsDevelopmentRelaxation.tsmRunCommand) &&
-        g.subject.startsWith('tsm-run ')) {
+        (g.subject.startsWith('tsm-run ') ||
+            g.subject.startsWith('tsm-env '))) {
       return true;
     }
     final current = tomSecretsPinnedState(
@@ -3315,7 +3343,7 @@ final class TomSecretsApprovals
     final programs = tomSecretsGrantPrograms(subject);
     if (programs.isEmpty) return null;
     return switch (subject.split(' ').first) {
-      'tsm-run' => programs.length >= 3 ? programs[2] : null,
+      'tsm-run' || 'tsm-env' => programs.length >= 3 ? programs[2] : null,
       'tsm-get' => programs.length >= 2 ? programs[programs.length - 2] : null,
       'folder' => null,
       _ => programs.last,

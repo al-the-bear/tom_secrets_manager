@@ -91,6 +91,12 @@
   - [TomSecretsBreachCheckException](#tomsecretsbreachcheckexception)
   - [TomSecretsKdf](#tomsecretskdf)
   - [TomSecretsSecretAge](#tomsecretssecretage)
+  - [TomSecretsProfileDelivery](#tomsecretsprofiledelivery)
+  - [TomSecretsProfileVariable](#tomsecretsprofilevariable)
+  - [TomSecretsProfileDimension](#tomsecretsprofiledimension)
+  - [TomSecretsEnvProfile](#tomsecretsenvprofile)
+  - [TomSecretsPlannedVariable](#tomsecretsplannedvariable)
+  - [TomSecretsProfilePlan](#tomsecretsprofileplan)
 - [Global Functions and Constants](#global-functions-and-constants)
 
 ---
@@ -183,7 +189,13 @@ Object
 ├── TomSecretsAutoTypeException
 ├── TomSecretsAutoTypeCandidate
 ├── TomSecretsKdf
-└── TomSecretsSecretAge
+├── TomSecretsSecretAge
+├── TomSecretsProfileDelivery (enum)
+├── TomSecretsProfileVariable
+├── TomSecretsProfileDimension
+├── TomSecretsEnvProfile
+├── TomSecretsPlannedVariable
+└── TomSecretsProfilePlan
 ```
 
 ---
@@ -2009,6 +2021,119 @@ The age counts from the last change of the entry's secret material
 
 ---
 
+### TomSecretsProfileDelivery
+
+**[D]** How a variable of an environment profile reaches the command
+(protocol.md 5.9).
+
+**Kind:** `enum`
+
+| Value | Description |
+| --- | --- |
+| `env` | In the command's environment. |
+| `file` | As the path of a temporary file only the user reads. |
+| `pipe` | As the path of a named pipe served once (Linux, macOS). |
+
+#### Properties and Methods
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `wireName` | `String` | The name in a definition and on the wire. |
+| `of(name)` | `TomSecretsProfileDelivery?` | The delivery named `name`, or null. |
+
+---
+
+### TomSecretsProfileVariable
+
+**[D]** One variable of a profile's definition: its name, its reference and
+the delivery it names (null: the device decides).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsProfileVariable({name, reference, delivery})` | constructor | A variable. |
+| `name` | `String` | The environment variable's name. |
+| `reference` | `String` | The reference its value is read from. |
+| `delivery` | `TomSecretsProfileDelivery?` | Its delivery, or null. |
+| `toJson()` | `Map<String, Object?>` | As the definition writes it. |
+
+---
+
+### TomSecretsProfileDimension
+
+**[D]** A dimension a profile takes: required or not, its allowed values,
+its default.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsProfileDimension({name, required, values, defaultValue})` | constructor | A dimension. |
+| `name` | `String` | The dimension. |
+| `required` | `bool` | Whether a run must give it (a default counts). |
+| `values` | `List<String>` | The values allowed; empty: any. |
+| `defaultValue` | `String?` | The value taken when none is given. |
+| `toJson()` | `Map<String, Object?>` | As the definition writes it. |
+
+---
+
+### TomSecretsEnvProfile
+
+**[D]** An environment profile's definition, the JSON of an `env-profile`
+entry's `tsm.profile` field (version 1).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsEnvProfile({description, variables, dimensions, includes})` | constructor | A definition. |
+| `TomSecretsEnvProfile.parse(text)` | factory | Reads a definition; throws `TomSecretsResolveException` `malformed` (reason `profile`, `duplicate_variable`). |
+| `ofEntry(entry)` | `TomSecretsEnvProfile?` (static) | The definition of an `env-profile` entry, or null for another type. |
+| `description` | `String` | What it is for. |
+| `variables` | `List<TomSecretsProfileVariable>` | Its own variables. |
+| `dimensions` | `List<TomSecretsProfileDimension>` | The dimensions it takes. |
+| `includes` | `List<String>` | The profiles it includes, by reference. |
+| `toJson()` / `toText()` | `Map<String, Object?>` / `String` | The definition as JSON and as the field's text. |
+
+---
+
+### TomSecretsPlannedVariable
+
+**[D]** A variable of a resolved plan: never a value.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `name` | `String` | The environment variable. |
+| `reference` | `String` | The reference it is read from. |
+| `delivery` | `TomSecretsProfileDelivery` | Its delivery, decided. |
+| `profile` | `String` | The profile (or include) naming it. |
+| `entry` | `Map<String, Object?>` | The entry its reference resolves to: `store`, `path`, `uuid`. |
+| `bound` | `Map<String, String>` | The overlay bindings that won. |
+| `toJson()` | `Map<String, Object?>` | As `profile.plan` carries it. |
+
+---
+
+### TomSecretsProfilePlan
+
+**[D]** A profile resolved under its dimensions (protocol.md 5.9).
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `profile` | `String` | The profile's reference. |
+| `dimensions` | `Map<String, String>` | The dimensions every variable is read under (given and defaults). |
+| `description` | `String` | The profile's description. |
+| `variables` | `List<TomSecretsPlannedVariable>` | The variables, the includes' first. |
+| `entry` | `Map<String, Object?>` | The profile entry chosen (its overlay). |
+| `digest` | `String` | `tomSecretsProfileDigest` of the plan. |
+| `toJson()` | `Map<String, Object?>` | The `profile.plan` members, the digest included. |
+
+---
+
 ## Global Functions and Constants
 
 ### Constants
@@ -2048,6 +2173,9 @@ The age counts from the last change of the entry's secret material
 | `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a maximum age in days: on a vault's metadata entry (every entry of the vault) and on an entry (that entry alone). |
 | `tomSecretsDefaultMaxAgeDays` | `int` | The maximum age of a system secret when neither its vault nor the entry names one: 365 days. |
 | `tomSecretsSecretAgeWarningDays` | `int` | How many days before its maximum age a secret is reminded of: 30. |
+| `tomSecretsProfileField` | `KdbxKey` | **[D]** `tsm.profile`, an environment profile's definition. |
+| `tomSecretsMaxProfileVariables` | `int` | **[D]** The most variables a plan holds: 256. |
+| `tomSecretsMaxProfileDepth` | `int` | **[D]** How deep includes go: 8. |
 
 ### Functions
 
@@ -2116,3 +2244,6 @@ The age counts from the last change of the entry's secret material
 | `tomSecretsAgeRemindersApply` | `bool tomSecretsAgeRemindersApply(TomSecretsVaultKind kind, {bool development = false})` | Whether a vault of `kind` gets age reminders: a `system` vault always, a `development` vault only where the device opts in (`security.ageReminders: true`), the others never. |
 | `tomSecretsSecretChanged` | `DateTime? tomSecretsSecretChanged(KdbxEntry entry)` | When the entry's secret material was last changed: its Password, or for a typed key or a password-less entry its attachments; the save time of the oldest version back from the current one that still holds it. Null without times. |
 | `tomSecretsSecretAges` | `List<TomSecretsSecretAge> tomSecretsSecretAges(KdbxFile file, {required String store, int? deviceMaxAgeDays, bool development = false})` | The ages of a vault's entries, each with its maximum (the entry's, the vault's, 365 days; `deviceMaxAgeDays` only shortens); empty for a kind without reminders. The recycle bin, the product's groups, the metadata entry and entries without secret material are left out. |
+| `tomSecretsProfileDigest` | `String tomSecretsProfileDigest({required String profile, required Map<String, String> dimensions, required List<({String name, String reference, String delivery})> variables})` | **[D]** SHA-256 (hex) of the canonical JSON of a plan's profile, dimensions and variables: what a `tsm-env` grant names. |
+| `tomSecretsResolveProfile` | `TomSecretsProfilePlan tomSecretsResolveProfile(TomSecretsResolver resolver, String reference, {Map<String, String> dimensions, TomSecretsProfileDelivery Function(TomSecretsIndexedEntry)? deliveryOf})` | **[D]** Resolves a profile into its plan without reading a value: its dimension rules, its overlay, its includes (a cycle refused), each variable once, each reference resolving; `deliveryOf` decides a variable naming no delivery (default `env`). |
+| `tomSecretsIsSystemStore` | `bool tomSecretsIsSystemStore(TomSecretsStore store)` | **[D]** Whether `store` is a `system` vault. |

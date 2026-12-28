@@ -89,7 +89,11 @@ enum TomSecretsEntryType {
 
   /// **[C]** Another person's public `age` key in the directory of members
   /// (part-sharing), in the primary vault's `tsm.sharing` group.
-  member('member');
+  member('member'),
+
+  /// **[D]** An environment profile: variables filled from secrets
+  /// (`tsm.profile`, protocol.md 5.9); `tsm env` runs a command with them.
+  envProfile('env-profile');
 
   const TomSecretsEntryType(this.wireName);
 

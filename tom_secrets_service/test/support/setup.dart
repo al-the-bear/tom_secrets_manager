@@ -287,6 +287,8 @@ final class Demo {
     // Where the team vault is written (a folder another machine shares, the
     // kind check's); default beside the primary.
     Directory? teamIn,
+    // More entries of the team vault (an environment profile's test).
+    void Function(KdbxFile team)? team,
   }) async {
     trustTestServices();
     final dir = Directory.systemTemp.createTempSync('tsm');
@@ -298,13 +300,14 @@ final class Demo {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     final demo = Demo._(dir.path, teamIn?.path);
-    final team = tomSecretsNewVault(
+    final teamVault = tomSecretsNewVault(
       Credentials(ProtectedValue.fromString(teamPassword)),
       'team',
       argon2: testArgon2,
     );
-    addDemoEntry(team, ['Api'], 'Token', 'demo-api-token');
-    await File(demo.teamPath).writeAsBytes(await team.save());
+    addDemoEntry(teamVault, ['Api'], 'Token', 'demo-api-token');
+    team?.call(teamVault);
+    await File(demo.teamPath).writeAsBytes(await teamVault.save());
 
     final primary = tomSecretsNewVault(
       Credentials(ProtectedValue.fromString(primaryPassword)),

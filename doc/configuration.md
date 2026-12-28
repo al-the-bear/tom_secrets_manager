@@ -534,7 +534,7 @@ the ceiling alone. A new vault is held to both.
 | Field | Values | Default | Read by |
 | --- | --- | --- | --- |
 | `tsm.key` | a dotted flat key, `telegram.bot_token` | none | the resolver: a reference may name the entry by it |
-| `tsm.type` | `login`, `api-token`, `note`, `ssh-key`, `certificate`, `pgp-key`, `member-key`, `member` | `login` | the app, the ssh-agent, `getFile` |
+| `tsm.type` | `login`, `api-token`, `note`, `ssh-key`, `certificate`, `pgp-key`, `member-key`, `member`, `env-profile` | `login` | the app, the ssh-agent, `getFile`, `tsm env` |
 | `tsm.urlMatch` | `domain`, `host`, `exact`, `never` | `domain` | login matching (browser, autofill, helpers) |
 | `tsm.breachCheck` | `off` | checked | the health report's breach check |
 | `KP2A_URL`, `KP2A_URL_1`, ... | URLs | none | login matching: further addresses of the login |
@@ -557,6 +557,7 @@ the ceiling alone. A new vault is held to both.
 | `tsm.derive.source` | a reference to a source in the same vault | none | the service: a login whose password is the source's credential (git's GitHub App token) |
 | `tsm.derive.serveSource` | `allowed` | not served | the service: on a development profile, a development vault's source served as stored when a field is named |
 | `tsm.ownerKey` | the owner key's fingerprint | none | **[D]** a personal vault's entry keeps the owner key of tsm servers (its Password the key file); the app's Servers screen, "Keep it in a vault…" and "From a vault" |
+| `tsm.profile` | an environment profile's definition, JSON: `variables` (`name`, `reference`, `delivery` `env` / `file` / `pipe`), `dimensions` (`required`, `values`, `default`), `includes`, `description` | none | **[D]** an `env-profile` entry: `tsm env`, `tsm run --profile`, a client library's `loadProfile` (protocol.md 5.9); its overlays are the profile's per dimension |
 | `tsm.maxAgeDays` | days, a positive whole number | the vault's | a system vault's entry: the longest its secret may go unchanged (protocol.md 7.3); the app's entry editor, "Maximum age" |
 
 Tags: `favorite`, and `rotate` (with Expires today), which the app sets on a

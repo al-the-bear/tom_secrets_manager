@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.131.0';
+const String tomSecretsServiceVersion = '0.132.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -807,7 +807,12 @@ const List<String> tomSecretsServiceFeatures = [
   'propose',
   'passkey',
   tomSecretsRealmsFeature,
+  tomSecretsProfilesFeature,
 ];
+
+/// **[D]** The feature of environment profiles (protocol.md 5.9):
+/// `profile.resolve` and a `getMany` naming its profile.
+const String tomSecretsProfilesFeature = 'profiles';
 
 /// The size of a `getFile` chunk (protocol.md 2.5: at most 1 MiB less the
 /// 8 id bytes).
@@ -12725,7 +12730,13 @@ final class _ClientSession {
   /// `tsm` with the command its `tsm run` reports it starts (the request's
   /// `command`, a real path; protocol.md 5.2, 7.3), believed from no other
   /// client.
-  TomSecretsIdentity _requestIdentity(Map<String, Object?> m) {
+  ///
+  /// [profile] is the environment profile its `tsm env` runs the command
+  /// with, as the service checked it (protocol.md 5.9).
+  TomSecretsIdentity _requestIdentity(
+    Map<String, Object?> m, {
+    Map<String, Object?>? profile,
+  }) {
     final identity = _identity!;
     final command = m['command'];
     if (!identity.productTsm || command is! String || command.isEmpty) {
@@ -12734,6 +12745,7 @@ final class _ClientSession {
     return identity.withTsm(
       productTsm: true,
       command: tomSecretsRealPath(command, identity.cwd),
+      profile: profile,
     );
   }
 
@@ -12762,6 +12774,7 @@ final class _ClientSession {
       'passkeys',
       'passkeyGet',
       'passkeyCreate',
+      'profile.resolve',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -12830,6 +12843,7 @@ final class _ClientSession {
         'passkeys' => _passkeys(id, m),
         'passkeyGet' => _passkeyGet(id, m),
         'passkeyCreate' => _passkeyCreate(id, m),
+        'profile.resolve' => _profileResolve(id, m),
         _ => _request(id, op, m),
       };
 
@@ -12862,6 +12876,32 @@ final class _ClientSession {
       if (ref is! String) return _serve(id, op, m);
       final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
       return _inRealm(id, op, {...m, 'ref': r.reference}, r.realm);
+    }
+    // [D] A profile is resolved in its realm, its variables with it.
+    if (op == 'profile.resolve') {
+      final ref = m['profile'];
+      if (ref is! String) return _serve(id, op, m);
+      final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
+      return _inRealm(id, op, {...m, 'profile': r.reference}, r.realm);
+    }
+    if (m['profile'] case {'ref': final String ref} when op == 'getMany') {
+      final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
+      m = {
+        ...m,
+        'profile': {...(m['profile']! as Map).cast<String, Object?>(),
+          'ref': r.reference},
+        // The variables are the profile's realm's (protocol.md 5.9).
+        if (m['refs'] case final List refs)
+          'refs': [
+            for (final x in refs)
+              if (x case {'ref': final String v})
+                {...x.cast<String, Object?>(),
+                  'ref': '${r.realm == home ? '' : '${r.realm}:'}'
+                      '${tomSecretsRealmOf(v, realms: true, defaultRealm: home).reference}'}
+              else
+                x,
+          ],
+      };
     }
     if (op == 'getMany') {
       final refs = m['refs'];
@@ -13352,11 +13392,20 @@ final class _ClientSession {
     final delay = service._rateLimits.delayFor(_admitted!);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
     if (!await _unlocked(id, m, checkInjection: false)) return;
+    // [D] `tsm env`'s request names its profile (protocol.md 5.9): checked
+    // against the profile's plan now, believed from the service's own tsm
+    // alone.
+    Map<String, Object?>? profile;
+    if (m['profile'] case final Object named
+        when op == 'getMany' && _identity!.productTsm) {
+      profile = _checkedProfile(id, named, items);
+      if (profile == null) return;
+    }
     // The values stay masked until the frame is written from their bytes,
     // and are zeroed right after.
     final held = <TomSecretsFieldValue>[];
     try {
-      final identity = _requestIdentity(m);
+      final identity = _requestIdentity(m, profile: profile);
       final resolved = [
         for (final item in items) _resolve(item, held, identity: identity),
       ];
@@ -14313,6 +14362,133 @@ final class _ClientSession {
 
   /// [item] resolved, or the error it ends in; the resolved value is added
   /// to [held] for the caller to dispose once the frame is written.
+  /// **[D]** The plan of environment profile [ref] under [dims] (protocol.md
+  /// 5.9): a variable whose profile names no delivery gets `pipe` when it
+  /// reads a system vault on a `production` device where the OS has named
+  /// pipes, else `env`.
+  TomSecretsProfilePlan _profilePlan(
+    TomSecretsResolver resolver,
+    String ref,
+    Map<String, String> dims,
+  ) => tomSecretsResolveProfile(
+    resolver,
+    ref,
+    dimensions: dims,
+    deliveryOf: (entry) =>
+        !Platform.isWindows &&
+            service.securityProfile == TomSecretsSecurityProfile.production &&
+            _isSystemStore(resolver, entry.store)
+        ? TomSecretsProfileDelivery.pipe
+        : TomSecretsProfileDelivery.env,
+  );
+
+  /// The profile and dimensions of a `profile.resolve` or a `getMany`'s
+  /// `profile` member [m], or null after answering [id] with the refusal.
+  (String, Map<String, String>)? _profileArgs(int id, Object? m) {
+    final ref = m is Map ? m['profile'] ?? m['ref'] : null;
+    final dims = m is Map ? m['dims'] ?? const <String, String>{} : null;
+    if (ref is! String || ref.isEmpty || utf8.encode(ref).length > 1024) {
+      connection.sendError(id, 'malformed', 'profile names a reference', {
+        'reason': 'profile',
+      });
+      return null;
+    }
+    if (dims is! Map ||
+        dims.keys.any((k) => k is! String) ||
+        dims.values.any((v) => v is! String)) {
+      connection.sendError(id, 'malformed', 'dims map names to strings', {
+        'reason': 'dimensions',
+      });
+      return null;
+    }
+    return (ref, dims.cast<String, String>());
+  }
+
+  /// **[D]** `profile.resolve` (protocol.md 5.9): the plan of a profile
+  /// without a value. It reads no secret, so no grant decides it; the
+  /// values come through `getMany`, which the grants decide.
+  Future<void> _profileResolve(int id, Map<String, Object?> m) async {
+    if (!_features.contains(tomSecretsProfilesFeature)) {
+      connection.sendError(
+        id,
+        'unsupported',
+        'profile.resolve needs the feature profiles in hello',
+        {'op': 'profile.resolve', 'features': [tomSecretsProfilesFeature]},
+      );
+      return;
+    }
+    final args = _profileArgs(id, m);
+    if (args == null) return;
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    try {
+      final plan = _profilePlan(resolver, args.$1, args.$2);
+      connection.send({'op': 'profile.plan', 'id': id, ...plan.toJson()});
+    } on TomSecretsResolveException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+    }
+  }
+
+  /// **[D]** A `getMany`'s `profile` member [named] (`{ref, dims, digest}`)
+  /// checked against the profile's plan now (protocol.md 5.9): the digest
+  /// the same, every requested reference one of its variables under its
+  /// dimensions. Answers `{ref, dims, digest}` for the identity, or null
+  /// after refusing [id]: a changed profile `malformed` with reason
+  /// `profile_changed` (tsm resolves it again and asks again).
+  Map<String, Object?>? _checkedProfile(
+    int id,
+    Object named,
+    List<Map<String, Object?>> items,
+  ) {
+    final args = _profileArgs(id, named);
+    if (args == null) return null;
+    final digest = (named as Map)['digest'];
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return null;
+    }
+    final TomSecretsProfilePlan plan;
+    try {
+      plan = _profilePlan(resolver, args.$1, args.$2);
+    } on TomSecretsResolveException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return null;
+    }
+    if (digest != plan.digest) {
+      connection.sendError(id, 'malformed', 'the profile changed', {
+        'reason': 'profile_changed',
+        'digest': plan.digest,
+      });
+      return null;
+    }
+    final references = {for (final v in plan.variables) v.reference};
+    for (final item in items) {
+      final dims = (item['dimensions'] as Map?) ?? const {};
+      final same =
+          dims.length == plan.dimensions.length &&
+          plan.dimensions.entries.every((e) => dims[e.key] == e.value);
+      if (!references.contains(item['ref']) || !same) {
+        connection.sendError(
+          id,
+          'malformed',
+          'a reference is no variable of the profile',
+          {'reason': 'profile', 'ref': item['ref']},
+        );
+        return null;
+      }
+    }
+    return {
+      'ref': plan.profile,
+      'dims': plan.dimensions,
+      'digest': plan.digest,
+    };
+  }
+
   (TomSecretsAccessRequest?, Map<String, Object?>?) _resolve(
     Map<String, Object?> item,
     List<TomSecretsFieldValue> held, {
@@ -15909,6 +16085,9 @@ final class _AdminSession {
                   r'^tsm-run \S.* => \S.* => \S.* => ',
                 ).hasMatch(subject) &&
                 !RegExp(r'^tsm-get \S.* => \S.* => \S').hasMatch(subject) &&
+                !RegExp(
+                  r'^tsm-env [0-9a-f]{64} \S.* => \S.* => \S.* => ',
+                ).hasMatch(subject) &&
                 !RegExp(r'^exe-from \S.* => \S').hasMatch(subject) &&
                 !RegExp(
                   r'^exe-from-chain \S.* => \S.* => \S',

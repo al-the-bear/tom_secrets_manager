@@ -91,6 +91,7 @@ final class TomSecretsIdentity {
     this.browserExtension,
     this.productTsm = false,
     this.command,
+    this.profile,
     this.injection,
     this.unit,
     this.pod,
@@ -142,9 +143,22 @@ final class TomSecretsIdentity {
   /// 5.2); null for every other client. Set by the service per request.
   final String? command;
 
-  /// The same identity with [productTsm] and [command] as given.
-  TomSecretsIdentity withTsm({required bool productTsm, String? command}) =>
-      _copy(productTsm: productTsm, command: command);
+  /// **[D]** The environment profile `tsm env` (or `tsm run --profile`)
+  /// runs the command with (protocol.md 5.9): `{ref, dims, digest}` as the
+  /// service's own `tsm` reported it and the service checked it against the
+  /// profile's plan; null for every other request. A `tsm-env` grant names
+  /// its digest (protocol.md 7.3), so a changed profile asks again.
+  final Map<String, Object?>? profile;
+
+  /// The digest of [profile]'s plan, or null.
+  String? get profileDigest => profile?['digest'] as String?;
+
+  /// The same identity with [productTsm], [command] and [profile] as given.
+  TomSecretsIdentity withTsm({
+    required bool productTsm,
+    String? command,
+    Map<String, Object?>? profile,
+  }) => _copy(productTsm: productTsm, command: command, profile: profile);
 
   /// The caller of `tsm get`: the parent's script when it is an interpreter
   /// running one (`bash deploy.sh`), else the parent's executable; null
@@ -168,6 +182,7 @@ final class TomSecretsIdentity {
     String? browserExtension,
     bool? productTsm,
     String? command,
+    Map<String, Object?>? profile,
     TomSecretsPodIdentity? pod,
   }) => TomSecretsIdentity(
     kind: kind,
@@ -186,6 +201,7 @@ final class TomSecretsIdentity {
     browserExtension: browserExtension ?? this.browserExtension,
     productTsm: productTsm ?? this.productTsm,
     command: productTsm == null ? this.command : command,
+    profile: productTsm == null ? this.profile : profile,
     injection: injection,
     unit: unit,
     pod: pod ?? this.pod,
@@ -275,6 +291,7 @@ final class TomSecretsIdentity {
       browserExtension: json['browserExtension'] as String?,
       productTsm: json['tsm'] == true,
       command: json['command'] as String?,
+      profile: (json['profile'] as Map?)?.cast<String, Object?>(),
       injection: (json['injection'] as List?)?.map((n) => '$n').toList(),
       unit: json['unit'] as String?,
       pod: switch (json['pod']) {
@@ -301,6 +318,7 @@ final class TomSecretsIdentity {
     'browserExtension': ?browserExtension,
     if (productTsm) 'tsm': true,
     'command': ?command,
+    'profile': ?profile,
     'injection': ?injection,
     'unit': ?unit,
     'pod': ?pod?.toJson(),

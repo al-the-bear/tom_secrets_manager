@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.132.0
+
+- **[D]** Environment profiles (protocol.md 5.9, 7.3): `profile.resolve`
+  answers a profile's plan without a value and without a grant; a
+  `getMany` of the service's own `tsm` naming its `profile` is checked
+  against the plan now (a changed digest `profile_changed`, a reference
+  that is no variable of it `profile`) and decided for the identity
+  carrying the profile, so the prompt and the audit name it; its lasting
+  grant is `tsm-env <digest> <tsm> => <folder> => <command> =>
+  <arguments>`, and a profile changed in any variable, reference,
+  delivery or dimension asks again; a `tsm-run` grant never covers a run
+  with a profile. On a `production` device a variable of a `system` vault
+  that names no delivery is delivered by pipe (Linux, macOS). The feature
+  `profiles` in `welcome`.
+
 ## 0.131.0
 
 - **[D]** A confidential server's slot key released by the tsm server
