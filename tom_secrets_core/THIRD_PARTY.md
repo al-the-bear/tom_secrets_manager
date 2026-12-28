@@ -32,3 +32,10 @@ with their PCK chains, recorded by Google's
 [go-tdx-guest](https://github.com/google/go-tdx-guest) (both Apache License
 2.0), unchanged, in `test/fixtures/confidential/`; they are test data, not
 part of the library.
+
+Beside them, unchanged, the collateral AMD's and Intel's services publish
+for them (fetched on 2026-12-28): AMD's Milan revocation list
+(`amd_milan.crl`), Intel's TCB info for the quotes' FMSPCs, the TD Quoting
+Enclave's identity, the TCB signing chain, and the PCK platform CA's and
+the root CA's revocation lists; they are test data, not part of the
+library.

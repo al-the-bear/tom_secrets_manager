@@ -61,6 +61,7 @@ export 'src/keychain_stores.dart';
 export 'src/relay.dart';
 export 'src/releases.dart';
 export 'src/confidential_attestation.dart';
+export 'src/confidential_collateral.dart';
 export 'src/confidential_expectation.dart';
 export 'src/enclave_expectation.dart';
 export 'src/nitro_attestation.dart';

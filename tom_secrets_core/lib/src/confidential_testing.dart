@@ -9,8 +9,15 @@
 /// [TomSecretsFakeConfidential.trustedTdxRoots] are what the checks take in
 /// their place. The keys and certificates are made in the process the first
 /// time they are needed (RSA-2048 for the ARK and ASK, P-384 for the VCEK,
-/// P-256 for the TDX root and PCK key) and kept for it; they protect
-/// nothing and are written nowhere.
+/// P-256 for the TDX root, PCK key and TCB signing key) and kept for it;
+/// they protect nothing and are written nowhere.
+///
+/// The collateral comes with them: AMD's revocation list signed by the demo
+/// ARK ([TomSecretsFakeConfidential.snpCrl]) and Intel's TCB info, QE
+/// identity and revocation lists signed under the demo root
+/// ([TomSecretsFakeConfidential.tdxCollateral]), for the demo PCK
+/// certificate's TCB ([TomSecretsFakeConfidential.fmspc], SGX components
+/// 2, PCESVN 11) and the demo quote's Quoting Enclave.
 library;
 
 import 'dart:convert';
@@ -21,6 +28,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:pointycastle/export.dart';
 
 import 'confidential_attestation.dart';
+import 'confidential_collateral.dart';
 
 /// The fake platforms' material.
 abstract final class TomSecretsFakeConfidential {
@@ -40,6 +48,21 @@ abstract final class TomSecretsFakeConfidential {
   static Set<String> get trustedTdxRoots => {
     _hex(crypto.sha256.convert(_tdx.root).bytes),
   };
+
+  /// The FMSPC the demo PCK certificate names.
+  static const String fmspc = '00a06f000000';
+
+  /// The demo TDX module's TEE_TCB_SVN: SVN 3, major version 1, the rest 2
+  /// at index 2 and 0 after.
+  static final Uint8List teeTcbSvn = Uint8List.fromList([
+    3,
+    1,
+    2,
+    ...List.filled(13, 0),
+  ]);
+
+  /// The demo Quoting Enclave's signer (32 bytes of `0x11`).
+  static final Uint8List qeMrSigner = Uint8List.fromList(List.filled(32, 0x11));
 
   /// The demo SEV-SNP chain (DER): VCEK, ASK, ARK.
   static List<Uint8List> get snpCertificates => [_snp.vcek, _snp.ask, _snp.ark];
@@ -93,6 +116,10 @@ abstract final class TomSecretsFakeConfidential {
     required List<int> reportData,
     bool debug = false,
     List<int>? mrConfigId,
+    List<int>? teeTcbSvn,
+    List<int>? mrSignerSeam,
+    int qeIsvSvn = 4,
+    List<int>? qeMrSigner,
     bool tamper = false,
   }) {
     final header = Uint8List(48);
@@ -101,6 +128,8 @@ abstract final class TomSecretsFakeConfidential {
       ..setUint16(2, 2, Endian.little)
       ..setUint32(4, 0x81, Endian.little);
     final body = Uint8List(584);
+    body.setRange(0, 16, teeTcbSvn ?? TomSecretsFakeConfidential.teeTcbSvn);
+    if (mrSignerSeam != null) body.setRange(64, 112, mrSignerSeam);
     if (debug) body[120] = 1;
     body.setRange(136, 184, mrtd);
     if (mrConfigId != null) body.setRange(184, 232, mrConfigId);
@@ -121,6 +150,15 @@ abstract final class TomSecretsFakeConfidential {
     final quoteSig = _sign(attPriv, signed, SHA256Digest());
     final auth = Uint8List.fromList(List.generate(32, (i) => i));
     final qeReport = Uint8List(384);
+    qeReport[48] = 0x11; // attributes: INIT, MODE64BIT
+    qeReport.setRange(
+      128,
+      160,
+      qeMrSigner ?? TomSecretsFakeConfidential.qeMrSigner,
+    );
+    ByteData.sublistView(qeReport)
+      ..setUint16(256, 2, Endian.little) // isvprodid: the TD QE
+      ..setUint16(258, qeIsvSvn, Endian.little);
     qeReport.setRange(
       320,
       352,
@@ -151,6 +189,150 @@ abstract final class TomSecretsFakeConfidential {
     ]);
     if (tamper) out[48 + 136] ^= 1;
     return out;
+  }
+
+  /// AMD's revocation list of the demo product, signed by the demo ARK:
+  /// revoking the demo ASK with [revokeAsk], the demo VCEK with
+  /// [revokeVcek]; [nextUpdate] when the next is due (default 2049).
+  static Uint8List snpCrl({
+    bool revokeAsk = false,
+    bool revokeVcek = false,
+    DateTime? nextUpdate,
+  }) => _crl(
+    issuer: 'ARK-Milan',
+    revoked: [if (revokeAsk) 2, if (revokeVcek) 3],
+    nextUpdate: nextUpdate,
+    signRsa: _snp.arkKey,
+  );
+
+  /// A TCB level of the demo TCB info: SGX components [sgx], PCESVN
+  /// [pceSvn], TDX components [tdx] at index 2 (and 0 elsewhere), of
+  /// [status].
+  static Map<String, Object?> tdxTcbLevel({
+    int sgx = 2,
+    int pceSvn = 11,
+    int tdx = 2,
+    required String status,
+    List<String> advisories = const [],
+  }) => {
+    'tcb': {
+      'sgxtcbcomponents': [
+        for (var i = 0; i < 16; i++) {'svn': sgx},
+      ],
+      'pcesvn': pceSvn,
+      'tdxtcbcomponents': [
+        for (var i = 0; i < 16; i++) {'svn': i == 2 ? tdx : 0},
+      ],
+    },
+    'tcbDate': '2026-01-01T00:00:00Z',
+    'tcbStatus': status,
+    if (advisories.isNotEmpty) 'advisoryIDs': advisories,
+  };
+
+  /// Intel's collateral for the demo platform, signed under the demo root:
+  /// the TCB info with [tcbLevels] (default: one `UpToDate` level the demo
+  /// platform reaches) for [fmspc], the TDX module 1's levels
+  /// [moduleLevels] (`isvsvn`, status), the QE identity with
+  /// [qeLevels], and the revocation lists (revoking the demo PCK
+  /// certificate with [revokePck], the TCB signing key with
+  /// [revokeSigner]); [nextUpdate] when the next is due (default 2049);
+  /// [tamper] changes the TCB info after signing.
+  static TomSecretsTdxCollateral tdxCollateral({
+    List<Map<String, Object?>>? tcbLevels,
+    String? fmspc,
+    List<(int, String)> moduleLevels = const [(3, 'UpToDate')],
+    List<(int, String)> qeLevels = const [(4, 'UpToDate')],
+    bool revokePck = false,
+    bool revokeSigner = false,
+    DateTime? nextUpdate,
+    bool tamper = false,
+  }) {
+    final next = (nextUpdate ?? DateTime.utc(2049, 12, 31)).toIso8601String();
+    const issued = '2020-01-01T00:00:00Z';
+    final zeros = '00' * 48;
+    final tcbInfo = jsonEncode({
+      'id': 'TDX',
+      'version': 3,
+      'issueDate': issued,
+      'nextUpdate': next,
+      'fmspc': fmspc ?? TomSecretsFakeConfidential.fmspc,
+      'pceId': '0000',
+      'tcbType': 0,
+      'tcbEvaluationDataNumber': 1,
+      'tdxModule': {
+        'mrsigner': zeros,
+        'attributes': '0000000000000000',
+        'attributesMask': 'FFFFFFFFFFFFFFFF',
+      },
+      'tdxModuleIdentities': [
+        {
+          'id': 'TDX_01',
+          'mrsigner': zeros,
+          'attributes': '0000000000000000',
+          'attributesMask': 'FFFFFFFFFFFFFFFF',
+          'tcbLevels': [
+            for (final (svn, status) in moduleLevels)
+              {
+                'tcb': {'isvsvn': svn},
+                'tcbDate': '2026-01-01T00:00:00Z',
+                'tcbStatus': status,
+              },
+          ],
+        },
+      ],
+      'tcbLevels': tcbLevels ?? [tdxTcbLevel(status: 'UpToDate')],
+    });
+    final qeIdentity = jsonEncode({
+      'id': 'TD_QE',
+      'version': 2,
+      'issueDate': issued,
+      'nextUpdate': next,
+      'tcbEvaluationDataNumber': 1,
+      'miscselect': '00000000',
+      'miscselectMask': 'FFFFFFFF',
+      'attributes': '11${'00' * 15}',
+      'attributesMask': 'FBFFFFFFFFFFFFFF0000000000000000',
+      'mrsigner': _hex(TomSecretsFakeConfidential.qeMrSigner).toUpperCase(),
+      'isvprodid': 2,
+      'tcbLevels': [
+        for (final (svn, status) in qeLevels)
+          {
+            'tcb': {'isvsvn': svn},
+            'tcbDate': '2026-01-01T00:00:00Z',
+            'tcbStatus': status,
+          },
+      ],
+    });
+    String body(String key, String raw) {
+      final sig = _raw(
+        _sign(_tdx.signerKey, utf8.encode(raw), SHA256Digest()),
+        32,
+      );
+      final text = tamper && key == 'tcbInfo'
+          ? raw.replaceFirst('"tcbType":0', '"tcbType":1')
+          : raw;
+      return '{"$key":$text,"signature":"${_hex(sig)}"}';
+    }
+
+    final chain = [_tdx.signer, _tdx.root];
+    return TomSecretsTdxCollateral(
+      tcbInfo: body('tcbInfo', tcbInfo),
+      tcbInfoChain: chain,
+      qeIdentity: body('enclaveIdentity', qeIdentity),
+      qeIdentityChain: chain,
+      pckCrl: _crl(
+        issuer: 'Demo SGX Root CA',
+        revoked: [if (revokePck) 5],
+        nextUpdate: nextUpdate,
+        signEc: _tdx.rootKey,
+      ),
+      rootCrl: _crl(
+        issuer: 'Demo SGX Root CA',
+        revoked: [if (revokeSigner) 6],
+        nextUpdate: nextUpdate,
+        signEc: _tdx.rootKey,
+      ),
+    );
   }
 }
 
@@ -196,7 +378,13 @@ String _pem(Uint8List der) {
 
 // ── The demo chains, made once per process ─────────────────────────────
 
-final ({Uint8List ark, Uint8List ask, Uint8List vcek, ECPrivateKey vcekKey})
+final ({
+  Uint8List ark,
+  RSAPrivateKey arkKey,
+  Uint8List ask,
+  Uint8List vcek,
+  ECPrivateKey vcekKey,
+})
 _snp = () {
   final random = _random();
   final ark = _rsaPair(random);
@@ -241,13 +429,28 @@ _snp = () {
     signRsa: ask.privateKey,
     random: random,
   );
-  return (ark: arkDer, ask: askDer, vcek: vcekDer, vcekKey: vcek.privateKey);
+  return (
+    ark: arkDer,
+    arkKey: ark.privateKey,
+    ask: askDer,
+    vcek: vcekDer,
+    vcekKey: vcek.privateKey,
+  );
 }();
 
-final ({Uint8List root, Uint8List pck, ECPrivateKey pckKey}) _tdx = () {
+final ({
+  Uint8List root,
+  ECPrivateKey rootKey,
+  Uint8List pck,
+  ECPrivateKey pckKey,
+  Uint8List signer,
+  ECPrivateKey signerKey,
+})
+_tdx = () {
   final random = _random();
   final root = _ecPair('secp256r1', random);
   final pck = _ecPair('secp256r1', random);
+  final signer = _ecPair('secp256r1', random);
   const p256 = '1.2.840.10045.3.1.7';
   final rootDer = _certificate(
     subject: 'Demo SGX Root CA',
@@ -263,12 +466,100 @@ final ({Uint8List root, Uint8List pck, ECPrivateKey pckKey}) _tdx = () {
     issuer: 'Demo SGX Root CA',
     serial: 5,
     key: _ecSpki(pck.publicKey, p256),
+    extensions: [_sgxExtension],
+    signEc: root.privateKey,
+    random: random,
+  );
+  final signerDer = _certificate(
+    subject: 'Demo SGX TCB Signing',
+    issuer: 'Demo SGX Root CA',
+    serial: 6,
+    key: _ecSpki(signer.publicKey, p256),
     extensions: const [],
     signEc: root.privateKey,
     random: random,
   );
-  return (root: rootDer, pck: pckDer, pckKey: pck.privateKey);
+  return (
+    root: rootDer,
+    rootKey: root.privateKey,
+    pck: pckDer,
+    pckKey: pck.privateKey,
+    signer: signerDer,
+    signerKey: signer.privateKey,
+  );
 }();
+
+/// The demo PCK certificate's SGX extension: components 2, PCESVN 11, the
+/// demo FMSPC, PCE-ID 0.
+final Uint8List _sgxExtension = () {
+  const sgx = '1.2.840.113741.1.13.1';
+  return _extension(
+    sgx,
+    _seq([
+      _seq([
+        _oid('$sgx.2'),
+        _seq([
+          for (var i = 1; i <= 16; i++)
+            _seq([_oid('$sgx.2.$i'), _integer(BigInt.two)]),
+          _seq([_oid('$sgx.2.17'), _integer(BigInt.from(11))]),
+          _seq([_oid('$sgx.2.18'), _tlv(0x04, List.filled(16, 2))]),
+        ]),
+      ]),
+      _seq([
+        _oid('$sgx.3'),
+        _tlv(0x04, const [0, 0]),
+      ]),
+      _seq([
+        _oid('$sgx.4'),
+        _tlv(0x04, [
+          for (var i = 0; i < 12; i += 2)
+            int.parse(
+              TomSecretsFakeConfidential.fmspc.substring(i, i + 2),
+              radix: 16,
+            ),
+        ]),
+      ]),
+    ]),
+  );
+}();
+
+/// A revocation list of [issuer] revoking [revoked] (serials), issued in
+/// 2020 and next due at [nextUpdate] (default 2049), signed like
+/// [_certificate].
+Uint8List _crl({
+  required String issuer,
+  required List<int> revoked,
+  DateTime? nextUpdate,
+  RSAPrivateKey? signRsa,
+  ECPrivateKey? signEc,
+}) {
+  String utc(DateTime t) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    final u = t.toUtc();
+    return '${two(u.year % 100)}${two(u.month)}${two(u.day)}'
+        '${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
+  }
+
+  final tbs = _seq([
+    _integer(BigInt.one),
+    _algorithm(signRsa: signRsa, signEc: signEc),
+    _name(issuer),
+    _tlv(0x17, ascii.encode('200101000000Z')),
+    _tlv(
+      0x17,
+      ascii.encode(utc(nextUpdate ?? DateTime.utc(2049, 12, 31, 23, 59, 59))),
+    ),
+    if (revoked.isNotEmpty)
+      _seq([
+        for (final serial in revoked)
+          _seq([
+            _integer(BigInt.from(serial)),
+            _tlv(0x17, ascii.encode('250101000000Z')),
+          ]),
+      ]),
+  ]);
+  return _signed(tbs, signRsa: signRsa, signEc: signEc, random: _random());
+}
 
 AsymmetricKeyPair<RSAPublicKey, RSAPrivateKey> _rsaPair(SecureRandom random) =>
     (RSAKeyGenerator()..init(
@@ -305,10 +596,33 @@ Uint8List _certificate({
   ECPrivateKey? signEc,
   required SecureRandom random,
 }) {
-  final Uint8List algorithm;
+  final tbs = _seq([
+    _tlv(0xa0, _integer(BigInt.two)),
+    _integer(BigInt.from(serial)),
+    _algorithm(signRsa: signRsa, signEc: signEc),
+    _name(issuer),
+    _seq([
+      _tlv(0x17, ascii.encode('200101000000Z')),
+      _tlv(0x17, ascii.encode('491231235959Z')),
+    ]),
+    _name(subject),
+    key,
+    if (extensions.isNotEmpty) _tlv(0xa3, _seq(extensions)),
+  ]);
+  return _signed(tbs, signRsa: signRsa, signEc: signEc, random: random);
+}
+
+/// A name of one common name.
+Uint8List _name(String cn) => _seq([
+  _tlv(0x31, _seq([_oid('2.5.4.3'), _tlv(0x0c, utf8.encode(cn))])),
+]);
+
+/// The signature algorithm of [signRsa] (RSASSA-PSS, SHA-384, salt 48) or
+/// [signEc] (ECDSA, SHA-384 on P-384, else SHA-256).
+Uint8List _algorithm({RSAPrivateKey? signRsa, ECPrivateKey? signEc}) {
   if (signRsa != null) {
     final sha384 = _seq([_oid('2.16.840.1.101.3.4.2.2'), _tlv(0x05, const [])]);
-    algorithm = _seq([
+    return _seq([
       _oid('1.2.840.113549.1.1.10'),
       _seq([
         _tlv(0xa0, sha384),
@@ -316,28 +630,19 @@ Uint8List _certificate({
         _tlv(0xa2, _integer(BigInt.from(48))),
       ]),
     ]);
-  } else {
-    final p384 = signEc!.parameters!.curve.fieldSize > 256;
-    algorithm = _seq([
-      _oid(p384 ? '1.2.840.10045.4.3.3' : '1.2.840.10045.4.3.2'),
-    ]);
   }
-  Uint8List name(String cn) => _seq([
-    _tlv(0x31, _seq([_oid('2.5.4.3'), _tlv(0x0c, utf8.encode(cn))])),
-  ]);
-  final tbs = _seq([
-    _tlv(0xa0, _integer(BigInt.two)),
-    _integer(BigInt.from(serial)),
-    algorithm,
-    name(issuer),
-    _seq([
-      _tlv(0x17, ascii.encode('200101000000Z')),
-      _tlv(0x17, ascii.encode('491231235959Z')),
-    ]),
-    name(subject),
-    key,
-    if (extensions.isNotEmpty) _tlv(0xa3, _seq(extensions)),
-  ]);
+  final p384 = signEc!.parameters!.curve.fieldSize > 256;
+  return _seq([_oid(p384 ? '1.2.840.10045.4.3.3' : '1.2.840.10045.4.3.2')]);
+}
+
+/// [tbs] with its signature algorithm and signature.
+Uint8List _signed(
+  Uint8List tbs, {
+  RSAPrivateKey? signRsa,
+  ECPrivateKey? signEc,
+  required SecureRandom random,
+}) {
+  final algorithm = _algorithm(signRsa: signRsa, signEc: signEc);
   final Uint8List signature;
   if (signRsa != null) {
     final signer = PSSSigner(RSAEngine(), SHA384Digest(), SHA384Digest())

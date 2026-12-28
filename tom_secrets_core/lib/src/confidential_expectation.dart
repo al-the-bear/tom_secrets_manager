@@ -5,7 +5,9 @@
 /// be (security.md, Measured key release, M2; protocol.md 6.11): its
 /// platform, the launch measurement of the current image and, during an
 /// update, of the next one, each with the service version it runs, the
-/// host data its launcher sets (optional), and the server's slot secret,
+/// host data its launcher sets (optional), what its approvers accept of
+/// its platform's TCB ([TomSecretsConfidentialTcbPolicy]), and the server's
+/// slot secret,
 /// which the server keeps nowhere at rest: an approver sends it, sealed to
 /// the guest's one-time key, only to a report that matches. Kept in the
 /// server's key file (its `server` section, member `confidential`), which
@@ -16,6 +18,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'confidential_attestation.dart';
+import 'confidential_collateral.dart';
 
 /// A server's expected confidential VM.
 final class TomSecretsConfidentialExpectation {
@@ -27,10 +30,11 @@ final class TomSecretsConfidentialExpectation {
     this.next,
     this.nextVersion,
     this.hostData,
+    TomSecretsConfidentialTcbPolicy? tcb,
     this.slotSecret,
     this.by,
     this.at,
-  });
+  }) : tcb = tcb ?? TomSecretsConfidentialTcbPolicy();
 
   /// The platform.
   final TomSecretsConfidentialPlatform platform;
@@ -51,6 +55,9 @@ final class TomSecretsConfidentialExpectation {
   /// The host data (hex) its launcher sets: SEV-SNP `host_data`, TDX
   /// `mrconfigid`; null: not checked.
   final String? hostData;
+
+  /// What its approvers accept of its platform's TCB and collateral.
+  final TomSecretsConfidentialTcbPolicy tcb;
 
   /// The server's slot secret (32 bytes), escrowed here once the server
   /// handed it over; null before.
@@ -92,6 +99,22 @@ final class TomSecretsConfidentialExpectation {
   TomSecretsConfidentialExpectation withHostData(String hostData) =>
       _copy(hostData: hostData, clearHostData: hostData.isEmpty);
 
+  /// With [tcb] as what its approvers accept of its platform.
+  TomSecretsConfidentialExpectation withTcb(
+    TomSecretsConfidentialTcbPolicy tcb,
+  ) => TomSecretsConfidentialExpectation(
+    platform: platform,
+    current: current,
+    currentVersion: currentVersion,
+    next: next,
+    nextVersion: nextVersion,
+    hostData: hostData,
+    tcb: tcb,
+    slotSecret: slotSecret,
+    by: by,
+    at: at,
+  );
+
   /// With the server's slot secret escrowed.
   TomSecretsConfidentialExpectation withSlotSecret(Uint8List secret) =>
       _copy(slotSecret: secret);
@@ -105,6 +128,7 @@ final class TomSecretsConfidentialExpectation {
         next: next,
         nextVersion: nextVersion,
         hostData: hostData,
+        tcb: tcb,
         slotSecret: slotSecret,
         by: by,
         at: at.toUtc(),
@@ -126,6 +150,7 @@ final class TomSecretsConfidentialExpectation {
     next: clearNext ? null : (next ?? this.next),
     nextVersion: clearNext ? null : (nextVersion ?? this.nextVersion),
     hostData: clearHostData ? null : (hostData ?? this.hostData),
+    tcb: tcb,
     slotSecret: slotSecret ?? this.slotSecret,
     by: by,
     at: at,
@@ -139,6 +164,7 @@ final class TomSecretsConfidentialExpectation {
     'next': ?next,
     'nextVersion': ?nextVersion,
     'hostData': ?hostData,
+    if (!tcb.isDefault) 'tcb': tcb.toJson(),
     if (slotSecret case final s?) 'slotSecret': base64.encode(s),
     'by': ?by,
     'at': ?at?.toUtc().toIso8601String(),
@@ -173,6 +199,7 @@ final class TomSecretsConfidentialExpectation {
         next: state(json['next']),
         nextVersion: json['nextVersion'] as String?,
         hostData: json['hostData'] as String?,
+        tcb: TomSecretsConfidentialTcbPolicy.fromJson(json['tcb']),
         slotSecret: secret is String ? base64.decode(secret) : null,
         by: json['by'] as String?,
         at: DateTime.tryParse('${json['at']}'),

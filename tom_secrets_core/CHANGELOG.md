@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.6.25
+
+- **[D]** A confidential VM's platform against AMD's and Intel's
+  collateral (security.md, A confidential VM (M2); protocol.md 6.11):
+  `tomSecretsCheckConfidentialCollateral` checks a SEV-SNP report's TCB
+  against a minimum and AMD's revocation list (signed by the ARK; the ASK
+  and VCEK not revoked), and a TDX quote against Intel's PCS collateral
+  (the PCK and root CA revocation lists; the TCB info and QE identity
+  signed under Intel's root; the TCB status of the platform, the TDX module
+  and the QE as Intel's quote verification computes it, the worst of them
+  the status). Refused: `revoked`, `tcb`, and `collateral` when the
+  approvers require collateral that could not be had or does not hold.
+  `TomSecretsConfidentialTcbPolicy` (minimum TCB, accepted statuses,
+  required collateral) is kept in the expectation (`tcb`).
+- **[D]** `TomSecretsConfidentialReport` carries the chain it was checked
+  with, the SEV-SNP reported TCB, the TDX module's TEE_TCB_SVN, signer and
+  attributes and the QE report.
+- `TomSecretsCertificate.serial` and `TomSecretsCrl` (revocation lists
+  signed with ECDSA or RSASSA-PSS).
+- The fake confidential platforms carry collateral
+  (`TomSecretsFakeConfidential.snpCrl`, `tdxCollateral`, `tdxTcbLevel`), a
+  PCK certificate with its SGX extension and a Quoting Enclave of its own.
+  Tested with recorded collateral of AMD's and Intel's services.
+
 ## 0.6.24
 
 - **[D]** A confidential VM's evidence (security.md, Measured key release,

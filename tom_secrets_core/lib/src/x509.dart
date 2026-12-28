@@ -144,14 +144,15 @@ final class TomSecretsEcPublicKey {
 /// An RSA public key: its [modulus] and [exponent].
 typedef TomSecretsRsaPublicKey = ({BigInt modulus, BigInt exponent});
 
-/// A certificate, read as far as a chain check needs it: the signed part
-/// ([tbs]), its [signature] (DER `Ecdsa-Sig-Value`, or RSASSA-PSS's octets
+/// A certificate, read as far as a chain check needs it: its [serial], the
+/// signed part ([tbs]), its [signature] (DER `Ecdsa-Sig-Value`, or RSASSA-PSS's octets
 /// when [pssSalt] is set) with SHA-[sha], the subject's key ([ecKey] or
 /// [rsaKey]), the validity, and the extensions by OID (their `extnValue`
 /// content).
 final class TomSecretsCertificate {
   TomSecretsCertificate._(
     this.der,
+    this.serial,
     this.tbs,
     this.signature,
     this.sha,
@@ -165,6 +166,9 @@ final class TomSecretsCertificate {
 
   /// The certificate's DER.
   final Uint8List der;
+
+  /// Its serial number, as a revocation list names it.
+  final BigInt serial;
 
   /// Its TBSCertificate.
   final Uint8List tbs;
@@ -201,16 +205,8 @@ final class TomSecretsCertificate {
   bool validAt(DateTime t) => !t.isBefore(notBefore) && !t.isAfter(notAfter);
 
   /// Whether [issuer]'s key signed it.
-  bool signedBy(TomSecretsCertificate issuer) {
-    final salt = pssSalt;
-    if (salt == null) {
-      final ec = issuer.ecKey;
-      return ec != null && tomSecretsVerifyEcdsa(ec, tbs, signature, sha: sha);
-    }
-    final rsa = issuer.rsaKey;
-    return rsa != null &&
-        tomSecretsVerifyRsaPss(rsa, tbs, signature, sha: sha, salt: salt);
-  }
+  bool signedBy(TomSecretsCertificate issuer) =>
+      _signedWith(issuer, tbs, signature, sha: sha, pssSalt: pssSalt);
 
   /// The certificate of [der]. Throws [FormatException] for one that is not
   /// signed with ECDSA or RSASSA-PSS, or whose key is neither EC nor RSA.
@@ -219,20 +215,10 @@ final class TomSecretsCertificate {
       final cert = TomSecretsDer.at(der, 0);
       final top = cert.children;
       final tbs = top[0];
-      final alg = top[1].children;
-      int? pssSalt;
-      final sha = switch (alg.first.oid) {
-        '1.2.840.10045.4.3.2' => 256,
-        '1.2.840.10045.4.3.3' => 384,
-        '1.2.840.113549.1.1.10' => () {
-          final pss = _pssParameters(alg[1]);
-          pssSalt = pss.salt;
-          return pss.sha;
-        }(),
-        final other => throw FormatException('signature algorithm $other'),
-      };
+      final (:sha, :pssSalt) = _signatureAlgorithm(top[1]);
       final fields = tbs.children;
       var i = fields.first.tag == 0xa0 ? 1 : 0;
+      final serial = _big(fields[i].value);
       i += 2; // serial, signature algorithm
       i += 1; // issuer
       final validity = fields[i++].children;
@@ -253,6 +239,7 @@ final class TomSecretsCertificate {
       }
       return TomSecretsCertificate._(
         Uint8List.fromList(der),
+        serial,
         Uint8List.fromList(tbs.whole),
         Uint8List.fromList(Uint8List.sublistView(top[2].value, 1)),
         sha,
@@ -269,6 +256,131 @@ final class TomSecretsCertificate {
       throw const FormatException('a malformed certificate');
     }
   }
+}
+
+/// A certificate revocation list (RFC 5280 § 5), read as far as a
+/// revocation check needs it: the signed part, the issuer's signature, when
+/// it was issued and when the next one is due, and the serial numbers it
+/// revokes.
+final class TomSecretsCrl {
+  TomSecretsCrl._(
+    this.der,
+    this.tbs,
+    this.signature,
+    this.sha,
+    this.pssSalt,
+    this.thisUpdate,
+    this.nextUpdate,
+    this.revoked,
+  );
+
+  /// The list's DER.
+  final Uint8List der;
+
+  /// Its TBSCertList.
+  final Uint8List tbs;
+
+  /// The issuer's signature over [tbs].
+  final Uint8List signature;
+
+  /// The signature's hash.
+  final int sha;
+
+  /// The salt of an RSASSA-PSS signature, or null for ECDSA.
+  final int? pssSalt;
+
+  /// When it was issued.
+  final DateTime thisUpdate;
+
+  /// When the next one is due, or null when it names no date.
+  final DateTime? nextUpdate;
+
+  /// The serial numbers it revokes.
+  final Set<BigInt> revoked;
+
+  /// Whether [issuer]'s key signed it.
+  bool signedBy(TomSecretsCertificate issuer) =>
+      _signedWith(issuer, tbs, signature, sha: sha, pssSalt: pssSalt);
+
+  /// Whether it is current at [t]: issued, and its next one not due yet.
+  bool currentAt(DateTime t) =>
+      !t.isBefore(thisUpdate) &&
+      (nextUpdate == null || !t.isAfter(nextUpdate!));
+
+  /// Whether it revokes [certificate].
+  bool revokes(TomSecretsCertificate certificate) =>
+      revoked.contains(certificate.serial);
+
+  /// The list of [der]. Throws [FormatException] for one that is not signed
+  /// with ECDSA or RSASSA-PSS.
+  static TomSecretsCrl parse(Uint8List der) {
+    try {
+      final top = TomSecretsDer.at(der, 0).children;
+      final tbs = top[0];
+      final (:sha, :pssSalt) = _signatureAlgorithm(top[1]);
+      final fields = tbs.children;
+      var i = fields.first.tag == 0x02 ? 1 : 0; // version
+      i += 2; // signature algorithm, issuer
+      final thisUpdate = fields[i++].time;
+      DateTime? nextUpdate;
+      if (i < fields.length &&
+          (fields[i].tag == 0x17 || fields[i].tag == 0x18)) {
+        nextUpdate = fields[i++].time;
+      }
+      final revoked = <BigInt>{};
+      if (i < fields.length && fields[i].tag == 0x30) {
+        for (final entry in fields[i].children) {
+          revoked.add(_big(entry.children.first.value));
+        }
+      }
+      return TomSecretsCrl._(
+        Uint8List.fromList(der),
+        Uint8List.fromList(tbs.whole),
+        Uint8List.fromList(Uint8List.sublistView(top[2].value, 1)),
+        sha,
+        pssSalt,
+        thisUpdate,
+        nextUpdate,
+        revoked,
+      );
+    } on FormatException {
+      rethrow;
+    } on Object {
+      throw const FormatException('a malformed revocation list');
+    }
+  }
+}
+
+/// The hash (and, for RSASSA-PSS, the salt) of a signature algorithm
+/// element: ECDSA with SHA-256 or SHA-384, or RSASSA-PSS.
+({int sha, int? pssSalt}) _signatureAlgorithm(TomSecretsDer algorithm) {
+  final alg = algorithm.children;
+  return switch (alg.first.oid) {
+    '1.2.840.10045.4.3.2' => (sha: 256, pssSalt: null),
+    '1.2.840.10045.4.3.3' => (sha: 384, pssSalt: null),
+    '1.2.840.113549.1.1.10' => () {
+      final pss = _pssParameters(alg[1]);
+      return (sha: pss.sha, pssSalt: pss.salt);
+    }(),
+    final other => throw FormatException('signature algorithm $other'),
+  };
+}
+
+/// Whether [issuer]'s key made [signature] over [signed].
+bool _signedWith(
+  TomSecretsCertificate issuer,
+  Uint8List signed,
+  Uint8List signature, {
+  required int sha,
+  int? pssSalt,
+}) {
+  if (pssSalt == null) {
+    final ec = issuer.ecKey;
+    return ec != null && tomSecretsVerifyEcdsa(ec, signed, signature, sha: sha);
+  }
+  final rsa = issuer.rsaKey;
+  return rsa != null &&
+      tomSecretsVerifyRsaPss(rsa, signed, signature, sha: sha, salt: pssSalt);
 }
 
 /// The hash and salt of RSASSA-PSS-params (RFC 4055): SHA-1 and 20 by

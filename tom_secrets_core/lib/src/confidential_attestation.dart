@@ -23,8 +23,10 @@
 /// report data binds the release to the approval link's session, the
 /// guest's one-time key and the service version ([tomSecretsConfidentialReportData]).
 ///
-/// Not checked here: the TCB's status against AMD's and Intel's current
-/// collateral (revocation lists, TCB info, the QE identity).
+/// The TCB's status against AMD's and Intel's current collateral
+/// (revocation lists, TCB info, the QE identity) is checked by
+/// `tomSecretsCheckConfidentialCollateral` (`confidential_collateral.dart`)
+/// on what these checks answer.
 library;
 
 import 'dart:convert';
@@ -54,7 +56,7 @@ enum TomSecretsConfidentialPlatform {
 
 /// Why evidence or a release is refused (`reason`): `format`, `signature`,
 /// `chain`, `debug`, `tcb`, `chip`, `binding`, `measurement`, `version`,
-/// `host_data`, `platform`, `expectation`.
+/// `host_data`, `platform`, `expectation`, `revoked`, `collateral`.
 final class TomSecretsConfidentialRefused implements Exception {
   /// A refusal.
   const TomSecretsConfidentialRefused(this.reason, this.message);
@@ -80,6 +82,12 @@ final class TomSecretsConfidentialReport {
     this.hostData,
     this.chip,
     this.product,
+    this.chain = const [],
+    this.reportedTcb,
+    this.teeTcbSvn,
+    this.mrSignerSeam,
+    this.seamAttributes,
+    this.qeReport,
   });
 
   /// Its platform.
@@ -104,6 +112,28 @@ final class TomSecretsConfidentialReport {
 
   /// SEV-SNP: the product of its chain (`Milan`, `Genoa`, `Turin`).
   final String? product;
+
+  /// The certificates (DER) it was checked with, the signing key's first
+  /// and the root last: SEV-SNP the VCEK (or VLEK), ASK (or ASVK) and ARK;
+  /// TDX the PCK certificate, its CAs and the root.
+  final List<Uint8List> chain;
+
+  /// SEV-SNP: the TCB it reports, by component (`bl`, `tee`, `snp`,
+  /// `ucode`, and on Turin `fmc`).
+  final Map<String, int>? reportedTcb;
+
+  /// TDX: the TDX module's TEE_TCB_SVN (16 bytes; byte 0 its SVN, byte 1
+  /// its major version).
+  final Uint8List? teeTcbSvn;
+
+  /// TDX: the signer of the TDX module (48 bytes).
+  final Uint8List? mrSignerSeam;
+
+  /// TDX: the TDX module's attributes (8 bytes).
+  final Uint8List? seamAttributes;
+
+  /// TDX: the Quoting Enclave's report (384 bytes).
+  final Uint8List? qeReport;
 
   /// Its launch measurement as a state: SEV-SNP `measurement:<hex>`, TDX
   /// `mrtd:<hex> rtmr0:<hex> rtmr1:<hex> rtmr2:<hex>` (RTMR3 is extended at
@@ -424,6 +454,8 @@ TomSecretsConfidentialReport tomSecretsVerifySevSnpReport(
     hostData: Uint8List.fromList(Uint8List.sublistView(report, 0xc0, 0xe0)),
     chip: maskChip ? null : _hex(chip),
     product: product,
+    chain: [leaf.der, signer.der, ark.der],
+    reportedTcb: _tcb(b.getUint64(0x180, Endian.little), product),
   );
 }
 
@@ -621,6 +653,11 @@ TomSecretsConfidentialReport _verifyTdx(
     reportData: at(520, 64),
     debug: quote[body + 120] & 0x1 != 0,
     hostData: at(184, 48),
+    chain: [for (final c in chain) c.der],
+    teeTcbSvn: at(0, 16),
+    mrSignerSeam: at(64, 48),
+    seamAttributes: at(112, 8),
+    qeReport: Uint8List.fromList(qeReport),
   );
 }
 
