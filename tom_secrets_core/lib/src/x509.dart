@@ -444,6 +444,28 @@ bool tomSecretsVerifyRsaPss(
   }
 }
 
+/// Whether the RSASSA-PKCS1-v1_5 [signature] with SHA-256 holds over
+/// [message] with [key] (a TPM's RSA signing key, as a vTPM quote is
+/// signed).
+bool tomSecretsVerifyRsaPkcs1Sha256(
+  TomSecretsRsaPublicKey key,
+  Uint8List message,
+  Uint8List signature,
+) {
+  try {
+    final signer = RSASigner(SHA256Digest(), '0609608648016503040201')
+      ..init(
+        false,
+        PublicKeyParameter<RSAPublicKey>(
+          RSAPublicKey(key.modulus, key.exponent),
+        ),
+      );
+    return signer.verifySignature(message, RSASignature(signature));
+  } on Object {
+    return false;
+  }
+}
+
 /// Whether [signature] (DER `Ecdsa-Sig-Value`) holds over [message] with
 /// [key], hashed with SHA-[sha].
 bool tomSecretsVerifyEcdsa(

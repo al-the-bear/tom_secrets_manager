@@ -79,7 +79,7 @@ final class TomSecretsConfidentialExpectation {
   /// With [state] (of [version]) as the next image; the current one when
   /// there is none.
   TomSecretsConfidentialExpectation withNext(String state, {String? version}) {
-    if (tomSecretsConfidentialPlatformOf(state) != platform) {
+    if (!tomSecretsConfidentialStateFits(state, platform)) {
       throw ArgumentError.value(state, 'state', 'another platform\'s state');
     }
     return current == null

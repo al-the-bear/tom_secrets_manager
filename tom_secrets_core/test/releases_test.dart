@@ -93,7 +93,36 @@ void main() {
           .isConfidential,
       isTrue,
     );
-    for (final (platform, hash) in [('sev-snp', tdx), ('tdx', snp)]) {
+    // Azure: the vTPM's PCRs, with or without the paravisor's measurement.
+    final pcrs = tomSecretsConfidentialState({
+      'pcr4': List.filled(32, 4),
+      'pcr7': List.filled(32, 7),
+    });
+    final snpPcrs = tomSecretsConfidentialState({
+      'measurement': List.filled(48, 5),
+      'pcr7': List.filled(32, 7),
+    });
+    for (final (platform, hash) in [
+      ('azure-snp', pcrs),
+      ('azure-tdx', pcrs),
+      ('azure-snp', snpPcrs),
+    ]) {
+      expect(
+        (await TomSecretsRelease.accept(
+          await of(platform, hash),
+          keys,
+          now: now,
+        )).isConfidential,
+        isTrue,
+      );
+    }
+    for (final (platform, hash) in [
+      ('sev-snp', tdx),
+      ('tdx', snp),
+      ('sev-snp', pcrs),
+      ('azure-snp', snp),
+      ('azure-tdx', snpPcrs),
+    ]) {
       await expectLater(
         TomSecretsRelease.accept(await of(platform, hash), keys, now: now),
         throwsA(

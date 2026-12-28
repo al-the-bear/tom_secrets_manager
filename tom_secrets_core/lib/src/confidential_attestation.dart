@@ -42,12 +42,28 @@ enum TomSecretsConfidentialPlatform {
   sevSnp('sev-snp'),
 
   /// Intel TDX.
-  tdx('tdx');
+  tdx('tdx'),
+
+  /// AMD SEV-SNP under Azure's paravisor: the report in the vTPM's HCL
+  /// report, the guest's state in the vTPM's PCRs (`confidential_azure.dart`).
+  azureSnp('azure-snp'),
+
+  /// Intel TDX under Azure's paravisor.
+  azureTdx('azure-tdx');
 
   const TomSecretsConfidentialPlatform(this.id);
 
   /// The wire name.
   final String id;
+
+  /// Whether the guest runs under Azure's paravisor.
+  bool get isAzure => this == azureSnp || this == azureTdx;
+
+  /// The hardware it runs on: SEV-SNP or TDX.
+  TomSecretsConfidentialPlatform get hardware => switch (this) {
+    sevSnp || azureSnp => sevSnp,
+    tdx || azureTdx => tdx,
+  };
 
   /// The platform named [id], or null.
   static TomSecretsConfidentialPlatform? of(String? id) =>
@@ -154,17 +170,44 @@ const List<String> _stateNames = [
   'rtmr3',
 ];
 
-/// A state's text: `name:<96 hex>` pairs in [_stateNames]' order.
+/// A state's text: `name:<hex>` pairs in [_stateNames]' order, then the
+/// vTPM's PCRs (`pcr0` to `pcr23`, SHA-256) by index.
 String tomSecretsConfidentialState(Map<String, List<int>> measurements) => [
   for (final n in _stateNames)
     if (measurements[n] case final v?) '$n:${_hex(v)}',
+  for (var i = 0; i < 24; i++)
+    if (measurements['pcr$i'] case final v?) 'pcr$i:${_hex(v)}',
 ].join(' ');
 
+const String _pcr = r'pcr([0-9]|1[0-9]|2[0-3]):[0-9a-f]{64}';
+
 /// The pattern of a confidential release's state: SEV-SNP `measurement`,
-/// TDX `mrtd` with any of `rtmr0` to `rtmr2`.
+/// TDX `mrtd` with any of `rtmr0` to `rtmr2`; on Azure the vTPM's PCRs
+/// (`pcr<n>:<64 hex>`, SHA-256), after the paravisor's `measurement` or
+/// `mrtd` when it names them.
 final RegExp tomSecretsConfidentialStatePattern = RegExp(
-  r'^(measurement:[0-9a-f]{96}|mrtd:[0-9a-f]{96}( rtmr[0-2]:[0-9a-f]{96})*)$',
+  '^((measurement:[0-9a-f]{96}|mrtd:[0-9a-f]{96}( rtmr[0-2]:[0-9a-f]{96})*)'
+  '( $_pcr)*|$_pcr( $_pcr)*)\$',
 );
+
+/// Whether [state] is one of [platform]'s: SEV-SNP a `measurement` and no
+/// PCR, TDX an `mrtd` and no PCR, Azure at least one PCR and, if any,
+/// the paravisor's measurement of its hardware.
+bool tomSecretsConfidentialStateFits(
+  String state,
+  TomSecretsConfidentialPlatform platform,
+) {
+  if (!tomSecretsConfidentialStatePattern.hasMatch(state)) return false;
+  final pcrs = state.contains('pcr');
+  final snp = state.startsWith('measurement:');
+  final tdx = state.startsWith('mrtd:');
+  return switch (platform) {
+    TomSecretsConfidentialPlatform.sevSnp => snp && !pcrs,
+    TomSecretsConfidentialPlatform.tdx => tdx && !pcrs,
+    TomSecretsConfidentialPlatform.azureSnp => pcrs && !tdx,
+    TomSecretsConfidentialPlatform.azureTdx => pcrs && !snp,
+  };
+}
 
 /// The measurements of [state]. Throws [FormatException].
 Map<String, Uint8List> tomSecretsConfidentialMeasurementsOf(String state) {
@@ -181,7 +224,8 @@ Map<String, Uint8List> tomSecretsConfidentialMeasurementsOf(String state) {
   return out;
 }
 
-/// The platform a state is of.
+/// The platform a state names without PCRs (SEV-SNP or TDX); a state of
+/// PCRs fits both Azure platforms ([tomSecretsConfidentialStateFits]).
 TomSecretsConfidentialPlatform tomSecretsConfidentialPlatformOf(String state) =>
     state.startsWith('measurement:')
     ? TomSecretsConfidentialPlatform.sevSnp
@@ -683,7 +727,12 @@ String tomSecretsCheckConfidentialRelease(
       'a guest that may be debugged gets no key',
     );
   }
-  if (!_same(report.reportData, reportData)) {
+  // On Azure the binding is the vTPM quote's qualifying data: SHA-256 of
+  // the 64 bytes (a TPM's qualifying data holds a digest).
+  final binding = report.platform.isAzure
+      ? Uint8List.fromList(crypto.sha256.convert(reportData).bytes)
+      : reportData;
+  if (!_same(report.reportData, binding)) {
     throw const TomSecretsConfidentialRefused(
       'binding',
       'the report binds another session, key or version',
@@ -707,7 +756,7 @@ String tomSecretsCheckConfidentialRelease(
   var measurementMatched = false;
   for (final e in expected) {
     final want = tomSecretsConfidentialMeasurementsOf(e.state);
-    if (tomSecretsConfidentialPlatformOf(e.state) != report.platform) continue;
+    if (!tomSecretsConfidentialStateFits(e.state, report.platform)) continue;
     final holds = want.entries.every(
       (w) =>
           report.measurements[w.key] != null &&

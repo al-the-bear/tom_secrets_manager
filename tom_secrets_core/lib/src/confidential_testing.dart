@@ -18,6 +18,10 @@
 /// ([TomSecretsFakeConfidential.tdxCollateral]), for the demo PCK
 /// certificate's TCB ([TomSecretsFakeConfidential.fmspc], SGX components
 /// 2, PCESVN 11) and the demo quote's Quoting Enclave.
+///
+/// A guest under Azure's paravisor ([TomSecretsFakeConfidential.azureEvidence]):
+/// an HCL report around a demo SEV-SNP report or TD report, its runtime data
+/// naming a demo vTPM attestation key (RSA-2048), and a vTPM quote under it.
 library;
 
 import 'dart:convert';
@@ -191,6 +195,127 @@ abstract final class TomSecretsFakeConfidential {
     return out;
   }
 
+  /// The PCRs a demo Azure guest's vTPM reports by default: 0, 4 and 7.
+  static Map<int, List<int>> get azurePcrs => {
+    0: List.filled(32, 0x10),
+    4: List.filled(32, 0x14),
+    7: List.filled(32, 0x17),
+  };
+
+  /// What a demo guest of [platform] (`azure-snp`, `azure-tdx`) under
+  /// Azure's paravisor hands over for the binding [reportData] (64 bytes):
+  /// its HCL report (the hardware report of [measurement], SEV-SNP's or
+  /// TDX's MRTD, vouching for its runtime data), on TDX the quote of its TD
+  /// report, and a vTPM quote of [pcrs] signed by the attestation key the
+  /// runtime data names. [debug] a debug guest; [otherKey] the quote signed
+  /// by another key; [tamperRuntime] the runtime data changed after the
+  /// hardware report; [tamperPcrs] a PCR value changed after the quote.
+  static ({
+    Uint8List hcl,
+    Uint8List? tdxQuote,
+    Uint8List tpmQuote,
+    Uint8List tpmSignature,
+    Uint8List pcrs,
+  })
+  azureEvidence({
+    required TomSecretsConfidentialPlatform platform,
+    required List<int> reportData,
+    Map<int, List<int>>? pcrs,
+    List<int>? measurement,
+    bool debug = false,
+    bool otherKey = false,
+    bool tamperRuntime = false,
+    bool tamperPcrs = false,
+  }) {
+    final ak = _azureAk.publicKey;
+    String b64(BigInt v) => base64Url.encode(_unsigned(v)).replaceAll('=', '');
+    String runtime(String vm) => jsonEncode({
+      'keys': [
+        {
+          'kid': 'HCLAkPub',
+          'key_ops': ['sign'],
+          'kty': 'RSA',
+          'e': b64(ak.exponent!),
+          'n': b64(ak.modulus!),
+        },
+      ],
+      'vm-configuration': {
+        'secure-boot': true,
+        'tpm-enabled': true,
+        'vmUniqueId': vm,
+      },
+    });
+    final signedRuntime = utf8.encode(runtime('demo'));
+    final hwData = [
+      ...crypto.sha256.convert(signedRuntime).bytes,
+      ...List.filled(32, 0),
+    ];
+    final runtimeData = tamperRuntime
+        ? utf8.encode(runtime('swap'))
+        : signedRuntime;
+    final m = measurement ?? List.filled(48, 0x44);
+    final snp = platform.hardware == TomSecretsConfidentialPlatform.sevSnp;
+    final hw = Uint8List(tomSecretsSevSnpReportLength);
+    Uint8List? tdxQuote;
+    if (snp) {
+      hw.setAll(0, snpReport(measurement: m, reportData: hwData, debug: debug));
+    } else {
+      hw.setRange(128, 192, hwData); // the TD report's report data
+      tdxQuote = TomSecretsFakeConfidential.tdxQuote(
+        mrtd: m,
+        reportData: hwData,
+        debug: debug,
+      );
+    }
+    final header = Uint8List(32);
+    ByteData.sublistView(header)
+      ..setUint32(0, 0x414c4348, Endian.little) // HCLA
+      ..setUint32(4, 2, Endian.little)
+      ..setUint32(12, 2, Endian.little);
+    final data = Uint8List(20);
+    ByteData.sublistView(data)
+      ..setUint32(0, 20 + runtimeData.length, Endian.little)
+      ..setUint32(4, 1, Endian.little)
+      ..setUint32(8, snp ? 2 : 4, Endian.little)
+      ..setUint32(12, 1, Endian.little) // SHA-256
+      ..setUint32(16, runtimeData.length, Endian.little);
+    final hcl = Uint8List.fromList([...header, ...hw, ...data, ...runtimeData]);
+    ByteData.sublistView(hcl).setUint32(8, hcl.length, Endian.little);
+    // The vTPM quote: the binding's SHA-256 as its qualifying data.
+    final values = pcrs ?? azurePcrs;
+    final indexes = values.keys.toList()..sort();
+    final concatenated = [for (final i in indexes) ...values[i]!];
+    final bitmap = List.filled(3, 0);
+    for (final i in indexes) {
+      bitmap[i ~/ 8] |= 1 << (i % 8);
+    }
+    final extra = crypto.sha256.convert(reportData).bytes;
+    final message = Uint8List.fromList([
+      0xff, 0x54, 0x43, 0x47, 0x80, 0x18, //
+      ..._be16(34), 0x00, 0x0b, ...List.filled(32, 0x5a),
+      ..._be16(extra.length), ...extra,
+      ...List.filled(17 + 8, 0),
+      0, 0, 0, 1, 0x00, 0x0b, 3, ...bitmap,
+      ..._be16(32), ...crypto.sha256.convert(concatenated).bytes,
+    ]);
+    final signer = RSASigner(SHA256Digest(), '0609608648016503040201')
+      ..init(
+        true,
+        PrivateKeyParameter<RSAPrivateKey>(
+          otherKey ? _azureOtherKey.privateKey : _azureAk.privateKey,
+        ),
+      );
+    final out = Uint8List.fromList(concatenated);
+    if (tamperPcrs) out[0] ^= 1;
+    return (
+      hcl: hcl,
+      tdxQuote: tdxQuote,
+      tpmQuote: message,
+      tpmSignature: signer.generateSignature(message).bytes,
+      pcrs: out,
+    );
+  }
+
   /// AMD's revocation list of the demo product, signed by the demo ARK:
   /// revoking the demo ASK with [revokeAsk], the demo VCEK with
   /// [revokeVcek]; [nextUpdate] when the next is due (default 2049).
@@ -351,6 +476,26 @@ Uint8List _raw(ECSignature s, int n) {
   ]);
   return Uint8List.fromList([...be(s.r), ...be(s.s)]);
 }
+
+Uint8List _be16(int v) => Uint8List.fromList([v >> 8, v & 0xff]);
+
+Uint8List _unsigned(BigInt v) {
+  final out = <int>[];
+  var x = v;
+  while (x > BigInt.zero) {
+    out.insert(0, (x & BigInt.from(0xff)).toInt());
+    x >>= 8;
+  }
+  return Uint8List.fromList(out);
+}
+
+/// The demo vTPM attestation key, and another key that is none.
+final AsymmetricKeyPair<RSAPublicKey, RSAPrivateKey> _azureAk = _rsaPair(
+  _random(),
+);
+final AsymmetricKeyPair<RSAPublicKey, RSAPrivateKey> _azureOtherKey = _rsaPair(
+  _random(),
+);
 
 Uint8List _u16(int v) =>
     Uint8List(2)..buffer.asByteData().setUint16(0, v, Endian.little);

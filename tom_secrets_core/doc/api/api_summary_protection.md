@@ -23,6 +23,8 @@
   - [TomSecretsConfidentialReport](#tomsecretsconfidentialreport)
   - [TomSecretsConfidentialExpectation](#tomsecretsconfidentialexpectation)
   - [TomSecretsConfidentialTcbPolicy](#tomsecretsconfidentialtcbpolicy)
+  - [TomSecretsAzureHclReport](#tomsecretsazurehclreport)
+  - [TomSecretsTpmQuote](#tomsecretstpmquote)
   - [TomSecretsTdxCollateral](#tomsecretstdxcollateral)
   - [TomSecretsConfidentialTcb](#tomsecretsconfidentialtcb)
   - [TomSecretsFakeConfidential](#tomsecretsfakeconfidential)
@@ -36,7 +38,7 @@ The protection module holds the layers around a vault's KDBX encryption: KeePass
 
 **[D]** It also checks AWS Nitro Enclaves attestation documents and opens what AWS KMS releases to an attested enclave, and checks a confidential VM's evidence (AMD SEV-SNP reports, Intel TDX quotes) before an approver releases a server's slot key to it, with the platform's TCB and revocations against AMD's and Intel's collateral (security.md, Measured key release; protocol.md 6.11).
 
-Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`, `lib/src/stored_vault.dart`, `lib/src/nitro_attestation.dart`, `lib/src/confidential_attestation.dart`, `lib/src/confidential_collateral.dart`, `lib/src/confidential_expectation.dart`, `lib/confidential_testing.dart`.
+Source files: `lib/src/key_file.dart`, `lib/src/outer.dart`, `lib/src/stored_vault.dart`, `lib/src/nitro_attestation.dart`, `lib/src/confidential_attestation.dart`, `lib/src/confidential_collateral.dart`, `lib/src/confidential_azure.dart`, `lib/src/confidential_expectation.dart`, `lib/confidential_testing.dart`.
 
 ---
 
@@ -262,7 +264,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 ### TomSecretsConfidentialPlatform
 
-**[D]** `sevSnp` (`sev-snp`) and `tdx`; `id`, `of(id)`.
+**[D]** `sevSnp` (`sev-snp`), `tdx`, and under Azure's paravisor `azureSnp` (`azure-snp`) and `azureTdx` (`azure-tdx`); `id`, `of(id)`, `isAzure`, `hardware` (SEV-SNP or TDX).
 
 ### TomSecretsConfidentialRefused
 
@@ -275,6 +277,14 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 ### TomSecretsConfidentialExpectation
 
 **[D]** What a server's approvers expect of its confidential VM, in its key file's server section (`TomSecretsHostKeysServer.confidential`): `platform`, `current` and `next` states with `currentVersion`, `nextVersion`, `hostData`, `tcb` (a `TomSecretsConfidentialTcbPolicy`), the escrowed `slotSecret`, `by`, `at`; `expected` (the states a release takes), `withNext(state, version:)`, `finished()`, `withoutNext()`, `withHostData(hex)`, `withTcb(policy)`, `withSlotSecret(secret)`, `writtenBy(by, at)`, `toJson`, `toPublicJson` (never the slot secret, `escrowed`), `fromJson`.
+
+### TomSecretsAzureHclReport
+
+**[D]** Azure's HCL report (vTPM NV index `tomSecretsAzureHclReportIndex`, 0x01400001): `parse(bytes)`, `hardware` (SEV-SNP or TDX), `hardwareReport` (the SEV-SNP attestation report or the TD report), `reportData`, `hashType`, `runtimeData`, `runtimeDataHash`, `attestationKey()` (the vTPM's `HCLAkPub`, RSA). Throws `TomSecretsConfidentialRefused` (`format`).
+
+### TomSecretsTpmQuote
+
+**[D]** A TPM 2.0 quote (TPMS_ATTEST) with its signature: `parse(message, signature)`, `extraData`, `pcrIndexes` (SHA-256 bank), `pcrDigest`, `signedBy(key)` (RSASSA-PKCS1-v1_5, SHA-256), `pcrs(values)` (the values by name once their digest is the quote's).
 
 ### TomSecretsConfidentialTcbPolicy
 
@@ -290,7 +300,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 
 ### TomSecretsFakeConfidential
 
-**[D]** `package:tom_secrets_core/confidential_testing.dart`, for tests only: SEV-SNP reports (`snpReport`) signed by a demo VCEK under a demo ASK and ARK, TDX quotes (`tdxQuote`) certified by a demo PCK key under a demo root; `snpCertificates`, `chip`, `tcb`, `fmspc`, `teeTcbSvn`, `qeMrSigner`, and `trustedArks` / `trustedTdxRoots` for the checks in place of AMD's and Intel's; the collateral: `snpCrl(revokeAsk:, revokeVcek:, nextUpdate:)` signed by the demo ARK, `tdxCollateral(tcbLevels:, fmspc:, moduleLevels:, qeLevels:, revokePck:, revokeSigner:, nextUpdate:, tamper:)` signed under the demo root, `tdxTcbLevel(...)`.
+**[D]** `package:tom_secrets_core/confidential_testing.dart`, for tests only: SEV-SNP reports (`snpReport`) signed by a demo VCEK under a demo ASK and ARK, TDX quotes (`tdxQuote`) certified by a demo PCK key under a demo root; `snpCertificates`, `chip`, `tcb`, `fmspc`, `teeTcbSvn`, `qeMrSigner`, and `trustedArks` / `trustedTdxRoots` for the checks in place of AMD's and Intel's; the collateral: `snpCrl(revokeAsk:, revokeVcek:, nextUpdate:)` signed by the demo ARK, `tdxCollateral(tcbLevels:, fmspc:, moduleLevels:, qeLevels:, revokePck:, revokeSigner:, nextUpdate:, tamper:)` signed under the demo root, `tdxTcbLevel(...)`; an Azure guest's evidence `azureEvidence(platform:, reportData:, pcrs:, measurement:, debug:, otherKey:, tamperRuntime:, tamperPcrs:)` and `azurePcrs`.
 ---
 
 ## Global Functions and Constants
@@ -308,7 +318,7 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsIntelSgxRootFingerprint` | `String` | **[D]** The Intel SGX Root CA's SHA-256 fingerprint. |
 | `tomSecretsSevSnpReportLength` | `int` | **[D]** 1,184. |
 | `tomSecretsSevSnpCertificateGuids` | `Map<String, String>` | **[D]** The GUIDs of a SEV-SNP certificate table (`vcek`, `vlek`, `ask`, `ark`). |
-| `tomSecretsConfidentialStatePattern` | `RegExp` | **[D]** A launch measurement state: `measurement:<96 hex>`, or `mrtd:<96 hex>` with any of `rtmr0` to `rtmr2`. |
+| `tomSecretsConfidentialStatePattern` | `RegExp` | **[D]** A launch measurement state: `measurement:<96 hex>`, or `mrtd:<96 hex>` with any of `rtmr0` to `rtmr2`; on Azure `pcr<n>:<64 hex>` (0 to 23), after either or alone. |
 
 ### Functions
 
@@ -339,6 +349,8 @@ The outer layer as the GitHub cycle's codec: decrypts with whichever of `keys` h
 | `tomSecretsVerifySevSnpReport` | `TomSecretsConfidentialReport tomSecretsVerifySevSnpReport(Uint8List report, {required List<Uint8List> certificates, required DateTime now, Map<String, String> trustedArks})` | **[D]** Checks a SEV-SNP report with its VCEK or VLEK, ASK or ASVK and ARK (DER): the ARK pinned and self-signed, the chain signed with RSASSA-PSS and valid at `now`, the report signed by the endorsement key, a VCEK naming its chip and TCB. Throws `TomSecretsConfidentialRefused`. |
 | `tomSecretsVerifyTdxQuote` | `TomSecretsConfidentialReport tomSecretsVerifyTdxQuote(Uint8List quote, {required DateTime now, Set<String> trustedRoots})` | **[D]** Checks a TDX quote (version 4 or 5): the PCK chain to a trusted root, the QE report signed by the PCK key and binding the attestation key, the quote signed by it. |
 | `tomSecretsCheckConfidentialRelease` | `String tomSecretsCheckConfidentialRelease(TomSecretsConfidentialReport report, {required Uint8List reportData, required String version, required List<({String state, String? version})> expected, String? hostData})` | **[D]** A release's check: no debug guest, the report data, the state among `expected` with its version, the host data; answers the state matched. |
+| `tomSecretsCheckAzureEvidence` | `TomSecretsConfidentialReport tomSecretsCheckAzureEvidence({required TomSecretsAzureHclReport hcl, required TomSecretsConfidentialReport hardware, required Uint8List tpmQuote, required Uint8List tpmSignature, required Uint8List pcrs})` | **[D]** A guest under Azure's paravisor: the checked hardware report (the HCL's SEV-SNP report, or the TDX quote of its TD report) is the HCL's and vouches for its runtime data; the vTPM quote is signed by the attestation key the runtime data names and covers the PCR values. Answers an `azure-snp` / `azure-tdx` report (the hardware's measurements and `pcr<n>`, the quote's qualifying data as report data). |
+| `tomSecretsConfidentialStateFits` | `bool tomSecretsConfidentialStateFits(String state, TomSecretsConfidentialPlatform platform)` | **[D]** Whether a state is one of the platform's: SEV-SNP `measurement`, TDX `mrtd`, Azure at least one `pcr<n>`. |
 | `tomSecretsCheckConfidentialCollateral` | `TomSecretsConfidentialTcb tomSecretsCheckConfidentialCollateral(TomSecretsConfidentialReport report, {required DateTime now, TomSecretsConfidentialTcbPolicy? policy, Uint8List? amdCrl, TomSecretsTdxCollateral? tdx, Set<String> trustedTdxRoots})` | **[D]** The platform against its collateral: SEV-SNP the minimum TCB and AMD's revocation list (signed by the ARK); TDX the PCK and root revocation lists, the TCB info and QE identity signed under Intel's root, the status as Intel's quote verification computes it. Throws `TomSecretsConfidentialRefused` (`revoked`, `tcb`, `collateral`). |
 | `tomSecretsTdxTcbStatuses`, `tomSecretsSevSnpTcbComponents` | `List<String>` | **[D]** Intel's TCB statuses (the best first) and the SEV-SNP TCB components. |
 | `tomSecretsConfidentialReportData` | `Uint8List tomSecretsConfidentialReportData({required List<int> handshakeHash, required String recipient, required String version})` | **[D]** The 64 bytes a guest binds: SHA-512 over the label, the session's handshake hash, its one-time recipient and its version. |

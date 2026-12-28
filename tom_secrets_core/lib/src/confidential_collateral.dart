@@ -213,9 +213,9 @@ TomSecretsConfidentialTcb tomSecretsCheckConfidentialCollateral(
   Set<String> trustedTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
 }) {
   final p = policy ?? TomSecretsConfidentialTcbPolicy();
-  final verdict = switch (report.platform) {
+  final verdict = switch (report.platform.hardware) {
     TomSecretsConfidentialPlatform.sevSnp => _sevSnp(report, now, p, amdCrl),
-    TomSecretsConfidentialPlatform.tdx => _Tdx(
+    _ => _Tdx(
       report,
       now,
       tdx ?? TomSecretsTdxCollateral(),

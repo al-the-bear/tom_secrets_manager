@@ -378,8 +378,7 @@ final class TomSecretsRelease {
     }
     if (confidential != null) {
       for (final h in [json['hash'], json['previousHash']]) {
-        if (h is String &&
-            tomSecretsConfidentialPlatformOf(h) != confidential) {
+        if (h is String && !tomSecretsConfidentialStateFits(h, confidential)) {
           throw const TomSecretsReleaseException('format', 'hash');
         }
       }

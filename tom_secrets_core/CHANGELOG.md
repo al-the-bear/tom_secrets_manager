@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.26
+
+- **[D]** Confidential VMs under Azure's paravisor (security.md, A
+  confidential VM (M2); protocol.md 6.11): the platforms `azure-snp` and
+  `azure-tdx`; `TomSecretsAzureHclReport` (the vTPM's HCL report: its
+  hardware report, runtime data and attestation key),
+  `TomSecretsTpmQuote` (a TPM 2.0 quote, RSASSA-PKCS1-v1_5) and
+  `tomSecretsCheckAzureEvidence` (the hardware report vouching for the
+  runtime data, the vTPM quote under its attestation key and its PCRs).
+  Azure states name the vTPM's PCRs (`pcr<n>`), with or without the
+  paravisor's measurement (`tomSecretsConfidentialStateFits`); release
+  statements of `azure-snp` and `azure-tdx`; the binding on Azure is the
+  quote's qualifying data, SHA-256 of the release's 64 bytes. Collateral
+  is checked as for the hardware. Tested with recorded evidence of Azure's
+  confidential VMs and fake evidence
+  (`TomSecretsFakeConfidential.azureEvidence`).
+
 ## 0.6.25
 
 - **[D]** A confidential VM's platform against AMD's and Intel's
