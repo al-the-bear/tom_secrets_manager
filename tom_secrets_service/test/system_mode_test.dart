@@ -10,11 +10,15 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 import 'package:tom_secrets_client/tom_secrets_client.dart' show currentUid;
 import 'package:tom_secrets_core/tom_secrets_core.dart'
-    show TomSecretsServiceIdentityKey, tomSecretsServiceIdentityFile;
+    show
+        TomSecretsIdentityKeyUnavailable,
+        TomSecretsServiceIdentityKey,
+        tomSecretsServiceIdentityFile;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
 void main() {
@@ -59,9 +63,8 @@ void main() {
     expect(key.keptIn, 'system');
     expect(key.changes.single.from, previous.publicKey);
     expect(
-      File(
-        '${mode().dataDirectory}/$tomSecretsServiceIdentityFile',
-      ).existsSync(),
+      File('${mode().dataDirectory}/$tomSecretsServiceIdentityFile')
+          .existsSync(),
       isFalse,
     );
     final again = await mode().takeIdentity(drop: () => drops++);
@@ -82,8 +85,42 @@ void main() {
     expect(drops, 1);
   });
 
+  test('a TPM-sealed key that does not open stops the start as an '
+      'identity error, the group dropped all the same', () async {
+    var drops = 0;
+    final failing = TomSecretsTpmIdentityStore(keys: _NoTpm());
+    File('${dir.path}/identity/4242.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '{"publicKey":"x","secret":{"store":"tpm","key":"k","hash":"tpm2-seal",'
+        '"wrapped":"","nonce":"","sealed":"","mac":""}}',
+      );
+    await expectLater(
+      mode().takeIdentity(drop: () => drops++, tpmStore: failing),
+      throwsA(
+        isA<TomSecretsSystemModeException>().having(
+          (e) => e.message,
+          'message',
+          contains('sealed to the TPM does not open'),
+        ),
+      ),
+    );
+    expect(drops, 1);
+  });
+
   test('an ordinary start is no system start', () {
     // This process is not set-group-ID.
     expect(TomSecretsSystemMode.detect(), isNull);
   });
+}
+
+/// A TPM that refuses everything.
+final class _NoTpm implements TomSecretsTpmKeys {
+  @override
+  Future<({Uint8List wrapped, String hash})> wrap(String name, Uint8List s) =>
+      throw const TomSecretsIdentityKeyUnavailable('no TPM');
+
+  @override
+  Future<Uint8List> unwrap(String name, Uint8List wrapped, String hash) =>
+      throw const TomSecretsIdentityKeyUnavailable('no TPM');
 }

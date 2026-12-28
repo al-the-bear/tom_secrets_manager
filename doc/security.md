@@ -656,7 +656,7 @@ signature.
 | Windows (default) | DPAPI in the user's scope (`CryptProtectData`): the file holds the protected blob | other users; a copied disk | the user's own programs: DPAPI is per user, not per process |
 | Linux (default) | the file, mode 0600 in a 0700 folder | other users | the user's own programs |
 | Linux, a service running as root (a Kubernetes node service's DaemonSet) | the file, mode 0600 in root's 0700 folder (the node's `dataDir`) | every other user, and every process not running as root | root on the machine, which can also pose as any pod on it |
-| Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start) | root; a user who replaces the installed service (only root can) |
+| Linux system install (`tsm install --system`) | `/var/lib/tom-secrets-manager/identity/<uid>.json`, a directory only the group `tsm-identity` reaches; the service, under `/opt/tom-secrets-manager`, is root's and set-group-ID to it. With a TPM 2.0 and tpm2-tools the file holds the secret only sealed to the TPM's storage hierarchy, else the secret itself | other users; the user's own programs: they cannot reach the directory, attach a debugger, read the service's memory or environment, or slip a library in with `LD_PRELOAD` (the kernel's secure mode for a set-group-ID start); with a TPM, a copy of the file (a backup, a snapshot, the disk) taken to another machine | root (it unseals on this machine as the service does); a user who replaces the installed service (only root can); without a TPM, a copy of the file |
 | Windows system install (`tsm install --system`) | `%ProgramData%\Tom Secrets Manager\<user SID>\service-identity.json`, in a folder that grants only the service's own account `NT SERVICE\TomSecrets-<user SID>` and SYSTEM; the service runs as a Windows service under that account. With a TPM 2.0 the file holds the secret only sealed to the TPM (a non-exportable key of that account wraps it), else the secret itself | other users; the user's own programs: they cannot read the folder (the identity key, the key store, the bootstrap), open the service's process for its memory, or replace its programs under `%ProgramFiles%`; with a TPM, a copy of the file taken to another machine | administrators on this machine (they can take the folder over, and use the account's TPM key there); SYSTEM; without a TPM, a copy of the file |
 
 On Linux the system install works like this:
@@ -673,6 +673,25 @@ On Linux the system install works like this:
 
 Its process stays not dumpable, so the user's other processes cannot read
 its memory.
+
+With a TPM 2.0 (`/dev/tpmrm0`) and tpm2-tools in `/usr/bin`, the service
+seals the key's secret to the TPM while it still holds the group
+(`status.identity.kept`: `tpm`). As on Windows, a fresh AES-256 key seals
+the secret with AES-GCM; that AES key is a sealed data object under the
+TPM's storage primary key (the same ECC P-256 template every time, so
+nothing is kept in the TPM), made and opened with `tpm2_create`,
+`tpm2_load` and `tpm2_unseal`. The tools run from `/usr/bin` with an
+empty environment, in the kernel's secure mode the group's start brings,
+and their scratch files live in the identity directory. `tsm install
+--system` gives the group the TPM device with an ACL entry and a udev rule
+(`/etc/udev/rules.d/70-tom-secrets-manager-tpm.rules`). The seal is bound
+to the TPM alone, no PCR (see "Measured key release" for why). A key in
+the file moves into the TPM at the next start; a sealed key whose TPM does
+not open it (another machine, a cleared TPM, the tools removed) stops the
+start (exit code 9) and is never replaced: an administrator removes the
+file and the server is set up again. A root-owned file beside the
+directory, `tpm-tcti`, may name another TPM interface (a software TPM in
+a test).
 
 A key the user's service had in its data directory before the install
 signs the new one, so every pin follows, and the old file is removed. The
@@ -2253,23 +2272,25 @@ them.
   Windows takes the data folder over and uses the account's TPM key on the same
   machine), or replaces the installed binary with one that hands the keys out.
   Nothing a program does on the machine stops it.
-- **A measured key release** would release the key only to the measured service
-  on a measured boot, so a changed binary or boot gets nothing. The protocol
-  names its level (`measured`, protocol.md 6.11); no service gives it yet, so no
-  setup reaches it today.
+- **A measured key release** releases the key only to the measured service
+  on a measured platform. Only an enclave narrows root, and only to the values
+  a grant gives: see "Measured key release" below. The level is `measured`
+  (protocol.md 6.11); no service gives it yet.
 
 **Per form of the identity key** (`status.identity.protection`, as `tsm
 status` and the app's server line show it):
 
 | Form | Level | A rebuilt binary as the user | Root or an administrator | Production server |
 | --- | --- | --- | --- | --- |
-| Linux system install | `system` | nothing: the identity directory is the group's | every served vault | yes |
+| Linux system install with a TPM | `tpm` | nothing: the identity directory is the group's, the key sealed to the TPM | every served vault (on this machine; a copied file opens nothing elsewhere) | yes |
+| Linux system install without a TPM | `system` | nothing: the identity directory is the group's | every served vault, also from a copied file | yes |
 | Linux, a service running as root (a node service, a sidecar, a gateway or sync controller in a pod) | `system` | nothing: the file is root's | every served vault, and on a node every pod's | yes |
 | Windows system install with a TPM | `tpm` | nothing: the folder is the service account's, the key sealed to its TPM key | every served vault (on this machine; a copied file opens nothing elsewhere) | yes |
 | Windows system install without a TPM | `system` | nothing: the folder is the service account's | every served vault, also from a copied file | yes |
 | macOS keychain item | `signature` | the system's prompt; Allow hands it the key, and nobody answers on a headless Mac | every served vault | yes, with the warning `identity_signature` while the service is ad-hoc signed |
 | Windows DPAPI in the user's scope | `user` | the key: DPAPI is per user, not per program | every served vault | no (`identity_store`); a development profile with a warning |
 | Linux, a plain file | `file` | the key: the file is the user's | every served vault | no (`identity_store`); a development profile with a warning |
+| A measured key release (an enclave; not built) | `measured` | nothing | only the values a grant gives a program, each one audited inside the enclave; never a key | — |
 
 A desktop is not a server: its primary opens only with the master password (or
 the quick unlock, protocol.md 6.4), which a rebuilt binary does not have.
@@ -2315,6 +2336,55 @@ It can hold back a version, which the head log shows (protocol.md 6.21).
 (`service/service.dart`: `_checkIdentityStore`, `adminRiskStatus`;
 `client/admin/admin_risk.dart`; `tsm/admin_risk.dart`;
 `ui/widgets/admin_risk_dialog.dart`.)
+
+### Measured key release
+
+**The question.** Root or an administrator of a server reaches its
+secrets three ways: the identity key at rest, a replaced service binary,
+and the running service's memory. A measured key release binds the
+server's keys to measurements of the platform and the service, so that a
+changed binary or boot no longer receives them. What each form of it stops
+was analysed before any was built; what follows is that analysis and the
+decision.
+
+**Whatever is built, root keeps one way.** The programs a server serves
+run under root's control: the service learns who asks from the kernel root
+commands (protocol.md 7.1), so root can pose as any granted program and
+receive every value a grant gives it. No release of keys changes that. What a release
+can change is whether root also gets the keys (and so the vaults whole,
+offline, and the values no grant gives), and whether every value it takes
+is recorded where it cannot erase the record.
+
+| Form | What it stops | What it does not stop | Decision |
+| --- | --- | --- | --- |
+| M1a: the identity key sealed to the TPM alone | a copy of the identity file (a backup, a snapshot, a disk) used on another machine | root on this machine: it unseals as the service does, or reads the memory | **Built**: the Linux system install (`tpm`), as the Windows system install |
+| M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
+| M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
+| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended, not built yet**: the releasing party checks the report (SEV-SNP signed by the VCEK of AMD's chain, TDX a DCAP quote of Intel's chain), live checks on a cloud account |
+| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended, not built yet**: the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
+
+**Who releases the key.**
+
+- **The cloud's KMS** (M3): its key policy names the enclave image's
+  measurements; nothing of the product holds the key outside the enclave.
+- **An approver over the approval link** (M2): it checks the report
+  against the expected measurements its approvers wrote into the server's
+  key file, then sends the slot key sealed to the report's key.
+- **The tsm server** (M2, for a realm on it): the same check, against the
+  expected measurements a client admin set.
+
+**Updates.** A new service version has new measurements. Its release
+statement (protocol.md 6.31), signed by the release key, carries them, so
+the releasing party takes the new version without a person; an unknown
+version gets no key and says so.
+
+**For the user.** The protection level `measured` is given only by M3. M1a
+gives `tpm` and leaves the admin-breach warning as it is, since root still
+reads every served vault on the machine. The setup assistant offers M2 and
+M3 where the platform has them, once they are built.
+
+(`service/linux_tpm.dart`, `service/tpm_store.dart`,
+`service/system_mode.dart`, `tsm/system_install.dart`.)
 
 ### Signed objects
 

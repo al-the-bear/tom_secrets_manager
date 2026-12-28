@@ -779,7 +779,7 @@ scenarios:
         release key in the pipeline; approving ahead needs the new hash before
         the deploy.
     risk:
-      protection: [system]
+      protection: [system, tpm]
       rebuiltAsUser: >-
         Nothing on production: each member keeps its identity key behind the
         system install or as a root service in its container.

@@ -778,7 +778,7 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
   | --- | --- |
   | `measured` | released only to the measured service |
   | `system` | behind the Linux or Windows system install (or a root service's file) |
-  | `tpm` | sealed to the TPM by the Windows system install |
+  | `tpm` | sealed to the TPM by the Linux or Windows system install |
   | `signature` | the macOS keychain item that trusts the service's code signature |
   | `user` | Windows DPAPI in the user's scope: any program of the user unseals it |
   | `file` | a plain file any program of the user reads |
@@ -905,7 +905,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.122.0",
+    "service": "0.123.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1267,7 +1267,7 @@ as far as it can:
 | macOS | a login-keychain item that trusts the service's code signature alone | other users; other programs of yours, which get the system's prompt | a program you allow at that prompt |
 | Windows | in `service-identity.json`, protected with DPAPI for your account | other users; a copied disk | other programs of yours |
 | Linux | in `service-identity.json` (0600) | other users | other programs of yours |
-| Linux, system install | `/var/lib/tom-secrets-manager/identity/<uid>.json`, reached only by the installed service | other users; other programs of yours | root |
+| Linux, system install | `/var/lib/tom-secrets-manager/identity/<uid>.json`, reached only by the installed service; with a TPM 2.0 and tpm2-tools sealed to it, so a copy opens nowhere else | other users; other programs of yours; with a TPM, a copy taken to another machine | root |
 | Windows, system install | `%ProgramData%\Tom Secrets Manager\<your SID>\service-identity.json`, in a folder only the service's own account and SYSTEM reach; with a TPM 2.0 sealed to it, so a copy opens nowhere else | other users; other programs of yours; with a TPM, a copy taken to another machine | administrators on this machine |
 
 `tsm status --json` names where it is (`identity.kept`: `keychain`,
@@ -1303,6 +1303,19 @@ keys. A user starts it as before (`tsm start --unlock`):
 The kernel then keeps the user's other programs out of its memory and
 ignores `LD_PRELOAD`. A key the user's service had before the install signs
 the new one, so the app and `tsm` follow without a question.
+
+**With a TPM.** Where the machine has a TPM 2.0 (`/dev/tpmrm0`) and
+tpm2-tools (`sudo apt install tpm2-tools`), the service seals each user's
+key to the TPM (`identity.kept` `tpm`, protection `tpm`): a backup,
+snapshot or disk copy of the identity directory opens nothing on another
+machine. The install gives the group the TPM device (an ACL entry, kept
+by the udev rule `/etc/udev/rules.d/70-tom-secrets-manager-tpm.rules`). A
+key in the file moves into the TPM at its next start. A sealed key stays
+with its TPM: after the TPM is cleared, the motherboard replaced or
+tpm2-tools removed, the service stops at its start (exit code 9) and never
+makes a new key; an administrator removes the key file and the server is
+set up again (`tsm pair --server`). Root on the machine still unseals it;
+the security model says why no seal stops that (Measured key release).
 
 What changes for the users:
 

@@ -27,6 +27,7 @@
 /// variables the caller could set.
 library;
 
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
@@ -35,7 +36,9 @@ import 'package:tom_secrets_client/admin.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 import 'file_secret_store.dart';
+import 'linux_tpm.dart';
 import 'peer_identity.dart' show tomSecretsOwnUid;
+import 'tpm_store.dart';
 
 /// The ids of this process.
 typedef TomSecretsProcessIds = ({
@@ -132,6 +135,7 @@ final class TomSecretsSystemMode {
   /// group cannot be dropped.
   Future<TomSecretsServiceIdentityKey> takeIdentity({
     void Function()? drop,
+    TomSecretsIdentitySecretStore? tpmStore,
   }) async {
     TomSecretsServiceIdentityKey key;
     try {
@@ -139,17 +143,56 @@ final class TomSecretsSystemMode {
         identityFile,
         kept: 'system',
         previous: File('$dataDirectory/$tomSecretsServiceIdentityFile'),
+        // Sealed to the TPM where one and tpm2-tools are here (kept
+        // `tpm`); a key sealed before is opened only through it.
+        secretStore: tpmStore ?? _platformTpmStore(),
       );
     } on FileSystemException catch (e) {
-      (drop ?? tomSecretsDropGroup)();
       throw TomSecretsSystemModeException(
         'the identity key in $identityDirectory cannot be read or made '
         '(${e.message}); is the system install complete (tsm install '
         '--system)?',
       );
+    } on TomSecretsIdentityKeyUnavailable catch (e) {
+      // Sealed to a TPM that does not open it (another machine's, a
+      // cleared one, the tools gone): never replaced by a new key.
+      throw TomSecretsSystemModeException(
+        'the identity key sealed to the TPM does not open (${e.message}); '
+        'on another machine or after the TPM was cleared, an administrator '
+        'removes ${identityFile.path} and the server is set up again',
+      );
+    } finally {
+      // The group goes on every outcome, before anything else runs.
+      (drop ?? tomSecretsDropGroup)();
     }
-    (drop ?? tomSecretsDropGroup)();
     return key;
+  }
+}
+
+extension on TomSecretsSystemMode {
+  /// This machine's TPM for the identity keys (security.md, Where the
+  /// identity key is kept), or null: no TPM device, no tpm2-tools, or a key
+  /// file that is no TPM's (`TomSecretsLinuxTpmKeys.available`). A key
+  /// already sealed to the TPM gets the store whatever the tools say, so
+  /// it fails loudly rather than being read as a plain file.
+  TomSecretsIdentitySecretStore? _platformTpmStore() {
+    final keys = TomSecretsLinuxTpmKeys(identityDirectory: identityDirectory);
+    if (keys.available || _sealedToTpm(identityFile)) {
+      return TomSecretsTpmIdentityStore(keys: keys);
+    }
+    return null;
+  }
+}
+
+/// Whether the identity file [file] holds a secret sealed to the TPM.
+bool _sealedToTpm(File file) {
+  try {
+    final json = jsonDecode(file.readAsStringSync());
+    return json is Map &&
+        json['secret'] is Map &&
+        json['secret']['store'] == 'tpm';
+  } on Object {
+    return false;
   }
 }
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.123.0
+
+- **The Linux system install seals the identity key to the TPM**
+  (security.md, Where the identity key is kept; Measured key release):
+  with a TPM 2.0 and tpm2-tools the secret is sealed to the TPM's storage
+  hierarchy (`identity.kept` `tpm`, protection `tpm`), as the Windows
+  system install does; a key in the file moves in at the next start; a
+  sealed key that its TPM does not open stops the start (exit code 9) and
+  is never replaced. The group is dropped on every outcome of taking the
+  key.
+
 ## 0.122.0
 
 - **What root on a server reads (protocol.md 6.11):** a production server

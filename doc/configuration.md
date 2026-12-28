@@ -63,7 +63,7 @@ way.
 | `device-settings.kdbx` | the device settings and trust material, the highest version seen of each vault and the grant revocations seen (KDBX) | the service |
 | `device-settings.kdbx.key` | the container's key in key-file mode (mode 0600) | the service |
 | `device-settings.kdbx.lock` | held while the container is written, so the app's own service and a service of its own never write it at once | the service |
-| `service-identity.json` | the service's identity key (mode 0600): the public key, when it was made, the statements of the keys it replaced, and where the secret key is (`secret`: the macOS keychain item, the DPAPI blob on Windows) or the secret key itself (`secretKey`, on Linux, or where no store took it) | the service, at its first start; the First run and `tsm pair` when the machine is set up by pairing (with the secret key in it, which the service moves into its store at its next start) |
+| `service-identity.json` | the service's identity key (mode 0600): the public key, when it was made, the statements of the keys it replaced, and where the secret key is (`secret`: the macOS keychain item, the DPAPI blob on Windows, the TPM seal of a system install) or the secret key itself (`secretKey`, on Linux, or where no store took it) | the service, at its first start; the First run and `tsm pair` when the machine is set up by pairing (with the secret key in it, which the service moves into its store at its next start) |
 | `admin-risk.json` | a server's acknowledgement of the admin-breach warning given on the machine itself (`{acknowledged, by, at, level, vaults[], warning?}`, protocol.md 6.11): what `status.adminRisk` compares with the vaults served and the protection level, audited at every unlock | `tsm pair --server`, `tsm server switch`, `tsm server acknowledge-risk` |
 | `cache/` | the offline cache, while `offlineCache` is on: `<owner>/<repository>/<path>` and `<path>.tsm-cache.json` beside each file (locator, head, blob id, fetch time) | the service |
 | `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line (an entry of the shipped chain, or a record kept local), kept 90 days and, on a device with approvers, until an approver acknowledged every entry in it (protocol.md 7.7) | the service |
@@ -649,7 +649,9 @@ Linux machine. It writes:
 | --- | --- | --- |
 | `/opt/tom-secrets-manager/bin/` | the service, `tsm` and the browser host | root's; the service `root:tsm-identity`, mode 2755 (set-group-ID) |
 | `/opt/tom-secrets-manager/lib/` | the native libraries | root's |
-| `/var/lib/tom-secrets-manager/identity/` | each user's identity key, `<uid>.json` | `root:tsm-identity`, mode 2770: no user reaches it; its parent `/var/lib/tom-secrets-manager` root's, 755 |
+| `/var/lib/tom-secrets-manager/identity/` | each user's identity key, `<uid>.json` (with a TPM 2.0 and tpm2-tools the secret sealed to the TPM, `secret.store` `tpm`, else in it) | `root:tsm-identity`, mode 2770: no user reaches it; its parent `/var/lib/tom-secrets-manager` root's, 755 |
+| `/var/lib/tom-secrets-manager/tpm-tcti` | optional: the TPM interface tpm2-tools use (a TCTI, e.g. `swtpm:host=127.0.0.1,port=2321` for a software TPM in a test); without it `device:/dev/tpmrm0`; ignored when others may write it | root's, 644 |
+| `/etc/udev/rules.d/70-tom-secrets-manager-tpm.rules` | gives the group `tsm-identity` the TPM device `/dev/tpmrm0` (an ACL entry) at every boot | root's; written by `tsm install --system`, removed by `tsm uninstall --system` |
 | `/etc/tom-secrets-manager/system.json` | the record: `version`, `prefix`, `group`, `identityDirectory`, `installed` | root's, 0644; a record root does not own, or that others may write, is ignored |
 | `/usr/local/bin/tsm` | a link to the installed `tsm` | made only where no other file is |
 

@@ -51,7 +51,7 @@ import 'package:tom_secrets_core/tom_secrets_core.dart'
         tomSecretsIdentityHelperAnswer;
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   // First, before the admin key or anything secret is in memory: no core
   // dumps, not dumpable, the Windows process DACL (status.hardening).
   final hardening = {...tomSecretsHardenProcess()};
@@ -67,9 +67,16 @@ Future<void> main() async {
   // is dropped for good, before the handover or the environment is read.
   TomSecretsSystemMode? system;
   TomSecretsServiceIdentityKey? systemKey;
+  // Started as an identity helper (tsm, the app), it never uses the key:
+  // the group goes at once, nothing read or unsealed from the TPM.
+  final helperOnly = arguments.contains(tomSecretsIdentityHelperArgument);
   try {
     system = TomSecretsSystemMode.detect();
-    systemKey = await system?.takeIdentity();
+    if (helperOnly) {
+      if (system != null) tomSecretsDropGroup();
+    } else {
+      systemKey = await system?.takeIdentity();
+    }
   } on TomSecretsSystemModeException catch (e) {
     await answer({
       'status': 'error',
@@ -123,7 +130,12 @@ Future<void> main() async {
     // the two primitives, one JSON line in and one out, until the input
     // ends. No secret of a vault passes it.
     final first = jsonDecode(line);
-    if (first is Map && first[tomSecretsIdentityHelperHandover] != null) {
+    final isHelper =
+        first is Map && first[tomSecretsIdentityHelperHandover] != null;
+    // Started as a helper, it runs nothing else (a system install holds no
+    // key then).
+    if (helperOnly && !isHelper) throw const _Refused('not a helper handover');
+    if (isHelper) {
       while (await lines.moveNext()) {
         Object? request;
         try {
