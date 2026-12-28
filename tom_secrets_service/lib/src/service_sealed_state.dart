@@ -108,10 +108,10 @@ extension TomSecretsServiceSealedState on TomSecretsService {
       endpoint: endpoint,
       now: now,
     );
-    await TomSecretsStateStore.parse(
-      '${cfg['store']}',
-      environment: _cloudEnvironment,
-    ).write(sealed);
+    final store = '${cfg['store']}';
+    await (config.stateStoreFor?.call(store) ??
+            TomSecretsStateStore.parse(store, environment: _cloudEnvironment))
+        .write(sealed);
     _sealedDigest = digest;
     _sealedReport = {
       'sealedAt': now.toUtc().toIso8601String(),

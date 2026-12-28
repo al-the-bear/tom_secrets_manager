@@ -750,6 +750,27 @@ further manager app to admit, written into `apps`; `--no-login`, no start
 at login; and `--plan`, which lists the steps and changes nothing (also
 for `tsm uninstall`).
 
+## A Nitro enclave's parent instance
+
+The service executable started with `--enclave-parent <file>` runs the
+parent of a server whose keys live in a Nitro enclave (security.md,
+Measured key release); the file is JSON:
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `channel` | where it listens for the enclave: `vsock:<cid>:<port>` (the port, any CID) or `unix:<path>` | `vsock:3:5005` |
+| `runtimeDirectory` | the client endpoint's runtime directory | the user's |
+| `dataDirectory` | where the state was sealed from; the enclave restores it at that path | required |
+| `sealedState` | the sealed state's store (`file:`, `s3://`, `ssm:`, `k8s-secret:`), read at the start and written when the enclave seals again | required |
+| `kms` | `{region, endpoint?}` of the KMS key the state is sealed under | required |
+| `inbound` | `[{listen: "<address>:<port>", port}]`: connections the parent takes and forwards to the enclave's own `port` (the approval link) | none |
+
+The parent answers the enclave's start with the sealed state, the KMS
+key's region and its own programs' paths (the helpers, the browser host,
+the passkey plugin), gives it the instance's AWS credentials (the
+environment's, else the instance role's), makes its outgoing connections
+and writes what it seals again into `sealedState`. It holds no key.
+
 ## Environment variables
 
 ### Read by the product
@@ -792,6 +813,8 @@ for `tsm uninstall`).
 | `TSM_GATEWAY_TRUST` | the service | **[D]** with `TSM_GATEWAY_LISTEN`, required: a JSON file `{rules, clusters?}`, the platform identities the gateway takes in the enrollment rules' form (protocol.md 6.27), `clusters` a Kubernetes issuer's cluster name in subjects | — |
 | `TSM_GATEWAY_CERT`, `TSM_GATEWAY_KEY` | the service | **[D]** the gateway's TLS certificate chain and private key (PEM files, both or neither), which several members behind one load balancer share | a self-signed certificate made at each start |
 | `TSM_METRICS_LISTEN` | the service | **[D]** the operations listener (protocol.md 6.32): `host:port` (a bare port: loopback) where it serves `/health`, `/ready`, `/v1/version` and `/metrics` (Prometheus text) over plain HTTP, open through a drain; an in-app service never listens | — (no listener) |
+| `TSM_ENCLAVE_CHANNEL` | the service's `--enclave` mode | **[D]** where an enclave reaches its parent instance: `vsock:<cid>:<port>` (the parent is CID 3) or `unix:<path>`, the stand-in for vsock (security.md, Measured key release) | `vsock:3:5005` |
+| `TSM_ENCLAVE_SCRATCH` | the service's `--enclave` mode | **[D]** a folder of the enclave's own for its handover sockets (the connections it makes through the parent) | `<temp>/tsm-enclave` |
 | `TSM_GATEWAY`, `TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` | `tom_secrets_provider`'s `TomSecretsGatewayClient.fromEnvironment`, the Go serverless module's `GatewayClientFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `GatewayClient.fromEnvironment`, `tsm_serverless.GatewayClient.from_environment`, Java's `GatewayClient.fromEnvironment`, `tsm-lambda-extension` | **[D]** a function's gateway (`https://…`), its group, and the group's approver public keys (a JSON array of `{ed25519, mlDsa65}` or `{device, approverKey}`, as `tsm groups bundle` prints them); no secret | — |
 | `TSM_GATEWAY_PROOF`, `TSM_GATEWAY_AWS_REGION`, `TSM_GATEWAY_TOKEN_PATH` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go serverless module's `ProofFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `proofFromEnvironment`, `tsm_serverless.proof_from_environment`, Java's `Identity.proofFromEnvironment` | **[D]** the proof a function makes (`aws-sts`, `gcp`, `azure`, `kubernetes`), the STS region it signs for, the Kubernetes projected token's file | guessed from the environment (below); `us-east-1`; `/var/run/secrets/tokens/tsm` |
 | `AWS_LAMBDA_FUNCTION_NAME`, `AWS_ROLE_ARN` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go, Node.js, Python and Java serverless packages | **[D]** without `TSM_GATEWAY_PROOF`: a Lambda function, or a role to assume by web identity (EKS), makes an `aws-sts` proof (so do `AWS_ACCESS_KEY_ID`; else the Kubernetes token's file, else `gcp`) | — |
@@ -856,6 +879,7 @@ those.
 | Variable | Read by | Meaning |
 | --- | --- | --- |
 | `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
+| `TSM_VSOCK` | the service's `test/enclave_test.dart` | `1`: the enclave channel is also tested over real vsock (Linux with `vsock_loopback`, the loopback CID 1); unset: that test is skipped |
 | `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
 | `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`ci.sh :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
 | `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh`, `tool/publish_node_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |

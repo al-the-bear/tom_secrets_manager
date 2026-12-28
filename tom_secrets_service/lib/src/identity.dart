@@ -264,6 +264,8 @@ final class TomSecretsIdentity {
       args: [for (final a in args) '$a'],
       cwd: cwd,
       uid: json['uid'] ?? 0,
+      pid: json['pid'] as int?,
+      complete: json['complete'] != false,
       exeHash: json['exeHash'] as String?,
       interpreter: json['interpreter'] as String?,
       script: json['script'] as String?,
@@ -279,6 +281,7 @@ final class TomSecretsIdentity {
         final Map p => TomSecretsPodIdentity.fromJson(p.cast()),
         _ => null,
       },
+      gateway: json['gateway'] as String?,
     );
   }
 

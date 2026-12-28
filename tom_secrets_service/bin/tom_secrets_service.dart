@@ -56,6 +56,20 @@ Future<void> main(List<String> arguments) async {
   // dumps, not dumpable, the Windows process DACL (status.hardening).
   final hardening = {...tomSecretsHardenProcess()};
 
+  // A Nitro enclave and its parent instance (security.md, Measured key
+  // release): the modes run on their own, without a handover.
+  if (arguments.contains(tomSecretsEnclaveArgument)) {
+    exit(await tomSecretsRunEnclaveMode(hardening));
+  }
+  final parentAt = arguments.indexOf(tomSecretsEnclaveParentArgument);
+  if (parentAt >= 0) {
+    if (parentAt + 1 >= arguments.length) {
+      stderr.writeln('$tomSecretsEnclaveParentArgument <config.json>');
+      exit(2);
+    }
+    exit(await tomSecretsRunEnclaveParentMode(arguments[parentAt + 1]));
+  }
+
   Future<Never> answer(Map<String, Object?> status, int code) async {
     stdout.writeln(jsonEncode(status));
     await stdout.flush();

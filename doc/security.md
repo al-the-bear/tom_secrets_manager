@@ -2361,18 +2361,43 @@ value it takes is recorded where it cannot erase the record.
 | M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
 | M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
 | M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended, not built yet**: the releasing party checks the report (SEV-SNP signed by the VCEK of AMD's chain, TDX a DCAP quote of Intel's chain), live checks on a cloud account |
-| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; its checks are built, the enclave not yet**: the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
+| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; the split is built, its image and level not yet**: the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
 
-**Checking an enclave (M3).** What the release rests on is built and
-tested: an attestation document is checked against the pinned AWS Nitro
-root, its certificate chain and validity, its ES384 signature, its age,
-its nonce and the PCRs a key policy names, and a debug-mode enclave is
-refused; what KMS releases to an attested enclave (a CMS EnvelopedData to
-the enclave's RSA key) is opened inside it; the key policy's condition is
-written from the expected PCRs. Recorded documents of real enclaves
-verify, and a changed byte, another root, another PCR or another key gets
-nothing. The enclave image, its channel to the parent and the level
-`measured` are not built yet.
+**The enclave and its parent (M3).** What the release rests on is built
+and tested: an attestation document is checked against the pinned AWS
+Nitro root, its certificate chain and validity, its ES384 signature, its
+age, its nonce and the PCRs a key policy names, and a debug-mode enclave is
+refused; the key policy's condition is written from the expected PCRs.
+Recorded documents of real enclaves verify, and a changed byte, another
+root, another PCR or another key gets nothing.
+
+The server runs split in two (the service executable's `--enclave` and
+`--enclave-parent` modes):
+
+- **The enclave** holds the identity key, the slot key, the key file, the
+  served vaults, the grants and the audit chain, and runs no endpoint. At
+  its start it makes an RSA-2048 key pair, has the Nitro Secure Module
+  attest it with a fresh nonce, and asks KMS to `Decrypt` the sealed
+  state's data key for that recipient (protocol.md 6.31, 6.11). KMS answers
+  it wrapped to the enclave's key pair; an answer in the clear is refused.
+  It restores the state in its own memory, unlocks in server mode, decides
+  every request, records the audit, and seals its state again after each
+  change.
+- **The parent** runs the client endpoint, measures each client as the
+  service does (protocol.md 7.1), forwards the connection with that
+  identity and re-checks the connection's binding whenever the enclave
+  asks, before each request. It makes the enclave's outgoing connections
+  (KMS, GitHub, a relay) as opaque bytes, TLS ending inside the enclave,
+  forwards the approval link's inbound connections and writes the sealed
+  state into its store. It never holds a key.
+- **The channel** is vsock (through FFI) with one framed stream per
+  connection or request; a Unix socket stands in for it in tests.
+
+Tested against a fake Nitro Secure Module and a fake KMS whose key policy
+names the image's PCRs: the expected image gets the state, another image
+nothing, and a client of the parent is served, refused and audited inside.
+The enclave image, its PCRs in a release, the KMS policy tooling and the
+level `measured` are not built yet.
 
 **Who releases the key.**
 
@@ -2396,7 +2421,8 @@ M3 where the platform has them, once they are built.
 
 (`service/linux_tpm.dart`, `service/tpm_store.dart`,
 `service/system_mode.dart`, `tsm/system_install.dart`,
-`core/nitro_attestation.dart`.)
+`core/nitro_attestation.dart`, `service/enclave.dart`,
+`service/nitro_kek.dart`, `service/vsock.dart`.)
 
 ### Signed objects
 

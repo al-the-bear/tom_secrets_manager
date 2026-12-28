@@ -29,10 +29,15 @@ export 'src/image_signatures.dart';
 export 'src/state_versions.dart';
 export 'src/key_expiry.dart';
 export 'src/csi_provider.dart';
+export 'src/enclave.dart';
+export 'src/enclave_channel.dart';
+export 'src/enclave_modes.dart';
 export 'src/gateway.dart';
 export 'src/kubernetes.dart';
 export 'src/operations.dart';
 export 'src/link_client.dart';
+export 'src/nitro_kek.dart';
+export 'src/nitro_nsm.dart';
 export 'src/link_keepalive.dart';
 export 'src/link_server.dart';
 export 'src/lock_policy.dart';
@@ -59,6 +64,7 @@ export 'src/token_check.dart';
 export 'src/tsm_opener.dart';
 export 'src/tpm_store.dart';
 export 'src/vault_set.dart';
+export 'src/vsock.dart';
 
 // The device settings and lock types the service's API hands out; they live
 // in tom_secrets_core, which alone reaches KDBX (DP-29).

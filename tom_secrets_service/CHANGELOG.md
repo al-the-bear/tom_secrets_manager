@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.124.0
+
+- **A server split into a Nitro enclave and its parent instance**
+  (security.md, Measured key release; protocol.md 6.11): the executable's
+  `--enclave` mode holds the identity key, the slot key, the key file, the
+  vaults, the grants and the audit chain and runs no endpoint; it takes its
+  sealed state (protocol.md 6.31) through KMS's attested release
+  (`TomSecretsNitroRecipientKek`: an RSA-2048 key pair attested by the
+  Nitro Secure Module, `/dev/nsm` through FFI; KMS's answer opened inside,
+  one in the clear refused), restores it in its own memory, unlocks in
+  server mode and serves the clients its parent forwards, sealing its state
+  again through the parent. `--enclave-parent <file>` runs the client
+  endpoint, measures each client and forwards it with its identity,
+  answers the enclave's binding re-checks before each request, makes the
+  enclave's outgoing connections as opaque bytes (TLS ends in the enclave)
+  and forwards inbound ones. The channel is vsock through FFI
+  (`TomSecretsVsock`, the socket handed to dart:io as `SCM_RIGHTS`) or a
+  Unix socket as its stand-in, with framed streams
+  (`TomSecretsEnclaveMux`).
+- `TomSecretsServiceConfig.enclave` (no runtime directory, no endpoint)
+  and `stateStoreFor` (where the sealed state is written);
+  `TomSecretsService.attachEnclaveClient`; an identity read from JSON keeps
+  its `pid`, `complete` and `gateway`.
+
 ## 0.123.0
 
 - **The Linux system install seals the identity key to the TPM**

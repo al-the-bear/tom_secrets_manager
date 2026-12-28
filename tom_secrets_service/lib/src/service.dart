@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.123.0';
+const String tomSecretsServiceVersion = '0.124.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -207,6 +207,8 @@ final class TomSecretsServiceConfig {
     String? knownHostsFile,
     this.realmEngine = false,
     this.realmStartedAt,
+    this.enclave = false,
+    this.stateStoreFor,
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
@@ -214,6 +216,18 @@ final class TomSecretsServiceConfig {
        localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
        log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel);
+
+  /// **[D]** Whether this service runs inside a Nitro enclave (security.md,
+  /// Measured key release): it holds no runtime directory and binds no
+  /// endpoint; the parent instance runs the client endpoint and forwards
+  /// each client with its measured identity
+  /// ([TomSecretsService.attachEnclaveClient]).
+  final bool enclave;
+
+  /// **[D]** Where the sealed state is written, by its locator (protocol.md
+  /// 6.31); default [TomSecretsStateStore.parse]. An enclave writes it
+  /// through its parent instance.
+  final TomSecretsStateStore Function(String locator)? stateStoreFor;
 
   /// **[D]** Whether this service is a further realm's engine (protocol.md
   /// 6.15): run inside the default realm's service, which owns the
@@ -846,7 +860,7 @@ final class TomSecretsService
     final runtime = config.runtime;
     // A further realm's engine runs inside the default realm's service,
     // which holds the runtime directory (protocol.md 6.15).
-    if (!config.realmEngine) {
+    if (!config.realmEngine && !config.enclave) {
       await runtime.prepare();
       if (config.inApp) {
         await runtime.acquireInApp();
@@ -886,7 +900,7 @@ final class TomSecretsService
       // The further realms (protocol.md 6.15): an engine each, before the
       // endpoints open, so a client finds every realm there.
       if (!config.realmEngine) await service._launchRealmEngines();
-      if (!config.inApp && !config.realmEngine) {
+      if (!config.inApp && !config.realmEngine && !config.enclave) {
         await runtime.removeStaleEndpoints();
         await service._bind();
         await service._startRemoteAdmin();
@@ -910,6 +924,8 @@ final class TomSecretsService
       'platform': Platform.operatingSystem,
       'transport': config.realmEngine
           ? 'realm'
+          : config.enclave
+          ? 'enclave'
           : config.inApp
           ? 'in-app'
           : runtime.transport.name,
@@ -2876,6 +2892,19 @@ final class TomSecretsService
     );
   }
 
+  /// **[D]** Serves a client the parent instance of this enclave measured
+  /// as [identity] over [channel] (security.md, Measured key release): a
+  /// client session as the endpoint's, its grants, approvals, limits and
+  /// audit decided here; [binding] re-checks, before every request, that the
+  /// parent's connection is still the measured program's (protocol.md 7.1).
+  void attachEnclaveClient(
+    TomSecretsByteChannel channel,
+    TomSecretsIdentity identity, {
+    TomSecretsPeerBinding? binding,
+  }) {
+    _ClientSession.internal(this, channel, identity, binding: binding);
+  }
+
   /// One client-endpoint [request] (with `id` 1) over a client session
   /// inside the service for [identity], greeted as [clientName]: the
   /// client endpoint's answer (`value`, `values` or `error`), so the
@@ -2980,7 +3009,7 @@ final class TomSecretsService
   /// lock, or an in-app service's lock.
   Future<void> _releaseRuntime() async {
     final runtime = config.runtime;
-    if (config.realmEngine) return;
+    if (config.realmEngine || config.enclave) return;
     if (config.inApp) {
       await runtime.releaseInApp();
       return;
@@ -12014,12 +12043,13 @@ final class _ClientSession {
   _ClientSession.internal(
     TomSecretsService service,
     TomSecretsByteChannel channel,
-    TomSecretsIdentity identity,
-  ) : this._over(
-        service,
-        channel,
-        () async => TomSecretsPeerMeasured(identity),
-      );
+    TomSecretsIdentity identity, {
+    TomSecretsPeerBinding? binding,
+  }) : this._over(
+         service,
+         channel,
+         () async => TomSecretsPeerMeasured(identity, binding: binding),
+       );
 
   /// **[D]** A session in the realm [service] (a further realm's engine,
   /// or the default realm's service for its part of a request naming

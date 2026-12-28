@@ -759,6 +759,31 @@ warnings too (`core_dumps`, `attach`). A desktop is not held to any of it.
 The warnings go into the server's audit at every unlock, which is how
 its approvers see them.
 
+### In a Nitro enclave
+
+On an AWS instance with Nitro Enclaves, a server group member can run with
+its keys and vaults inside an enclave, where root on the instance does not
+reach them (security.md, Measured key release). The service executable
+runs in two modes:
+
+- **`--enclave`**, inside the enclave: it connects to its parent
+  (`TSM_ENCLAVE_CHANNEL`, default `vsock:3:5005`), takes its sealed state
+  through KMS's attested release (the Nitro Secure Module attests a key
+  pair made for it; KMS answers the data key to that key pair only when
+  the key policy names the enclave's PCRs), restores it in its own memory,
+  unlocks in server mode and serves what its parent forwards. Every
+  connection it makes goes through the parent, TLS ending inside it.
+- **`--enclave-parent <file>`**, on the instance: the client endpoint,
+  each client measured and forwarded with its identity, the enclave's
+  outgoing connections, the approval link's inbound ones, and the sealed
+  state's store ([the
+  file](../../doc/configuration.md#a-nitro-enclaves-parent-instance)).
+
+The member is set up as any group member, its group allowing sealed
+state; `tsm state seal` seals it under the KMS key, whose policy then
+allows `Decrypt` only with the enclave's attestation. Building the enclave
+image and writing the key policy are not offered yet.
+
 ### What root on a server reads
 
 The grants are enforced by the service; the keys protect the secrets. A

@@ -451,6 +451,10 @@ final class Demo {
     Map<String, int> stateVersions = tomSecretsKnownStateVersions,
     List<TomSecretsStateMigration>? stateMigrations,
     Map<String, Object?>? versions,
+    // Inside a Nitro enclave (security.md, Measured key release): no
+    // endpoint; the sealed state written through the parent.
+    bool enclave = false,
+    TomSecretsStateStore Function(String locator)? stateStoreFor,
   }) async {
     final measurer =
         peerMeasurer ??
@@ -525,6 +529,8 @@ final class Demo {
         gateway: gateway,
         metricsListen: metricsListen,
         podMeasurer: podMeasurer,
+        enclave: enclave,
+        stateStoreFor: stateStoreFor,
       ),
     );
     addTearDown(service.stop);
