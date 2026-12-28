@@ -1746,12 +1746,15 @@ opens or holds the primary, and unlocks without a master password:
 - its device settings container (the trust material with the approvers it
   recorded at pairing, and its slot key) opens under a key derived from
   its identity key, so it lies behind the identity key's boundary: the
-  macOS keychain item that trusts the service alone, DPAPI or the TPM on
-  Windows, the Linux system install's directory. An identity key in a
-  plain file (Linux without the system install) refuses server mode, since
-  any process of the user could read it; a service running as root (a
-  Kubernetes node service) keeps it in a 0600 file of root's, since root
-  on the machine reads whatever the service holds anyway;
+  macOS keychain item that trusts the service alone, the TPM or the
+  service account of the Windows system install, the Linux system
+  install's directory. On the `production` profile an identity key that
+  only the user's account protects (a plain file, Linux without the system
+  install; Windows DPAPI in the user's scope) refuses server mode, since
+  any process of the user could read or unseal it (a development profile
+  runs with a warning); a service running as root (a Kubernetes node
+  service) keeps it in a 0600 file of root's, since root on the machine
+  reads whatever the service holds anyway;
 - the slot key is not copied into the keychain;
 - the key file is taken only as above; a refused or missing one leaves the
   server serving what it took last;

@@ -436,9 +436,13 @@ unit, and says what the TPM seal binds.
   until `tsm unlock` runs again.
 - Its device settings open under a key derived from the service's
   identity key, so they are as safe as that key: behind the macOS
-  keychain item that trusts the service alone, DPAPI or the TPM on
-  Windows, the Linux system install's directory. On Linux without the
-  system install the service refuses to unlock as a server.
+  keychain item that trusts the service alone, the TPM or the service
+  account of the Windows system install, the Linux system install's
+  directory. On the `production` profile a server whose identity key only
+  its user's account protects refuses to unlock (Linux without the system
+  install, Windows without `tsm install --system --user <name>`); every
+  server setup shows what root or an administrator of the machine reads
+  and asks for it to be acknowledged.
 - On the `production` profile it refuses to unlock, and stops, while core
   dumps are on or another process of the user could attach to it; it
   names the fix (`LimitCORE=0`, `kernel.yama.ptrace_scope=2`). It locks
