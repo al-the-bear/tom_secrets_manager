@@ -48,7 +48,7 @@ import 'package:tom_core_secrets_providers/aws.dart'
 import 'package:tom_secrets_core/tom_secrets_core.dart'
     show tomSecretsNitroAttestationPcrState;
 import 'package:tom_secrets_client/admin.dart'
-    show TomSecretsByteChannel, TomSecretsRuntime;
+    show TomSecretsByteChannel, TomSecretsRuntime, TomSecretsTransport;
 import 'package:tom_secrets_client/tom_secrets_client.dart'
     show tomSecretsJsonFrame;
 
@@ -472,6 +472,14 @@ final class TomSecretsEnclave {
           identity,
           binding: _ParentBinding(stream),
         );
+      case 'status':
+        // The parent's status socket (`tsm status` on the parent instance):
+        // a status without names, keys or links (protocol.md 6.11).
+        try {
+          stream.control(service.enclaveParentStatusReport());
+        } on Object catch (e) {
+          stream.control({'error': e.runtimeType.toString()});
+        }
       case 'inbound':
         final port = stream.header['port'];
         if (port is! int) {
@@ -594,6 +602,9 @@ final class TomSecretsEnclaveParent {
 
   late final TomSecretsEnclaveListener _listener;
   late final ServerSocket _clients;
+  ServerSocket? _status;
+  final DateTime _started = DateTime.now().toUtc();
+  DateTime? _enclaveSince;
   final List<ServerSocket> _inbound = [];
   TomSecretsEnclaveMux? _enclave;
   final Completer<void> _connected = Completer();
@@ -637,6 +648,21 @@ final class TomSecretsEnclaveParent {
     );
     await Process.run('chmod', ['600', path]);
     parent._clients.listen(parent._client);
+    // The enclave's status for `tsm status` (it has no admin endpoint):
+    // the user's alone, as the client endpoint is.
+    if (runtime.transport == TomSecretsTransport.unix) {
+      final status = runtime.enclaveStatusSocket;
+      if (FileSystemEntity.typeSync(status, followLinks: false) !=
+          FileSystemEntityType.notFound) {
+        File(status).deleteSync();
+      }
+      parent._status = await ServerSocket.bind(
+        InternetAddress(status, type: InternetAddressType.unix),
+        0,
+      );
+      await Process.run('chmod', ['600', status]);
+      parent._status!.listen(parent._answerStatus);
+    }
     parent._listener = await transport.listen();
     parent._listener.connections.listen(parent._attach);
     for (final MapEntry(key: enclavePort, value: at) in inbound.entries) {
@@ -655,6 +681,7 @@ final class TomSecretsEnclaveParent {
     _enclave?.close();
     final mux = TomSecretsEnclaveMux(channel, parent: true);
     _enclave = mux;
+    _enclaveSince = DateTime.now().toUtc();
     mux.incoming.listen(_serve);
     _log('enclave_connected', const {});
     if (!_connected.isCompleted) _connected.complete();
@@ -794,18 +821,70 @@ final class TomSecretsEnclaveParent {
     unawaited(socket.flush().then((_) {}, onError: (Object _) {}));
   }
 
+  /// The status `tsm status` reads on [TomSecretsRuntime.enclaveStatusSocket]:
+  /// the parent's own facts and, while an enclave is connected, the status
+  /// it answers (a `status` stream). Without an enclave, `enclave` is
+  /// missing and `error` says why.
+  Future<Map<String, Object?>> status({
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final mux = _enclave;
+    final connected = mux != null && !mux.isClosed;
+    final parent = <String, Object?>{
+      'version': tomSecretsServiceVersion,
+      'pid': pid,
+      'started': _started.toIso8601String(),
+      'connected': connected,
+      if (connected) 'since': ?_enclaveSince?.toIso8601String(),
+      'expectedPcrs': ?start.expectedPcrs,
+    };
+    if (!connected) {
+      return {'parent': parent, 'error': 'no_enclave'};
+    }
+    try {
+      final answer = await mux.request('status').timeout(timeout);
+      if (answer['error'] case final Object error) {
+        return {'parent': parent, 'error': '$error'};
+      }
+      return {'parent': parent, 'enclave': answer};
+    } on Object catch (e) {
+      return {'parent': parent, 'error': 'no_answer: ${e.runtimeType}'};
+    }
+  }
+
+  Future<void> _answerStatus(Socket socket) async {
+    try {
+      // Only this user's programs (protocol.md 3.3): the socket is 0600 in
+      // the user's directory; the peer is checked as the client endpoint's.
+      final measured = await measurer.measure(socket);
+      if (measured is TomSecretsPeerRefused) {
+        socket.destroy();
+        return;
+      }
+      socket.writeln(jsonEncode(await status()));
+      await socket.flush();
+    } on Object {
+      // The asking side went away.
+    } finally {
+      socket.destroy();
+    }
+  }
+
   /// Stops listening and ends the enclave's channel.
   Future<void> close() async {
     await _clients.close();
+    await _status?.close();
     for (final s in _inbound) {
       await s.close();
     }
     await _listener.close();
     _enclave?.close();
-    try {
-      File(runtime.clientSocket).deleteSync();
-    } on FileSystemException {
-      // Gone already.
+    for (final path in [runtime.clientSocket, runtime.enclaveStatusSocket]) {
+      try {
+        File(path).deleteSync();
+      } on FileSystemException {
+        // Gone already.
+      }
     }
     await runtime.release();
   }

@@ -209,6 +209,14 @@ options:
         group's members, a tsm server's instances on one database, a
         DaemonSet's nodes); state migrated forward with backups, tsm state
         rollback to go back.
+    - id: service-enclave
+      kind: service
+      name: Enclave image
+      summary: >-
+        The keys stay in a Nitro enclave: the next image's measurements go
+        into the KMS key policy beside the current ones first (tsm server
+        enclave-policy --release), the instances are replaced, then the old
+        image is dropped (--finish).
     - id: service-replace
       kind: service
       name: Replace the instance
@@ -263,6 +271,17 @@ questions:
         text: In Kubernetes
       - id: serverless
         text: In serverless functions
+  - id: enclave
+    text: Can the instances run AWS Nitro Enclaves?
+    help: >-
+      An instance type with Nitro Enclaves enabled keeps the vaults' keys in
+      an enclave KMS releases them to only: root on the instance then reads
+      the values the grants give its programs, never the vaults whole.
+    answers:
+      - id: nitro
+        text: Yes, AWS instances with Nitro Enclaves enabled
+      - id: none
+        text: No, or not on AWS
   - id: kubernetes
     text: How should pods get their secrets?
     help: The strongest first; the last gives up tsm's audit after the sync.
@@ -736,7 +755,7 @@ scenarios:
     summary: >-
       Every instance of one application server joins a group by its cloud
       identity and shares the group's key file.
-    answers: {purpose: machines, workload: group}
+    answers: {purpose: machines, workload: group, enclave: none}
     setup: none
     reach: [direct]
     storage: [github]
@@ -805,6 +824,94 @@ scenarios:
             "role": "arn:aws:iam::<account>:role/<role>"}}],
            "tokens": "approve", "maxMembers": 32}
     specification: ['6.27', '6.28', '6.31']
+
+  - id: server-group-enclave
+    name: A group of servers with keys in a Nitro enclave
+    status: built
+    summary: >-
+      Every instance of one application server on AWS runs the service in a
+      Nitro enclave: KMS releases the group's sealed state only to the
+      measured enclave image, the parent instance forwards its programs.
+    answers: {purpose: machines, workload: group, enclave: nitro}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E4, E3]
+    delivery: [host]
+    updates:
+      state: [state-sealed]
+      programs: [programs-release, programs-ahead]
+      service: [service-enclave]
+      restart: [restart-retry]
+    updating:
+      newImage: >-
+        Build the next enclave image (tom_secrets_build ci.sh :enclave, the same
+        measurements on every build), sign its release statement (tsm release
+        sign --enclave-pcrs) and put its measurements into the key policy beside
+        the current ones (tsm server enclave-policy GROUP --release). Then roll
+        the instances: each parent starts the new image, which KMS releases the
+        sealed state to; once every instance runs it, tsm server
+        enclave-policy GROUP --finish drops the old image.
+      newService: >-
+        The service is part of the enclave image: a new service version is a
+        new image, with the same steps. Its state is migrated forward inside
+        the enclave and sealed again through the parent.
+      newProgram: >-
+        The program on the parent instance: its pipeline publishes a release
+        statement for the group, which carries the group's pinned grants to
+        the new build; or the next version is approved ahead (tsm grants
+        prepare). No prompt waits on the instance.
+      survives: >-
+        The member's sealed state (its identity, grants, pins and audit
+        chain), restored into each new enclave; the group key file in the
+        control location; the key policy's current image until --finish.
+      tradeoff: >-
+        Root on the parent reads only what the grants hand its programs, not
+        the vaults or their keys, but every image change needs the key policy
+        updated before the instances move, and the instances need an
+        enclave-capable type with memory and vCPUs set aside for the
+        enclave.
+    risk:
+      protection: [measured]
+      rebuiltAsUser: >-
+        Nothing: the vaults and their keys are inside the enclave, which no
+        process of the parent instance reaches; a rebuilt service on the
+        parent gets no key from KMS.
+      root: >-
+        The values its grants give the programs on that instance, as they
+        receive them (root can impersonate them to the parent); never the
+        vaults, their other secrets or their keys, which KMS releases only
+        to the measured image. An enclave image built by someone else is
+        refused by the key policy.
+    recommendations:
+      - Write the key policy with tsm server enclave-policy only, from the group's signed release statements.
+      - Build the image with ci.sh :enclave and keep its signing key offline.
+      - Give the parent role only kms:Decrypt with a recipient; never the key's administration.
+    steps:
+      - title: Build the enclave image
+        text: tom_secrets_build ci.sh :enclave; its enclave.pcrs.json and EIF in the release folder.
+      - title: Seal a member's state
+        text: Set a member up on one instance (E4), tsm state seal --to aws:KEY --store s3://...
+      - title: Write the key policy
+        text: On an approver, tsm server enclave-policy GROUP --kms-key ARN --region R --principal ROLE --release STATEMENT.
+      - title: Start the parent and the enclave
+        text: tsm enclave parent /etc/tsm/enclave-parent.json, then nitro-cli run-enclave; tsm status shows protection measured.
+    templates:
+      - file: enclave-parent.json
+        text: |
+          {"channel": "vsock:3:5005",
+           "dataDirectory": "/var/lib/tsm/data",
+           "sealedState": "s3://<bucket>/<group>/<member>.tsmstate",
+           "kms": {"region": "<region>"},
+           "expectedPcrs": "/opt/tsm/enclave.pcrs.json"}
+      - file: tsm-enclave-parent.service
+        text: |
+          [Service]
+          ExecStart=/usr/local/bin/tsm enclave parent /etc/tsm/enclave-parent.json --foreground
+          ExecStartPost=/usr/bin/nitro-cli run-enclave --eif-path /opt/tsm/tom-secrets-enclave.eif --cpu-count 2 --memory 2048
+    specification: ['6.11', '6.28', '6.31']
 
   - id: kubernetes-node-service
     name: Kubernetes with a node service

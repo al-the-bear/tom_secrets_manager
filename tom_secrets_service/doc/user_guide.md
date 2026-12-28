@@ -759,45 +759,84 @@ warnings too (`core_dumps`, `attach`). A desktop is not held to any of it.
 The warnings go into the server's audit at every unlock, which is how
 its approvers see them.
 
-### In a Nitro enclave
+### In a Nitro enclave (AWS)
 
 On an AWS instance with Nitro Enclaves, a server group member can run with
 its keys and vaults inside an enclave, where root on the instance does not
-reach them (security.md, Measured key release). The service executable
-runs in two modes:
+reach them (security.md, Measured key release). It reports the protection
+level `measured`, and its admin-breach warning names only the values its
+grants give the programs there. The service executable runs in two modes:
 
 - **`--enclave`**, inside the enclave: it connects to its parent
-  (`TSM_ENCLAVE_CHANNEL`, default `vsock:3:5005`), takes its sealed state
-  through KMS's attested release (the Nitro Secure Module attests a key
-  pair made for it; KMS answers the data key to that key pair only when
-  the key policy names the enclave's PCRs), restores it in its own memory,
-  unlocks in server mode and serves what its parent forwards. Every
-  connection it makes goes through the parent, TLS ending inside it.
+  (`TSM_ENCLAVE_CHANNEL`, default `vsock:3:5005`, trying for a minute
+  while the parent starts), takes its sealed state through KMS's attested
+  release (the Nitro Secure Module attests a key pair made for it; KMS
+  answers the data key to that key pair only when the key policy names the
+  enclave's PCRs), restores it in its own memory, unlocks in server mode
+  and serves what its parent forwards. Every connection it makes goes
+  through the parent, TLS ending inside it.
 - **`--enclave-parent <file>`**, on the instance: the client endpoint,
   each client measured and forwarded with its identity, the enclave's
-  outgoing connections, the approval link's inbound ones, and the sealed
+  outgoing connections, the approval link's inbound ones, the sealed
   state's store ([the
-  file](../../doc/configuration.md#a-nitro-enclaves-parent-instance)).
+  file](../../doc/configuration.md#a-nitro-enclaves-parent-instance)), and
+  the enclave's status on `enclave-status.sock` for `tsm status`. `tsm
+  enclave parent <file>` starts it.
 
-The member is set up as any group member, its group allowing sealed
-state, and `tsm state seal` seals it under the KMS key. Then:
+**The instance.** An instance type AWS lists for Nitro Enclaves (not the
+burstable `t` types), with vCPUs and memory to spare for the enclave,
+launched with enclaves enabled
+(`--enclave-options Enabled=true`). The EIF is of the build machine's
+architecture: build on Graviton for Graviton instances. Install
+`aws-nitro-enclaves-cli` and give the allocator the enclave's share of the
+instance in `/etc/nitro_enclaves/allocator.yaml`, at least 2 vCPUs and
+2048 MiB (`cpu_count: 2`, `memory_mib: 2048`), then `systemctl enable
+--now nitro-enclaves-allocator`. The instance's role needs `kms:Decrypt`
+on the KMS key (with a recipient, the key policy decides which image) and
+read and write on the sealed state's store.
 
-1. `tom_secrets_build`'s `:enclave` builds the enclave image as an EIF,
+**The KMS key.** A symmetric key in the instance's region. Its key policy
+keeps the key's administrators and gets one statement per expected image,
+written by `tsm server enclave-policy`; give the instance's role no other
+way to decrypt with it (no IAM policy granting `kms:Decrypt` without the
+attestation condition), which `enclave-policy` names when it finds one.
+
+**Setting it up:**
+
+1. Set the member up as any group member on the instance, its group
+   allowing sealed state, and seal it under the KMS key: `tsm state seal
+   --to aws:<key ARN> --store s3://<bucket>/<member>.tsmstate`. Stop its
+   service: from now on the enclave holds the state.
+2. `tom_secrets_build`'s `:enclave` builds the enclave image as an EIF,
    with its measurements beside it (`enclave.pcrs.json`).
-2. The pipeline signs an enclave release statement for it: `tsm release
+3. The pipeline signs an enclave release statement for it: `tsm release
    sign --key <release key> --enclave-pcrs enclave.pcrs.json --version V`.
-3. An approver takes the statement into the group's key file and writes
+4. An approver takes the statement into the group's key file and writes
    the key policy, which then allows `Decrypt` only with the attestation of
    that image (`tsm server enclave-policy <group> --kms-key <ARN>
    --region <region> --principal <parent role ARN> --release
    <statement>`).
-4. An update takes the next image's statement the same way: both images
-   are released while the members are replaced, then `--finish` drops the
-   old one.
+5. On the instance: `tsm enclave parent /etc/tsm/enclave-parent.json`
+   (`--foreground` under a systemd unit), then `nitro-cli run-enclave
+   --eif-path <the EIF> --cpu-count 2 --memory 2048`.
+6. `tsm status` shows the enclave through its parent: unlocked, `identity
+   protection measured`, its image and whether the group expects it, the
+   number of vaults it serves (never their names). `tsm status --ready` is
+   the probe. The parent relays this status and could alter it: it shows
+   what runs, the key policy decides.
 
-The parent's configuration may name the image's measurements
-(`expectedPcrs`). An enclave KMS refuses then stops naming what it runs and
-what was expected, and a running one reports both in `status.identity`.
+**An update** takes the next image's statement the same way: `tsm server
+enclave-policy <group> --release <next statement>` releases both images
+while the instances are replaced, each parent starting the new EIF; then
+`--finish` drops the old one.
+
+**`tsm doctor`** on the instance names Nitro Enclaves enabled with no
+enclave running (no parent, or no enclave connected) and an enclave whose
+image the group's key file does not expect, which no key policy written by
+`enclave-policy` names. The parent's configuration may name the image's
+measurements (`expectedPcrs`): an enclave KMS refuses then stops naming
+what it runs and what was expected, and a running one reports both in
+`status.identity.enclave`.
 
 ### What root on a server reads
 
@@ -816,7 +855,7 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
 
   | Level | Where the identity key is |
   | --- | --- |
-  | `measured` | released only to the measured service |
+  | `measured` | in a Nitro enclave, its state released by KMS only to the measured image |
   | `system` | behind the Linux or Windows system install (or a root service's file) |
   | `tpm` | sealed to the TPM by the Linux or Windows system install |
   | `signature` | the macOS keychain item that trusts the service's code signature |
@@ -837,8 +876,10 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
   administrator rights reads the vaults it serves, named; what stays safe;
   what limits the damage. It is stronger when the setup weakens it further
   (the key behind the user's account only, an ad-hoc signature, core dumps,
-  attaching, unencrypted swap). It is acknowledged with
-  `--accept-admin-risk` or a typed `yes`, never by default.
+  attaching, unencrypted swap). For a server at `measured` it is reduced:
+  root reads the values its grants give the programs there, not the vaults
+  whole. It is acknowledged with `--accept-admin-risk` or a typed `yes`,
+  never by default.
 - **The acknowledgement** given on the server is kept in its data directory
   (`admin-risk.json`); the service reports it in `status.adminRisk` and
   audits it at every unlock with its protection level, and its approvers
@@ -945,7 +986,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.126.0",
+    "service": "0.127.0",
     "protocol": 1,
     "features": [
       "binary",

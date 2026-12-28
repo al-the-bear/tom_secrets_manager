@@ -60,6 +60,11 @@ programs ride out the restart:
   on one database, a DaemonSet's nodes); state migrated forward with backups,
   tsm state rollback to go back.
 
+- **Enclave image** (`service-enclave`): The keys stay in a Nitro enclave: the
+  next image's measurements go into the KMS key policy beside the current ones
+  first (tsm server enclave-policy --release), the instances are replaced, then
+  the old image is dropped (--finish).
+
 - **Replace the instance** (`service-replace`): A single instance (a tsm
   server, a controller, a pipeline's tool) replaced on its state; it migrates
   its state or database at its start; meanwhile clients retry and devices
@@ -295,6 +300,37 @@ no state anywhere; sealed state keeps one device across images but needs a
 KMS key and the group's sealed-state permission. Release statements need a
 release key in the pipeline; approving ahead needs the new hash before the
 deploy.
+
+### A group of servers with keys in a Nitro enclave
+
+Uses: state `state-sealed`; programs `programs-release`, `programs-ahead`;
+service `service-enclave`; restart `restart-retry`.
+
+**A new image or release.** Build the next enclave image (tom_secrets_build
+ci.sh :enclave, the same measurements on every build), sign its release
+statement (tsm release sign --enclave-pcrs) and put its measurements into the
+key policy beside the current ones (tsm server enclave-policy GROUP --release).
+Then roll the instances: each parent starts the new image, which KMS releases
+the sealed state to; once every instance runs it, tsm server enclave-policy
+GROUP --finish drops the old image.
+
+**A new service version.** The service is part of the enclave image: a new
+service version is a new image, with the same steps. Its state is migrated
+forward inside the enclave and sealed again through the parent.
+
+**A new program version.** The program on the parent instance: its pipeline
+publishes a release statement for the group, which carries the group's pinned
+grants to the new build; or the next version is approved ahead (tsm grants
+prepare). No prompt waits on the instance.
+
+**What survives.** The member's sealed state (its identity, grants, pins and
+audit chain), restored into each new enclave; the group key file in the control
+location; the key policy's current image until --finish.
+
+**The trade-off.** Root on the parent reads only what the grants hand its
+programs, not the vaults or their keys, but every image change needs the key
+policy updated before the instances move, and the instances need an
+enclave-capable type with memory and vCPUs set aside for the enclave.
 
 ### Kubernetes with a node service
 

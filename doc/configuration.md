@@ -770,7 +770,28 @@ The parent answers the enclave's start with the sealed state, the KMS
 key's region and its own programs' paths (the helpers, the browser host,
 the passkey plugin), gives it the instance's AWS credentials (the
 environment's, else the instance role's), makes its outgoing connections
-and writes what it seals again into `sealedState`. It holds no key.
+and writes what it seals again into `sealedState`. It holds no key. It
+answers `tsm status` on `enclave-status.sock` in the runtime directory
+with the status the enclave gives it (no vault, repository, key or link).
+
+`tsm enclave parent <file>` starts it and waits until it is ready; in the
+background its log goes to `enclave-parent.log` in the runtime directory
+(`--log` another file), with `--foreground` to standard error (a systemd
+unit). The enclave itself is started with `nitro-cli run-enclave`.
+
+**What the enclave keeps beyond this file.** Everything else is the
+member's own state, sealed into `sealedState` and restored in the enclave:
+its bootstrap (`host_keys:`, the group's key file), its device settings,
+its trust material and its identity key, which it reports kept and
+protected `measured`. Its device settings are changed as any server's, by
+its approvers (`tsm groups`, `tsm server`); a changed state is sealed again
+through the parent. On the instance outside the enclave:
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `/etc/nitro_enclaves/allocator.yaml` | the instance | `cpu_count`, `memory_mib` set aside for the enclave: at least 2 and 2048 |
+| `nitro-cli run-enclave --cpu-count N --memory M --eif-path <EIF>` | the instance | starts the enclave image within the allocator's share; `--debug-mode` gives zeroed PCRs, which no key policy names and the attestation check refuses |
+| The KMS key policy | AWS KMS | one statement per expected image, written by `tsm server enclave-policy` from the group's key file |
 
 ## Environment variables
 
@@ -816,6 +837,8 @@ and writes what it seals again into `sealedState`. It holds no key.
 | `TSM_METRICS_LISTEN` | the service | **[D]** the operations listener (protocol.md 6.32): `host:port` (a bare port: loopback) where it serves `/health`, `/ready`, `/v1/version` and `/metrics` (Prometheus text) over plain HTTP, open through a drain; an in-app service never listens | — (no listener) |
 | `TSM_ENCLAVE_CHANNEL` | the service's `--enclave` mode | **[D]** where an enclave reaches its parent instance: `vsock:<cid>:<port>` (the parent is CID 3) or `unix:<path>`, the stand-in for vsock (security.md, Measured key release) | `vsock:3:5005` |
 | `TSM_ENCLAVE_SCRATCH` | the service's `--enclave` mode | **[D]** a folder of the enclave's own for its handover sockets (the connections it makes through the parent) | `<temp>/tsm-enclave` |
+| `TSM_ENCLAVE_PARENT_LOG` | the service's `--enclave-parent` mode | **[D]** the file its log is appended to; `tsm enclave parent` sets it when it starts the parent in the background | — (standard error) |
+| `TSM_NITRO_ENCLAVES_DEVICE` | `tsm doctor` | **[D]** the device whose presence says the instance has Nitro Enclaves enabled (another path, for tests) | `/dev/nitro_enclaves` |
 | `TSM_GATEWAY`, `TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` | `tom_secrets_provider`'s `TomSecretsGatewayClient.fromEnvironment`, the Go serverless module's `GatewayClientFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `GatewayClient.fromEnvironment`, `tsm_serverless.GatewayClient.from_environment`, Java's `GatewayClient.fromEnvironment`, `tsm-lambda-extension` | **[D]** a function's gateway (`https://…`), its group, and the group's approver public keys (a JSON array of `{ed25519, mlDsa65}` or `{device, approverKey}`, as `tsm groups bundle` prints them); no secret | — |
 | `TSM_GATEWAY_PROOF`, `TSM_GATEWAY_AWS_REGION`, `TSM_GATEWAY_TOKEN_PATH` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go serverless module's `ProofFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `proofFromEnvironment`, `tsm_serverless.proof_from_environment`, Java's `Identity.proofFromEnvironment` | **[D]** the proof a function makes (`aws-sts`, `gcp`, `azure`, `kubernetes`), the STS region it signs for, the Kubernetes projected token's file | guessed from the environment (below); `us-east-1`; `/var/run/secrets/tokens/tsm` |
 | `AWS_LAMBDA_FUNCTION_NAME`, `AWS_ROLE_ARN` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go, Node.js, Python and Java serverless packages | **[D]** without `TSM_GATEWAY_PROOF`: a Lambda function, or a role to assume by web identity (EKS), makes an `aws-sts` proof (so do `AWS_ACCESS_KEY_ID`; else the Kubernetes token's file, else `gcp`) | — |

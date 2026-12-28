@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.127.0
+
+- **[D]** A server in a Nitro enclave reports its identity key kept and
+  protected `measured` (`status.identity`, protocol.md 6.11): the key comes
+  out of the state KMS released to the measured image alone. The enclave
+  no longer runs with the plain-file allowance of the tests' services.
+- **[D]** The enclave's status for its parent: a `status` stream on the
+  enclave's channel answers `statusReport` without vault or repository
+  names, keys, links or stores (the served vaults counted), and the parent
+  answers `tsm status` with it on `enclave-status.sock` (0600, the peer
+  measured), with its own facts (`{parent, enclave?, error?}`).
+- **[D]** The parent mode logs to the file `TSM_ENCLAVE_PARENT_LOG` names
+  (set by `tsm enclave parent`), and the enclave mode tries its parent for
+  a minute (`tomSecretsConnectToParent`), so one unit starts both.
+
 ## 0.126.0
 
 - **Security:** on tom_secrets_core 0.6.23, a member takes an image

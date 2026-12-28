@@ -79,7 +79,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.126.0';
+const String tomSecretsServiceVersion = '0.127.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -890,7 +890,13 @@ final class TomSecretsService
               '$tomSecretsServiceIdentityFile',
             ),
             secretStore: config.identityStore,
-            kept: config.windowsSystem != null ? 'system' : null,
+            // In a Nitro enclave it came out of the state KMS released to
+            // the measured image alone (security.md, Measured key release).
+            kept: config.windowsSystem != null
+                ? 'system'
+                : config.enclave
+                ? 'measured'
+                : null,
           );
       try {
         await service._githubApp.load();
@@ -5928,6 +5934,50 @@ final class TomSecretsService
   Map<String, Object?> get versionsReport =>
       config.versions ??
       tomSecretsServiceVersions(states: config.stateVersions);
+
+  /// **[D]** The status an enclave answers its parent (`tsm status` on the
+  /// parent instance, protocol.md 6.11): [statusReport] without what the
+  /// parent, outside the measured boundary, has no need to learn — no vault
+  /// or repository name, no key, no link, no store. The served vaults are
+  /// counted in `adminRisk`, never named.
+  Map<String, Object?> enclaveParentStatusReport() {
+    final full = statusReport();
+    final risk = (full['adminRisk'] as Map?)?.cast<String, Object?>();
+    return {
+      for (final k in const [
+        'locked',
+        'host',
+        'lockMode',
+        'protocol',
+        'service',
+        'versions',
+        'mode',
+        'notReady',
+        'securityProfile',
+        'sealedState',
+        'hardeningWarnings',
+        'identity',
+      ])
+        if (full.containsKey(k)) k: full[k],
+      if (full['hostKeys'] case final Map keys)
+        'hostKeys': {
+          for (final e in keys.entries)
+            if (e.key != 'locator') e.key: e.value,
+        },
+      if (risk != null)
+        'adminRisk': {
+          'needed': risk['needed'],
+          'reason': ?risk['reason'],
+          'level': risk['level'],
+          'vaultCount': (risk['vaults'] as List? ?? const []).length,
+          if (risk['acknowledgement'] case final Map ack)
+            'acknowledgement': {
+              for (final e in ack.entries)
+                if (e.key != 'vaults') e.key: e.value,
+            },
+        },
+    };
+  }
 
   /// The `statusReport` members.
   Map<String, Object?> statusReport() => {

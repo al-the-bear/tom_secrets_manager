@@ -677,10 +677,10 @@ packages:
     dependency: "direct main"
     description:
       name: tom_secrets_client
-      sha256: "123af2427dde4ec81f627a262e47bc3c0b2a1e84ae51bc0367093137b7924d01"
+      sha256: "5368e33785b3c58da5b771e2fdce7bdbaddf5c645f15c6a0e58bd904424f3c0c"
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.12"
+    version: "0.4.13"
   tom_secrets_core:
     dependency: "direct main"
     description:

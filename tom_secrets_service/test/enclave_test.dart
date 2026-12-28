@@ -228,6 +228,32 @@ void main() {
           : 'vsock needs Linux with vsock_loopback (TSM_VSOCK=1)',
     );
 
+    test('the enclave waits for a parent that starts after it, for a '
+        'while', () async {
+      final dir = Directory.systemTemp.createTempSync('tsme');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final transport = TomSecretsUnixEnclaveTransport('${dir.path}/c.sock');
+      final connecting = tomSecretsConnectToParent(
+        transport,
+        every: const Duration(milliseconds: 50),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final listener = await transport.listen();
+      addTearDown(listener.close);
+      final channel = await connecting.timeout(const Duration(seconds: 5));
+      channel.destroy();
+      // Nobody listens within the time: the last failure.
+      await listener.close();
+      await expectLater(
+        tomSecretsConnectToParent(
+          TomSecretsUnixEnclaveTransport('${dir.path}/none.sock'),
+          within: const Duration(milliseconds: 200),
+          every: const Duration(milliseconds: 50),
+        ),
+        throwsA(anything),
+      );
+    });
+
     test('a transport is named vsock:<cid>:<port> or unix:<path>', () {
       expect(
         TomSecretsEnclaveTransport.parse('vsock:3:5005'),
@@ -510,6 +536,13 @@ void main() {
       }
     }
 
+    // No enclave yet: the parent says so on its status socket (`tsm status`
+    // on the parent instance).
+    final waiting = await tomSecretsReadEnclaveStatus(demo.runtime(transport));
+    expect((waiting!['parent']! as Map)['connected'], isFalse);
+    expect(waiting['error'], 'no_enclave');
+    expect(waiting.containsKey('enclave'), isFalse);
+
     // No enclave yet: the parent has nothing to answer with.
     await expectLater(
       get('team/Api/Token'),
@@ -574,6 +607,36 @@ void main() {
     expect(enclave.service.identityKey, identity);
     expect(enclave.service.serverMode, isTrue);
     expect(enclave.service.isLocked, isFalse);
+    // Its identity key came out of the state KMS released to this image
+    // alone: kept and protected `measured`.
+    expect(
+      enclave.service.identityProtection,
+      TomSecretsIdentityProtection.measured,
+    );
+    // The status its parent relays: the level, what it runs, never a vault
+    // or repository name.
+    final relayed = await tomSecretsReadEnclaveStatus(demo.runtime(transport));
+    expect((relayed!['parent']! as Map)['connected'], isTrue);
+    expect(
+      (relayed['parent']! as Map)['expectedPcrs'],
+      tomSecretsNitroPcrState(demoPcrs()),
+    );
+    final inside = (relayed['enclave']! as Map).cast<String, Object?>();
+    expect(inside['mode'], 'server');
+    expect(inside['locked'], isFalse);
+    expect((inside['identity']! as Map)['kept'], 'measured');
+    expect((inside['identity']! as Map)['protection'], 'measured');
+    expect(
+      ((inside['identity']! as Map)['enclave']! as Map)['pcrs'],
+      tomSecretsNitroPcrState(demoPcrs()),
+    );
+    expect((inside['adminRisk']! as Map)['level'], 'measured');
+    expect((inside['adminRisk']! as Map)['vaultCount'], 1);
+    expect(inside.containsKey('stores'), isFalse);
+    expect(inside.containsKey('control'), isFalse);
+    expect(inside.containsKey('slotKey'), isFalse);
+    expect(jsonEncode(relayed), isNot(contains('"team"')));
+    expect(((inside['hostKeys']! as Map)).containsKey('locator'), isFalse);
     // It names what it runs; its key file expects no image yet.
     expect(enclave.service.enclaveStatus, {
       'pcrs': tomSecretsNitroPcrState(demoPcrs()),

@@ -11,7 +11,10 @@
 ///   parent forwards;
 /// - `--enclave-parent <config.json>`, on the parent instance: the client
 ///   endpoint, the channel's listener, the instance's credentials, the
-///   sealed state's store and the inbound forwards, as the file names them.
+///   sealed state's store and the inbound forwards, as the file names them;
+///   the enclave's status on `enclave-status.sock` for `tsm status`. `tsm
+///   enclave parent` starts it, its log in the file `TSM_ENCLAVE_PARENT_LOG`
+///   names (else standard error).
 library;
 
 import 'dart:async';
@@ -23,6 +26,7 @@ import 'dart:typed_data';
 import 'package:tom_core_cloud_credentials/tom_core_cloud_credentials.dart';
 import 'package:tom_secrets_client/admin.dart'
     show
+        TomSecretsByteChannel,
         TomSecretsRuntime,
         TomSecretsTransport,
         tomSecretsNitroPcrState,
@@ -178,6 +182,14 @@ Future<int> tomSecretsRunEnclaveParentMode(String configFile) async {
   }
   final lookup = tomSecretsLookupExecutables(Platform.resolvedExecutable);
   final env = Platform.environment;
+  // Started in the background by `tsm enclave parent`: its log goes to the
+  // file it names, since nobody reads its standard error.
+  final IOSink logSink = switch (env['TSM_ENCLAVE_PARENT_LOG']) {
+    final String path when path.isNotEmpty => File(
+      path,
+    ).openWrite(mode: FileMode.append),
+    _ => stderr,
+  };
   final parent = await TomSecretsEnclaveParent.listen(
     transport: config.channel,
     runtime: config.runtimeDirectory == null
@@ -201,8 +213,13 @@ Future<int> tomSecretsRunEnclaveParentMode(String configFile) async {
     ),
     credentials: _instanceCredentials(env),
     inbound: config.inbound,
-    log: (event, fields) =>
-        stderr.writeln(jsonEncode({'event': event, ...fields})),
+    log: (event, fields) => logSink.writeln(
+      jsonEncode({
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'event': event,
+        ...fields,
+      }),
+    ),
   );
   stdout.writeln(jsonEncode({'status': 'ready', 'mode': 'enclave-parent'}));
   await stdout.flush();
@@ -216,6 +233,7 @@ Future<int> tomSecretsRunEnclaveParentMode(String configFile) async {
     await s.cancel();
   }
   await parent.close();
+  if (logSink != stderr) await logSink.close();
   return 0;
 }
 
@@ -243,9 +261,11 @@ Future<int> tomSecretsRunEnclaveMode(Map<String, bool> hardening) async {
       '${Directory.systemTemp.path}${Platform.pathSeparator}tsm-enclave';
   final TomSecretsEnclave enclave;
   try {
-    final channel = await TomSecretsEnclaveTransport.parse(
-      env['TSM_ENCLAVE_CHANNEL'] ?? tomSecretsEnclaveDefaultChannel,
-    ).connect();
+    final channel = await tomSecretsConnectToParent(
+      TomSecretsEnclaveTransport.parse(
+        env['TSM_ENCLAVE_CHANNEL'] ?? tomSecretsEnclaveDefaultChannel,
+      ),
+    );
     enclave = await TomSecretsEnclave.start(
       channel: channel,
       nsm: TomSecretsNsmDevice(),
@@ -268,8 +288,7 @@ Future<int> tomSecretsRunEnclaveMode(Map<String, bool> hardening) async {
           browserHostExecutables: start.executables['browserHost'],
           passkeyPluginExecutables: start.executables['passkeyPlugin'],
           // The identity key lives in the enclave's memory, which the
-          // enclave keeps from the parent and its root.
-          serverModeIdentityFile: true,
+          // enclave keeps from the parent and its root: kept `measured`.
           enclave: true,
           stateStoreFor: stores,
         ),
@@ -302,6 +321,25 @@ Future<int> tomSecretsRunEnclaveMode(Map<String, bool> hardening) async {
   await enclave.mux.done;
   await enclave.service.stop();
   return 0;
+}
+
+/// Connects to the parent at [transport], trying again every [every] for
+/// up to [within]: the enclave may start before its parent listens (both
+/// started by one unit). Throws the last failure.
+Future<TomSecretsByteChannel> tomSecretsConnectToParent(
+  TomSecretsEnclaveTransport transport, {
+  Duration within = const Duration(seconds: 60),
+  Duration every = const Duration(seconds: 1),
+}) async {
+  final deadline = DateTime.now().add(within);
+  while (true) {
+    try {
+      return await transport.connect();
+    } on Object {
+      if (DateTime.now().isAfter(deadline)) rethrow;
+      await Future<void>.delayed(every);
+    }
+  }
 }
 
 Uint8List _random(int n) {

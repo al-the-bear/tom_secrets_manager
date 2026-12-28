@@ -2275,7 +2275,7 @@ them.
 - **A measured key release** releases the key only to the measured service
   on a measured platform. Only an enclave narrows root, and only to the values
   a grant gives: see "Measured key release" below. The level is `measured`
-  (protocol.md 6.11); no service gives it yet.
+  (protocol.md 6.11): a server in a Nitro enclave reports it.
 
 **Per form of the identity key** (`status.identity.protection`, as `tsm
 status` and the app's server line show it):
@@ -2290,7 +2290,7 @@ status` and the app's server line show it):
 | macOS keychain item | `signature` | the system's prompt; Allow hands it the key, and nobody answers on a headless Mac | every served vault | yes, with the warning `identity_signature` while the service is ad-hoc signed |
 | Windows DPAPI in the user's scope | `user` | the key: DPAPI is per user, not per program | every served vault | no (`identity_store`); a development profile with a warning |
 | Linux, a plain file | `file` | the key: the file is the user's | every served vault | no (`identity_store`); a development profile with a warning |
-| A measured key release (an enclave; not built) | `measured` | nothing | only the values a grant gives a program, each one audited inside the enclave; never a key | — |
+| A Nitro enclave whose state KMS releases only to the measured image | `measured` | nothing: the keys and the vaults are inside the enclave; a rebuilt service on the parent gets no key from KMS | only the values a grant gives a program, as it receives them, each one audited inside the enclave; never a key or a vault whole | yes, with the reduced admin-breach warning |
 
 A desktop is not a server: its primary opens only with the master password (or
 the quick unlock, protocol.md 6.4), which a rebuilt binary does not have.
@@ -2361,7 +2361,7 @@ value it takes is recorded where it cannot erase the record.
 | M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
 | M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
 | M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended, not built yet**: the releasing party checks the report (SEV-SNP signed by the VCEK of AMD's chain, TDX a DCAP quote of Intel's chain), live checks on a cloud account |
-| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; the split is built, its image and level not yet**: the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
+| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; built** (its live check on an EC2 instance is still to come): the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
 
 **The enclave and its parent (M3).** What the release rests on is built
 and tested: an attestation document is checked against the pinned AWS
@@ -2421,8 +2421,31 @@ nothing, and a client of the parent is served, refused and audited inside.
 
 An image no statement names gets no key. The enclave stops naming the
 PCRs it runs and those its parent expected, and a running enclave reports
-both (`status.identity.enclave`). The level `measured` and the live check
-on a Nitro instance are not built yet.
+both (`status.identity.enclave`).
+
+**What the user sees (M3).**
+
+- **The level.** The enclave's identity key comes out of the state KMS
+  released to the measured image: it reports it kept and protected
+  `measured` (`status.identity.protection`), and its approvers write that
+  level into its device record from its audit.
+- **The parent and its status.** `tsm enclave parent <file>` starts the
+  parent (`--foreground` under a systemd unit). The enclave has no admin
+  endpoint; the parent answers `tsm status` on its status socket
+  (`enclave-status.sock`, the user's alone) with the status the enclave
+  gives it, which names no vault, repository, key or link (the served
+  vaults are counted). The parent relays it and could alter it: the status
+  shows what runs, the key policy decides.
+- **The reduced warning.** The admin-breach warning of a `measured` server
+  names the values its grants give the programs there, not the vaults as
+  wholly exposed. It is acknowledged at the level `measured` and asked
+  again once the server's keys are protected less.
+- **`tsm doctor`** names an instance with Nitro Enclaves enabled that runs
+  no enclave (no parent, or no enclave connected) and an enclave whose
+  image the group's key file does not expect, which no key policy written
+  by `tsm server enclave-policy` names.
+
+The live check on a Nitro instance is still to come.
 
 **Who releases the key.**
 
@@ -2441,15 +2464,19 @@ version gets no key and says so.
 
 **For the user.** The protection level `measured` is given only by M3. M1a
 gives `tpm` and leaves the admin-breach warning as it is, since root still
-reads every served vault on the machine. The setup assistant offers M2 and
-M3 where the platform has them, once they are built.
+reads every served vault on the machine. The scenario catalogue offers M3
+for a group of servers on AWS instances with Nitro Enclaves ("A group of
+servers with keys in a Nitro enclave"), with its trade-off and risk, which
+the setup assistant shows; M2 once it is built.
 
 (`service/linux_tpm.dart`, `service/tpm_store.dart`,
 `service/system_mode.dart`, `tsm/system_install.dart`,
 `core/nitro_attestation.dart`, `core/enclave_expectation.dart`,
 `client/enclave_policy.dart`, `service/enclave.dart`,
 `service/nitro_kek.dart`, `service/vsock.dart`,
-`tsm/enclave_policy.dart`, `build/tool/enclave_image.sh`.)
+`tsm/enclave_policy.dart`, `tsm/enclave_parent.dart`,
+`client/enclave_status.dart`, `client/admin_risk.dart`,
+`build/tool/enclave_image.sh`.)
 
 ### Signed objects
 
