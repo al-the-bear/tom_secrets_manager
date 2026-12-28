@@ -29,6 +29,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secure_link/io.dart' show TomSocketChannel;
@@ -405,6 +406,23 @@ final class TomSecretsApproverLinks {
     });
   }
 
+  /// **[D]** The confidential server [host]'s slot secret, handed over for
+  /// escrow (`confidential.escrow`, security.md, Measured key release, M2)
+  /// once it checked it gives [platform] evidence. Throws
+  /// [TomSecretsLinkDeliveryException] when it is not connected or refuses.
+  Future<Uint8List> confidentialEscrow(String host, String platform) async {
+    final got = await _link(
+      host,
+    ).request({'op': 'confidential.escrow', 'platform': platform});
+    return base64.decode('${got['slotSecret']}');
+  }
+
+  /// **[D]** Gives the server [host] its escrowed slot secret [secret] back
+  /// (`confidential.restore`). Throws [TomSecretsLinkDeliveryException].
+  Future<void> confidentialRestore(String host, Uint8List secret) => _link(
+    host,
+  ).request({'op': 'confidential.restore', 'slotSecret': base64.encode(secret)});
+
   /// The device settings of the paired [host], read over its approval link
   /// (`settings.get`, protocol.md 9.7): as `settings.get` answers them
   /// there. Throws [TomSecretsLinkDeliveryException] when the host is not
@@ -681,6 +699,17 @@ final class _HostLink {
           await s.send({'op': 'auditHave', 'seq': seq});
         } on Object catch (e) {
           _service.log.info('audit_take_failed', {
+            'host': host,
+            'error': e.runtimeType.toString(),
+          });
+        }
+      // [D] A confidential server waits for its slot key (security.md,
+      // Measured key release, M2).
+      case 'release_needed' when m['host'] == host:
+        try {
+          await _service.answerConfidentialRelease(host, s, m);
+        } on Object catch (e) {
+          _service.log.info('confidential_answer_failed', {
             'host': host,
             'error': e.runtimeType.toString(),
           });

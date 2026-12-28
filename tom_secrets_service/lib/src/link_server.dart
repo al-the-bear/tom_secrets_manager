@@ -6,7 +6,8 @@
 /// open while the service is unlocked. Each connection is a handshake as
 /// the responder against the approvers recorded at pairing (their current
 /// link key and, during its migration period, the one it replaced); an
-/// accepted session goes to the approvals.
+/// accepted session goes to the approvals (or, before a confidential
+/// server's unlock, to its key release).
 library;
 
 import 'dart:async';
@@ -17,7 +18,8 @@ import 'package:tom_secrets_client/admin.dart'
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secure_link/io.dart' show TomSocketChannel;
 
-import 'approvals.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
+
 import 'log.dart';
 
 /// The approval link's listener.
@@ -33,13 +35,14 @@ final class TomSecretsLinkServer {
   int get port => _server.port;
 
   /// Listens on [address] (`host:port`) and hands every accepted session of
-  /// a recorded approver to [approvals]. Throws [FormatException] for an
+  /// a recorded approver to [onSession] with this device's link key. Throws
+  /// [FormatException] for an
   /// address that is not `host:port` or names every interface.
   static Future<TomSecretsLinkServer> start({
     required String address,
     required TomSecretsTrust trust,
     required String host,
-    required TomSecretsApprovals approvals,
+    required void Function(TomSecretsLinkSession, TomLinkPublicKey) onSession,
     required TomSecretsLog log,
   }) async {
     final problem = tomSecretsApprovalLinkProblem(address, anyPort: true);
@@ -80,7 +83,7 @@ final class TomSecretsLinkServer {
           host: host,
           realm: trust.realm,
         );
-        approvals.addLinkSession(session, linkKey: me.publicKey);
+        onSession(session, me.publicKey);
       } on Object catch (e) {
         log.info('link_refused', {
           'error': e.runtimeType.toString(),

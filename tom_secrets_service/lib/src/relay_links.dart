@@ -22,9 +22,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_secrets_core/tom_secrets_core.dart';
-import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkChannel;
+import 'package:tom_secure_link/tom_secure_link.dart'
+    show TomLinkChannel, TomLinkPublicKey;
 
-import 'approvals.dart';
 import 'log.dart';
 
 /// The keychain handle of the instance token kept for the relay server
@@ -88,14 +88,14 @@ String tomSecretsRelayLinkReason(Object e) => switch (e) {
 
 /// The host's channels on relay servers, one per approver that has one.
 final class TomSecretsRelayLinkHost {
-  /// The channels of [trust]'s approvers, sessions handed to [approvals];
+  /// The channels of [trust]'s approvers, sessions handed to [onSession];
   /// [relayFor] builds a relay with its token; [retry] is the first pause
   /// before a channel is opened again (doubling up to
   /// [tomSecretsRelayLinkRetryMax]).
   TomSecretsRelayLinkHost({
     required this.trust,
     required this.host,
-    required this.approvals,
+    required this.onSession,
     required this.relayFor,
     required this.states,
     required this.log,
@@ -109,7 +109,7 @@ final class TomSecretsRelayLinkHost {
   final String host;
 
   /// Where the sessions go.
-  final TomSecretsApprovals approvals;
+  final void Function(TomSecretsLinkSession, TomLinkPublicKey) onSession;
 
   /// Builds a relay.
   final TomSecretsLinkRelayFor relayFor;
@@ -233,7 +233,7 @@ final class _Waiting {
         host: owner.host,
         realm: owner.trust.realm,
       );
-      owner.approvals.addLinkSession(session, linkKey: me.publicKey);
+      owner.onSession(session, me.publicKey);
       _pause = Duration.zero;
       _state('connected');
       owner.log.info('relay_link_open', {'approver': device});

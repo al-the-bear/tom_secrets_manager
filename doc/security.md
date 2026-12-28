@@ -2275,7 +2275,10 @@ them.
 - **A measured key release** releases the key only to the measured service
   on a measured platform. Only an enclave narrows root, and only to the values
   a grant gives: see "Measured key release" below. The level is `measured`
-  (protocol.md 6.11): a server in a Nitro enclave reports it.
+  (protocol.md 6.11): a server in a Nitro enclave reports it. A server on a
+  confidential VM whose slot key an approver releases to its attested launch
+  measurement reports `confidential`: the cloud's hypervisor and a copy of
+  its disk get nothing, root inside the VM still reads every served vault.
 
 **Per form of the identity key** (`status.identity.protection`, as `tsm
 status` and the app's server line show it):
@@ -2284,6 +2287,7 @@ status` and the app's server line show it):
 | --- | --- | --- | --- | --- |
 | Linux system install with a TPM | `tpm` | nothing: the identity directory is the group's, the key sealed to the TPM | every served vault (on this machine; a copied file opens nothing elsewhere) | yes |
 | Linux system install without a TPM | `system` | nothing: the identity directory is the group's | every served vault, also from a copied file | yes |
+| A confidential VM (SEV-SNP, TDX) whose slot key an approver releases to its attested launch measurement, its identity key at `system` or `tpm` | `confidential` | nothing: the identity directory is the group's, and the slot key is nowhere at rest | root inside the VM: every served vault, from its memory; the cloud's hypervisor and its operators, and a copy of the disk started elsewhere: nothing | yes, with its warning |
 | Linux, a service running as root (a node service, a sidecar, a gateway or sync controller in a pod) | `system` | nothing: the file is root's | every served vault, and on a node every pod's | yes |
 | Windows system install with a TPM | `tpm` | nothing: the folder is the service account's, the key sealed to its TPM key | every served vault (on this machine; a copied file opens nothing elsewhere) | yes |
 | Windows system install without a TPM | `system` | nothing: the folder is the service account's | every served vault, also from a copied file | yes |
@@ -2360,7 +2364,7 @@ value it takes is recorded where it cannot erase the record.
 | M1a: the identity key sealed to the TPM alone | a copy of the identity file (a backup, a snapshot, a disk) used on another machine | root on this machine: it unseals as the service does, or reads the memory | **Built**: the Linux system install (`tpm`), as the Windows system install |
 | M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
 | M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
-| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended, not built yet**: the releasing party checks the report (SEV-SNP signed by the VCEK of AMD's chain, TDX a DCAP quote of Intel's chain), live checks on a cloud account |
+| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended; built** for a single server, with an approver releasing (the tsm server releasing and the live checks on a cloud account still to come): the approver checks the report (SEV-SNP signed by the VCEK or VLEK of AMD's chain, TDX a DCAP quote of Intel's chain); the level `confidential` |
 | M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; built** (its live check on an EC2 instance is still to come): the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
 
 **The enclave and its parent (M3).** What the release rests on is built
@@ -2451,11 +2455,48 @@ The live check on a Nitro instance is still to come.
 
 - **The cloud's KMS** (M3): its key policy names the enclave image's
   measurements; nothing of the product holds the key outside the enclave.
-- **An approver over the approval link** (M2): it checks the report
-  against the expected measurements its approvers wrote into the server's
-  key file, then sends the slot key sealed to the report's key.
-- **The tsm server** (M2, for a realm on it): the same check, against the
-  expected measurements a client admin set.
+- **An approver over the approval link** (M2, built): it checks the
+  report against the expected measurements its approvers wrote into the
+  server's key file, then sends the slot key sealed to the report's key.
+- **The tsm server** (M2, for a realm on it; not built): the same check,
+  against the expected measurements a client admin set.
+
+**A confidential VM (M2).**
+
+- **What is checked.** A SEV-SNP report signed by its chip's VCEK (or the
+  cloud's VLEK), the chain through the ASK (ASVK) to AMD's ARK, pinned per
+  product, the VCEK naming the report's chip and TCB; a TDX quote signed by
+  its attestation key, which the Quoting Enclave's report, signed by the
+  PCK key, binds, the PCK chain to the Intel SGX Root CA. A guest that may
+  be debugged is refused. Then the launch measurement (SEV-SNP's
+  `measurement`; TDX's MRTD and RTMR0 to RTMR2, as many as the
+  expectation names) against the current image and, during an update, the
+  next one, each with the service version it runs, and the host data its
+  launcher sets where the expectation requires it. Tested with recorded
+  evidence of real platforms (a Milan report with AMD's chain, TDX quotes
+  of version 4 and 5 with Intel's) and fake evidence of demo chains.
+- **Freshness.** The report data binds the approval link session's
+  handshake hash, the guest's one-time hybrid `age` key and its service
+  version: a report recorded in one session releases nothing in another.
+- **The escrow.** The server's slot key, which opens its key file and
+  through it its vaults' keys, is handed to its approvers over the link
+  once (`tsm server confidential <host> --escrow`) and kept in its key
+  file; from then on the server writes it nowhere. At each start it waits
+  for an approver, makes a report for that session and gets the key sealed
+  to its one-time key, held in memory only.
+- **What it stops.** The cloud's hypervisor and its operators read nothing
+  of the VM's memory; a copy of its disk holds no slot key and, started
+  anywhere but in a confidential VM of the expected image, gets none. A
+  copy started in a confidential VM of the same image gets the key unless
+  the expectation requires host data its launcher cannot set the same way
+  (`--host-data`): set it where the cloud lets the launcher choose it.
+- **What it does not.** Root inside the VM reads its memory: every vault
+  it serves, as on any server. The TCB's status against AMD's and Intel's
+  current collateral (revocation lists, TCB info, the QE identity) is not
+  checked: a platform with a revoked or out-of-date TCB still releases.
+- **Where.** AWS (SEV-SNP), Google Cloud (SEV-SNP, TDX) through Linux's
+  configfs-tsm; Azure's confidential VMs hide the report behind their
+  paravisor's vTPM and are not supported.
 
 **Updates.** A new service version has new measurements. Its release
 statement (protocol.md 6.31), signed by the release key, carries them, so
@@ -2467,12 +2508,18 @@ gives `tpm` and leaves the admin-breach warning as it is, since root still
 reads every served vault on the machine. The scenario catalogue offers M3
 for a group of servers on AWS instances with Nitro Enclaves ("A group of
 servers with keys in a Nitro enclave"), with its trade-off and risk, which
-the setup assistant shows; M2 once it is built.
+the setup assistant shows, and M2 for a server on a confidential VM ("A
+server on a confidential VM"). M2 gives `confidential`, between `system`
+and `measured`: its admin-breach warning names every vault it serves as
+read by root inside the VM, and adds that the cloud's hypervisor, its
+operators and a copy of its disk get no key.
 
 (`service/linux_tpm.dart`, `service/tpm_store.dart`,
 `service/system_mode.dart`, `tsm/system_install.dart`,
 `core/nitro_attestation.dart`, `core/enclave_expectation.dart`,
 `client/enclave_policy.dart`, `service/enclave.dart`,
+`core/confidential_attestation.dart`, `core/confidential_expectation.dart`,
+`service/confidential.dart`, `tsm/confidential.dart`,
 `service/nitro_kek.dart`, `service/vsock.dart`,
 `tsm/enclave_policy.dart`, `tsm/enclave_parent.dart`,
 `client/enclave_status.dart`, `client/admin_risk.dart`,

@@ -793,6 +793,23 @@ through the parent. On the instance outside the enclave:
 | `nitro-cli run-enclave --cpu-count N --memory M --eif-path <EIF>` | the instance | starts the enclave image within the allocator's share; `--debug-mode` gives zeroed PCRs, which no key policy names and the attestation check refuses |
 | The KMS key policy | AWS KMS | one statement per expected image, written by `tsm server enclave-policy` from the group's key file |
 
+## A server on a confidential VM
+
+A server in server mode on a confidential VM (AMD SEV-SNP, Intel TDX;
+security.md, Measured key release, M2) needs no file of its own. What it
+takes:
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `/sys/kernel/config/tsm/report` | the VM (Linux 6.7 and later) | configfs-tsm, where the service makes its report (`inblob`, `outblob`, `auxblob`, `provider` `sev_guest` or `tdx_guest`); it needs root |
+| `approvalLink` | its device settings (`tsm pair --link`) | where it listens for its approvers at its start; or the relay its pairing agreed on |
+| `server.confidential` | its key file, written by `tsm server confidential` | `{platform, current, currentVersion, next?, nextVersion?, hostData?, slotSecret, by, at}`: what its approvers expect, and its escrowed slot key |
+| `confidential` | its trust material | the platform once its key file holds the escrow: its slot key is then written nowhere |
+
+It waits up to 10 minutes at each start for an approver to release its
+slot key. An approver fetches a VCEK and AMD's chain the VM did not hand
+over from AMD's key distribution service (`https://kdsintf.amd.com`).
+
 ## Environment variables
 
 ### Read by the product

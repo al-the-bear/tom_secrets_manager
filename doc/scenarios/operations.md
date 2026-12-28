@@ -65,6 +65,11 @@ programs ride out the restart:
   first (tsm server enclave-policy --release), the instances are replaced, then
   the old image is dropped (--finish).
 
+- **Confidential VM image** (`service-confidential`): The slot key released
+  only to the attested launch measurement: the next image's measurement and
+  service version released beside the current ones first (tsm server confidential
+  --release), the server restarted on it, then the old one dropped (--finish).
+
 - **Replace the instance** (`service-replace`): A single instance (a tsm
   server, a controller, a pipeline's tool) replaced on its state; it migrates
   its state or database at its start; meanwhile clients retry and devices
@@ -266,6 +271,35 @@ window while it restarts.
 pipeline and trust every build that key signs within its scope; approving
 ahead needs the new hash known before the deploy but no key in the pipeline.
 A hand approval would wait for a person and stop an unattended deploy.
+
+### A server on a confidential VM
+
+Uses: state `state-volume`; programs `programs-release`, `programs-ahead`;
+service `service-confidential`; restart `restart-retry`.
+
+**A new image or release.** Read the next image's launch measurement, sign its
+release statement (tsm release sign --cvm-measurement) and release it beside
+the current one (tsm server confidential HOST --release); start the server on
+the new image, which an approver releases its slot key to, then tsm server
+confidential HOST --finish drops the old one.
+
+**A new service version.** The service version is part of what is released: a
+new service version is a new statement with the same measurement or a new
+image, with the same steps; tsm doctor --update --to NEW-SERVICE first.
+
+**A new program version.** The program's pipeline publishes a release statement
+under the server's release key (tsm release publish --host), which carries its
+hash-pinned grant to the new build; or the next version is approved ahead (tsm
+grants prepare). No prompt waits on the server.
+
+**What survives.** The server's identity, its key file with the escrowed slot
+key and the expectation, its grants and pins; at each start an approver
+releases the slot key again, so an approver must be reachable.
+
+**The trade-off.** The cloud's hypervisor and a copy of the disk get no key,
+but each start needs an approver online over the approval link, and each new
+image or service version needs its statement released before the server starts
+on it.
 
 ### A group of servers from images
 

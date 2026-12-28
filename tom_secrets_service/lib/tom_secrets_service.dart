@@ -29,6 +29,7 @@ export 'src/image_signatures.dart';
 export 'src/state_versions.dart';
 export 'src/key_expiry.dart';
 export 'src/csi_provider.dart';
+export 'src/confidential.dart';
 export 'src/enclave.dart';
 export 'src/enclave_channel.dart';
 export 'src/enclave_modes.dart';

@@ -1557,6 +1557,140 @@ extension TomSecretsServiceGroups on TomSecretsService {
     return where;
   }
 
+  /// **[D]** What the approvers expect of the confidential server [host]
+  /// (security.md, Measured key release, M2), or null. Throws
+  /// [ArgumentError] for a host that is no single server.
+  Future<TomSecretsConfidentialExpectation?> hostConfidential(
+    String host,
+  ) async {
+    _requireSingleServer(host);
+    return (await _readHostKeysOf(host))?.keys.server?.confidential;
+  }
+
+  void _requireSingleServer(String host) {
+    if (!isServerHost(host) || _groupOfServer(host) != null) {
+      throw ArgumentError.value(
+        host,
+        'host',
+        'a confidential release is for a server in server mode outside a '
+            'group',
+      );
+    }
+  }
+
+  /// **[D]** `host.confidential.set` (protocol.md 6.11): what the
+  /// approvers expect of the confidential server [host], written into its
+  /// key file. [platform] starts it (`sev-snp`, `tdx`); [release] (a
+  /// confidential release statement of one of the host's release keys)
+  /// gives the next image, the current one when there is none; [finish]
+  /// makes the next one current, [cancelNext] drops it; [hostData] (hex,
+  /// empty: not checked) the launcher's host data; [escrow] asks the
+  /// server over its approval link for its slot secret, which it keeps
+  /// nowhere at rest once it reads its key file; [remove] gives the secret
+  /// back first and ends it. Throws [TomSecretsReleaseException] for a
+  /// statement that is not taken, [ArgumentError] for a request that cannot
+  /// be, [TomSecretsLinkDeliveryException] when the server is not linked.
+  Future<TomSecretsConfidentialExpectation?> setHostConfidential(
+    String host, {
+    String? platform,
+    Map<String, Object?>? release,
+    bool finish = false,
+    bool cancelNext = false,
+    String? hostData,
+    bool escrow = false,
+    bool remove = false,
+  }) async {
+    _requireSingleServer(host);
+    final current = await hostConfidential(host);
+    TomSecretsConfidentialExpectation? next;
+    if (remove) {
+      if (current?.slotSecret case final secret?) {
+        final links = _approverLinks;
+        if (links == null) throw StateError('no approval links');
+        await links.confidentialRestore(host, secret);
+      }
+      next = null;
+    } else {
+      final named = TomSecretsConfidentialPlatform.of(platform);
+      if (platform != null && named == null) {
+        throw ArgumentError.value(platform, 'platform', 'sev-snp or tdx');
+      }
+      var e =
+          current ??
+          (named == null
+              ? throw ArgumentError.value(
+                  platform,
+                  'platform',
+                  'name the platform first (sev-snp or tdx)',
+                )
+              : TomSecretsConfidentialExpectation(platform: named));
+      if (named != null && named != e.platform) {
+        throw ArgumentError.value(
+          platform,
+          'platform',
+          'it is set up for ${e.platform.id}: remove it first',
+        );
+      }
+      if (release != null) {
+        final r = await TomSecretsRelease.accept(
+          release,
+          await hostReleaseKeys(host),
+          now: now,
+        );
+        if (r.platform != e.platform.id) {
+          throw TomSecretsReleaseException(
+            'platform',
+            'a ${r.platform} release, not a ${e.platform.id} one',
+          );
+        }
+        e = e.withNext(r.hash, version: r.version);
+      }
+      if (finish) e = e.finished();
+      if (cancelNext) e = e.withoutNext();
+      if (hostData != null) {
+        if (!RegExp(r'^([0-9a-fA-F]{2}){0,48}$').hasMatch(hostData)) {
+          throw ArgumentError.value(hostData, 'hostData', 'hex, 48 bytes at most');
+        }
+        e = e.withHostData(hostData.toLowerCase());
+      }
+      if (escrow && e.slotSecret == null) {
+        final links = _approverLinks;
+        if (links == null) throw StateError('no approval links');
+        e = e.withSlotSecret(
+          await links.confidentialEscrow(host, e.platform.id),
+        );
+      }
+      next = e.writtenBy(trust.device, now);
+    }
+    await updateServerKeys(
+      host,
+      (k) async => k.withServer(
+        (k.server ?? const TomSecretsHostKeysServer()).withConfidential(next),
+      ),
+    );
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'admin'},
+        refs: [
+          'host: $host',
+          if (next != null) 'platform: ${next.platform.id}',
+          if (next?.current case final c?) 'current: $c',
+          if (next?.next case final n?) 'next: $n',
+          if (next?.slotSecret != null) 'escrowed',
+        ],
+        outcome: next == null ? 'confidential_removed' : 'confidential_set',
+      ),
+    );
+    log.info('host_confidential', {
+      'host': host,
+      'removed': next == null,
+      'escrowed': next?.slotSecret != null,
+    });
+    return next;
+  }
+
   /// **[D]** The release keys of [host] (no group member): its key file's
   /// for a server, else the primary's.
   Future<List<TomSecretsReleaseKey>> hostReleaseKeys(String host) async {

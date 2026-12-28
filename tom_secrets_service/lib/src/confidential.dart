@@ -1,0 +1,531 @@
+// Copyright (c) 2026 Peter Nicolai Alexis Kyaw
+// SPDX-License-Identifier: BSD-3-Clause
+
+/// **[D]** A server on a confidential VM (AMD SEV-SNP, Intel TDX;
+/// security.md, Measured key release, M2; protocol.md 6.11): its slot key
+/// is kept at rest nowhere on the VM; an approver holds it in escrow (in
+/// the server's key file) and releases it, at each start, only to an
+/// attestation report of the expected launch measurement and service
+/// version.
+///
+/// - **The guest** reads its evidence through configfs-tsm
+///   (`/sys/kernel/config/tsm/report`, Linux 6.7 and later, root): the
+///   report or quote binding 64 bytes of report data, and on SEV-SNP the
+///   certificate table the host may hand over (`auxblob`).
+/// - **The server**, before it opens its key file, waits for an approver on
+///   its approval link (its address, or the relay its pairing agreed on):
+///   per session it makes a report binding the session's handshake hash, a
+///   one-time hybrid `age` key and its service version, sends it
+///   (`release_needed`) and takes the slot secret sealed to that key
+///   (`release_key`); a refusal (`release_refused`) is logged and it waits
+///   for another approver until its time is up.
+/// - **The approver** checks the evidence against AMD's or Intel's chain
+///   (fetching a missing VCEK and chain from AMD's key distribution
+///   service) and against what its key file expects, then seals the
+///   escrowed slot secret to the guest's key.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:tom_secrets_core/tom_secrets_core.dart';
+import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
+
+import 'link_server.dart';
+import 'log.dart';
+import 'relay_links.dart';
+
+/// The evidence a guest hands an approver.
+final class TomSecretsConfidentialEvidence {
+  /// Evidence of [platform]: the report or quote, and SEV-SNP certificates
+  /// by kind (`vcek`, `vlek`, `ask`, `ark`; DER).
+  const TomSecretsConfidentialEvidence(
+    this.platform,
+    this.evidence, {
+    this.certificates = const {},
+  });
+
+  /// The platform.
+  final TomSecretsConfidentialPlatform platform;
+
+  /// The report (SEV-SNP) or quote (TDX).
+  final Uint8List evidence;
+
+  /// The certificates the host handed over (SEV-SNP).
+  final Map<String, Uint8List> certificates;
+}
+
+/// Where a guest's evidence comes from.
+abstract interface class TomSecretsConfidentialGuest {
+  /// Its platform.
+  TomSecretsConfidentialPlatform get platform;
+
+  /// Evidence binding [reportData] (64 bytes).
+  Future<TomSecretsConfidentialEvidence> report(Uint8List reportData);
+}
+
+/// The configfs-tsm interface of a Linux guest (6.7 and later): one entry
+/// under [root] per report, its `inblob` written, `outblob`, `provider`
+/// and `auxblob` read, the entry removed.
+final class TomSecretsConfigfsTsmGuest implements TomSecretsConfidentialGuest {
+  TomSecretsConfigfsTsmGuest._(this.root, this.platform);
+
+  /// The default report directory.
+  static const String defaultRoot = '/sys/kernel/config/tsm/report';
+
+  /// The report directory.
+  final String root;
+
+  @override
+  final TomSecretsConfidentialPlatform platform;
+
+  /// The guest of this machine, or null where configfs-tsm answers no
+  /// SEV-SNP or TDX provider (not a confidential VM, or no access: it needs
+  /// root).
+  static Future<TomSecretsConfigfsTsmGuest?> detect({
+    String root = defaultRoot,
+  }) async {
+    if (!Platform.isLinux || !Directory(root).existsSync()) return null;
+    final probe = TomSecretsConfigfsTsmGuest._(
+      root,
+      TomSecretsConfidentialPlatform.sevSnp,
+    );
+    try {
+      final entry = await probe._entry();
+      try {
+        final provider = File('${entry.path}/provider').readAsStringSync();
+        final platform = _platformOf(provider.trim());
+        return platform == null
+            ? null
+            : TomSecretsConfigfsTsmGuest._(root, platform);
+      } finally {
+        entry.deleteSync();
+      }
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static TomSecretsConfidentialPlatform? _platformOf(String provider) =>
+      switch (provider) {
+        'sev_guest' => TomSecretsConfidentialPlatform.sevSnp,
+        'tdx_guest' => TomSecretsConfidentialPlatform.tdx,
+        _ => null,
+      };
+
+  Future<Directory> _entry() async {
+    final name = 'tsm-${DateTime.now().microsecondsSinceEpoch}-$pid';
+    return Directory('$root/$name').create();
+  }
+
+  @override
+  Future<TomSecretsConfidentialEvidence> report(Uint8List reportData) async {
+    final entry = await _entry();
+    try {
+      final before = File('${entry.path}/generation').readAsStringSync();
+      File('${entry.path}/inblob').writeAsBytesSync(reportData);
+      final out = File('${entry.path}/outblob').readAsBytesSync();
+      final aux = File('${entry.path}/auxblob');
+      final auxBytes = aux.existsSync() ? aux.readAsBytesSync() : Uint8List(0);
+      final after = File('${entry.path}/generation').readAsStringSync();
+      // Another writer of this entry between our write and read.
+      if (int.parse(after.trim()) != int.parse(before.trim()) + 1) {
+        throw const FileSystemException('the report entry was written twice');
+      }
+      return TomSecretsConfidentialEvidence(
+        platform,
+        out,
+        certificates: auxBytes.isEmpty
+            ? const {}
+            : tomSecretsSevSnpCertificateTable(auxBytes),
+      );
+    } finally {
+      entry.deleteSync();
+    }
+  }
+}
+
+/// The evidence as a `release_needed` message carries it.
+Map<String, Object?> tomSecretsConfidentialEvidenceToJson(
+  TomSecretsConfidentialEvidence e,
+) => {
+  'platform': e.platform.id,
+  'evidence': base64.encode(e.evidence),
+  if (e.certificates.isNotEmpty)
+    'certificates': {
+      for (final MapEntry(:key, :value) in e.certificates.entries)
+        key: base64.encode(value),
+    },
+};
+
+/// What a server waits for at its start in confidential mode.
+final class TomSecretsConfidentialRelease {
+  /// The release for this server [host] with [trust], its evidence from
+  /// [guest], announcing [version]; approvers come to [address] (the
+  /// approval link's) and through their relay links ([relayFor]).
+  TomSecretsConfidentialRelease({
+    required this.trust,
+    required this.host,
+    required this.guest,
+    required this.version,
+    required this.log,
+    this.address,
+    this.relayFor,
+    TomSecretsLinkStates? states,
+    this.retry = const Duration(seconds: 5),
+  }) : states = states ?? TomSecretsLinkStates();
+
+  /// The trust material (approvers, link keys).
+  final TomSecretsTrust trust;
+
+  /// This server.
+  final String host;
+
+  /// Its evidence.
+  final TomSecretsConfidentialGuest guest;
+
+  /// Its service version.
+  final String version;
+
+  /// The log.
+  final TomSecretsLog log;
+
+  /// The approval link's address, or null.
+  final String? address;
+
+  /// Builds a relay for the approvers with a relay link, or null.
+  final TomSecretsLinkRelayFor? relayFor;
+
+  /// The links' states.
+  final TomSecretsLinkStates states;
+
+  /// The relay channels' first pause.
+  final Duration retry;
+
+  /// The refusals met while waiting, newest last (`reason: message`).
+  final List<String> refusals = [];
+
+  /// The approver that released it.
+  String? releasedBy;
+
+  /// Waits up to [timeout] for an approver to release the slot secret.
+  /// Throws [TimeoutException] (with the refusals met) when none did.
+  Future<Uint8List> receive(Duration timeout) async {
+    final released = Completer<Uint8List>();
+    final key = await TomSecretsMemberKey.generate();
+    final recipient = key.recipient.encoded;
+    final sessions = <TomSecretsLinkSession>[];
+    Future<void> onSession(TomSecretsLinkSession s, TomLinkPublicKey _) async {
+      sessions.add(s);
+      try {
+        await _serve(s, recipient, key, released);
+      } on Object catch (e) {
+        log.info('confidential_session_failed', {
+          'device': s.peerDevice,
+          'error': e.runtimeType.toString(),
+        });
+        await s.close();
+      }
+    }
+
+    TomSecretsLinkServer? server;
+    TomSecretsRelayLinkHost? relays;
+    try {
+      if (address case final a?) {
+        server = await TomSecretsLinkServer.start(
+          address: a,
+          trust: trust,
+          host: host,
+          onSession: (s, k) => unawaited(onSession(s, k)),
+          log: log,
+        );
+      }
+      if (relayFor case final build?) {
+        relays = TomSecretsRelayLinkHost(
+          trust: trust,
+          host: host,
+          onSession: (s, k) => unawaited(onSession(s, k)),
+          relayFor: build,
+          states: states,
+          log: log,
+          retry: retry,
+        )..start();
+      }
+      log.info('confidential_waiting', {
+        'platform': guest.platform.id,
+        'address': ?server?.address,
+      });
+      return await released.future.timeout(timeout);
+    } on TimeoutException {
+      throw TimeoutException(
+        refusals.isEmpty
+            ? 'no approver released the slot key'
+            : 'no approver released the slot key: ${refusals.last}',
+        timeout,
+      );
+    } finally {
+      await server?.close();
+      await relays?.stop();
+      for (final s in sessions) {
+        await s.close();
+      }
+      key.dispose();
+    }
+  }
+
+  Future<void> _serve(
+    TomSecretsLinkSession s,
+    String recipient,
+    TomSecretsMemberKey key,
+    Completer<Uint8List> released,
+  ) async {
+    if (released.isCompleted) {
+      await s.close();
+      return;
+    }
+    final evidence = await guest.report(
+      tomSecretsConfidentialReportData(
+        handshakeHash: s.handshakeHash,
+        recipient: recipient,
+        version: version,
+      ),
+    );
+    final answer = Completer<Map<String, Object?>>();
+    final sub = s.messages.listen(
+      (m) {
+        if ((m['op'] == 'release_key' || m['op'] == 'release_refused') &&
+            !answer.isCompleted) {
+          answer.complete(m);
+        }
+      },
+      onDone: () {
+        if (!answer.isCompleted) answer.complete({'op': 'closed'});
+      },
+    );
+    try {
+      await s.send({
+        'op': 'release_needed',
+        'host': host,
+        ...tomSecretsConfidentialEvidenceToJson(evidence),
+        'recipient': recipient,
+        'version': version,
+      });
+      final m = await answer.future;
+      switch (m['op']) {
+        case 'release_key':
+          final sealed = base64.decode('${m['sealed']}');
+          final secret = await tomSecretsAgeDecrypt(sealed, [
+            TomSecretsAgeHybridIdentity(key),
+          ]);
+          if (secret.length != 32) {
+            throw const FormatException('a slot secret is 32 bytes');
+          }
+          releasedBy = s.peerDevice;
+          log.info('confidential_released', {
+            'device': s.peerDevice,
+            'state': ?m['state'],
+          });
+          if (!released.isCompleted) released.complete(secret);
+        case 'release_refused':
+          final why = '${m['reason']}: ${m['message']}';
+          refusals.add(why);
+          log.info('confidential_refused', {
+            'device': s.peerDevice,
+            'reason': m['reason'],
+            'message': m['message'],
+          });
+      }
+    } finally {
+      await sub.cancel();
+    }
+  }
+}
+
+/// The approver's check of a `release_needed` message [m] from [host] over
+/// [session], against [expectation] (null: none written); answers the
+/// slot secret sealed to the guest's key with the state it matched, or
+/// throws [TomSecretsConfidentialRefused].
+Future<({Uint8List sealed, String state, TomSecretsConfidentialReport report})>
+tomSecretsCheckReleaseRequest(
+  Map<String, Object?> m, {
+  required TomSecretsLinkSession session,
+  required TomSecretsConfidentialExpectation? expectation,
+  required DateTime now,
+  required TomSecretsAmdKds kds,
+  Map<String, String> trustedArks = tomSecretsAmdArkFingerprints,
+  Set<String> trustedTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
+}) async {
+  final secret = expectation?.slotSecret;
+  if (expectation == null || secret == null) {
+    throw const TomSecretsConfidentialRefused(
+      'expectation',
+      'its key file holds no escrowed slot key: no confidential release '
+          'was set up for it',
+    );
+  }
+  final platform = TomSecretsConfidentialPlatform.of(m['platform'] as String?);
+  if (platform != expectation.platform) {
+    throw TomSecretsConfidentialRefused(
+      'platform',
+      'its approvers expect ${expectation.platform.id}, it sent '
+          '${m['platform']}',
+    );
+  }
+  final recipient = m['recipient'];
+  final version = m['version'];
+  final evidenceText = m['evidence'];
+  if (recipient is! String || version is! String || evidenceText is! String) {
+    throw const TomSecretsConfidentialRefused(
+      'format',
+      'a release request names evidence, recipient and version',
+    );
+  }
+  final evidence = base64.decode(evidenceText);
+  final TomSecretsConfidentialReport report;
+  switch (platform!) {
+    case TomSecretsConfidentialPlatform.sevSnp:
+      final given = {
+        for (final MapEntry(:key, :value)
+            in ((m['certificates'] as Map?) ?? const {}).entries)
+          '$key': base64.decode('$value'),
+      };
+      report = await _verifySnp(
+        evidence,
+        given,
+        now: now,
+        kds: kds,
+        trustedArks: trustedArks,
+      );
+    case TomSecretsConfidentialPlatform.tdx:
+      report = tomSecretsVerifyTdxQuote(
+        evidence,
+        now: now,
+        trustedRoots: trustedTdxRoots,
+      );
+  }
+  final state = tomSecretsCheckConfidentialRelease(
+    report,
+    reportData: tomSecretsConfidentialReportData(
+      handshakeHash: session.handshakeHash,
+      recipient: recipient,
+      version: version,
+    ),
+    version: version,
+    expected: expectation.expected,
+    hostData: expectation.hostData,
+  );
+  final TomSecretsAgeRecipient to;
+  try {
+    to = TomSecretsAgeRecipient.parse(recipient);
+  } on Object {
+    throw const TomSecretsConfidentialRefused('format', 'the recipient');
+  }
+  final sealed = await tomSecretsAgeEncrypt(secret, [to]);
+  return (sealed: sealed, state: state, report: report);
+}
+
+Future<TomSecretsConfidentialReport> _verifySnp(
+  Uint8List evidence,
+  Map<String, Uint8List> given, {
+  required DateTime now,
+  required TomSecretsAmdKds kds,
+  required Map<String, String> trustedArks,
+}) async {
+  final leaf = given['vlek'] ?? given['vcek'];
+  final chain = [?given['ask'], ?given['ark']];
+  if (leaf != null && chain.length == 2) {
+    return tomSecretsVerifySevSnpReport(
+      evidence,
+      certificates: [leaf, ...chain],
+      now: now,
+      trustedArks: trustedArks,
+    );
+  }
+  // What the guest did not hand over, from AMD's key distribution service:
+  // the product from the report, else each in turn.
+  final named = tomSecretsSevSnpProduct(evidence);
+  TomSecretsConfidentialRefused? last;
+  for (final product in [
+    ?named,
+    if (named == null) ...['Milan', 'Genoa', 'Turin'],
+  ]) {
+    try {
+      final vcek = leaf ?? await kds.vcek(evidence, product);
+      if (vcek == null) continue;
+      final kind = given['vlek'] != null ? 'vlek' : 'vcek';
+      return tomSecretsVerifySevSnpReport(
+        evidence,
+        certificates: [
+          vcek,
+          ...await kds.chain(product, kind: kind),
+        ],
+        now: now,
+        trustedArks: trustedArks,
+      );
+    } on TomSecretsConfidentialRefused catch (e) {
+      last = e;
+    } on Object catch (e) {
+      last = TomSecretsConfidentialRefused(
+        'chain',
+        'AMD\'s key distribution service did not answer: $e',
+      );
+    }
+  }
+  throw last ??
+      const TomSecretsConfidentialRefused('chain', 'no VCEK for this report');
+}
+
+/// AMD's key distribution service (KDS): a VCEK by chip and TCB, and the
+/// ASK and ARK of a product; answers kept per path for the process.
+final class TomSecretsAmdKds {
+  /// The service at [base] (default AMD's).
+  TomSecretsAmdKds({Uri? base, HttpClient? client})
+    : base = base ?? Uri.parse('https://kdsintf.amd.com'),
+      _client = client; // ignore: prefer_initializing_formals
+
+  /// Where it is.
+  final Uri base;
+
+  final HttpClient? _client;
+  final Map<String, Uint8List> _cache = {};
+
+  /// The VCEK (DER) of [report] for [product], or null for a report a VCEK
+  /// does not sign.
+  Future<Uint8List?> vcek(Uint8List report, String product) async {
+    final path = tomSecretsSevSnpVcekPath(report, product);
+    return path == null ? null : _get(path);
+  }
+
+  /// The ASK (or ASVK for [kind] `vlek`) and ARK (DER) of [product].
+  Future<List<Uint8List>> chain(String product, {String kind = 'vcek'}) async {
+    final pem = utf8.decode(await _get('/$kind/v1/$product/cert_chain'));
+    return [
+      for (final m in RegExp(
+        r'-----BEGIN CERTIFICATE-----([^-]+)-----END CERTIFICATE-----',
+      ).allMatches(pem))
+        base64.decode(m[1]!.replaceAll(RegExp(r'\s'), '')),
+    ];
+  }
+
+  Future<Uint8List> _get(String path) async {
+    final kept = _cache[path];
+    if (kept != null) return kept;
+    final client = _client ?? HttpClient();
+    try {
+      final request = await client.getUrl(base.resolve(path));
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
+      final body = BytesBuilder(copy: false);
+      await response.forEach(body.add);
+      if (response.statusCode != 200) {
+        throw HttpException('KDS answered ${response.statusCode} for $path');
+      }
+      return _cache[path] = body.takeBytes();
+    } finally {
+      if (_client == null) client.close();
+    }
+  }
+}

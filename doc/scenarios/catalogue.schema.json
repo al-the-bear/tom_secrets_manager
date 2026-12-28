@@ -150,7 +150,7 @@
           "required": ["protection", "rebuiltAsUser", "root"],
           "additionalProperties": false,
           "properties": {
-            "protection": {"type": "array", "uniqueItems": true, "items": {"enum": ["measured", "system", "tpm", "signature", "user", "file"]}},
+            "protection": {"type": "array", "uniqueItems": true, "items": {"enum": ["measured", "confidential", "system", "tpm", "signature", "user", "file"]}},
             "rebuiltAsUser": {"$ref": "#/$defs/text"},
             "root": {"$ref": "#/$defs/text"}
           }

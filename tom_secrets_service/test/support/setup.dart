@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 import 'package:tom_core_storage/settings.dart';
 import 'package:tom_github_api/testing.dart' show FakeGitHubServer;
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
+import 'package:tom_secrets_core/confidential_testing.dart';
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'package:tom_secrets_service/tom_secrets_service.dart';
 
@@ -429,6 +430,11 @@ final class Demo {
     Duration waitingPublishDelay = const Duration(seconds: 2),
     // Server mode with the tests' identity key, kept in a file.
     bool serverModeIdentityFile = true,
+    // A confidential VM (security.md, Measured key release, M2): the fake
+    // guest, the approver's trust in the fake chains, the wait.
+    TomSecretsConfidentialGuest? confidentialGuest,
+    Duration confidentialReleaseTimeout = const Duration(seconds: 30),
+    bool fakeConfidentialRoots = false,
     // Where the identity key is kept (a fake store) and whether a macOS
     // service is ad-hoc signed (protocol.md 6.11).
     TomSecretsIdentitySecretStore? identityStore,
@@ -531,6 +537,14 @@ final class Demo {
         podMeasurer: podMeasurer,
         enclave: enclave,
         stateStoreFor: stateStoreFor,
+        confidentialGuest: confidentialGuest,
+        confidentialReleaseTimeout: confidentialReleaseTimeout,
+        confidentialArks: fakeConfidentialRoots
+            ? TomSecretsFakeConfidential.trustedArks
+            : tomSecretsAmdArkFingerprints,
+        confidentialTdxRoots: fakeConfidentialRoots
+            ? TomSecretsFakeConfidential.trustedTdxRoots
+            : const {tomSecretsIntelSgxRootFingerprint},
       ),
     );
     addTearDown(service.stop);

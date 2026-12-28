@@ -217,6 +217,14 @@ options:
         into the KMS key policy beside the current ones first (tsm server
         enclave-policy --release), the instances are replaced, then the old
         image is dropped (--finish).
+    - id: service-confidential
+      kind: service
+      name: Confidential VM image
+      summary: >-
+        The slot key released only to the attested launch measurement: the
+        next image's measurement and service version released beside the
+        current ones first (tsm server confidential --release), the server
+        restarted on it, then the old one dropped (--finish).
     - id: service-replace
       kind: service
       name: Replace the instance
@@ -271,6 +279,18 @@ questions:
         text: In Kubernetes
       - id: serverless
         text: In serverless functions
+  - id: cvm
+    text: Does the server run on a confidential VM?
+    help: >-
+      A confidential VM (AMD SEV-SNP on AWS or Google Cloud, Intel TDX on
+      Google Cloud) keeps its memory from the cloud's hypervisor: its slot
+      key is then released by an approver only to its attested launch
+      measurement, and a copy of its disk gets nothing.
+    answers:
+      - id: sev-snp-or-tdx
+        text: Yes, a confidential VM with SEV-SNP or TDX
+      - id: none
+        text: No, an ordinary VM or machine
   - id: enclave
     text: Can the instances run AWS Nitro Enclaves?
     help: >-
@@ -685,7 +705,7 @@ scenarios:
     summary: >-
       One server reached only by SSH; it serves its programs from a key
       file of its own and holds nothing else.
-    answers: {purpose: machines, workload: server}
+    answers: {purpose: machines, workload: server, cvm: none}
     setup: none
     reach: [direct]
     storage: [github]
@@ -748,6 +768,83 @@ scenarios:
           [Service]
           ExecStart=/usr/local/bin/tsm run --map DB_PASSWORD=web/db -- /srv/app/run
     specification: ['6.10', '6.11', '6.14']
+
+  - id: isolated-server-cvm
+    name: A server on a confidential VM
+    status: built
+    summary: >-
+      One server in server mode on a confidential VM (AMD SEV-SNP, Intel
+      TDX): its slot key is nowhere on the VM; an approver releases it at
+      each start only to the attested launch measurement and service
+      version its approvers expect.
+    answers: {purpose: machines, workload: server, cvm: sev-snp-or-tdx}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E1]
+    delivery: [host]
+    updates:
+      state: [state-volume]
+      programs: [programs-release, programs-ahead]
+      service: [service-confidential]
+      restart: [restart-retry]
+    updating:
+      newImage: >-
+        Read the next image's launch measurement, sign its release statement
+        (tsm release sign --cvm-measurement) and release it beside the
+        current one (tsm server confidential HOST --release); start the
+        server on the new image, which an approver releases its slot key to,
+        then tsm server confidential HOST --finish drops the old one.
+      newService: >-
+        The service version is part of what is released: a new service
+        version is a new statement with the same measurement or a new image,
+        with the same steps; tsm doctor --update --to NEW-SERVICE first.
+      newProgram: >-
+        The program's pipeline publishes a release statement under the
+        server's release key (tsm release publish --host), which carries its
+        hash-pinned grant to the new build; or the next version is approved
+        ahead (tsm grants prepare). No prompt waits on the server.
+      survives: >-
+        The server's identity, its key file with the escrowed slot key and
+        the expectation, its grants and pins; at each start an approver
+        releases the slot key again, so an approver must be reachable.
+      tradeoff: >-
+        The cloud's hypervisor and a copy of the disk get no key, but each
+        start needs an approver online over the approval link, and each new
+        image or service version needs its statement released before the
+        server starts on it.
+    risk:
+      protection: [confidential]
+      rebuiltAsUser: >-
+        Nothing on production: its identity key is behind the system
+        install, and its slot key is nowhere at rest.
+      root: >-
+        Root inside the VM reads every vault it serves, from its memory. The
+        cloud's hypervisor and its operators read nothing; a copy of its disk
+        holds no slot key and gets none from an approver, unless started in a
+        confidential VM of the same image (set host data to tell them apart).
+    recommendations:
+      - Require the host data your launcher sets (--host-data) where the cloud lets you choose it.
+      - Keep an approver online at the server's starts (a desktop, or one reachable through the relay).
+      - Sign each image's measurement with a release key kept in the pipeline.
+    steps:
+      - title: Install and pair
+        text: sudo tsm install --system on the VM, then tsm pair --server --link ADDRESS:PORT.
+      - title: Expect the image
+        text: tsm release sign --cvm-measurement STATE, then tsm server confidential HOST --platform sev-snp --release STATEMENT on an approver.
+      - title: Escrow the slot key
+        text: tsm server confidential HOST --escrow; the server keeps its slot key in memory only from then on.
+      - title: Start it
+        text: tsm start --unlock waits for an approver; tsm status shows identity protection confidential.
+    templates:
+      - file: gcloud-cvm.sh
+        text: |
+          gcloud compute instances create HOST --machine-type n2d-standard-2 \
+            --confidential-compute-type SEV_SNP --min-cpu-platform "AMD Milan" \
+            --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud
+    specification: ['6.10', '6.11', '6.31']
 
   - id: server-group
     name: A group of servers from images

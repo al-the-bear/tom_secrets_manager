@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.128.0
+
+- **[D]** A server on a confidential VM (AMD SEV-SNP, Intel TDX;
+  security.md, Measured key release, M2; protocol.md 6.11): its slot key
+  is escrowed in its key file (`host.confidential.set {escrow}`, asked of
+  it over the approval link, `confidential.escrow`) and written nowhere on
+  the VM from then on; at each start it waits on its approval link for an
+  approver and, per session, sends evidence from configfs-tsm binding the
+  session's handshake hash, a one-time hybrid key and its version
+  (`release_needed`); the approver checks it against AMD's or Intel's
+  chain (fetching a missing VCEK and chain from AMD's key distribution
+  service) and the expected launch measurement and version, then releases
+  the key sealed to the one-time key (`release_key`) or says why not
+  (`release_refused`), audited either way. It reports the protection level
+  `confidential` and `status.identity.confidential`.
+- **[D]** `host.confidential.get` / `host.confidential.set` on an approver:
+  the platform, the image's confidential release statement (the next one
+  during an update, `finish`, `cancelNext`), the host data its launcher
+  sets, the escrow, and its removal (the slot key given back first).
+- The approval link's listener and relay channels hand their sessions to a
+  callback, so a confidential server's start takes them before it unlocks.
+- On tom_secrets_core 0.6.24: a single server's release keys are kept in
+  its key file (they were dropped when it was written).
+
 ## 0.127.0
 
 - **[D]** A server in a Nitro enclave reports its identity key kept and

@@ -14,6 +14,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:tom_secrets_client/admin.dart'
     show
@@ -212,6 +213,26 @@ abstract interface class TomSecretsApprovalHost {
   /// control files at [location] (`hostState.control`, protocol.md 6.14):
   /// a move's old files can go.
   Future<void> serverReportedControl(String host, String location);
+
+  /// **[D]** This server hands an approver its slot secret for escrow
+  /// (`confidential.escrow`, security.md, Measured key release, M2), once
+  /// it checked that this machine gives [platform] evidence. Throws
+  /// [TomSecretsConfidentialRefused] otherwise.
+  Future<Uint8List> confidentialEscrow(String platform);
+
+  /// **[D]** This server takes its slot secret [secret] back from escrow
+  /// (`confidential.restore`) and keeps it at rest again.
+  Future<void> confidentialRestore(Uint8List secret);
+
+  /// **[D]** An approver answers [host]'s `release_needed` [m] over
+  /// [session]: the escrowed slot secret sealed to the guest's key when its
+  /// evidence holds and matches what the key file expects, else
+  /// `release_refused` with the reason; audited either way.
+  Future<void> answerConfidentialRelease(
+    String host,
+    TomSecretsLinkSession session,
+    Map<String, Object?> m,
+  );
 
   /// Sends [message] (a `revoke` or `grant`) to the paired [host] over its
   /// approval link, when it is open; whether the host took it. Where the
@@ -3768,6 +3789,33 @@ final class TomSecretsApprovals
           await ok();
         // A trusted approver reads and changes this host's device settings
         // (protocol.md 9.7); a change is audited.
+        // [D] A confidential VM's escrow (security.md, Measured key
+        // release, M2): the slot secret handed to an approver, or taken
+        // back, over this authenticated session.
+        case 'confidential.escrow' || 'confidential.restore':
+          if (service.trust.approver(session.peerDevice) == null) {
+            await fail('denied', 'not an approver of this host', 'refused');
+            return;
+          }
+          try {
+            if (m['op'] == 'confidential.escrow') {
+              final secret = await service.confidentialEscrow(
+                '${m['platform']}',
+              );
+              await session.send({
+                'op': 'ok',
+                'id': id,
+                'slotSecret': base64.encode(secret),
+              });
+            } else {
+              await service.confidentialRestore(
+                base64.decode('${m['slotSecret']}'),
+              );
+              await ok();
+            }
+          } on TomSecretsConfidentialRefused catch (e) {
+            await fail('unsupported', e.message, e.reason);
+          }
         case 'settings.get':
           if (service.trust.approver(session.peerDevice) == null) {
             await fail('denied', 'not an approver of this host', 'refused');

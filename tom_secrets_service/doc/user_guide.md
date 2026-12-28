@@ -838,6 +838,65 @@ measurements (`expectedPcrs`): an enclave KMS refuses then stops naming
 what it runs and what was expected, and a running one reports both in
 `status.identity.enclave`.
 
+### On a confidential VM (AWS, Google Cloud)
+
+A server in server mode on a confidential VM (AMD SEV-SNP, Intel TDX)
+keeps its slot key, which opens its key file and so its vaults' keys,
+nowhere on the VM. Its approvers hold it in escrow and release it at each
+start, over the approval link, only to an attestation report of the
+launch measurement and service version they expect (security.md,
+Measured key release, M2). The cloud's hypervisor, its operators and a
+copy of the VM's disk get nothing; root inside the VM still reads what the
+server serves. It reports the protection level `confidential`.
+
+**The machine.** A Linux guest with configfs-tsm (kernel 6.7 or later;
+`/sys/kernel/config/tsm/report`), the service running as root (a report
+needs root), installed with `sudo tsm install --system`, paired as a
+server (`tsm pair --server`) with its approval link on (`--link`): the
+approvers must reach it at its start, at its address or through the relay
+its pairing agreed on.
+
+- **AWS (SEV-SNP):** an instance type with SEV-SNP (M6a, C6a, R6a) in a
+  region that offers it, launched with `--cpu-options AmdSevSnp=enabled`.
+  Its reports are signed with AWS's VLEK, whose certificate comes with the
+  report (configfs-tsm's `auxblob`); AMD's chain is fetched by the
+  approver.
+- **Google Cloud (SEV-SNP):** N2D with `--confidential-compute-type=SEV_SNP`
+  and `--min-cpu-platform="AMD Milan"`; the approver fetches the VCEK and
+  chain from AMD's key distribution service.
+- **Google Cloud (TDX):** C3 with `--confidential-compute-type=TDX`; the
+  quote carries its PCK chain.
+- **Azure:** its confidential VMs run a paravisor that hides the report
+  behind its vTPM: not supported.
+
+**Setting it up**, on an approver:
+
+1. The image's launch measurement, read once on a VM of that image
+   (`snpguest report` / the measurement of your launch tooling for
+   SEV-SNP, `measurement:<hex>`; MRTD and RTMR0 to RTMR2 for TDX,
+   `mrtd:<hex> rtmr0:<hex> ...`), signed by the pipeline: `tsm release
+   sign --key <release key> --cvm-measurement <state> --version <service
+   version>`. The host's release key: `tsm release keys add --host <host>
+   --public <key> --program tom-secrets-cvm`.
+2. `tsm server confidential <host> --platform sev-snp|tdx --release
+   <statement>`, and where the launcher sets host data (SEV-SNP
+   `host_data`, TDX `mrconfigid`), `--host-data <hex>`, so a copy of the
+   disk started under another launcher's data gets nothing.
+3. `tsm server confidential <host> --escrow`: the server, linked, checks
+   that its machine gives that evidence and hands its slot key over; once
+   its key file holds the escrow it keeps the key in memory only.
+4. Its next start: `tsm start --unlock` on the server waits (up to 10
+   minutes) for an approver to connect; `tsm status` then shows `identity
+   protection confidential` and who released the key. A start that gets
+   nothing stops with the last refusal (`measurement`, `version`,
+   `binding`, `debug`, `chain`, ...); the approver's audit records each
+   release and refusal.
+
+**An update** of the image or the service: the next statement released
+beside the current one (`--release <next statement>`), the server
+restarted on it, then `--finish`. `--remove` gives the server its slot key
+back (linked) and ends it.
+
 ### What root on a server reads
 
 The grants are enforced by the service; the keys protect the secrets. A
@@ -856,6 +915,7 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
   | Level | Where the identity key is |
   | --- | --- |
   | `measured` | in a Nitro enclave, its state released by KMS only to the measured image |
+  | `confidential` | on a confidential VM, its slot key released by an approver only to its attested launch measurement; the identity key at `system` or `tpm` |
   | `system` | behind the Linux or Windows system install (or a root service's file) |
   | `tpm` | sealed to the TPM by the Linux or Windows system install |
   | `signature` | the macOS keychain item that trusts the service's code signature |
@@ -878,7 +938,8 @@ service](../../doc/security.md#a-rebuilt-or-modified-service).
   (the key behind the user's account only, an ad-hoc signature, core dumps,
   attaching, unencrypted swap). For a server at `measured` it is reduced:
   root reads the values its grants give the programs there, not the vaults
-  whole. It is acknowledged with `--accept-admin-risk` or a typed `yes`,
+  whole. For a server at `confidential` it names the vaults as read by root
+  inside the VM, and says that the hypervisor and a disk copy get no key. It is acknowledged with `--accept-admin-risk` or a typed `yes`,
   never by default.
 - **The acknowledgement** given on the server is kept in its data directory
   (`admin-risk.json`); the service reports it in `status.adminRisk` and
@@ -986,7 +1047,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.127.0",
+    "service": "0.128.0",
     "protocol": 1,
     "features": [
       "binary",

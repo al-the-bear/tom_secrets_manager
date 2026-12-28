@@ -38,6 +38,7 @@ import 'audit_inbox.dart';
 import 'bootstrap.dart';
 import 'browser_automation.dart';
 import 'code_signing.dart';
+import 'confidential.dart';
 import 'connection.dart';
 import 'github_app.dart';
 import 'github_opener.dart';
@@ -79,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.127.0';
+const String tomSecretsServiceVersion = '0.128.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -209,6 +210,11 @@ final class TomSecretsServiceConfig {
     this.realmStartedAt,
     this.enclave = false,
     this.stateStoreFor,
+    this.confidentialGuest,
+    this.confidentialReleaseTimeout = const Duration(minutes: 10),
+    this.amdKds,
+    this.confidentialArks = tomSecretsAmdArkFingerprints,
+    this.confidentialTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
        clock = clock ?? DateTime.now,
        peerMeasurer = peerMeasurer ?? TomSecretsSystemPeerMeasurer(),
@@ -216,6 +222,26 @@ final class TomSecretsServiceConfig {
        localAddresses = localAddresses ?? tomSecretsLocalAddresses,
        host = host ?? bootstrap.host ?? tomSecretsDefaultHost(),
        log = log ?? TomSecretsLog(bootstrap.logFile, level: bootstrap.logLevel);
+
+  /// **[D]** Where a server on a confidential VM reads its evidence
+  /// (security.md, Measured key release, M2); null: configfs-tsm
+  /// ([TomSecretsConfigfsTsmGuest.detect]).
+  final TomSecretsConfidentialGuest? confidentialGuest;
+
+  /// **[D]** How long a server on a confidential VM waits at its start for
+  /// an approver to release its slot key.
+  final Duration confidentialReleaseTimeout;
+
+  /// **[D]** AMD's key distribution service, for the VCEKs and chains a
+  /// guest did not hand over; null: AMD's own.
+  final TomSecretsAmdKds? amdKds;
+
+  /// **[D]** The AMD root keys an approver trusts (product → SHA-256
+  /// fingerprint): AMD's.
+  final Map<String, String> confidentialArks;
+
+  /// **[D]** The Intel roots an approver trusts: the Intel SGX Root CA.
+  final Set<String> confidentialTdxRoots;
 
   /// **[D]** Whether this service runs inside a Nitro enclave (security.md,
   /// Measured key release): it holds no runtime directory and binds no
@@ -1026,11 +1052,22 @@ final class TomSecretsService
 
   /// How the identity key's secret is protected (`status.identity
   /// .protection`, protocol.md 6.11).
-  TomSecretsIdentityProtection get identityProtection =>
-      TomSecretsIdentityProtection.fromKept(
-        _identityKey.keptIn,
-        rootKeepsFile: tomSecretsRootKeepsIdentityFile(),
-      );
+  TomSecretsIdentityProtection get identityProtection {
+    final kept = TomSecretsIdentityProtection.fromKept(
+      _identityKey.keptIn,
+      rootKeepsFile: tomSecretsRootKeepsIdentityFile(),
+    );
+    // [D] A confidential server whose slot key an approver released to its
+    // attested launch measurement (protocol.md 6.11): above the system
+    // install, below a measured key release; never for a key only the
+    // user's account protects.
+    return _trust?.confidential != null &&
+            _confidentialRelease != null &&
+            !kept.weak &&
+            kept.isBelow(TomSecretsIdentityProtection.confidential)
+        ? TomSecretsIdentityProtection.confidential
+        : kept;
+  }
 
   bool? _adHocSigned;
 
@@ -1202,6 +1239,217 @@ final class TomSecretsService
     }
     _slots.selfSecret = base64.decode(trust.slotSecretBase64);
     _slotPublicKey = (await trust.slotKey()).publicKey;
+  }
+
+  /// **[D]** Waits for an approver to release this confidential server's
+  /// slot secret ([TomSecretsConfidentialRelease]), held in memory only.
+  /// Throws [TomSecretsServerModeException] `confidential` when this VM
+  /// gives no evidence of its platform or no approver released it in time.
+  Future<void> _receiveConfidentialSlot(TomSecretsTrust trust) async {
+    final platform = trust.confidential!;
+    final guest =
+        config.confidentialGuest ?? await TomSecretsConfigfsTsmGuest.detect();
+    if (guest == null || guest.platform.id != platform) {
+      throw TomSecretsServerModeException(
+        'confidential',
+        'this server waits for its slot key released to its $platform '
+            'attestation, and this machine gives no $platform evidence '
+            '(configfs-tsm, root)',
+      );
+    }
+    final release = TomSecretsConfidentialRelease(
+      trust: trust,
+      host: config.host,
+      guest: guest,
+      version: tomSecretsServiceVersion,
+      log: log,
+      address: settings.approvalLink,
+      relayFor: linkRelay,
+      states: _linkStates,
+      retry: config.approverLinkRetry,
+    );
+    final Uint8List secret;
+    try {
+      secret = await release.receive(config.confidentialReleaseTimeout);
+    } on TimeoutException catch (e) {
+      throw TomSecretsServerModeException(
+        'confidential',
+        '${e.message}: an approver releases it once it checked this VM\'s '
+            'attestation (tsm server confidential on an approver)',
+      );
+    }
+    // Held in memory: the trust material in confidential mode writes none.
+    trust.setSlotSecret(secret, now);
+    _slots.selfSecret = Uint8List.fromList(secret);
+    _slotPublicKey = (await trust.slotKey()).publicKey;
+    _confidentialRelease = {
+      'platform': platform,
+      'releasedBy': ?release.releasedBy,
+      'releasedAt': now.toUtc().toIso8601String(),
+    };
+  }
+
+  /// **[D]** The release this confidential server's slot key came with
+  /// (`status.identity.confidential`), or null.
+  Map<String, Object?>? _confidentialRelease;
+
+  @override
+  Future<Uint8List> confidentialEscrow(String platform) async {
+    final trust = _trust;
+    if (!serverMode || trust == null || isLocked) {
+      throw const TomSecretsConfidentialRefused(
+        'platform',
+        'only an unlocked server in server mode hands its slot key over',
+      );
+    }
+    if (trust.confidential != null) {
+      throw const TomSecretsConfidentialRefused(
+        'platform',
+        'this server\'s slot key is in escrow already',
+      );
+    }
+    final guest =
+        config.confidentialGuest ?? await TomSecretsConfigfsTsmGuest.detect();
+    if (guest == null || guest.platform.id != platform) {
+      throw TomSecretsConfidentialRefused(
+        'platform',
+        'this machine gives no $platform evidence (configfs-tsm, root)',
+      );
+    }
+    // Evidence it can make: a report of zeros, sent nowhere.
+    await guest.report(Uint8List(64));
+    log.info('confidential_escrow_given', {'platform': platform});
+    return base64.decode(trust.slotSecretBase64);
+  }
+
+  @override
+  Future<void> confidentialRestore(Uint8List secret) async {
+    final trust = _trust;
+    if (trust == null || trust.confidential == null) {
+      throw const TomSecretsConfidentialRefused(
+        'platform',
+        'this server is not in confidential mode',
+      );
+    }
+    final current = _slots.selfSecret;
+    if (current != null && base64.encode(current) != base64.encode(secret)) {
+      throw const TomSecretsConfidentialRefused(
+        'platform',
+        'that is not this server\'s slot key',
+      );
+    }
+    trust.leaveConfidential(secret, now);
+    await _device!.writeTrust(trust);
+    _confidentialRelease = null;
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'service'},
+        refs: const [],
+        outcome: 'confidential_left',
+      ),
+    );
+    log.info('confidential_left', const {});
+  }
+
+  /// **[D]** Its key file escrows this server's slot secret: from now on
+  /// it is held in memory only (the trust material written without it), and
+  /// released by an approver at each start (security.md, Measured key
+  /// release, M2).
+  Future<void> _takeConfidentialEscrow() async {
+    final trust = _trust;
+    final expectation = _hostKeys?.server?.confidential;
+    final secret = expectation?.slotSecret;
+    if (trust == null || trust.confidential != null || secret == null) return;
+    if (base64.encode(secret) != trust.slotSecretBase64) return;
+    trust.enterConfidential(expectation!.platform.id, forget: false);
+    await _device!.writeTrust(trust);
+    _confidentialRelease = {
+      'platform': expectation.platform.id,
+      'releasedAt': now.toUtc().toIso8601String(),
+    };
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: const {'kind': 'service'},
+        refs: [expectation.platform.id],
+        outcome: 'confidential_entered',
+      ),
+    );
+    log.info('confidential_entered', {'platform': expectation.platform.id});
+  }
+
+  /// **[D]** AMD's key distribution service for this approver's checks.
+  late final TomSecretsAmdKds _amdKds = config.amdKds ?? TomSecretsAmdKds();
+
+  @override
+  Future<void> answerConfidentialRelease(
+    String host,
+    TomSecretsLinkSession session,
+    Map<String, Object?> m,
+  ) async {
+    TomSecretsConfidentialExpectation? expectation;
+    try {
+      expectation = (await _readHostKeysOf(host))?.keys.server?.confidential;
+    } on Object catch (e) {
+      log.info('confidential_key_file_unread', {
+        'host': host,
+        'error': e.runtimeType.toString(),
+      });
+    }
+    try {
+      final released = await tomSecretsCheckReleaseRequest(
+        m,
+        session: session,
+        expectation: expectation,
+        now: now,
+        kds: _amdKds,
+        trustedArks: config.confidentialArks,
+        trustedTdxRoots: config.confidentialTdxRoots,
+      );
+      await session.send({
+        'op': 'release_key',
+        'sealed': base64.encode(released.sealed),
+        'state': released.state,
+      });
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: [
+            'host: $host',
+            'platform: ${released.report.platform.id}',
+            'state: ${released.state}',
+            'version: ${m['version']}',
+            if (released.report.chip case final c?) 'chip: $c',
+          ],
+          outcome: 'confidential_release',
+        ),
+      );
+      log.info('confidential_release', {'host': host});
+    } on TomSecretsConfidentialRefused catch (e) {
+      await session.send({
+        'op': 'release_refused',
+        'reason': e.reason,
+        'message': e.message,
+      });
+      auditAdd(
+        TomSecretsAuditRecord(
+          time: now,
+          host: config.host,
+          identity: const {'kind': 'service'},
+          refs: ['host: $host', 'platform: ${m['platform']}', e.message],
+          outcome: 'confidential_refused:${e.reason}',
+        ),
+      );
+      log.info('confidential_release_refused', {
+        'host': host,
+        'reason': e.reason,
+      });
+    }
   }
 
   /// **[C]** This device's slot public key, what another device
@@ -3528,7 +3776,7 @@ final class TomSecretsService
         address: link,
         trust: _trust!,
         host: config.host,
-        approvals: approvals,
+        onSession: (s, key) => approvals.addLinkSession(s, linkKey: key),
         log: log,
       );
       log.info('link_listening', {'address': _linkServer!.address});
@@ -3955,9 +4203,16 @@ final class TomSecretsService
       final trust = _trust = await _device!.trust(config.host, now: now);
       if (trust.stampKeyDates(now)) await _device!.writeTrust(trust);
       // The slot key stays in the container: no keychain copy, which on
-      // Linux would sit outside the system install's boundary.
+      // Linux would sit outside the system install's boundary. [D] On a
+      // confidential VM it is nowhere at rest: an approver releases it to
+      // this VM's attested launch measurement (security.md, Measured key
+      // release, M2).
       _slots.selfSecret = null;
-      await _takeSlotKey(trust, keychainCopy: false);
+      if (trust.confidential != null) {
+        await _receiveConfidentialSlot(trust);
+      } else {
+        await _takeSlotKey(trust, keychainCopy: false);
+      }
       await _takeUpVersions();
       _hostKeys = null;
       _hostKeysBytes = null;
@@ -4077,6 +4332,12 @@ final class TomSecretsService
     } finally {
       _hostStateChanged();
       await _loadReleases();
+      // [D] Its slot secret escrowed in the key file: confidential mode.
+      try {
+        await _takeConfidentialEscrow();
+      } on Object catch (e) {
+        log.error('confidential_escrow_failed', e);
+      }
     }
   }
 
@@ -6043,6 +6304,9 @@ final class TomSecretsService
       // [D] In a Nitro enclave: what it runs, what its key file expects
       // (security.md, Measured key release).
       'enclave': ?enclaveStatus,
+      // [D] On a confidential VM: its platform and who released its slot
+      // key, when.
+      'confidential': ?_confidentialRelease,
       'words': tomSecretsIdentityWords(identityKey),
       'since': _identityKey.created.toIso8601String(),
     },
@@ -6120,7 +6384,7 @@ final class TomSecretsService
     _relayLinkHost = TomSecretsRelayLinkHost(
       trust: _trust!,
       host: config.host,
-      approvals: _approvals!,
+      onSession: (s, key) => _approvals!.addLinkSession(s, linkKey: key),
       relayFor: linkRelay,
       states: _linkStates,
       log: log,
@@ -15271,6 +15535,72 @@ final class _AdminSession {
             'reason': 'prepare',
           });
         }
+      // [D] A confidential server's expectation and escrow (protocol.md
+      // 6.11, security.md, Measured key release, M2).
+      case 'host.confidential.get' || 'host.confidential.set':
+        if (service.isLocked) {
+          connection.sendError(id, 'locked', 'unlock the service first');
+          return;
+        }
+        if (service.serverMode) {
+          connection.sendError(id, 'denied', 'a server approves nothing', {
+            'reason': 'server_mode',
+          });
+          return;
+        }
+        final host = m['host'];
+        if (host is! String) return malformed('$op names a host');
+        try {
+          if (op == 'host.confidential.get') {
+            final e = await service.hostConfidential(host);
+            connection.send({
+              'op': 'confidential',
+              'id': id,
+              'confidential': ?e?.toPublicJson(),
+            });
+            return;
+          }
+          if (!isApp && !await _passwordProven(id, op, m)) return;
+          final release = m['release'];
+          final hostData = m['hostData'];
+          final platform = m['platform'];
+          if ((release != null && release is! Map) ||
+              (hostData != null && hostData is! String) ||
+              (platform != null && platform is! String)) {
+            return malformed('platform, release {...}, hostData hex');
+          }
+          final e = await service.setHostConfidential(
+            host,
+            platform: platform as String?,
+            release: (release as Map?)?.cast<String, Object?>(),
+            finish: m['finish'] == true,
+            cancelNext: m['cancelNext'] == true,
+            hostData: hostData as String?,
+            escrow: m['escrow'] == true,
+            remove: m['remove'] == true,
+          );
+          connection.send({
+            'op': 'confidential',
+            'id': id,
+            'confidential': ?e?.toPublicJson(),
+          });
+        } on TomSecretsReleaseException catch (e) {
+          connection.sendError(id, 'denied', e.message, {
+            'reason': 'release_${e.reason}',
+          });
+        } on TomSecretsLinkDeliveryException catch (e) {
+          connection.sendError(id, 'unavailable', e.message, {
+            'reason': 'link',
+          });
+        } on ArgumentError catch (e) {
+          connection.sendError(id, 'malformed', '${e.message}', {
+            'reason': 'confidential',
+          });
+        } on StateError catch (e) {
+          connection.sendError(id, 'unavailable', e.message, {
+            'reason': 'link',
+          });
+        }
       // [D] Release keys and statements of a host outside a group
       // (protocol.md 6.31).
       case 'host.releaseKey.set' || 'host.release.publish':
@@ -19017,6 +19347,8 @@ final class _AdminSession {
           'releaseKeys.list' ||
           'host.releaseKey.set' ||
           'host.release.publish' ||
+          'host.confidential.get' ||
+          'host.confidential.set' ||
           'device.label' ||
           'approvers.cliSwitch' ||
           'audit.query' ||
