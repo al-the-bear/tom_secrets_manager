@@ -9,12 +9,17 @@
 /// file, kept by `srv` in memory only from then on, and released by `mbp`
 /// at `srv`'s next start once its evidence holds; another launch
 /// measurement, another service version or no escrow get nothing and say
-/// why; removed, the secret comes back. Demo data only.
+/// why; removed, the secret comes back. The platform's collateral (AMD's
+/// revocation list, Intel's TCB info, QE identity and revocation lists) is
+/// served by a fake KDS and PCS of the test's own: a revoked key, a TCB
+/// below the minimum or a status not accepted, and collateral required but
+/// missing, get nothing. Demo data only.
 @TestOn('vm')
 @Timeout(Duration(minutes: 4))
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -69,6 +74,74 @@ final class _FakeGuest implements TomSecretsConfidentialGuest {
   }
 }
 
+/// AMD's KDS and Intel's PCS as the test serves them: [snpCrl] and [tdx]
+/// (null: answered 404).
+final class _CollateralServer {
+  _CollateralServer._(this._server) {
+    _server.listen(_answer);
+  }
+
+  static Future<_CollateralServer> start() async => _CollateralServer._(
+    await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+  );
+
+  final HttpServer _server;
+  Uint8List? snpCrl = TomSecretsFakeConfidential.snpCrl();
+  TomSecretsTdxCollateral? tdx = TomSecretsFakeConfidential.tdxCollateral();
+
+  Uri get base => Uri.parse('http://127.0.0.1:${_server.port}');
+
+  TomSecretsAmdKds get kds =>
+      TomSecretsAmdKds(base: base, keptFor: Duration.zero);
+
+  TomSecretsIntelPcs get pcs => TomSecretsIntelPcs(
+    base: base,
+    rootCrl: base.resolve('/root.crl'),
+    keptFor: Duration.zero,
+  );
+
+  Future<void> _answer(HttpRequest request) async {
+    final r = request.response;
+    String chain(List<Uint8List> ders) => Uri.encodeComponent(
+      [
+        for (final d in ders)
+          '-----BEGIN CERTIFICATE-----\n${base64.encode(d)}\n'
+              '-----END CERTIFICATE-----\n',
+      ].join(),
+    );
+    final t = tdx;
+    final (
+      List<int>? body,
+      String? header,
+      String? value,
+    ) = switch (request.uri.path) {
+      '/vcek/v1/Milan/crl' => (snpCrl, null, null),
+      '/tdx/certification/v4/tcb' => (
+        t?.tcbInfo == null ? null : utf8.encode(t!.tcbInfo!),
+        'TCB-Info-Issuer-Chain',
+        t == null ? null : chain(t.tcbInfoChain),
+      ),
+      '/tdx/certification/v4/qe/identity' => (
+        t?.qeIdentity == null ? null : utf8.encode(t!.qeIdentity!),
+        'SGX-Enclave-Identity-Issuer-Chain',
+        t == null ? null : chain(t.qeIdentityChain),
+      ),
+      '/sgx/certification/v4/pckcrl' => (t?.pckCrl, null, null),
+      '/root.crl' => (t?.rootCrl, null, null),
+      _ => (null, null, null),
+    };
+    if (body == null) {
+      r.statusCode = 404;
+    } else {
+      if (header != null && value != null) r.headers.set(header, value);
+      r.add(body);
+    }
+    await r.close();
+  }
+
+  Future<void> close() => _server.close(force: true);
+}
+
 /// An identity store kept in memory, named as the system install's.
 final class _SystemIdentityStore implements TomSecretsIdentitySecretStore {
   static final Map<String, Uint8List> _secrets = {};
@@ -102,6 +175,7 @@ void main() {
   late TomSecretsAdminClient adminA;
   late TomSecretsAdminClient adminB;
   late _FakeGuest guest;
+  late _CollateralServer collateral;
   late TomSecretsApproverKey pipeline;
   final transport = Platform.isWindows
       ? TomSecretsTransport.tcp
@@ -128,10 +202,14 @@ void main() {
       dataDirectory: '${demoB.dir}/data',
     );
     guest = _FakeGuest(platform, List.filled(48, 0x11));
+    collateral = await _CollateralServer.start();
+    addTearDown(collateral.close);
     mbp = await demoA.start(
       transport: transport,
       host: 'mbp',
       fakeConfidentialRoots: true,
+      amdKds: collateral.kds,
+      intelPcs: collateral.pcs,
     );
     srv = await demoB.start(
       transport: transport,
@@ -305,6 +383,14 @@ void main() {
       final released = await audited('confidential_release');
       expect(released, isNotEmpty);
       expect(released.last.refs, contains('state: ${guest.state}'));
+      // The platform's collateral was checked, nothing left unchecked.
+      expect(
+        released.last.refs.where((r) => r.startsWith('unchecked:')),
+        isEmpty,
+      );
+      if (platform == TomSecretsConfidentialPlatform.tdx) {
+        expect(released.last.refs, contains('tcb: UpToDate'));
+      }
       // It serves its vault with the released key.
       expect((status['stores']! as List).cast<Map>().map((s) => s['name']), [
         'team',
@@ -397,6 +483,113 @@ void main() {
         'host': 'srv',
       })).containsKey('confidential'),
       isFalse,
+    );
+  });
+
+  /// srv's expectation set from a statement of its image and escrowed.
+  Future<void> expectAndEscrow() async {
+    await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'platform': guest.platform.id,
+      'release': await statement(guest.state, tomSecretsServiceVersion),
+      'escrow': true,
+    });
+    await adminB.request('reload');
+  }
+
+  /// srv's next start refused for [reason]: srv stays locked and mbp
+  /// audited it.
+  Future<void> refusedFor(String reason) async {
+    await expectLater(restart(), throwsA(isA<TomSecretsAdminException>()));
+    expect(srv.isLocked, isTrue);
+    expect(await audited('confidential_refused:$reason'), isNotEmpty);
+  }
+
+  test('sev-snp against its collateral: a revoked ASK, a TCB below the '
+      'minimum and a missing revocation list required get nothing; a '
+      'minimum met and the list back release', () async {
+    await pair(TomSecretsConfidentialPlatform.sevSnp);
+    await expectAndEscrow();
+    collateral.snpCrl = TomSecretsFakeConfidential.snpCrl(revokeAsk: true);
+    await refusedFor('revoked');
+    collateral.snpCrl = TomSecretsFakeConfidential.snpCrl();
+    final set = await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'minimumTcb': {'bl': 4},
+    });
+    expect(((set['confidential']! as Map)['tcb']! as Map)['minimum'], {
+      'bl': 4,
+    });
+    await refusedFor('tcb');
+    await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'minimumTcb': {'bl': 3, 'snp': 8},
+      'requireCollateral': true,
+    });
+    collateral.snpCrl = null;
+    await refusedFor('collateral');
+    collateral.snpCrl = TomSecretsFakeConfidential.snpCrl();
+    await adminB.request('unlock');
+    expect(srv.isLocked, isFalse);
+    // Not a component or not a number: refused, nothing written.
+    for (final bad in [
+      {'cpu': 1},
+      {'bl': 'four'},
+    ]) {
+      await expectLater(
+        adminA.request('host.confidential.set', {
+          'host': 'srv',
+          'minimumTcb': bad,
+        }),
+        throwsA(isA<TomSecretsAdminException>()),
+      );
+    }
+  });
+
+  test('tdx against its collateral: out of date refused once only UpToDate '
+      'is accepted, a revoked PCK certificate gets nothing; Intel\'s '
+      'collateral missing is passed unless required', () async {
+    await pair(TomSecretsConfidentialPlatform.tdx);
+    await expectAndEscrow();
+    final behind = TomSecretsFakeConfidential.tdxCollateral(
+      tcbLevels: [
+        TomSecretsFakeConfidential.tdxTcbLevel(sgx: 3, status: 'UpToDate'),
+        TomSecretsFakeConfidential.tdxTcbLevel(status: 'OutOfDate'),
+      ],
+    );
+    collateral.tdx = behind;
+    await restart();
+    expect(srv.isLocked, isFalse);
+    expect(
+      (await audited('confidential_release')).last.refs,
+      contains('tcb: OutOfDate'),
+    );
+    await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'acceptedTcbStatuses': ['UpToDate'],
+    });
+    await refusedFor('tcb');
+    collateral.tdx = TomSecretsFakeConfidential.tdxCollateral(revokePck: true);
+    await refusedFor('revoked');
+    // Nothing from Intel: passed, named as unchecked; refused once required.
+    collateral.tdx = null;
+    await adminB.request('unlock');
+    expect(srv.isLocked, isFalse);
+    expect(
+      (await audited('confidential_release')).last.refs,
+      contains('unchecked: TCB info: not fetched'),
+    );
+    await adminA.request('host.confidential.set', {
+      'host': 'srv',
+      'requireCollateral': true,
+    });
+    await refusedFor('collateral');
+    await expectLater(
+      adminA.request('host.confidential.set', {
+        'host': 'srv',
+        'acceptedTcbStatuses': ['Revoked'],
+      }),
+      throwsA(isA<TomSecretsAdminException>()),
     );
   });
 

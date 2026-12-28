@@ -2475,6 +2475,23 @@ The live check on a Nitro instance is still to come.
   launcher sets where the expectation requires it. Tested with recorded
   evidence of real platforms (a Milan report with AMD's chain, TDX quotes
   of version 4 and 5 with Intel's) and fake evidence of demo chains.
+- **The platform's TCB and revocations.** The approver then fetches the
+  collateral AMD and Intel publish, kept for an hour: AMD's revocation
+  list of the product, signed by the ARK, which must revoke neither the
+  ASK nor the VCEK; Intel's PCK and root CA revocation lists, the TCB info
+  of the platform's FMSPC and the TD Quoting Enclave's identity, signed
+  under the Intel SGX Root CA. A SEV-SNP platform must report at least
+  the TCB its approvers set as the minimum (boot loader, TEE, SNP
+  firmware, microcode). A TDX platform's status is computed as Intel's
+  quote verification computes it, from the platform's TCB level, the TDX
+  module's and the Quoting Enclave's, the worst of them: `Revoked` is
+  refused, and the approvers may accept fewer statuses (only `UpToDate`,
+  say). A revoked key is refused. Collateral that cannot be had or does
+  not hold is named in the release's audit record and refuses the release
+  only when the approvers require it (`--require-collateral yes`): an
+  approver that cannot reach AMD or Intel does not stop every restart
+  unless asked to. Tested with recorded collateral of AMD's and Intel's
+  services and fake collateral for every refusal.
 - **Freshness.** The report data binds the approval link session's
   handshake hash, the guest's one-time hybrid `age` key and its service
   version: a report recorded in one session releases nothing in another.
@@ -2491,9 +2508,10 @@ The live check on a Nitro instance is still to come.
   the expectation requires host data its launcher cannot set the same way
   (`--host-data`): set it where the cloud lets the launcher choose it.
 - **What it does not.** Root inside the VM reads its memory: every vault
-  it serves, as on any server. The TCB's status against AMD's and Intel's
-  current collateral (revocation lists, TCB info, the QE identity) is not
-  checked: a platform with a revoked or out-of-date TCB still releases.
+  it serves, as on any server. By default an out-of-date TCB still
+  releases (only `Revoked` and a revoked key do not): set the minimum or
+  the accepted statuses for a server that should get its key only on a
+  current platform.
 - **Where.** AWS (SEV-SNP), Google Cloud (SEV-SNP, TDX) through Linux's
   configfs-tsm; Azure's confidential VMs hide the report behind their
   paravisor's vTPM and are not supported.

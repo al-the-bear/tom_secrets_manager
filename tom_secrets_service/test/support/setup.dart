@@ -435,6 +435,8 @@ final class Demo {
     TomSecretsConfidentialGuest? confidentialGuest,
     Duration confidentialReleaseTimeout = const Duration(seconds: 30),
     bool fakeConfidentialRoots = false,
+    TomSecretsAmdKds? amdKds,
+    TomSecretsIntelPcs? intelPcs,
     // Where the identity key is kept (a fake store) and whether a macOS
     // service is ad-hoc signed (protocol.md 6.11).
     TomSecretsIdentitySecretStore? identityStore,
@@ -539,6 +541,21 @@ final class Demo {
         stateStoreFor: stateStoreFor,
         confidentialGuest: confidentialGuest,
         confidentialReleaseTimeout: confidentialReleaseTimeout,
+        // Fake roots: the collateral from the test's own server, or from no
+        // server at all (never AMD's or Intel's).
+        amdKds:
+            amdKds ??
+            (fakeConfidentialRoots
+                ? TomSecretsAmdKds(base: Uri.parse('http://127.0.0.1:9'))
+                : null),
+        intelPcs:
+            intelPcs ??
+            (fakeConfidentialRoots
+                ? TomSecretsIntelPcs(
+                    base: Uri.parse('http://127.0.0.1:9'),
+                    rootCrl: Uri.parse('http://127.0.0.1:9/root.crl'),
+                  )
+                : null),
         confidentialArks: fakeConfidentialRoots
             ? TomSecretsFakeConfidential.trustedArks
             : tomSecretsAmdArkFingerprints,

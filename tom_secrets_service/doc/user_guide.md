@@ -892,6 +892,24 @@ its pairing agreed on.
    `binding`, `debug`, `chain`, ...); the approver's audit records each
    release and refusal.
 
+**The platform's TCB.** At each release the approver also checks the
+platform against what AMD and Intel publish: AMD's revocation list, or
+Intel's revocation lists, TCB info and Quoting Enclave identity. A revoked
+key or a `Revoked` TDX status gets nothing (`revoked`). What else the
+approvers accept is set per server:
+
+- `tsm server confidential <host> --minimum-tcb bl=4,snp=22,ucode=213`
+  (SEV-SNP): the least each named component of the reported TCB must be;
+  `--minimum-tcb ""` drops it;
+- `--accept-tcb-status UpToDate,SWHardeningNeeded` (TDX): the statuses
+  accepted, `""` every status but `Revoked` (the default);
+- `--require-collateral yes` (`no` undoes it): refuse the release when
+  the collateral cannot be fetched or does not hold. Without it, an
+  approver that cannot reach AMD or Intel releases anyway and names what
+  it did not check in its audit.
+
+A start refused for these says `tcb`, `revoked` or `collateral`.
+
 **An update** of the image or the service: the next statement released
 beside the current one (`--release <next statement>`), the server
 restarted on it, then `--finish`. `--remove` gives the server its slot key
@@ -1048,7 +1066,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.128.0",
+    "service": "0.129.0",
     "protocol": 1,
     "features": [
       "binary",

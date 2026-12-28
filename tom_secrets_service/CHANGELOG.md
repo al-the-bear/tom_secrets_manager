@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.129.0
+
+- **[D]** A confidential VM's release also checks the platform's TCB and
+  revocations (security.md, A confidential VM (M2); protocol.md 6.11): the
+  approver fetches AMD's revocation list of the product from AMD's KDS
+  (`TomSecretsAmdKds.crl`) and Intel's PCS collateral of a TDX quote (TCB
+  info of its FMSPC, the TD QE identity, the PCK and root CA revocation
+  lists; `TomSecretsIntelPcs`), each kept for an hour, and checks them with
+  `tom_secrets_core` 0.6.25: a revoked key or a `Revoked` status is refused
+  (`revoked`), a TCB below the server's minimum or a status its approvers
+  do not accept (`tcb`), collateral that could not be had or does not hold
+  only when they require it (`collateral`). The release's audit record
+  names the TCB status and what was not checked.
+- **[D]** `host.confidential.set` takes `minimumTcb` (SEV-SNP: `bl`,
+  `tee`, `snp`, `ucode`, `fmc`), `acceptedTcbStatuses` (TDX) and
+  `requireCollateral`, kept in the expectation (`tcb`); the configuration's
+  `intelPcs`.
+- Remote admin's listener is bound again a few times when its port is
+  still held right after a restart, instead of the service going on
+  without it.
+
 ## 0.128.0
 
 - **[D]** A server on a confidential VM (AMD SEV-SNP, Intel TDX;

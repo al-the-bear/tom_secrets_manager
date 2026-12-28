@@ -344,16 +344,27 @@ final class TomSecretsConfidentialRelease {
 }
 
 /// The approver's check of a `release_needed` message [m] from [host] over
-/// [session], against [expectation] (null: none written); answers the
-/// slot secret sealed to the guest's key with the state it matched, or
-/// throws [TomSecretsConfidentialRefused].
-Future<({Uint8List sealed, String state, TomSecretsConfidentialReport report})>
+/// [session], against [expectation] (null: none written): the evidence,
+/// the expected measurement and version, then the platform against AMD's
+/// ([kds]) or Intel's ([pcs]) collateral under the expectation's TCB
+/// policy. Answers the slot secret sealed to the guest's key with the state
+/// it matched and what the collateral said, or throws
+/// [TomSecretsConfidentialRefused].
+Future<
+  ({
+    Uint8List sealed,
+    String state,
+    TomSecretsConfidentialReport report,
+    TomSecretsConfidentialTcb tcb,
+  })
+>
 tomSecretsCheckReleaseRequest(
   Map<String, Object?> m, {
   required TomSecretsLinkSession session,
   required TomSecretsConfidentialExpectation? expectation,
   required DateTime now,
   required TomSecretsAmdKds kds,
+  required TomSecretsIntelPcs pcs,
   Map<String, String> trustedArks = tomSecretsAmdArkFingerprints,
   Set<String> trustedTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
 }) async {
@@ -416,6 +427,22 @@ tomSecretsCheckReleaseRequest(
     expected: expectation.expected,
     hostData: expectation.hostData,
   );
+  final tcb = switch (report.platform) {
+    TomSecretsConfidentialPlatform.sevSnp =>
+      tomSecretsCheckConfidentialCollateral(
+        report,
+        now: now,
+        policy: expectation.tcb,
+        amdCrl: await _orNull(kds.crl(report.product ?? 'Milan')),
+      ),
+    TomSecretsConfidentialPlatform.tdx => tomSecretsCheckConfidentialCollateral(
+      report,
+      now: now,
+      policy: expectation.tcb,
+      tdx: await pcs.collateral(report),
+      trustedTdxRoots: trustedTdxRoots,
+    ),
+  };
   final TomSecretsAgeRecipient to;
   try {
     to = TomSecretsAgeRecipient.parse(recipient);
@@ -423,7 +450,41 @@ tomSecretsCheckReleaseRequest(
     throw const TomSecretsConfidentialRefused('format', 'the recipient');
   }
   final sealed = await tomSecretsAgeEncrypt(secret, [to]);
-  return (sealed: sealed, state: state, report: report);
+  return (sealed: sealed, state: state, report: report, tcb: tcb);
+}
+
+/// [f]'s value, or null when it fails: collateral that could not be had is
+/// named by the check, not thrown.
+Future<T?> _orNull<T>(Future<T> f) async {
+  try {
+    return await f;
+  } on Object {
+    return null;
+  }
+}
+
+/// How long fetched collateral is kept before it is asked again.
+const Duration tomSecretsCollateralKeptFor = Duration(hours: 1);
+
+/// A GET of [uri] with [client] (or one of its own): the body and the
+/// headers; throws [HttpException] for an answer that is not 200.
+Future<({Uint8List body, HttpHeaders headers})> _fetch(
+  HttpClient? client,
+  Uri uri,
+) async {
+  final c = client ?? HttpClient();
+  try {
+    final request = await c.getUrl(uri);
+    final response = await request.close().timeout(const Duration(seconds: 20));
+    final body = BytesBuilder(copy: false);
+    await response.forEach(body.add);
+    if (response.statusCode != 200) {
+      throw HttpException('${response.statusCode} for ${uri.path}');
+    }
+    return (body: body.takeBytes(), headers: response.headers);
+  } finally {
+    if (client == null) c.close();
+  }
 }
 
 Future<TomSecretsConfidentialReport> _verifySnp(
@@ -478,18 +539,27 @@ Future<TomSecretsConfidentialReport> _verifySnp(
 }
 
 /// AMD's key distribution service (KDS): a VCEK by chip and TCB, and the
-/// ASK and ARK of a product; answers kept per path for the process.
+/// ASK and ARK of a product, kept per path for the process; a product's
+/// revocation list, kept for [tomSecretsCollateralKeptFor].
 final class TomSecretsAmdKds {
-  /// The service at [base] (default AMD's).
-  TomSecretsAmdKds({Uri? base, HttpClient? client})
-    : base = base ?? Uri.parse('https://kdsintf.amd.com'),
-      _client = client; // ignore: prefer_initializing_formals
+  /// The service at [base] (default AMD's); a revocation list kept for
+  /// [keptFor].
+  TomSecretsAmdKds({
+    Uri? base,
+    HttpClient? client,
+    this.keptFor = tomSecretsCollateralKeptFor,
+  }) : base = base ?? Uri.parse('https://kdsintf.amd.com'),
+       _client = client; // ignore: prefer_initializing_formals
+
+  /// How long a revocation list is kept.
+  final Duration keptFor;
 
   /// Where it is.
   final Uri base;
 
   final HttpClient? _client;
   final Map<String, Uint8List> _cache = {};
+  final Map<String, ({Uint8List body, DateTime at})> _crls = {};
 
   /// The VCEK (DER) of [report] for [product], or null for a report a VCEK
   /// does not sign.
@@ -509,23 +579,150 @@ final class TomSecretsAmdKds {
     ];
   }
 
+  /// AMD's revocation list (DER) of [product]'s ASKs and VCEKs, signed by
+  /// its ARK.
+  Future<Uint8List> crl(String product) async {
+    final kept = _crls[product];
+    final now = DateTime.now();
+    if (kept != null && now.difference(kept.at) < keptFor) {
+      return kept.body;
+    }
+    final body = (await _fetch(
+      _client,
+      base.resolve('/vcek/v1/$product/crl'),
+    )).body;
+    _crls[product] = (body: body, at: now);
+    return body;
+  }
+
   Future<Uint8List> _get(String path) async {
     final kept = _cache[path];
     if (kept != null) return kept;
-    final client = _client ?? HttpClient();
-    try {
-      final request = await client.getUrl(base.resolve(path));
-      final response = await request.close().timeout(
-        const Duration(seconds: 20),
-      );
-      final body = BytesBuilder(copy: false);
-      await response.forEach(body.add);
-      if (response.statusCode != 200) {
-        throw HttpException('KDS answered ${response.statusCode} for $path');
-      }
-      return _cache[path] = body.takeBytes();
-    } finally {
-      if (_client == null) client.close();
+    return _cache[path] = (await _fetch(_client, base.resolve(path))).body;
+  }
+}
+
+/// Intel's Provisioning Certification Service (PCS): the collateral of a
+/// TDX quote (the TCB info of its FMSPC, the TD QE identity, the PCK CA's
+/// revocation list) and the root CA's revocation list; each kept for
+/// [tomSecretsCollateralKeptFor].
+final class TomSecretsIntelPcs {
+  /// The service at [base] (default Intel's), the root CA's list at
+  /// [rootCrl]; what it answers kept for [keptFor].
+  TomSecretsIntelPcs({
+    Uri? base,
+    Uri? rootCrl,
+    HttpClient? client,
+    this.keptFor = tomSecretsCollateralKeptFor,
+  }) : base = base ?? Uri.parse('https://api.trustedservices.intel.com'),
+       rootCrl =
+           rootCrl ??
+           Uri.parse(
+             'https://certificates.trustedservices.intel.com/IntelSGXRootCA.der',
+           ),
+       _client = client; // ignore: prefer_initializing_formals
+
+  /// Where it is.
+  final Uri base;
+
+  /// Where the root CA's revocation list is.
+  final Uri rootCrl;
+
+  /// How long an answer is kept.
+  final Duration keptFor;
+
+  final HttpClient? _client;
+  final Map<Uri, ({Uint8List body, HttpHeaders headers, DateTime at})> _kept =
+      {};
+
+  /// The collateral of [report] (a checked TDX quote); a part that could not
+  /// be had is null.
+  Future<TomSecretsTdxCollateral> collateral(
+    TomSecretsConfidentialReport report,
+  ) async {
+    final pck = report.chain.isEmpty ? null : report.chain.first;
+    final fmspc = pck == null ? null : tomSecretsPckFmspc(pck);
+    final ca = pck != null && _contains(pck, ascii.encode('PCK Processor CA'))
+        ? 'processor'
+        : 'platform';
+    final results = await Future.wait([
+      fmspc == null
+          ? Future.value(null)
+          : _orNull(
+              _get(base.resolve('/tdx/certification/v4/tcb?fmspc=$fmspc')),
+            ),
+      _orNull(_get(base.resolve('/tdx/certification/v4/qe/identity'))),
+      _orNull(
+        _get(base.resolve('/sgx/certification/v4/pckcrl?ca=$ca&encoding=der')),
+      ),
+      _orNull(_get(rootCrl)),
+    ]);
+    List<Uint8List> chain(
+      ({Uint8List body, HttpHeaders headers})? r,
+      String header,
+    ) {
+      final h = r?.headers.value(header);
+      return h == null ? const [] : TomSecretsTdxCollateral.issuerChain(h);
+    }
+
+    final (tcb, qe, pckCrl, root) = (
+      results[0],
+      results[1],
+      results[2],
+      results[3],
+    );
+    return TomSecretsTdxCollateral(
+      tcbInfo: tcb == null ? null : utf8.decode(tcb.body),
+      tcbInfoChain: chain(tcb, 'TCB-Info-Issuer-Chain'),
+      qeIdentity: qe == null ? null : utf8.decode(qe.body),
+      qeIdentityChain: chain(qe, 'SGX-Enclave-Identity-Issuer-Chain'),
+      pckCrl: pckCrl?.body,
+      rootCrl: root?.body,
+    );
+  }
+
+  Future<({Uint8List body, HttpHeaders headers})> _get(Uri uri) async {
+    final now = DateTime.now();
+    final kept = _kept[uri];
+    if (kept != null && now.difference(kept.at) < keptFor) {
+      return (body: kept.body, headers: kept.headers);
+    }
+    final r = await _fetch(_client, uri);
+    _kept[uri] = (body: r.body, headers: r.headers, at: now);
+    return r;
+  }
+}
+
+/// The FMSPC (12 hex digits) a PCK certificate (DER) names in its SGX
+/// extension (OID 1.2.840.113741.1.13.1.4, an OCTET STRING of 6 bytes), or
+/// null.
+String? tomSecretsPckFmspc(Uint8List pck) {
+  const oid = [
+    0x06, 0x0a, 0x2a, 0x86, 0x48, 0x86, 0xf8, 0x4d, 0x01, 0x0d, 0x01, 0x04, //
+    0x04, 0x06,
+  ];
+  for (var i = 0; i + oid.length + 6 <= pck.length; i++) {
+    var hit = true;
+    for (var k = 0; k < oid.length && hit; k++) {
+      hit = pck[i + k] == oid[k];
+    }
+    if (hit) {
+      return [
+        for (final b in pck.sublist(i + oid.length, i + oid.length + 6))
+          b.toRadixString(16).padLeft(2, '0'),
+      ].join();
     }
   }
+  return null;
+}
+
+bool _contains(Uint8List haystack, List<int> needle) {
+  for (var i = 0; i + needle.length <= haystack.length; i++) {
+    var hit = true;
+    for (var k = 0; k < needle.length && hit; k++) {
+      hit = haystack[i + k] == needle[k];
+    }
+    if (hit) return true;
+  }
+  return false;
 }

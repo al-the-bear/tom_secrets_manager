@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.128.0';
+const String tomSecretsServiceVersion = '0.129.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -213,6 +213,7 @@ final class TomSecretsServiceConfig {
     this.confidentialGuest,
     this.confidentialReleaseTimeout = const Duration(minutes: 10),
     this.amdKds,
+    this.intelPcs,
     this.confidentialArks = tomSecretsAmdArkFingerprints,
     this.confidentialTdxRoots = const {tomSecretsIntelSgxRootFingerprint},
   }) : knownHostsFile = knownHostsFile ?? tomSecretsDefaultKnownHosts(),
@@ -235,6 +236,10 @@ final class TomSecretsServiceConfig {
   /// **[D]** AMD's key distribution service, for the VCEKs and chains a
   /// guest did not hand over; null: AMD's own.
   final TomSecretsAmdKds? amdKds;
+
+  /// **[D]** Intel's PCS, for a TDX quote's collateral (TCB info, QE
+  /// identity, revocation lists); null: Intel's own.
+  final TomSecretsIntelPcs? intelPcs;
 
   /// **[D]** The AMD root keys an approver trusts (product → SHA-256
   /// fingerprint): AMD's.
@@ -1384,6 +1389,10 @@ final class TomSecretsService
   /// **[D]** AMD's key distribution service for this approver's checks.
   late final TomSecretsAmdKds _amdKds = config.amdKds ?? TomSecretsAmdKds();
 
+  /// **[D]** Intel's PCS for this approver's checks.
+  late final TomSecretsIntelPcs _intelPcs =
+      config.intelPcs ?? TomSecretsIntelPcs();
+
   @override
   Future<void> answerConfidentialRelease(
     String host,
@@ -1406,6 +1415,7 @@ final class TomSecretsService
         expectation: expectation,
         now: now,
         kds: _amdKds,
+        pcs: _intelPcs,
         trustedArks: config.confidentialArks,
         trustedTdxRoots: config.confidentialTdxRoots,
       );
@@ -1425,6 +1435,7 @@ final class TomSecretsService
             'state: ${released.state}',
             'version: ${m['version']}',
             if (released.report.chip case final c?) 'chip: $c',
+            ...released.tcb.refs,
           ],
           outcome: 'confidential_release',
         ),
@@ -6029,19 +6040,34 @@ final class TomSecretsService
     _remoteListensOn = null;
     final state = _remoteState;
     if (address == null || state == null) return;
-    try {
-      _remoteServer = await TomSecretsRemoteAdminServer.start(
-        listen: address,
-        state: state,
-        host: this,
-        log: log,
-        limits: config.remoteAdminLimits?.call(),
-        clock: () => now,
-      );
-      _remoteListensOn = address;
-      log.info('remote_admin_listening', {'address': _remoteServer!.address});
-    } on Object catch (e) {
-      log.error('remote_admin_listen_failed', e, {'address': address});
+    // Why: right after a restart the port may still be held by the
+    // listener before it for a moment; a bind that fails is tried again a
+    // few times before the service goes on without remote admin.
+    for (var attempt = 0; ; attempt++) {
+      try {
+        _remoteServer = await TomSecretsRemoteAdminServer.start(
+          listen: address,
+          state: state,
+          host: this,
+          log: log,
+          limits: config.remoteAdminLimits?.call(),
+          clock: () => now,
+        );
+        _remoteListensOn = address;
+        log.info('remote_admin_listening', {
+          'address': _remoteServer!.address,
+        });
+        return;
+      } on SocketException catch (e) {
+        if (attempt >= 4) {
+          log.error('remote_admin_listen_failed', e, {'address': address});
+          return;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 100 << attempt));
+      } on Object catch (e) {
+        log.error('remote_admin_listen_failed', e, {'address': address});
+        return;
+      }
     }
   }
 
@@ -15564,10 +15590,21 @@ final class _AdminSession {
           final release = m['release'];
           final hostData = m['hostData'];
           final platform = m['platform'];
+          final minimumTcb = m['minimumTcb'];
+          final accepted = m['acceptedTcbStatuses'];
+          final requireCollateral = m['requireCollateral'];
           if ((release != null && release is! Map) ||
               (hostData != null && hostData is! String) ||
-              (platform != null && platform is! String)) {
-            return malformed('platform, release {...}, hostData hex');
+              (platform != null && platform is! String) ||
+              (minimumTcb != null &&
+                  (minimumTcb is! Map || minimumTcb.values.any((v) => v is! int))) ||
+              (accepted != null &&
+                  (accepted is! List || accepted.any((v) => v is! String))) ||
+              (requireCollateral != null && requireCollateral is! bool)) {
+            return malformed(
+              'platform, release {...}, hostData hex, minimumTcb {component: '
+              'int}, acceptedTcbStatuses [...], requireCollateral bool',
+            );
           }
           final e = await service.setHostConfidential(
             host,
@@ -15578,6 +15615,11 @@ final class _AdminSession {
             hostData: hostData as String?,
             escrow: m['escrow'] == true,
             remove: m['remove'] == true,
+            minimumTcb: (minimumTcb as Map?)?.map(
+              (k, v) => MapEntry('$k', v as int),
+            ),
+            acceptedTcbStatuses: (accepted as List?)?.cast<String>(),
+            requireCollateral: requireCollateral as bool?,
           );
           connection.send({
             'op': 'confidential',

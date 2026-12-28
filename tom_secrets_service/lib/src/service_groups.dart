@@ -1599,6 +1599,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
     String? hostData,
     bool escrow = false,
     bool remove = false,
+    Map<String, int>? minimumTcb,
+    List<String>? acceptedTcbStatuses,
+    bool? requireCollateral,
   }) async {
     _requireSingleServer(host);
     final current = await hostConfidential(host);
@@ -1653,6 +1656,17 @@ extension TomSecretsServiceGroups on TomSecretsService {
         }
         e = e.withHostData(hostData.toLowerCase());
       }
+      if (minimumTcb != null ||
+          acceptedTcbStatuses != null ||
+          requireCollateral != null) {
+        e = e.withTcb(
+          TomSecretsConfidentialTcbPolicy(
+            minimumTcb: minimumTcb ?? e.tcb.minimumTcb,
+            acceptedStatuses: acceptedTcbStatuses ?? e.tcb.acceptedStatuses,
+            requireCollateral: requireCollateral ?? e.tcb.requireCollateral,
+          ),
+        );
+      }
       if (escrow && e.slotSecret == null) {
         final links = _approverLinks;
         if (links == null) throw StateError('no approval links');
@@ -1679,6 +1693,8 @@ extension TomSecretsServiceGroups on TomSecretsService {
           if (next?.current case final c?) 'current: $c',
           if (next?.next case final n?) 'next: $n',
           if (next?.slotSecret != null) 'escrowed',
+          if (next != null && !next.tcb.isDefault)
+            'tcb: ${jsonEncode(next.tcb.toJson())}',
         ],
         outcome: next == null ? 'confidential_removed' : 'confidential_set',
       ),

@@ -803,12 +803,23 @@ takes:
 | --- | --- | --- |
 | `/sys/kernel/config/tsm/report` | the VM (Linux 6.7 and later) | configfs-tsm, where the service makes its report (`inblob`, `outblob`, `auxblob`, `provider` `sev_guest` or `tdx_guest`); it needs root |
 | `approvalLink` | its device settings (`tsm pair --link`) | where it listens for its approvers at its start; or the relay its pairing agreed on |
-| `server.confidential` | its key file, written by `tsm server confidential` | `{platform, current, currentVersion, next?, nextVersion?, hostData?, slotSecret, by, at}`: what its approvers expect, and its escrowed slot key |
+| `server.confidential` | its key file, written by `tsm server confidential` | `{platform, current, currentVersion, next?, nextVersion?, hostData?, tcb?, slotSecret, by, at}`: what its approvers expect, and its escrowed slot key |
+| `server.confidential.tcb` | its key file (`--minimum-tcb`, `--accept-tcb-status`, `--require-collateral`) | `{minimum?, accepted?, required?}`: the least SEV-SNP TCB per component (`bl`, `tee`, `snp`, `ucode`, `fmc`), the TDX statuses accepted (none named: every status but `Revoked`), and whether collateral that cannot be had refuses the release |
 | `confidential` | its trust material | the platform once its key file holds the escrow: its slot key is then written nowhere |
 
 It waits up to 10 minutes at each start for an approver to release its
 slot key. An approver fetches a VCEK and AMD's chain the VM did not hand
-over from AMD's key distribution service (`https://kdsintf.amd.com`).
+over from AMD's key distribution service (`https://kdsintf.amd.com`), and
+the platform's collateral, kept for an hour:
+
+| What | From |
+| --- | --- |
+| AMD's revocation list of the product | `https://kdsintf.amd.com/vcek/v1/<product>/crl` |
+| Intel's TCB info of the FMSPC, the TD QE identity, the PCK CA's revocation list | `https://api.trustedservices.intel.com` (`/tdx/certification/v4/tcb`, `/tdx/certification/v4/qe/identity`, `/sgx/certification/v4/pckcrl`) |
+| Intel's root CA revocation list | `https://certificates.trustedservices.intel.com/IntelSGXRootCA.der` |
+
+An approver that cannot reach them releases anyway, naming what was not
+checked in its audit, unless the server's expectation requires collateral.
 
 ## Environment variables
 
