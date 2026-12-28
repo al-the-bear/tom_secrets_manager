@@ -31,6 +31,7 @@ final class TomSecretsConfidentialExpectation {
     this.nextVersion,
     this.hostData,
     TomSecretsConfidentialTcbPolicy? tcb,
+    this.releaseServer,
     this.slotSecret,
     this.by,
     this.at,
@@ -58,6 +59,12 @@ final class TomSecretsConfidentialExpectation {
 
   /// What its approvers accept of its platform's TCB and collateral.
   final TomSecretsConfidentialTcbPolicy tcb;
+
+  /// The tsm server that releases the slot key too, when no approver device
+  /// answers: `address`, `client`, `realm` and its `identity` key (base64),
+  /// the escrow kept there as well (protocol.md 6.11); null: only approver
+  /// devices release it.
+  final Map<String, String>? releaseServer;
 
   /// The server's slot secret (32 bytes), escrowed here once the server
   /// handed it over; null before.
@@ -110,6 +117,25 @@ final class TomSecretsConfidentialExpectation {
     nextVersion: nextVersion,
     hostData: hostData,
     tcb: tcb,
+    releaseServer: releaseServer,
+    slotSecret: slotSecret,
+    by: by,
+    at: at,
+  );
+
+  /// With [server] as the tsm server that releases the slot key too; null:
+  /// only approver devices.
+  TomSecretsConfidentialExpectation withReleaseServer(
+    Map<String, String>? server,
+  ) => TomSecretsConfidentialExpectation(
+    platform: platform,
+    current: current,
+    currentVersion: currentVersion,
+    next: next,
+    nextVersion: nextVersion,
+    hostData: hostData,
+    tcb: tcb,
+    releaseServer: server,
     slotSecret: slotSecret,
     by: by,
     at: at,
@@ -129,6 +155,7 @@ final class TomSecretsConfidentialExpectation {
         nextVersion: nextVersion,
         hostData: hostData,
         tcb: tcb,
+        releaseServer: releaseServer,
         slotSecret: slotSecret,
         by: by,
         at: at.toUtc(),
@@ -151,6 +178,7 @@ final class TomSecretsConfidentialExpectation {
     nextVersion: clearNext ? null : (nextVersion ?? this.nextVersion),
     hostData: clearHostData ? null : (hostData ?? this.hostData),
     tcb: tcb,
+    releaseServer: releaseServer,
     slotSecret: slotSecret ?? this.slotSecret,
     by: by,
     at: at,
@@ -165,6 +193,7 @@ final class TomSecretsConfidentialExpectation {
     'nextVersion': ?nextVersion,
     'hostData': ?hostData,
     if (!tcb.isDefault) 'tcb': tcb.toJson(),
+    'releaseServer': ?releaseServer,
     if (slotSecret case final s?) 'slotSecret': base64.encode(s),
     'by': ?by,
     'at': ?at?.toUtc().toIso8601String(),
@@ -200,6 +229,12 @@ final class TomSecretsConfidentialExpectation {
         nextVersion: json['nextVersion'] as String?,
         hostData: json['hostData'] as String?,
         tcb: TomSecretsConfidentialTcbPolicy.fromJson(json['tcb']),
+        releaseServer: switch (json['releaseServer']) {
+          final Map m => {
+            for (final MapEntry(:key, :value) in m.entries) '$key': '$value',
+          },
+          _ => null,
+        },
         slotSecret: secret is String ? base64.decode(secret) : null,
         by: json['by'] as String?,
         at: DateTime.tryParse('${json['at']}'),

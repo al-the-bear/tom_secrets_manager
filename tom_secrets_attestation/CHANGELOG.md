@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- **[D]** `TomSecretsConfidentialExpectation.releaseServer` (`address`,
+  `client`, `realm`, `identity`): the tsm server that releases the slot key
+  too when no approver device answers, kept through every change and in
+  the public form; `withReleaseServer`.
+
 ## 0.1.0
 
 - **[D]** The evidence of confidential VMs and the release check, moved

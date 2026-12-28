@@ -41,7 +41,7 @@ Libraries: `tom_secrets_attestation.dart` (the checks, no `dart:io`), `release.d
 
 ### TomSecretsConfidentialExpectation
 
-**[D]** What a server's approvers expect of its confidential VM, in its key file's server section (`TomSecretsHostKeysServer.confidential`): `platform`, `current` and `next` states with `currentVersion`, `nextVersion`, `hostData`, `tcb` (a `TomSecretsConfidentialTcbPolicy`), the escrowed `slotSecret`, `by`, `at`; `expected` (the states a release takes), `withNext(state, version:)`, `finished()`, `withoutNext()`, `withHostData(hex)`, `withTcb(policy)`, `withSlotSecret(secret)`, `writtenBy(by, at)`, `toJson`, `toPublicJson` (never the slot secret, `escrowed`), `fromJson`.
+**[D]** What a server's approvers expect of its confidential VM, in its key file's server section (`TomSecretsHostKeysServer.confidential`): `platform`, `current` and `next` states with `currentVersion`, `nextVersion`, `hostData`, `tcb` (a `TomSecretsConfidentialTcbPolicy`), `releaseServer` (the tsm server releasing it too: `address`, `client`, `realm`, `identity`), the escrowed `slotSecret`, `by`, `at`; `expected` (the states a release takes), `withNext(state, version:)`, `finished()`, `withoutNext()`, `withHostData(hex)`, `withTcb(policy)`, `withReleaseServer(server)`, `withSlotSecret(secret)`, `writtenBy(by, at)`, `toJson`, `toPublicJson` (never the slot secret, `escrowed`), `fromJson`.
 
 ### TomSecretsAzureHclReport
 
