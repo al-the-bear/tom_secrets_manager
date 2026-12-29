@@ -2948,6 +2948,25 @@ key, nothing else.
   strings the process cannot wipe, before the merged answer is written.
   A program that wants each value wiped asks one realm per request.
 
+### A server-mode host's read-only access
+
+A server in server mode holds no approver key of a realm whose vaults it
+serves: the realm's device lists name it by its slot key only, and its key
+file names the vault with the server's identity key and no realm key
+(protocol.md 6.11, 6.17 step 2). It authenticates by naming its slot key's
+id; the server signs nothing for it and answers the session token sealed to
+that slot key, so only the host holding the key's secret gets a session. The
+session reads the vaults whose lists name the host, whatever their access
+says, and writes none: the service refuses a save of such a vault before
+anything is sent. A token answered in the clear to a slot key's request is
+refused, as it shows the server did not check who asked. Taking the host
+out of a vault's list ends its session at its next request.
+
+What it does not give: the host still holds every value of those vaults
+once read, as any server does (root on the host reads them, protocol.md
+6.11); the slot key only keeps a compromised host from writing the vaults
+or reading the realm's others.
+
 ### What the head log proves
 
 The head log turns a fork into evidence. What it proves and what it does

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.29
+
+- **[D]** Slot key sessions of the store client (protocol.md 6.17 step
+  2): `TomSecretsStoreClient.openWithSlotKey` opens a read-only session of
+  a device listed with its slot key only (a server-mode host): the
+  `store.auth` names the slot key's id, the token comes sealed to the slot
+  key (`sealedToken`) and is opened with it, and an answer with a plain
+  `token` is refused (`malformed`, reason `sealed_token`).
+  `TomSecretsStoreClientSession` gains `slotKeyId`, `readOnly` and
+  `signer`; its `key` is null for a slot key's session, whose writes are
+  refused (`denied`, reason `read_only`) before anything is sent.
+
 ## 0.6.28
 
 - **[D]** Environment profiles (protocol.md 5.9): the entry type

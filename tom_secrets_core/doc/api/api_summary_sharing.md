@@ -2225,7 +2225,10 @@ and its client of the server's store (6.17). The handshake itself is
   the device keys kept in a realm's primary.
 - `TomSecretsStoreClientException(kind, message, {reason, status})`: a refused
   store request (`service_impostor` when the server did not prove its key).
-- `TomSecretsStoreClientSession`: `token`, `client`, `realm`, `device`, `key`.
+- `TomSecretsStoreClientSession`: `token`, `client`, `realm`, `device`, `key`
+  (null for a slot key's session), `slotKeyId`, `readOnly` (a slot key's
+  session), `signer` (the key that signs its writes; `denied`, reason
+  `read_only`, for a slot key's session, before anything is sent).
 - `TomSecretsHeadBook` (protocol.md 6.21): `fromJson(json)`, `toJson()`;
   `realmKeyOf(object)` (static, `server/client/realm`); `treeHeadOf(realmKey)`,
   `takeTreeHead(sth)`; `mineOf(realmKey)`, `takeMine(realmKey, leaf)`;
@@ -2247,7 +2250,10 @@ and its client of the server's store (6.17). The handshake itself is
   address the server signs challenges for, default `address`), `server` (the
   fingerprint); `getJson(url, {http})` (static); `open({client, realm, device,
   key})` → a session after the server signed a fresh challenge under its pinned
-  key; `write(session, {vault, bytes, version, previousBlob})` → the blob's
+  key; `openWithSlotKey({client, realm, device, slot})` → a read-only session
+  of a device listed with its slot key only (protocol.md 6.17 step 2: the
+  token comes sealed to the slot key, `sealedToken`, and is opened with it; a
+  plain `token` is refused, `malformed`, reason `sealed_token`); `write(session, {vault, bytes, version, previousBlob})` → the blob's
   SHA-256 (uploaded, then the signed write); `setDevices(session, {vault,
   devices, version})` (a device list signed by the session's device as a client
   admin); `lastTreeHead` (the head log's tree head the last `heads` answered);

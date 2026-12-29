@@ -21,6 +21,8 @@ import 'package:tom_secrets_age/tom_secrets_age.dart';
 import 'package:tom_secrets_client/admin.dart' show tomSecretsIdentityWords;
 import 'package:tom_secure_link/tom_secure_link.dart' show tomLps;
 
+import 'outer.dart' show TomSecretsSlotKeyPair;
+
 /// A refused store request: the server's `error` (`kind`, `reason`), or a
 /// server that did not prove its identity key (`service_impostor`).
 final class TomSecretsStoreClientException implements Exception {
@@ -49,15 +51,19 @@ final class TomSecretsStoreClientException implements Exception {
       'store $kind${reason == null ? '' : ' ($reason)'}: $message';
 }
 
-/// A store session: its bearer token, bound to one client and realm.
+/// A store session: its bearer token, bound to one client and realm. A
+/// session opened with an approver key ([key]) reads and writes as the
+/// device lists allow; one opened with a slot key ([slotKeyId], protocol.md
+/// 6.17 step 2) reads only.
 final class TomSecretsStoreClientSession {
   TomSecretsStoreClientSession._(
     this.token,
     this.client,
     this.realm,
     this.device,
-    this.key,
-  );
+    this.key, {
+    this.slotKeyId,
+  });
 
   /// The bearer token.
   final String token;
@@ -71,8 +77,26 @@ final class TomSecretsStoreClientSession {
   /// The device and the key it signs with.
   final String device;
 
-  /// See [device].
-  final TomSecretsApproverKey key;
+  /// See [device]; null for a slot key's session, which signs nothing.
+  final TomSecretsApproverKey? key;
+
+  /// **[D]** The id of the slot key a read-only session was opened with
+  /// (the first 8 bytes of its public key's SHA-256, hex), or null.
+  final String? slotKeyId;
+
+  /// Whether the session reads only (a slot key's).
+  bool get readOnly => key == null;
+
+  /// The key that signs the session's writes. Throws
+  /// [TomSecretsStoreClientException] (`denied`, `read_only`) for a slot
+  /// key's session, before anything is sent.
+  TomSecretsApproverKey get signer =>
+      key ??
+      (throw TomSecretsStoreClientException(
+        'denied',
+        'a session opened with a slot key reads only ($realm)',
+        reason: 'read_only',
+      ));
 }
 
 String _time(DateTime t) =>
@@ -233,6 +257,77 @@ final class TomSecretsStoreClient {
     );
   }
 
+  /// **[D]** A read-only session of [device] in [client]/[realm] from its
+  /// slot key [slot] (protocol.md 6.17 step 2), for a device listed with a
+  /// slot key only (a server-mode host): after the server proved its
+  /// identity key over a fresh challenge, `store.auth` names the slot key's
+  /// id in place of a key id and signatures, and the server answers the
+  /// session token sealed to the slot key (`sealedToken`, an `age` file to
+  /// its hybrid recipient), which only this device opens. An answer with a
+  /// plain `token` is refused (`malformed`): a server that hands a slot
+  /// key's session out in the clear has not checked who asks.
+  Future<TomSecretsStoreClientSession> openWithSlotKey({
+    required String client,
+    required String realm,
+    required String device,
+    required TomSecretsSlotKeyPair slot,
+  }) async {
+    final (:nonce, :clientNonce) = await _proveIdentity();
+    final answer = await _request(
+      'POST',
+      address.replace(path: '/v1/store/session'),
+      body: {
+        'op': 'store.auth',
+        'client': client,
+        'realm': realm,
+        'device': device,
+        'slotKeyId': slot.keyIdHex,
+        'nonce': nonce,
+        'clientNonce': base64.encode(clientNonce),
+        'time': _time(DateTime.now()),
+      },
+      http: _http,
+    );
+    final sealed = answer['sealedToken'];
+    if (answer.containsKey('token') || sealed is! String) {
+      throw const TomSecretsStoreClientException(
+        'malformed',
+        'a slot key\'s session must come sealed to the slot key',
+        reason: 'sealed_token',
+      );
+    }
+    final identity = await TomSecretsMemberKey.fromSeed(slot.secret);
+    final Uint8List token;
+    try {
+      token = await tomSecretsAgeDecrypt(base64.decode(sealed), [
+        TomSecretsAgeHybridIdentity(identity),
+      ]);
+    } on FormatException {
+      throw const TomSecretsStoreClientException(
+        'malformed',
+        'the sealed session token is no base64',
+        reason: 'sealed_token',
+      );
+    } on TomSecretsAgeException catch (e) {
+      throw TomSecretsStoreClientException(
+        'malformed',
+        'the sealed session token does not open with this slot key '
+            '(${e.message})',
+        reason: 'sealed_token',
+      );
+    } finally {
+      identity.dispose();
+    }
+    return TomSecretsStoreClientSession._(
+      utf8.decode(token),
+      client,
+      realm,
+      device,
+      null,
+      slotKeyId: slot.keyIdHex,
+    );
+  }
+
   bool _proven = false;
 
   /// Has the server prove its pinned identity key over a fresh challenge
@@ -334,6 +429,8 @@ final class TomSecretsStoreClient {
     required int version,
     String previousBlob = '',
   }) async {
+    // A slot key's session writes nothing: refused before the upload.
+    final signer = session.signer;
     final blob = crypto.sha256.convert(bytes).toString();
     await _request(
       'PUT',
@@ -345,7 +442,7 @@ final class TomSecretsStoreClient {
       http: _http,
     );
     final record = await tomSecretsSignStoreObject(
-      session.key,
+      signer,
       TomSecretsStoreLabels.write,
       {
         'server': server,
@@ -622,7 +719,7 @@ final class TomSecretsStoreClient {
     required String vault,
     required String version,
     required String blob,
-  }) => tomSecretsSignStoreObject(session.key, TomSecretsStoreLabels.head, {
+  }) => tomSecretsSignStoreObject(session.signer, TomSecretsStoreLabels.head, {
     'server': server,
     'client': session.client,
     'realm': session.realm,
@@ -729,7 +826,7 @@ final class TomSecretsStoreClient {
     required int headVersion,
   }) async {
     final record = await tomSecretsSignStoreObject(
-      session.key,
+      session.signer,
       TomSecretsStoreLabels.delete,
       {
         'server': server,
@@ -991,7 +1088,7 @@ final class TomSecretsStoreClient {
     required int version,
   }) async {
     final list = await tomSecretsSignStoreObject(
-      session.key,
+      session.signer,
       TomSecretsStoreLabels.admins,
       {
         'server': server,
@@ -1029,7 +1126,7 @@ final class TomSecretsStoreClient {
       realm: session.realm,
       vault: vault,
       device: session.device,
-      key: session.key,
+      key: session.signer,
       devices: devices,
       version: version,
     );
