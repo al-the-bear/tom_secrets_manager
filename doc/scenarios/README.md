@@ -15,7 +15,7 @@ written from it, so the two never say different things.
   - who holds the owner key (none, K1 to K4);
   - the enrollment of devices and workload machines (pairing, E1 to E4);
   - the delivery to programs (the apps, the service on the machine,
-    K-A to K-D, L-A to L-D);
+    environment profiles run by `tsm env`, K-A to K-D, L-A to L-D);
   - the update options, each of one kind: `state`, `programs`, `service`
     or `restart`.
 - **`questions`**: what the setup assistant asks, with its answers.

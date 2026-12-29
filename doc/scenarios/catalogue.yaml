@@ -126,6 +126,17 @@ options:
     - id: host
       name: The service on the machine
       summary: Programs ask the local service; tsm run and the client libraries.
+    - id: env-profile
+      name: Environment profiles (tsm env)
+      summary: >-
+        A program started with several secrets by tsm env and a profile
+        entry in a vault: the variables, their references and deliveries in
+        one entry shared by every machine and overlaid per environment, one
+        approval for the whole run, each value delivered as the profile
+        decided (env, a file or a pipe). Against tsm run --map / --env-file,
+        whose list lives on each machine and is approved per command line:
+        a changed profile asks again, so change it while an approver can
+        answer.
     - id: K-A
       name: Node service
       summary: A DaemonSet identifying pods through the kubelet.
@@ -342,7 +353,7 @@ scenarios:
     backups: [B0]
     ownerKey: none
     enrollment: [pairing]
-    delivery: [apps, host]
+    delivery: [apps, host, env-profile]
     updates:
       state: [state-device]
       programs: [programs-manual, programs-signer, programs-ahead]
@@ -390,6 +401,11 @@ scenarios:
     recommendations:
       - Keep the emergency sheet printed; it is the only recovery.
       - Make every further device by pairing, never by copying keys.
+      - >-
+        Start a program that needs several secrets on your machine with tsm
+        env and a profile entry (tsm env dev/app@env=dev -- ./run): every
+        machine of yours runs it with the same variables, and its secrets go
+        by file or pipe where they are sensitive.
     steps:
       - title: Create the primary
         text: Run the First run on your first desktop and choose GitHub.
@@ -399,7 +415,7 @@ scenarios:
       - file: bootstrap.yaml
         text: |
           primary: github:<owner>/<repository>/primary.kdbx
-    specification: ['6.4', '9.8']
+    specification: ['5.9', '6.4', '9.8']
 
   - id: family-server
     name: A server for families and small teams
@@ -713,7 +729,7 @@ scenarios:
     backups: [B0]
     ownerKey: none
     enrollment: [E1, E2]
-    delivery: [host]
+    delivery: [host, env-profile]
     updates:
       state: [state-volume]
       programs: [programs-release, programs-ahead]
@@ -758,6 +774,12 @@ scenarios:
     recommendations:
       - Pair it as a read-only server with its own fine-grained token.
       - Pin its grants to the systemd unit its program runs in.
+      - >-
+        Start each program with tsm env and a profile entry kept in a
+        served vault, not a tsm run --map list in the unit: the variables
+        and their deliveries live in the vault, overlaid per environment;
+        a changed profile asks again, so change it while an approver can
+        answer.
     steps:
       - title: Install the service
         text: sudo tsm install --system on the server.
@@ -767,8 +789,8 @@ scenarios:
       - file: tsm-app.service
         text: |
           [Service]
-          ExecStart=/usr/local/bin/tsm run --map DB_PASSWORD=web/db -- /srv/app/run
-    specification: ['6.10', '6.11', '6.14']
+          ExecStart=/usr/local/bin/tsm env web/app@env=prod -- /srv/app/run
+    specification: ['5.9', '6.10', '6.11', '6.14']
 
   - id: isolated-server-cvm
     name: A server on a confidential VM
@@ -786,7 +808,7 @@ scenarios:
     backups: [B0]
     ownerKey: none
     enrollment: [E1]
-    delivery: [host]
+    delivery: [host, env-profile]
     updates:
       state: [state-volume]
       programs: [programs-release, programs-ahead]
@@ -831,6 +853,12 @@ scenarios:
       - Require the host data your launcher sets (--host-data) where the cloud lets you choose it.
       - Keep an approver online at the server's starts (a desktop, or one reachable through the relay).
       - Sign each image's measurement with a release key kept in the pipeline.
+      - >-
+        Start each program with tsm env and a profile entry kept in a
+        served vault, not a tsm run --map list in the unit: the variables
+        and their deliveries live in the vault, overlaid per environment;
+        a changed profile asks again, so change it while an approver can
+        answer.
     steps:
       - title: Install and pair
         text: sudo tsm install --system on the VM, then tsm pair --server --link ADDRESS:PORT.
@@ -852,7 +880,7 @@ scenarios:
             --image Canonical:ubuntu-24_04-lts:cvm:latest \
             --security-type ConfidentialVM --os-disk-security-encryption-type VMGuestStateOnly \
             --enable-vtpm true --enable-secure-boot true
-    specification: ['6.10', '6.11', '6.31']
+    specification: ['5.9', '6.10', '6.11', '6.31']
 
   - id: server-group
     name: A group of servers from images
@@ -867,7 +895,7 @@ scenarios:
     backups: [B0]
     ownerKey: none
     enrollment: [E4, E3]
-    delivery: [host]
+    delivery: [host, env-profile]
     updates:
       state: [state-cattle, state-sealed]
       programs: [programs-release, programs-signer, programs-ahead]
@@ -915,6 +943,11 @@ scenarios:
       - Use E4 with a policy naming the instance role; E3 only for machines that keep state.
       - Run an enrollment agent so the group grows while no person is there.
       - Bring new program versions with release statements from the pipeline.
+      - >-
+        Start the members' programs and deploy scripts with tsm env and one
+        profile entry for the group, overlaid per environment: one approval
+        for the group, no list baked into the image; a changed profile asks
+        again, so change it while an approver can answer.
     steps:
       - title: Create the group
         text: group.create on an approver with the vaults the group serves.
@@ -928,7 +961,7 @@ scenarios:
           {"rules": [{"platform": "aws", "match": {"account": "<account>",
             "role": "arn:aws:iam::<account>:role/<role>"}}],
            "tokens": "approve", "maxMembers": 32}
-    specification: ['6.27', '6.28', '6.31']
+    specification: ['5.9', '6.27', '6.28', '6.31']
 
   - id: server-group-enclave
     name: A group of servers with keys in a Nitro enclave
@@ -944,7 +977,7 @@ scenarios:
     backups: [B0]
     ownerKey: none
     enrollment: [E4, E3]
-    delivery: [host]
+    delivery: [host, env-profile]
     updates:
       state: [state-sealed]
       programs: [programs-release, programs-ahead]
@@ -994,6 +1027,11 @@ scenarios:
       - Write the key policy with tsm server enclave-policy only, from the group's signed release statements.
       - Build the image with ci.sh :enclave and keep its signing key offline.
       - Give the parent role only kms:Decrypt with a recipient; never the key's administration.
+      - >-
+        Start the members' programs and deploy scripts with tsm env and one
+        profile entry for the group, overlaid per environment: one approval
+        for the group, no list baked into the image; a changed profile asks
+        again, so change it while an approver can answer.
     steps:
       - title: Build the enclave image
         text: tom_secrets_build ci.sh :enclave; its enclave.pcrs.json and EIF in the release folder.
@@ -1016,7 +1054,7 @@ scenarios:
           [Service]
           ExecStart=/usr/local/bin/tsm enclave parent /etc/tsm/enclave-parent.json --foreground
           ExecStartPost=/usr/bin/nitro-cli run-enclave --eif-path /opt/tsm/tom-secrets-enclave.eif --cpu-count 2 --memory 2048
-    specification: ['6.11', '6.28', '6.31']
+    specification: ['5.9', '6.11', '6.28', '6.31']
 
   - id: kubernetes-node-service
     name: Kubernetes with a node service
