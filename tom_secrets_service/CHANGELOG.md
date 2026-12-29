@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.135.0
+
+- On tom_secrets_core 0.6.30.
+- **[D]** A re-keyed save of a shared vault on a tsm server whose primary
+  entry names a new key of its own there (a member removed, its keys
+  rotated) writes the vault and its recipients file with the key it was
+  read with, then, as a client admin, replaces that key by the new one in
+  the vault's device list: the removed member's old key is refused for the
+  vault and the files beside it from its next request. A member whose old
+  key the server refuses reads the recipients file as a client admin, so
+  the new key is taken up from it.
+
 ## 0.134.0
 
 - **[D]** Approvers list a server by its slot key in the device list of

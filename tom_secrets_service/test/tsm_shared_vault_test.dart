@@ -282,8 +282,10 @@ void main() {
         locator: listed.locator,
         keyFile: Uint8List.fromList(next.keyFile),
         serverIdentity: listed.serverIdentity,
-        realmDevice: listed.realmDevice,
-        realmKey: listed.realmKey,
+        // Its new key on the server, which replaces the old one as the
+        // vault is saved.
+        realmDevice: next.server!.device,
+        realmKey: next.server!.seeds,
       ),
     );
     final primarySaved = await admin.request('save', {
@@ -308,11 +310,58 @@ void main() {
     expect(await get('tsmshared/Svc/Token'), 'shared-value-1');
     final now = await recipients({'store': 'tsmshared'}, alice);
     expect(now.keyFile, next.keyFile);
-    expect(now.server, keys.server, reason: 'its own key stays');
+    expect(now.server, next.server, reason: 'a new key of its own there');
+    expect(now.server!.device, isNot(keys.server!.device));
     await expectLater(
       recipients({'store': 'tsmshared'}, bob),
       throwsA(isA<TomSecretsSharedVaultException>()),
     );
+    // Bob's old key on the server is refused for the vault and the files
+    // beside it; the new key reads both.
+    await expectLater(
+      asMember(keys.server!),
+      throwsA(
+        isA<TomSecretsStoreClientException>().having(
+          (e) => e.reason,
+          'reason',
+          'not_listed',
+        ),
+      ),
+    );
+    final (store, session) = await asMember(next.server!);
+    final heads = await store.heads(session);
+    expect(heads.keys, contains('team.kdbx'));
+    expect(heads.keys, contains('team.kdbx.beside/team.keys.age'));
+    expect(await get('tsmshared/Svc/Token'), 'shared-value-1');
+
+    // Another member's device still lists the old key: the server refuses
+    // it, and the recipients file is read as a client admin, so the new
+    // key is taken up from it.
+    final againHeld = await admin.request('vaultFile', {'store': 'primary'});
+    final again = await KdbxFormat().read(
+      base64.decode(againHeld['bytes']! as String),
+      Credentials(ProtectedValue.fromString(primaryPassword)),
+    );
+    final againVaults = TomSecretsPrimaryVaults(again);
+    final mine = againVaults.byName('tsmshared')!;
+    againVaults.put(
+      TomSecretsVaultKeys(
+        name: mine.name,
+        locator: mine.locator,
+        keyFile: Uint8List.fromList(next.keyFile),
+        serverIdentity: mine.serverIdentity,
+        realmDevice: keys.server!.device,
+        realmKey: keys.server!.seeds,
+      ),
+    );
+    final againSaved = await admin.request('save', {
+      'store': 'primary',
+      'bytes': base64.encode(await again.save()),
+      'baseRevision': againHeld['revision'],
+    });
+    expect(againSaved['op'], 'ok', reason: '$againSaved');
+    final takenUp = await recipients({'store': 'tsmshared'}, alice);
+    expect(takenUp.server, next.server);
   });
 
   test('a shared vault moves to github: and back with its recipients file '

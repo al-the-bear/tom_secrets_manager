@@ -673,8 +673,27 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     body,
   ) async {
     final a = await _access(vault);
-    return _with(vault, a.identity, a.device, a.key, body, slotKey: a.slotKey);
+    final result = await _realmWith(vault, a, body);
+    // [D] The key a shared vault's re-key replaces (protocol.md 6.17).
+    if (!a.readsOnly) _accessUsed[vault.text] = a;
+    return result;
   }
+
+  /// Runs [body] with a session of [vault]'s realm under the access [a].
+  Future<T> _realmWith<T>(
+    TomSecretsTsmLocator vault,
+    TomSecretsTsmAccess a,
+    Future<T> Function(
+      TomSecretsStoreClient client,
+      TomSecretsStoreClientSession session,
+    )
+    body,
+  ) => _with(vault, a.identity, a.device, a.key, body, slotKey: a.slotKey);
+
+  /// **[D]** The realm key each vault was last read or written with, by
+  /// locator: what a shared vault's re-key writes with before it replaces
+  /// it on the server.
+  final Map<String, TomSecretsTsmAccess> _accessUsed = {};
 
   /// **[D]** A read-only session from this device's slot key (protocol.md
   /// 6.17 step 2); the key pair is disposed once the token is opened.
@@ -1685,8 +1704,21 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     _refuseOnMirror(locator);
     final previous = _held[locator]?.blob ?? _sha(base);
     final version = tomSecretsVaultVersionOf(file);
-    final blob = await _realm(
+    // [D] A shared vault whose primary entry names a new key of its own on
+    // the server (a member removed, its keys rotated, protocol.md 6.17):
+    // written with the key it was read with, then the device list replaces
+    // that key by the new one, so the old key is refused from then on.
+    final now = await _access(vault);
+    final old = _accessUsed[locator];
+    final switching =
+        old != null &&
+        !old.readsOnly &&
+        old.device != now.device &&
+        now.device.startsWith(tomSecretsSharedRealmDevicePrefix);
+    final writer = switching ? old : now;
+    final blob = await _realmWith(
       vault,
+      writer,
       (c, s) => c.write(
         s,
         vault: vault.path,
@@ -1699,9 +1731,19 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     await _pushMirror(vault, locator, stored, version);
     // A shared vault's recipients file goes with its re-keyed save.
     for (final MapEntry(:key, :value) in beside.entries) {
-      final current = await readBeside(locator, key);
-      await writeBeside(locator, key, value, baseRevision: current?.revision);
+      await _realmWith(vault, writer, (c, s) async {
+        final path = besidePath(vault, key);
+        final head = (await c.heads(s, vaults: [path]))[path];
+        return c.write(
+          s,
+          vault: path,
+          bytes: value,
+          version: (head == null ? 0 : _versionOf(head)) + 1,
+          previousBlob: '${head?['blob'] ?? ''}',
+        );
+      });
     }
+    if (switching) await _replaceSharedKey(locator, old, now);
     return TomSecretsCommitted(
       opened: TomSecretsOpenedVault(
         locator: locator,
@@ -1712,6 +1754,34 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
         fetchedAt: _clock().toUtc(),
       ),
     );
+  }
+
+  /// **[D]** Replaces the shared vault [locator]'s key [old] by [now] in its
+  /// device list, as a client admin (protocol.md 6.17): the old key, which a
+  /// removed member holds, is refused for the vault and the files beside it
+  /// from its next request.
+  Future<void> _replaceSharedKey(
+    String locator,
+    TomSecretsTsmAccess old,
+    TomSecretsTsmAccess now,
+  ) async {
+    final key = await now.key();
+    await changeDeviceList(
+      locator,
+      (devices) => [
+        for (final d in devices)
+          if (d['device'] != old.device && d['device'] != now.device) d,
+        {
+          'device': now.device,
+          'role': 'approver',
+          'access': 'write',
+          'approverKey': key.publicKey.toJson(),
+          'approverKeyId': key.keyId,
+        },
+      ],
+    );
+    _accessUsed[locator] = now;
+    _sessions.removeWhere((id, _) => id.endsWith('|${old.device}'));
   }
 
   /// **[D]** Where the file [name] beside [vault] is kept in its realm:

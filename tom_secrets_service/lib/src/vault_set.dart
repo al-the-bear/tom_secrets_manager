@@ -2898,7 +2898,35 @@ final class TomSecretsVaultSet {
         serverIdentity,
       );
     }
-    return opener.readBeside(location, _recipientsName(location));
+    if (parsed is! TomSecretsTsmLocator) {
+      return opener.readBeside(location, _recipientsName(location));
+    }
+    return _recipientsOnServer(location, parsed);
+  }
+
+  /// **[D]** The recipients file of a listed `tsm:` vault: read with the
+  /// vault's key the primary keeps, else, when the server refuses that key
+  /// (another member replaced it removing someone, protocol.md 6.17), as
+  /// this device, a client admin of the server, so the new key is taken up.
+  Future<({Uint8List bytes, String revision})?> _recipientsOnServer(
+    String location,
+    TomSecretsTsmLocator parsed,
+  ) async {
+    try {
+      return await opener.readBeside(location, _recipientsName(location));
+    } on TomTokenRejectedException {
+      final identity = TomSecretsPrimaryVaults(_primary!.file)
+          .list()
+          .where((k) => k.locator == location)
+          .firstOrNull
+          ?.serverIdentity;
+      if (identity == null || tsmAdminReader == null) rethrow;
+      return tsmAdminReader!(
+        location,
+        _recipientsName(location),
+        base64.decode(identity),
+      );
+    }
   }
 
   /// **[D]** Reads a file beside a `tsm:` vault the primary does not list,

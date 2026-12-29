@@ -3203,11 +3203,14 @@ whoever may write the vault may write them, and nobody else. A client
 admin reads every vault of its client (it fetches the recipients file of a
 vault shared with it that way), but only a member key opens what it holds.
 A member removed is re-keyed out: the vault and its recipients file are
-written under a new key file the removed member cannot open. Until the
-vault's key on the server is replaced as well, the removed member can
-still write or delete the vault's encrypted file there (not read it); the
-other members see such a write as a head they cannot open, and the
-history keeps the earlier versions.
+written under a new key file the removed member cannot open, and the vault
+gets a new key of its own on the server. The member removing someone writes
+the vault and its recipients file with the old key, then, as a client
+admin, replaces the old key by the new one in the vault's device list, so
+the removed member's old key is refused for the vault and the files beside
+it from its next request; a rotation of the vault's keys does the same.
+The other members' devices, whose old key the server now refuses, read the
+new recipients file as client admins and take the new key up from it.
 
 **The owner's power.** The owner key admits, changes, suspends and
 removes clients, sets their policies, and makes and revokes invitations;
