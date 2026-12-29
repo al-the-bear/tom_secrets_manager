@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.132.0';
+const String tomSecretsServiceVersion = '0.133.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -2268,19 +2268,42 @@ final class TomSecretsService
     TomSecretsTsmAccess? ofRealm;
     for (final keys in entries) {
       if (keys.locator == vault.text) {
-        final own = TomSecretsTsmAccess.of(keys);
+        final own = TomSecretsTsmAccess.of(keys) ?? _tsmSlotAccess(keys);
         if (own != null) return own;
       }
       final at = TomSecretsVaultLocator.parse(keys.locator);
       if (ofRealm == null &&
           at is TomSecretsTsmLocator &&
           at.repositoryIdentity == vault.repositoryIdentity) {
-        ofRealm = TomSecretsTsmAccess.of(keys);
+        ofRealm = TomSecretsTsmAccess.of(keys) ?? _tsmSlotAccess(keys);
       }
     }
     if (ofRealm != null) return ofRealm;
     final moved = _vaults.movedCopyAt(vault.text);
     return moved == null ? null : TomSecretsTsmAccess.of(moved);
+  }
+
+  /// **[D]** A server-mode host's read-only access to a `tsm:` vault its
+  /// key file names with the server's identity key and no realm key
+  /// (protocol.md 6.11, 6.17 step 2): a session from its slot key, under its
+  /// host name, which the realm's device lists name with that slot key.
+  /// Null outside server mode or for an entry without the server's key.
+  TomSecretsTsmAccess? _tsmSlotAccess(TomSecretsVaultKeys keys) {
+    final identity = keys.serverIdentity;
+    final trust = _trust;
+    if (!serverMode || identity == null || trust == null) return null;
+    if (keys.realmKey != null) return null;
+    final Uint8List key;
+    try {
+      key = base64.decode(identity);
+    } on FormatException {
+      return null;
+    }
+    return TomSecretsTsmAccess.slot(
+      identity: key,
+      device: host,
+      slotKey: trust.slotKey,
+    );
   }
 
   /// **[D]** The realm keys this device holds, in any of its realms, for

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.133.0
+
+- On tom_secrets_core 0.6.29.
+- **[D]** A server-mode host reads a `tsm:` vault through a slot key's
+  session (protocol.md 6.11, 6.17 step 2): a vault its key file names with
+  the server's identity key and no realm key is opened, refreshed and
+  subscribed to with a session from the host's slot key, under its host
+  name (`TomSecretsTsmAccess.slot`). Such a vault is read-only: a save,
+  re-key or file beside it is refused (`denied`, reason `read_only`)
+  before anything is sent, and no head is signed for it (the head log is
+  still checked). A host the vault's list no longer names loses it at its
+  next request.
+
 ## 0.132.0
 
 - **[D]** Environment profiles (protocol.md 5.9, 7.3): `profile.resolve`

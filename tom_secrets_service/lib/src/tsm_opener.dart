@@ -13,8 +13,11 @@
 /// - **Who the device is.** The device authenticates with the vault's realm
 ///   key (`tsm.realm-key` under `tsm.realm-device`), an approver key listed
 ///   in the vault's device list, which every device of the user holds
-///   through the primary. A slot key's session is not built on the server
-///   yet (tsm_next2f).
+///   through the primary. A server-mode host whose key file names a `tsm:`
+///   vault without a realm key reads it with its slot key instead: a
+///   read-only session the server seals to the slot key (protocol.md 6.17
+///   step 2, [TomSecretsTsmAccess.slot]); every write of such a vault is
+///   refused (`read_only`) before anything is sent.
 /// - **The rules of `github:` vaults.** The head's write record must state
 ///   the version the file holds (6.8, a mismatch is a forged head); a write
 ///   is a fast-forward over the head held, and a moved head is fetched and
@@ -44,7 +47,8 @@ import 'package:tom_secrets_core/tom_secrets_core.dart';
 import 'vault_set.dart';
 
 /// What opens a `tsm:` vault: the server's pinned [identity] key, and the
-/// realm key ([device], [seeds]: Ed25519 then ML-DSA-65, 32 bytes each).
+/// realm key ([device], [seeds]: Ed25519 then ML-DSA-65, 32 bytes each), or
+/// this device's slot key ([slotKey], under [device]: a read-only session).
 final class TomSecretsTsmAccess {
   /// The access to one realm.
   const TomSecretsTsmAccess({
@@ -52,7 +56,17 @@ final class TomSecretsTsmAccess {
     required this.device,
     required this.seeds,
     this.mirror,
-  });
+  }) : slotKey = null;
+
+  /// **[D]** The read-only access of a device listed with its slot key
+  /// only (a server-mode host, protocol.md 6.17 step 2): [device] its name
+  /// in the device lists, [slotKey] its slot key pair.
+  const TomSecretsTsmAccess.slot({
+    required this.identity,
+    required this.device,
+    required Future<TomSecretsSlotKeyPair> Function() this.slotKey,
+  }) : seeds = const <int>[],
+       mirror = null;
 
   /// The access an entry of the primary keeps, or null when it keeps none.
   static TomSecretsTsmAccess? of(TomSecretsVaultKeys keys) {
@@ -97,20 +111,41 @@ final class TomSecretsTsmAccess {
   /// The device name the realm key is listed under.
   final String device;
 
-  /// The realm key's seeds.
-  final Uint8List seeds;
+  /// The realm key's seeds (none for a slot key's access).
+  final List<int> seeds;
+
+  /// **[D]** This device's slot key, for a read-only session; null for a
+  /// realm key's access.
+  final Future<TomSecretsSlotKeyPair> Function()? slotKey;
+
+  /// Whether this access reads only (a slot key's).
+  bool get readsOnly => slotKey != null;
 
   /// **[D]** The vault's mirror on GitHub (a `github:` locator), or null.
   final String? mirror;
 
-  /// The realm key.
-  Future<TomSecretsApproverKey> key() =>
-      TomSecretsApproverKey.fromSeeds(seeds.sublist(0, 32), seeds.sublist(32));
+  /// The realm key. Throws [TomSecretsSaveException] (`denied`,
+  /// `read_only`) for a slot key's access, which has none.
+  Future<TomSecretsApproverKey> key() {
+    if (readsOnly) {
+      throw TomSecretsSaveException(
+        'denied',
+        'this device reads the realm with its slot key and holds no realm '
+            'key',
+        reason: 'read_only',
+      );
+    }
+    return TomSecretsApproverKey.fromSeeds(
+      seeds.sublist(0, 32),
+      seeds.sublist(32),
+    );
+  }
 }
 
 /// The access the primary keeps for [vault], or null.
-typedef TomSecretsTsmAccessFor =
-    Future<TomSecretsTsmAccess?> Function(TomSecretsTsmLocator vault);
+typedef TomSecretsTsmAccessFor = Future<TomSecretsTsmAccess?> Function(
+  TomSecretsTsmLocator vault,
+);
 
 /// This device's name and approver key: the client admin that creates a
 /// realm and a vault on a server and lists the vault's devices.
@@ -120,8 +155,9 @@ typedef TomSecretsTsmAdmin =
 /// **[D]** The realm accesses this device holds for the server and client of
 /// a vault (protocol.md 6.15, 6.19): a realm joined by invitation enrols its
 /// own realm key as the client's admin.
-typedef TomSecretsTsmClientAdmins =
-    Future<List<TomSecretsTsmAccess>> Function(TomSecretsTsmLocator vault);
+typedef TomSecretsTsmClientAdmins = Future<List<TomSecretsTsmAccess>> Function(
+  TomSecretsTsmLocator vault,
+);
 
 /// A new realm key: its device name and seeds (base64), as a vault's entry
 /// keeps them.
@@ -415,21 +451,26 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
       TomSecretsStoreClient client,
       TomSecretsStoreClientSession session,
     )
-    body,
-  ) async {
+    body, {
+    Future<TomSecretsSlotKeyPair> Function()? slotKey,
+  }) async {
     final client = await _client(vault, identity);
-    final id = '${vault.serverAddress}|${vault.client}|${vault.realm}|$device';
+    final id =
+        '${vault.serverAddress}|${vault.client}|${vault.realm}|$device'
+        '${slotKey == null ? '' : '|slot'}';
     for (var attempt = 0; ; attempt++) {
       try {
         var session = _sessions[id];
         final ends = _sessionEnds[id];
         if (session == null || ends == null || _clock().isAfter(ends)) {
-          session = await client.open(
-            client: vault.client,
-            realm: vault.realm,
-            device: device,
-            key: await key(),
-          );
+          session = slotKey == null
+              ? await client.open(
+                  client: vault.client,
+                  realm: vault.realm,
+                  device: device,
+                  key: await key(),
+                )
+              : await _openWithSlot(client, vault, device, slotKey);
           _sessions[id] = session;
           _sessionEnds[id] = _clock().add(sessionLifetime);
         }
@@ -514,6 +555,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
           a.device,
           a.key,
           (c, s) => c.subscribe(s),
+          slotKey: a.slotKey,
         ),
         identity: a.identity,
       );
@@ -590,7 +632,42 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     body,
   ) async {
     final a = await _access(vault);
-    return _with(vault, a.identity, a.device, a.key, body);
+    return _with(vault, a.identity, a.device, a.key, body, slotKey: a.slotKey);
+  }
+
+  /// **[D]** A read-only session from this device's slot key (protocol.md
+  /// 6.17 step 2); the key pair is disposed once the token is opened.
+  Future<TomSecretsStoreClientSession> _openWithSlot(
+    TomSecretsStoreClient client,
+    TomSecretsTsmLocator vault,
+    String device,
+    Future<TomSecretsSlotKeyPair> Function() slotKey,
+  ) async {
+    final slot = await slotKey();
+    try {
+      return await client.openWithSlotKey(
+        client: vault.client,
+        realm: vault.realm,
+        device: device,
+        slot: slot,
+      );
+    } finally {
+      slot.dispose();
+    }
+  }
+
+  /// **[D]** Refuses a write to [vault] when this device reads it with its
+  /// slot key (a server-mode host): `denied`, reason `read_only`, before
+  /// anything is sent.
+  Future<void> _refuseIfReadsOnly(TomSecretsTsmLocator vault) async {
+    final a = await _access(vault);
+    if (!a.readsOnly) return;
+    throw TomSecretsSaveException(
+      'denied',
+      'this server reads ${vault.text} with its slot key: it writes nothing '
+          'there. Edit the vault on a machine that approves for it.',
+      reason: 'read_only',
+    );
   }
 
   /// The head of [vault], or null when there is no such vault; the realm's
@@ -798,6 +875,9 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     final a = await _access(vault);
     final key = _realmKeyOf(vault, a.identity);
     await _realm(vault, (c, s) async {
+      // A slot key's session signs nothing: the head log is still checked
+      // at every head it reads (protocol.md 6.21).
+      if (s.readOnly) return;
       final signed = await c.signHead(
         s,
         vault: vault.path,
@@ -946,9 +1026,8 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   /// and push do not cover. False when it is not known.
   bool parallelAccessAt(String locator) {
     try {
-      return _parallel[TomSecretsTsmLocator.parse(
-            locator,
-          ).repositoryIdentity] ??
+      return _parallel[TomSecretsTsmLocator.parse(locator)
+              .repositoryIdentity] ??
           false;
     } on TomSecretsLocatorException {
       return false;
@@ -1441,6 +1520,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     Uint8List? stored,
   }) async {
     final vault = _parse(locator);
+    await _refuseIfReadsOnly(vault);
     _refuseSplit(vault);
     _refuseOnMirror(locator);
     var previous = _held[locator]?.blob ?? _sha(base);
@@ -1559,6 +1639,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     Map<String, Uint8List> beside = const {},
   }) async {
     final vault = _parse(locator);
+    await _refuseIfReadsOnly(vault);
     _refuseSplit(vault);
     _refuseOnMirror(locator);
     final previous = _held[locator]?.blob ?? _sha(base);
@@ -1672,6 +1753,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
   @override
   Future<void> deleteBeside(String locator, List<String> paths) async {
     final vault = _parse(locator);
+    await _refuseIfReadsOnly(vault);
     if (paths.isEmpty) return;
     for (final p in paths) {
       if (p == vault.fileName) continue;
@@ -1716,6 +1798,7 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     required String? baseRevision,
   }) async {
     final vault = _parse(locator);
+    await _refuseIfReadsOnly(vault);
     _checkName(name);
     final path = besidePath(vault, name);
     return _realm(vault, (c, s) async {

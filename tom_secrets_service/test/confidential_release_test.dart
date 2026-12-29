@@ -539,7 +539,12 @@ void main() {
   Future<void> refusedFor(String reason) async {
     await expectLater(restart(), throwsA(isA<TomSecretsAdminException>()));
     expect(srv.isLocked, isTrue);
-    expect(await audited('confidential_refused:$reason'), isNotEmpty);
+    // mbp writes the refusal into its audit as it answers; under load that
+    // write may come after srv's start has failed.
+    await until(
+      () async => (await audited('confidential_refused:$reason')).isNotEmpty,
+      'mbp audited confidential_refused:$reason',
+    );
   }
 
   test('sev-snp against its collateral: a revoked ASK, a TCB below the '
