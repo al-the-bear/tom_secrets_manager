@@ -996,6 +996,7 @@ product's lines stand between `# >>> tom secrets >>>` and
 | git | `~/.gitconfig` (at the end) | `[credential]` with `helper = tsm`; `git-credential-tsm` placed beside `tsm` |
 | aws | `~/.aws/config` (at the end) | per profile (`--profile`, `--ref`) `[profile <name>]` (or `[default]`) and `credential_process = <tsm> aws-credentials <reference>` |
 | docker | `~/.docker/config.json` | `credHelpers` entries `"<registry>": "tsm"` (`--registry`), or `"credsStore": "tsm"` (`--every-registry`); `docker-credential-tsm` beside `tsm` |
+| office | none | `office-credential-tsm` beside `tsm`, which the office applications find on `PATH` |
 
 ```text
 # >>> tom secrets >>>

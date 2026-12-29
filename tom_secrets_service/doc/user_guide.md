@@ -1097,7 +1097,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.135.0",
+    "service": "0.136.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1106,7 +1106,8 @@ $ tsm status --json
       "propose",
       "passkey",
       "realms",
-      "profiles"
+      "profiles",
+      "fileKeys"
     ],
     "state": {
       "container": 1,

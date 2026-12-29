@@ -124,8 +124,8 @@ void main() {
   }
 
   test(
-    'welcome offers binary, getFile, match, propose, passkey, realms and '
-    'profiles; '
+    'welcome offers binary, getFile, match, propose, passkey, realms, '
+    'profiles and fileKeys; '
     'getFile streams an attachment in chunks with its name, size and sha256',
     () async {
       final service = await start();
@@ -139,6 +139,7 @@ void main() {
         'passkey',
         'realms',
         'profiles',
+        'fileKeys',
       ]);
 
       final client = await TomSecretsClient.connect(
@@ -573,6 +574,22 @@ void main() {
         'parent': {'exe': '/bin/zsh'},
       });
       expect(tomSecretsIsHelperCall(shell), isFalse);
+      // [D] The office helper's verbs, update among them; not tsm's.
+      for (final (exe, verb, expected) in [
+        ('/opt/tsm/bin/office-credential-tsm', 'update', true),
+        ('/opt/tsm/bin/office-credential-tsm', 'get', true),
+        ('/opt/tsm/bin/office-credential-tsm', 'list', false),
+        ('/opt/tsm/bin/tsm', 'update', false),
+      ]) {
+        final call = TomSecretsIdentity.fromJson({
+          'kind': 'exe',
+          'exe': exe,
+          'args': [verb],
+          'cwd': '/home/demo/work',
+          'parent': {'exe': '/usr/bin/webwork'},
+        });
+        expect(tomSecretsIsHelperCall(call), expected, reason: '$exe $verb');
+      }
     });
 
     test('a helper call whose launcher was read: the grant names who started '

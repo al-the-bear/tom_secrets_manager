@@ -7,6 +7,8 @@
 library;
 
 import 'package:test/test.dart';
+import 'package:tom_secrets_client/tom_secrets_client.dart'
+    show tomSecretsFileKey;
 import 'package:tom_secrets_core/tom_secrets_core.dart';
 
 import 'support/vaults.dart';
@@ -275,6 +277,105 @@ void main() {
         isEmpty,
       );
       expect(tomSecretsMatchLogins(store.entries, 'not a url:'), isEmpty);
+    });
+  });
+
+  group('the logins of a file [D]', () {
+    final key = tomSecretsFileKey('demo office file'.codeUnits);
+    final next = tomSecretsFileKey('demo office file, saved'.codeUnits);
+    late KdbxFile file;
+    late TomSecretsStore store;
+
+    KdbxEntry add(
+      String title, {
+      String? url,
+      Map<String, String> fields = const {},
+      DateTime? used,
+    }) {
+      final root = file.body.rootGroup;
+      final entry = KdbxEntry.create(file, root)
+        ..setString(KdbxKeyCommon.TITLE, PlainValue(title))
+        ..setString(
+          KdbxKeyCommon.PASSWORD,
+          ProtectedValue.fromString('$title-demo-pw'),
+        );
+      if (url != null) entry.setString(KdbxKeyCommon.URL, PlainValue(url));
+      for (final MapEntry(:key, :value) in fields.entries) {
+        entry.setString(KdbxKey(key), PlainValue(value));
+      }
+      if (used != null) entry.times.lastAccessTime.set(used);
+      root.addEntry(entry);
+      return entry;
+    }
+
+    setUp(() {
+      file = tomSecretsNewVault(
+        tomSecretsVaultCredentials(password: 'demo-pw'),
+        'personal',
+        argon2: testArgon2,
+      );
+      add('report.docx', url: key, used: DateTime.utc(2026, 1, 1));
+      add(
+        'Copy',
+        fields: {'KP2A_URL_1': 'https://example.com', 'KP2A_URL_2': key},
+        used: DateTime.utc(2026, 2, 1),
+      );
+      add('Never', url: key, fields: {'tsm.urlMatch': 'never'});
+      add('A note', url: key, fields: {'tsm.type': 'note'});
+      add(
+        'Upper',
+        url: key.toUpperCase().replaceFirst(
+          'TOM-FILE:SHA256:',
+          'tom-file:sha256:',
+        ),
+      );
+      add('Web', url: 'https://example.com');
+      store = TomSecretsStore.fromFile(file, name: 'personal');
+    });
+
+    test('the key exactly, the last used first; never, notes and an '
+        'upper-case key left out', () {
+      final found = tomSecretsMatchFileLogins(store.entries, key);
+      expect([for (final m in found) m.title], ['Copy', 'report.docx']);
+      expect(found.first.matchedUrl, key);
+      expect(
+        tomSecretsMatchFileLogins(store.entries, 'https://example.com'),
+        isEmpty,
+      );
+    });
+
+    test('a file key never matches a page, and a page never a file key', () {
+      expect(TomSecretsSiteUrl.parse(key), isNull);
+      expect(
+        [
+          for (final m in tomSecretsMatchLogins(
+            store.entries,
+            'https://example.com',
+          ))
+            m.title,
+        ],
+        unorderedEquals(['Copy', 'Web']),
+      );
+      expect(tomSecretsMatchLogins(store.entries, key), isEmpty);
+    });
+
+    test('rekey moves the key in its own field and keeps the others', () {
+      final copy = store.entries
+          .firstWhere((e) => e.entry.label == 'Copy')
+          .entry;
+      expect(tomSecretsRekeyFileEntry(copy, key, next), isTrue);
+      expect(tomSecretsEntryUrls(copy), ['https://example.com', next]);
+      expect(tomSecretsRekeyFileEntry(copy, key, next), isFalse);
+      expect(
+        () => tomSecretsRekeyFileEntry(copy, 'https://x', next),
+        throwsArgumentError,
+      );
+    });
+
+    test('rekey onto a key the entry has already drops the old one', () {
+      final both = add('Both', url: key, fields: {'KP2A_URL_1': next});
+      expect(tomSecretsRekeyFileEntry(both, key, next), isTrue);
+      expect(tomSecretsEntryUrls(both), [next]);
     });
   });
 }

@@ -723,9 +723,10 @@ flowchart LR
   (`lib/src/tsm_tool.dart`) map each command to a function such as
   `tsmGet` or `tsmRun` (`lib/src/commands.dart`, `lib/src/helpers.dart`),
   run with a `TsmContext` (`lib/src/tsm_context.dart`). One executable has
-  three names: `bin/tsm.dart` checks the name it was started under
+  four names: `bin/tsm.dart` checks the name it was started under
   (`tsmInvokedName`) and runs `tsmGitCredential` as `git-credential-tsm`,
-  `tsmDockerCredential` as `docker-credential-tsm`, else `tsmMain`, with a
+  `tsmDockerCredential` as `docker-credential-tsm`, `tsmOfficeCredential`
+  as `office-credential-tsm`, else `tsmMain`, with a
   `TsmIo` (`lib/src/tsm_io.dart`) for its input and output. `tsm install`
   and `tsm uninstall` (`lib/src/user_install.dart`,
   `lib/src/system_install.dart`) install the service for the user or, with

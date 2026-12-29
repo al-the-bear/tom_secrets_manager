@@ -13,6 +13,8 @@ library;
 import 'dart:io' show InternetAddress;
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
+import 'package:tom_secrets_client/tom_secrets_client.dart'
+    show tomSecretsIsFileKey;
 
 import 'mapping.dart';
 import 'public_suffix_list.g.dart';
@@ -415,4 +417,88 @@ String _punycode(String label) {
     n++;
   }
   return out.toString();
+}
+
+// ── File keys ────────────────────────────────────────────────────────────
+
+/// **[D]** The login entries of [entries] that name the file [fileKey]
+/// (protocol.md 5.7, the rule `file`): entries of type `login`, no
+/// overlays, `tsm.urlMatch` not `never`, one of whose URLs is the key
+/// exactly. Ordered the last used first, then by title. A [fileKey] that is
+/// no file key matches nothing, and a file key never matches a page
+/// ([TomSecretsSiteUrl.parse] reads none).
+List<TomSecretsLoginMatch> tomSecretsMatchFileLogins(
+  Iterable<TomSecretsIndexedEntry> entries,
+  String fileKey,
+) {
+  if (!tomSecretsIsFileKey(fileKey)) return const [];
+  final out = <TomSecretsLoginMatch>[];
+  for (final indexed in entries) {
+    if (indexed.isOverlay) continue;
+    final entry = indexed.entry;
+    final type = TomSecretsEntryType.of(
+      entry.getString(TomSecretsEntryFields.type)?.getText(),
+    );
+    if (type != TomSecretsEntryType.login) continue;
+    final rule = TomSecretsUrlMatchRule.of(
+      entry.getString(TomSecretsEntryFields.urlMatch)?.getText(),
+    );
+    if (rule == TomSecretsUrlMatchRule.never) continue;
+    if (!tomSecretsEntryUrls(entry).contains(fileKey)) continue;
+    out.add(
+      TomSecretsLoginMatch(
+        entry: indexed,
+        matchedUrl: fileKey,
+        level: TomSecretsUrlMatchLevel.exactHost,
+      ),
+    );
+  }
+  out.sort((a, b) {
+    final at = a.lastUsed;
+    final bt = b.lastUsed;
+    if (at != bt) {
+      if (at == null) return 1;
+      if (bt == null) return -1;
+      return bt.compareTo(at);
+    }
+    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  });
+  return out;
+}
+
+/// **[D]** Moves the file key [fromKey] to [toKey] in [entry]'s URL fields
+/// (`rekeyFile`, protocol.md 5.5): the field holding [fromKey] holds
+/// [toKey] afterwards, keeping its protection; a field already holding
+/// [toKey] beside it is left as it is and [fromKey]'s field removed (or
+/// emptied, for `URL`). Answers whether the entry changed. Both must be
+/// file keys.
+bool tomSecretsRekeyFileEntry(KdbxEntry entry, String fromKey, String toKey) {
+  if (!tomSecretsIsFileKey(fromKey) || !tomSecretsIsFileKey(toKey)) {
+    throw ArgumentError('fromKey and toKey must be file keys');
+  }
+  if (fromKey == toKey) return false;
+  final urls = tomSecretsEntryUrls(entry);
+  if (!urls.contains(fromKey)) return false;
+  final hasTo = urls.contains(toKey);
+  var changed = false;
+  for (final key in [
+    KdbxKeyCommon.URL,
+    for (final e in entry.stringEntries)
+      if (e.key.key.startsWith(TomSecretsEntryFields.extraUrlPrefix)) e.key,
+  ]) {
+    final value = entry.getString(key);
+    if (value?.getText()?.trim() != fromKey) continue;
+    if (hasTo) {
+      entry.setString(key, key == KdbxKeyCommon.URL ? PlainValue('') : null);
+    } else {
+      entry.setString(
+        key,
+        value is ProtectedValue
+            ? ProtectedValue.fromString(toKey)
+            : PlainValue(toKey),
+      );
+    }
+    changed = true;
+  }
+  return changed;
 }

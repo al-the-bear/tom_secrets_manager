@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.135.0';
+const String tomSecretsServiceVersion = '0.136.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -761,6 +761,7 @@ const List<String> tomSecretsHelperNames = [
   'tsm',
   'git-credential-tsm',
   'docker-credential-tsm',
+  'office-credential-tsm',
 ];
 
 /// The browser host, the helpers and the Windows passkey plugin of a
@@ -808,7 +809,12 @@ const List<String> tomSecretsServiceFeatures = [
   'passkey',
   tomSecretsRealmsFeature,
   tomSecretsProfilesFeature,
+  tomSecretsFileKeysFeature,
 ];
+
+/// **[D]** The feature of file keys (protocol.md 5.5, 5.7): `fileKey` in
+/// `match` and `propose`, and `rekeyFile`, for the helpers.
+const String tomSecretsFileKeysFeature = 'fileKeys';
 
 /// **[D]** The feature of environment profiles (protocol.md 5.9):
 /// `profile.resolve` and a `getMany` naming its profile.
@@ -12973,6 +12979,7 @@ final class _ClientSession {
       'passkeyGet',
       'passkeyCreate',
       'profile.resolve',
+      'rekeyFile',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13042,6 +13049,7 @@ final class _ClientSession {
         'passkeyGet' => _passkeyGet(id, m),
         'passkeyCreate' => _passkeyCreate(id, m),
         'profile.resolve' => _profileResolve(id, m),
+        'rekeyFile' => _rekeyFile(id, m),
         _ => _request(id, op, m),
       };
 
@@ -13847,6 +13855,7 @@ final class _ClientSession {
   /// `pick` answers one login, asking the user to pick when the grants do
   /// not decide.
   Future<void> _match(int id, Map<String, Object?> m) async {
+    if (m.containsKey('fileKey')) return _matchFile(id, m);
     final url = m['url'];
     final frameUrl = m['frameUrl'];
     final userName = m['userName'];
@@ -13929,6 +13938,144 @@ final class _ClientSession {
       for (final f in found) f.entry.uuid,
     ]);
     service.log.info('match', {'candidates': found.length});
+  }
+
+  /// **[D]** `match` with `fileKey` (protocol.md 5.5, 5.7): the logins
+  /// naming that file (the rule `file`) that this client's grants cover;
+  /// with `pick` one of them, asking the approvers to pick when the grants
+  /// do not decide. For the helpers only; a browser host's is `denied`.
+  Future<void> _matchFile(int id, Map<String, Object?> m) async {
+    final fileKey = m['fileKey'];
+    final userName = m['userName'];
+    final pick = m['pick'] ?? false;
+    if (m.containsKey('url') ||
+        m.containsKey('frameUrl') ||
+        fileKey is! String ||
+        !tomSecretsIsFileKey(fileKey) ||
+        (userName != null && userName is! String) ||
+        pick is! bool) {
+      connection.sendError(id, 'malformed', 'match carries one file key', {
+        'reason': 'match',
+      });
+      return;
+    }
+    if (_isBrowserHost || !_isHelper) {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup('match file', 'denied:not_allowed_op');
+      connection.sendError(id, 'denied', 'match of a file is for the helpers', {
+        'reason': 'not_allowed_op',
+      });
+      return;
+    }
+    final delay = service._rateLimits.delayFor(_admitted!);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final coverage = await _coverage(resolver);
+    final eligible = [
+      for (final store in resolver.stores) ...store.entries,
+    ];
+    List<TomSecretsLoginMatch> matching(Iterable<TomSecretsIndexedEntry> e) => [
+      for (final f in tomSecretsMatchFileLogins(e, fileKey))
+        if (userName == null || f.userName == userName) f,
+    ];
+    var found = matching(
+      eligible.where((e) => coverage.covers(e.store, e.uuid)),
+    );
+    if (pick) {
+      found = await _picked(id, fileKey, found, coverage, eligible, matching);
+    }
+    connection.send({
+      'op': 'matches',
+      'id': id,
+      'candidates': [
+        for (final f in found)
+          {
+            'entryId': '${f.entry.store}/~${f.entry.uuid}',
+            'title': f.title,
+            'userName': f.userName,
+            'matchedUrl': f.matchedUrl,
+            'hasTotp': f.hasTotp,
+          },
+      ],
+    });
+    _auditLookup('match file', 'matched', [
+      for (final f in found) f.entry.uuid,
+    ]);
+    service.log.info('match', {'candidates': found.length, 'file': true});
+  }
+
+  /// **[D]** `rekeyFile` (protocol.md 5.5): a helper moves the file key
+  /// `fromKey` to `toKey` on the logins its `allow` grants cover, never a
+  /// system vault's, and the service writes each vault changed itself,
+  /// without a prompt; an entry no grant covers is left alone. Answers
+  /// `rekeyed` with how many entries changed; audited.
+  Future<void> _rekeyFile(int id, Map<String, Object?> m) async {
+    final fromKey = m['fromKey'];
+    final toKey = m['toKey'];
+    if (fromKey is! String ||
+        toKey is! String ||
+        !tomSecretsIsFileKey(fromKey) ||
+        !tomSecretsIsFileKey(toKey)) {
+      connection.sendError(id, 'malformed', 'rekeyFile carries two file keys', {
+        'reason': 'rekeyFile',
+      });
+      return;
+    }
+    if (_isBrowserHost || !_isHelper) {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup('rekeyFile', 'denied:not_allowed_op');
+      connection.sendError(id, 'denied', 'rekeyFile is for the helpers', {
+        'reason': 'not_allowed_op',
+      });
+      return;
+    }
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final coverage = await _coverage(resolver);
+    final byStore = <String, Set<String>>{};
+    if (fromKey != toKey) {
+      for (final store in resolver.stores) {
+        if (store.metadata.kind == TomSecretsVaultKind.system) continue;
+        for (final f in tomSecretsMatchFileLogins(store.entries, fromKey)) {
+          if (!coverage.covers(f.entry.store, f.entry.uuid)) continue;
+          byStore.putIfAbsent(f.entry.store, () => {}).add(f.entry.uuid);
+        }
+      }
+    }
+    final changed = <String>[];
+    for (final MapEntry(key: store, value: uuids) in byStore.entries) {
+      try {
+        await service.editStore(store, (file) {
+          for (final entry in file.body.rootGroup.getAllEntries()) {
+            final uuid = tomSecretsUuidHex(entry.uuid);
+            if (uuids.contains(uuid) &&
+                tomSecretsRekeyFileEntry(entry, fromKey, toKey)) {
+              changed.add(uuid);
+            }
+          }
+        });
+      } on TomSecretsSaveException catch (e) {
+        // The vaults written before it keep the new key.
+        _auditLookup('rekeyFile ${changed.length}', e.kind, changed);
+        connection.sendError(id, e.kind, e.message, {
+          'reason': ?e.reason,
+          'store': store,
+        });
+        return;
+      }
+    }
+    _auditLookup('rekeyFile ${changed.length}', 'rekeyed', changed);
+    service.log.info('rekey_file', {'entries': changed.length});
+    connection.send({'op': 'rekeyed', 'id': id, 'entries': changed.length});
   }
 
   /// The browser host's `once` entries (`<store>/<uuid>`) still held.
@@ -14114,6 +14261,7 @@ final class _ClientSession {
   /// grant; a helper's credential the vaults hold already is ignored
   /// (`accepted` with `known`, DP-52).
   Future<void> _propose(int id, Map<String, Object?> m) async {
+    if (m.containsKey('fileKey')) return _proposeFile(id, m);
     final url = m['url'];
     final title = m['title'];
     final userName = m['userName'];
@@ -14173,6 +14321,82 @@ final class _ClientSession {
     }
     _auditLookup('propose $site', 'accepted');
     service.log.info('proposal', {});
+    connection.send({'op': 'accepted', 'id': id});
+  }
+
+  /// **[D]** `propose` with `fileKey` (protocol.md 5.5): a helper's file
+  /// password (an office application saw it open the file), passed to the
+  /// attached app as the event `proposal` with `fileKey`, `title` (the
+  /// file's name) and `toModify`. A login naming the file that holds that
+  /// password already (`OfficeModifyPassword` for a password to modify) is
+  /// `known` and not passed on.
+  Future<void> _proposeFile(int id, Map<String, Object?> m) async {
+    final fileKey = m['fileKey'];
+    final title = m['title'];
+    final userName = m['userName'] ?? '';
+    final password = m['password'];
+    final toModify = m['toModify'] ?? false;
+    if (m.containsKey('url') ||
+        fileKey is! String ||
+        !tomSecretsIsFileKey(fileKey) ||
+        title is! String ||
+        title.isEmpty ||
+        title.length > 4096 ||
+        userName is! String ||
+        password is! String ||
+        toModify is! bool) {
+      connection.sendError(
+        id,
+        'malformed',
+        'propose carries fileKey, title and password',
+        {'reason': 'propose'},
+      );
+      return;
+    }
+    Future<void> refuse() async {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup('propose file', 'denied:not_allowed_op');
+      connection.sendError(id, 'denied', 'propose is not for this client', {
+        'reason': 'not_allowed_op',
+      });
+    }
+
+    if (_isBrowserHost || !_isHelper) return refuse();
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    if (!(await _coverage(resolver)).hasAllowGrant) return refuse();
+    final field = toModify
+        ? KdbxKey(tomSecretsOfficeModifyPasswordField)
+        : KdbxKeyCommon.PASSWORD;
+    final known = tomSecretsMatchFileLogins([
+      for (final store in resolver.stores) ...store.entries,
+    ], fileKey).any((f) => f.entry.entry.getString(field)?.getText() == password);
+    if (known) {
+      _auditLookup('propose file', 'known');
+      connection.send({'op': 'accepted', 'id': id, 'known': true});
+      return;
+    }
+    final sent = service._emitToApps({
+      'op': 'proposal',
+      'fileKey': fileKey,
+      'title': title,
+      'userName': userName,
+      'password': password,
+      if (toModify) 'toModify': true,
+    });
+    if (!sent) {
+      _auditLookup('propose file', 'unavailable');
+      connection.sendError(id, 'unavailable', 'no app is attached', {
+        'reason': 'no_app',
+      });
+      return;
+    }
+    _auditLookup('propose file', 'accepted');
+    service.log.info('proposal', {'file': true});
     connection.send({'op': 'accepted', 'id': id});
   }
 

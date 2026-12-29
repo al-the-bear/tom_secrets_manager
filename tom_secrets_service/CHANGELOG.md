@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.136.0
+
+- On tom_secrets_core 0.6.31 and tom_secrets_client 0.4.17.
+- **[D]** File keys (protocol.md 5.5, 5.7), offered as the feature
+  `fileKeys`: a helper's `match` and `propose` take `fileKey` in place of
+  `url` (the logins naming the file, a pick at the approvers' prompt; a
+  file's password proposed with its name and `toModify`, a known one
+  answered `known`); `rekeyFile` moves a file key on the logins the
+  helper's `allow` grants cover, never a system vault's, writing each vault
+  itself without a prompt, audited. The browser host keeps web URLs: a
+  `fileKey` or `rekeyFile` from it is `denied` (`not_allowed_op`).
+- `office-credential-tsm` is a helper name, its `get`, `store`, `update`
+  and `erase` helper calls.
+
 ## 0.135.0
 
 - On tom_secrets_core 0.6.30.

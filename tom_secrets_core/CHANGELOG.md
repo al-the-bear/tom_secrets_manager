@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.31
+
+- **[D]** File keys (protocol.md 5.7): `tomSecretsMatchFileLogins`, the
+  logins naming a file by its key (the rule `file`: the key exactly, never
+  a page), and `tomSecretsRekeyFileEntry`, a file key moved in an entry's
+  URL fields.
+
 ## 0.6.30
 
 - **[D]** A shared vault on a tsm server gets a new key of its own there

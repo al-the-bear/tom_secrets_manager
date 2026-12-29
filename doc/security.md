@@ -1188,10 +1188,11 @@ pinned grant holds only while the file's hash is the one recorded.
 (`service/approvals.dart`, `core/grants.dart`, `protocol.md` 7.3.)
 
 **The helpers' grants.** A credential helper hands the secret to whatever
-runs its tool: git's `credential fill`, `docker-credential-tsm get`, AWS's
-`credential_process` (`tsm aws-credentials`) and kubectl's exec plugin
-(`tsm kube-credential`) answer the program that started git, Docker, the
-AWS CLI or kubectl, as every OS credential helper does. So a helper's grant
+runs its tool: git's `credential fill`, `docker-credential-tsm get`,
+`office-credential-tsm get`, AWS's `credential_process` (`tsm
+aws-credentials`) and kubectl's exec plugin (`tsm kube-credential`) answer
+the program that started git, Docker, the office application, the AWS CLI
+or kubectl, as every OS credential helper does. So a helper's grant
 is scoped to the tool *and* to who started it:
 `exe-from-chain <launcher> => <tool> => tsm`.
 

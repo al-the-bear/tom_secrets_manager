@@ -589,8 +589,8 @@ TomSecretsBrowserExtension? tomSecretsBrowserExtensionOf(
 };
 
 /// Whether [i] is a developer-tool helper's call: `git-credential-tsm get`,
-/// `docker-credential-tsm list`, ... (`tsm` or one of its multi-call names
-/// with one helper verb), or `tsm aws-credentials <ref>` and
+/// `docker-credential-tsm list`, **[D]** `office-credential-tsm update`, ...
+/// (`tsm` or one of its multi-call names with one helper verb), or `tsm aws-credentials <ref>` and
 /// `tsm kube-credential <ref>` (AWS's `credential_process`, kubectl's exec
 /// plugin). Its lasting grants name the tool that started it and who
 /// started the tool (`exe-from-chain`), so they never cover `tsm get` typed
@@ -604,6 +604,11 @@ bool tomSecretsIsHelperCall(TomSecretsIdentity i) {
       }.contains(name) &&
       i.args.length == 1 &&
       const {'get', 'store', 'erase', 'list'}.contains(i.args.single)) {
+    return true;
+  }
+  if (name == 'office-credential-tsm' &&
+      i.args.length == 1 &&
+      const {'get', 'store', 'update', 'erase'}.contains(i.args.single)) {
     return true;
   }
   return name == 'tsm' &&

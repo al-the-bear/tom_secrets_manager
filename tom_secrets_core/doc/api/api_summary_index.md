@@ -147,6 +147,8 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsOverlayBinding` | The binding an overlay group's `name` stands for (`@host:build-01`), or null when the name is not one. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsBase32Encode` | RFC 4648 base32 without padding. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMatchLogins` | The login entries of a page, in their order. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsMatchFileLogins` | **[D]** The login entries naming a file by its key. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsRekeyFileEntry` | **[D]** A file key moved in an entry's URL fields. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsGenerateSshKey` | A new SSH key, Ed25519 or RSA 4096. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsGenerateCertificate` | A new certificate (DP-179): its key on ECDSA P-384, or RSA 4096; self-signed with SHA-384 (SHA-256 for RSA), with a CSR beside it. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsWriteCertificate` | Makes `entry` a `certificate` entry: the PEM certificate and private key, or a PKCS#12 bundle, as attachments, the passphrase in `Password`, Expires from `notAfter` (a bundle's by hand). Answers what the certificate says, or null for a bundle. | [→](api_summary_vaults.md#functions) |
@@ -1091,6 +1093,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsLpList` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsLps` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#signed-object-functions) |
 | `tomSecretsMarkMemberChecked` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
+| `tomSecretsMatchFileLogins` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMatchLogins` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMatchSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsMemberCard` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
@@ -1164,6 +1167,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsRecordOwnSigningKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRedeemToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRegistrableDomain` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
+| `tomSecretsRekeyFileEntry` | Vaults and Resolution | [→](api_summary_vaults.md#functions) |
 | `tomSecretsRelayFor` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayNeedsToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
 | `tomSecretsRelayProofToken` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#functions) |
