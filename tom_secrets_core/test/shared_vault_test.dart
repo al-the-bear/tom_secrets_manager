@@ -204,8 +204,9 @@ void main() {
     },
   );
 
-  test('a shared vault on a tsm server carries its own key there, kept by '
-      'member changes and rotation, and set or dropped by a move', () async {
+  test('a shared vault on a tsm server carries its own key there, kept when '
+      'a member is added, replaced when one is removed or the keys rotate, '
+      'and set or dropped by a move', () async {
     final server = tomSecretsNewSharedVaultServer('aWRlbnRpdHk=');
     expect(server.device, startsWith(tomSecretsSharedRealmDevicePrefix));
     expect(base64.decode(server.seeds), hasLength(64));
@@ -219,9 +220,14 @@ void main() {
     expect(read.server, server);
     final withCarol = keys.withMember(member('Carol', carol));
     expect(withCarol.server, server);
-    final withoutBob = keys.withoutMember(bob.recipient);
-    expect(withoutBob.server, server);
-    expect(keys.rotated().server, server);
+    // Removing a member or rotating the keys makes a new key on the server:
+    // the old one (which the removed member holds) is dropped there.
+    for (final next in [keys.withoutMember(bob.recipient), keys.rotated()]) {
+      expect(next.server!.identity, server.identity);
+      expect(next.server!.device, startsWith(tomSecretsSharedRealmDevicePrefix));
+      expect(next.server!.device, isNot(server.device));
+      expect(next.server!.seeds, isNot(server.seeds));
+    }
     expect(keys.withServer(null).server, isNull);
     expect(keys.withServer(null).toJson().containsKey('server'), isFalse);
     expect(

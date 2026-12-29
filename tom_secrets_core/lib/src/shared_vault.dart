@@ -261,9 +261,11 @@ final class TomSecretsSharedVaultKeys {
   }
 
   /// New keys for the members but [recipient] (removing a member): a new
-  /// key file and, for an outer-encrypted vault, a new repository key; the
-  /// vault is to be re-keyed to them. Refused when [recipient] is no member
-  /// or would leave none.
+  /// key file and, for an outer-encrypted vault, a new repository key, and
+  /// **[D]** for a vault on a tsm server a new key of its own there (the
+  /// removed member's old one is dropped from the vault's device list when
+  /// the vault is re-keyed); the vault is to be re-keyed to them. Refused
+  /// when [recipient] is no member or would leave none.
   TomSecretsSharedVaultKeys withoutMember(TomSecretsAgeRecipient recipient) {
     if (!hasMember(recipient)) {
       throw const TomSecretsSharedVaultException(
@@ -278,9 +280,16 @@ final class TomSecretsSharedVaultKeys {
           if (m.recipient != recipient) m,
       ],
       outer: repositoryKey != null,
-      server: server,
+      server: _nextServer,
     );
   }
+
+  /// **[D]** A new key of the vault's own on its tsm server, or null for a
+  /// vault on none.
+  TomSecretsSharedVaultServer? get _nextServer => switch (server) {
+    final s? => tomSecretsNewSharedVaultServer(s.identity),
+    null => null,
+  };
 
   /// The same keys without the recipient [recipient] (part-key-rotation:
   /// a member's old key dropped at the finish of its rotation, the same
@@ -309,12 +318,13 @@ final class TomSecretsSharedVaultKeys {
   }
 
   /// New keys for the same members (part-key-rotation: a shared vault's key
-  /// rotated without removing anyone); the vault is to be re-keyed to them.
+  /// rotated without removing anyone), with **[D]** a new key on its tsm
+  /// server; the vault is to be re-keyed to them.
   TomSecretsSharedVaultKeys rotated() => TomSecretsSharedVaultKeys.generate(
     vault,
     members: members,
     outer: repositoryKey != null,
-    server: server,
+    server: _nextServer,
   );
 
   /// The id of the key file (`tomSecretsKeyId`), as a rotation record names

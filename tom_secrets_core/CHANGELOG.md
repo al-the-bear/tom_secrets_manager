@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.30
+
+- **[D]** A shared vault on a tsm server gets a new key of its own there
+  when a member is removed (`TomSecretsSharedVaultKeys.withoutMember`) and
+  when its keys rotate (`rotated`); the service replaces the old key by it
+  in the vault's device list as it saves the re-keyed vault, so a removed
+  member's old key is refused for the vault and the files beside it.
+
 ## 0.6.29
 
 - **[D]** Slot key sessions of the store client (protocol.md 6.17 step
