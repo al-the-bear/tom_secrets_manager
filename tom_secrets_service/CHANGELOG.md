@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.134.0
+
+- **[D]** Approvers list a server by its slot key in the device list of
+  every `tsm:` vault its key file serves (role `server`, access `read`,
+  protocol.md 6.10, 6.17), signed as the client's admin, and write the
+  vault into the key file without its realm key; the server reads it
+  through its slot key's session (6.11). A group's active members are
+  listed the same way, a removed member taken off. A vault taken out of a
+  key file, a revoked or compromised server lose their listing, so the
+  server's session ends at its next request. A vault whose list cannot be
+  written keeps its realm key for now and the next sync tries again; a key
+  file written before is written again at the approver's next unlock. A
+  server whose key file still holds a `tsm:` vault's realm key names it in
+  `status.control` (`realmKeyVaults`, warning `realm_key`).
+
 ## 0.133.0
 
 - On tom_secrets_core 0.6.29.

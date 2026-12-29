@@ -612,6 +612,17 @@ records, its approvers' public keys and the configuration of its vaults
   that took a batch writes how far it holds the chain into the key file
   (`server.auditAcks`), which counts as acknowledged. `status.control`
   names the routes it has (`link`, `relay`, `no_route`).
+- **Vaults on a tsm server** (protocol.md 6.10, 6.11, 6.17): a `tsm:`
+  vault comes in the key file with the server's identity key and no realm
+  key. Its approver lists the server in that vault's device list by its
+  slot key (role `server`, access `read`) before it writes the file, and
+  the server reads the vault through a session sealed to its slot key: it
+  writes nothing there (a save is refused `read_only`). Taking the vault out
+  of its key file, revoking the server or reporting it compromised takes it
+  off the list, and the server is refused at its next request. A key file
+  written before still holds the realm key until an approver writes it
+  again (at its next unlock); meanwhile `tsm status` shows the warning
+  `realm_key` and `status.control.realmKeyVaults` names the vaults.
 - **Its own token** (protocol.md 6.14): one fine-grained GitHub token per
   server machine, `tsm-<host>`, typed on an approving device and kept in
   the key file (`server.token`), used for every repository the server
@@ -1086,7 +1097,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.133.0",
+    "service": "0.134.0",
     "protocol": 1,
     "features": [
       "binary",

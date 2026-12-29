@@ -512,6 +512,47 @@ final class TomSecretsTsmOpener implements TomSecretsVaultOpener {
     return _with(vault, a.identity, me.device, () async => me.key, body);
   }
 
+  /// **[D]** Changes the device list of the `tsm:` vault [locator] to what
+  /// [change] makes of it, signed as a client admin (this device's approver
+  /// key, else a realm key it holds that is one, protocol.md 6.17), one
+  /// version up. Answers whether it wrote: a vault without a device list,
+  /// or one [change] leaves as it is, is not written.
+  Future<bool> changeDeviceList(
+    String locator,
+    List<Map<String, Object?>> Function(List<Map<String, Object?>> devices)
+    change,
+  ) async {
+    final vault = _parse(locator);
+    final a = await _access(vault);
+    return _asAnyAdmin(
+      vault,
+      (device, key) =>
+          _with(vault, a.identity, device, () async => key, (c, s) async {
+            final got = await c.deviceLists(s, vault: vault.path);
+            Map<String, Object?>? list;
+            for (final l in (got['lists'] as List? ?? const [])) {
+              if (l is Map && l['vault'] == vault.path) {
+                list = l.cast<String, Object?>();
+              }
+            }
+            if (list == null) return false;
+            final devices = [
+              for (final d in (list['devices'] as List? ?? const []))
+                if (d is Map) d.cast<String, Object?>(),
+            ];
+            final next = change(devices);
+            if (jsonEncode(next) == jsonEncode(devices)) return false;
+            await c.setDevices(
+              s,
+              vault: vault.path,
+              devices: next,
+              version: (int.tryParse('${list['version']}') ?? 0) + 1,
+            );
+            return true;
+          }),
+    );
+  }
+
   /// **[D]** Runs [body] as this device, a client admin of the server
   /// [base] names (`tsm:<server>/<client>/<realm>`), on a store client that
   /// first proves the pinned [identity] (protocol.md 6.18, 6.20); store

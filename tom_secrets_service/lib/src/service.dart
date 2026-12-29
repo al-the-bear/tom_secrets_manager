@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.133.0';
+const String tomSecretsServiceVersion = '0.134.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -4682,6 +4682,9 @@ final class TomSecretsService
       if (layout == TomSecretsServerLayout.besidePrimary)
         'control_beside_primary',
       if (readOnly && token != null && token.writes) 'token_writes',
+      // [D] A key file written before servers were listed by their slot
+      // keys: the server still holds a tsm: vault's realm key (6.11).
+      if (realmKeyVaults.isNotEmpty) 'realm_key',
     ];
     return {
       'location': tomSecretsControlOfKeyFile(locator),
@@ -4691,8 +4694,20 @@ final class TomSecretsService
       // Its own token's reach, never the token (protocol.md 6.14).
       'token': ?token?.reach(),
       if (warnings.isNotEmpty) 'warnings': warnings,
+      if (realmKeyVaults.isNotEmpty) 'realmKeyVaults': realmKeyVaults,
     };
   }
+
+  /// **[D]** Server mode: the `tsm:` vaults its key file still names with
+  /// a realm key (written before its approvers listed servers by their
+  /// slot keys, protocol.md 6.11): read and written with that key until an
+  /// approver writes the key file again.
+  List<String> get realmKeyVaults => [
+    for (final k in _hostKeys?.served ?? const <TomSecretsVaultKeys>[])
+      if (k.realmKey != null &&
+          TomSecretsVaultLocator.parse(k.locator) is TomSecretsTsmLocator)
+        k.name,
+  ];
 
   /// Whether this is a server in server mode whose key file says it is
   /// read-only (protocol.md 6.14): it writes nothing to any repository.
@@ -7007,8 +7022,15 @@ final class TomSecretsService
       final base = held?.keys ?? seed ?? TomSecretsHostKeys(host: host);
       final changed = _withServerSection(await change(base), record);
       if (held != null && identical(changed, base)) return base;
-      final next = changed.withApprovers(
-        await _withSelfApprover(changed.approvers),
+      // [D] Listed by its slot key in the tsm: vaults it serves, which it
+      // then holds no realm key of (protocol.md 6.11, 6.17).
+      final listed = await _listServersBySlot(
+        changed,
+        {host: serverSlot},
+        {host},
+      );
+      final next = listed.withApprovers(
+        await _withSelfApprover(listed.approvers),
       );
       final sealed = await tomSecretsSealHostKeys(
         next,
@@ -7035,6 +7057,7 @@ final class TomSecretsService
         continue;
       }
       await _device?.seeVersions({_hostKeysSeen(host): sealed.keys.version});
+      await _unlistLeftVaults(held?.keys, sealed.keys, {host});
       _noteMailRelays(host, sealed.keys);
       log.info('host_keys_written', {
         'host': host,
@@ -7991,6 +8014,11 @@ final class TomSecretsService
             return next;
           }, create: false);
           if (written.version > 0) await _recordServerKeys(host, written);
+          // [D] A tsm: vault whose device list could not be written keeps
+          // its realm key: tried again at the next sync (protocol.md 6.10).
+          if (_servedTsm(written).values.any((k) => k.realmKey != null)) {
+            allWritten = false;
+          }
         } on Object catch (e) {
           allWritten = false;
           log.error('server_keys_sync_failed', e);
@@ -8193,6 +8221,148 @@ final class TomSecretsService
     );
   }
 
+  /// **[D]** [devices] (a `tsm:` vault's device list) with the servers
+  /// [slots] listed by their slot keys (role `server`, access `read`,
+  /// protocol.md 6.17) and every other `server` entry of the devices
+  /// [owned] (those a key file answers for) taken off.
+  static List<Map<String, Object?>> _withServerSlots(
+    List<Map<String, Object?>> devices,
+    Map<String, TomSecretsSlotPublicKey> slots,
+    Set<String> owned,
+  ) => [
+    for (final d in devices)
+      if (!(d['role'] == 'server' && owned.contains(d['device']))) d,
+    for (final MapEntry(:key, :value) in slots.entries)
+      {
+        'device': key,
+        'role': 'server',
+        'access': 'read',
+        'slotKey': value.toBase64(),
+        'slotKeyId': value.keyIdHex,
+      },
+  ];
+
+  /// [keys] without the realm key: a server reads the `tsm:` vault with its
+  /// slot key (protocol.md 6.11).
+  static TomSecretsVaultKeys _withoutRealmKey(TomSecretsVaultKeys keys) =>
+      TomSecretsVaultKeys(
+        name: keys.name,
+        locator: keys.locator,
+        password: keys.password,
+        keyFile: keys.keyFile,
+        outerKey: keys.outerKey,
+        githubToken: keys.githubToken,
+        githubTokenExpires: keys.githubTokenExpires,
+        expires: keys.expires,
+        nextPassword: keys.nextPassword,
+        nextKeyFile: keys.nextKeyFile,
+        nextOuterKey: keys.nextOuterKey,
+        previousOuterKey: keys.previousOuterKey,
+        serverIdentity: keys.serverIdentity,
+        mirror: keys.mirror,
+      );
+
+  /// The `tsm:` vaults [file] serves, by name.
+  static Map<String, TomSecretsVaultKeys> _servedTsm(
+    TomSecretsHostKeys file,
+  ) => {
+    for (final v in file.vaults)
+      if (!v.removed &&
+          v.keys != null &&
+          TomSecretsVaultLocator.parse(v.keys!.locator) is TomSecretsTsmLocator)
+        v.name: v.keys!,
+  };
+
+  /// **[D]** Before a key file is written (protocol.md 6.10, 6.11): the
+  /// servers [slots] it is for (a server, or a group's active members) are
+  /// listed by their slot keys in the device list of every `tsm:` vault
+  /// [next] serves, as a client admin, and every vault so listed is written
+  /// without its realm key; [owned] are the devices the file answers for,
+  /// whose other `server` entries go. A vault whose list cannot be written
+  /// keeps its realm key this time (logged), so the server still reads it.
+  Future<TomSecretsHostKeys> _listServersBySlot(
+    TomSecretsHostKeys next,
+    Map<String, TomSecretsSlotPublicKey> slots,
+    Set<String> owned,
+  ) async {
+    final tsm = _tsm;
+    if (tsm == null) return next;
+    var out = next;
+    for (final MapEntry(key: name, value: keys) in _servedTsm(next).entries) {
+      try {
+        await tsm.changeDeviceList(
+          keys.locator,
+          (devices) => _withServerSlots(devices, slots, owned),
+        );
+      } on Object catch (e) {
+        log.info('server_slot_listing_failed', {
+          'vault': name,
+          'reason': '$e'.split('\n').first,
+        });
+        // The next sync of the servers' key files runs again, whatever
+        // changed, and lists the server then.
+        _serverKeysSynced = null;
+        continue;
+      }
+      if (keys.realmKey != null || keys.realmDevice != null) {
+        out = out.withVault(_withoutRealmKey(keys));
+      }
+    }
+    return out;
+  }
+
+  /// **[D]** After a key file was written: the `tsm:` vaults [before]
+  /// served and [written] serves no more take the `server` entries of
+  /// [owned] off their device lists, so those servers' sessions end at
+  /// their next request (protocol.md 6.17).
+  Future<void> _unlistLeftVaults(
+    TomSecretsHostKeys? before,
+    TomSecretsHostKeys written,
+    Set<String> owned,
+  ) async {
+    if (before == null) return;
+    final kept = _servedTsm(written).keys.toSet();
+    for (final MapEntry(key: name, value: keys) in _servedTsm(before).entries) {
+      if (kept.contains(name)) continue;
+      await _unlistServersFrom(keys.locator, owned);
+    }
+  }
+
+  /// **[D]** Takes the `server` entries of [owned] off the device list of
+  /// the `tsm:` vault [locator]; a failure is logged.
+  Future<void> _unlistServersFrom(String locator, Set<String> owned) async {
+    final tsm = _tsm;
+    if (tsm == null) return;
+    try {
+      await tsm.changeDeviceList(
+        locator,
+        (devices) => _withServerSlots(devices, const {}, owned),
+      );
+    } on Object catch (e) {
+      log.info('server_slot_unlisting_failed', {
+        'vault': locator,
+        'reason': '$e'.split('\n').first,
+      });
+    }
+  }
+
+  /// **[D]** Takes [device]'s `server` entries off the device list of every
+  /// `tsm:` vault of the primary's list (a revoked or compromised server,
+  /// protocol.md 6.17). Answers the vaults looked at.
+  Future<int> _unlistServerEverywhere(String device) async {
+    final primary = _vaults.primary;
+    if (primary == null || _tsm == null) return 0;
+    var n = 0;
+    for (final k in TomSecretsPrimaryVaults(primary.file).list()) {
+      if (TomSecretsVaultLocator.parse(k.locator) is! TomSecretsTsmLocator) {
+        continue;
+      }
+      await _unlistServersFrom(k.locator, {device});
+      n++;
+    }
+    return n;
+  }
+
   /// [keys] as the key file [file] serves them: without the GitHub token
   /// of the primary's list when the server has a token of its own, or
   /// every active member of a group has one (protocol.md 6.14, 6.28: an
@@ -8237,8 +8407,11 @@ final class TomSecretsService
         a.nextPassword == b.nextPassword &&
         a.nextOuterKey == b.nextOuterKey &&
         a.serverIdentity == b.serverIdentity &&
-        a.realmDevice == b.realmDevice &&
-        a.realmKey == b.realmKey &&
+        // [D] A server's entry of a tsm: vault holds no realm key once it is
+        // listed by its slot key (protocol.md 6.11); one that still holds
+        // it is written again, so the server gets listed instead.
+        a.realmDevice == null &&
+        a.realmKey == null &&
         sameBytes(a.keyFile, b.keyFile) &&
         sameBytes(a.nextKeyFile, b.nextKeyFile);
   }
@@ -10937,6 +11110,8 @@ final class TomSecretsService
       } on Object catch (e) {
         log.error('store_device_unlist_failed', e);
       }
+      // [D] A server listed by its slot key in tsm: vaults (6.17).
+      await _unlistServerEverywhere(device);
     }
     log.info('device_changed', {
       'action': action.name,

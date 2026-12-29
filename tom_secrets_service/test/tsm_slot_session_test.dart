@@ -399,4 +399,216 @@ void main() {
       expect(svc['backend'], 'tsm', reason: '$svc');
     });
   }, skip: tsmRelayDir == null ? 'TSM_RELAY_DIR is not set' : false);
+
+  group('an approver gives a server a tsm: vault', () {
+    test('the server is listed by its slot key and holds no realm key; taken '
+        'off with the vault and by its revocation', () async {
+      final demoA = await Demo.create();
+      final demoB = await Demo.create();
+      demoB.bootstrap = TomSecretsBootstrap(
+        hostKeys: 'file:${demoA.dir}/${tomSecretsHostKeysPath('srv')}',
+        dataDirectory: '${demoB.dir}/data',
+      );
+      final mbp = await demoA.start(
+        transport: transport,
+        host: 'mbp',
+        keychain: TomInMemorySecretStore(),
+      );
+      final srv = await demoB.start(
+        transport: transport,
+        host: 'srv',
+        policy: const AllowAllPolicy(),
+      );
+      final adminA = await TomSecretsAdminClient.connect(
+        demoA.runtime(transport),
+        demoA.adminKey,
+      );
+      addTearDown(adminA.close);
+      final adminB = await TomSecretsAdminClient.connect(
+        demoB.runtime(transport),
+        demoB.adminKey,
+      );
+      addTearDown(adminB.close);
+      await adminA.unlock(primaryPassword);
+      await adminB.request('unlock');
+
+      // mbp is the admin of a new client; it creates the vault there, which
+      // lists its realm key and mbp (the primary keeps the realm key).
+      final me = await adminA.request('pair.identity');
+      client = 'demo-${Random.secure().nextInt(1 << 30).toRadixString(36)}';
+      final created = await relay.owner({
+        'op': 'owner.client.create',
+        'client': client,
+        'name': 'Demo',
+        'policy': {
+          'maxRealms': 2,
+          'storageKinds': ['local'],
+        },
+        'admin': {'device': me['device'], 'approverKey': me['approverKey']},
+      });
+      expect(created['op'], 'owner.clientInfo', reason: '$created');
+      final file = _vault('demo-given-by-slot');
+      await adminA.request('vault.create', {
+        'store': 'svc',
+        'location': locator(),
+        'bytes': base64.encode(await tomSecretsEncodeStored(locator(), file)),
+        'keys': {'password': _vaultPassword},
+        'serverIdentity': base64.encode(identity),
+      });
+
+      final tokenKey = Uint8List(32)..[0] = 5;
+      srv.trust.approvers.add(
+        TomSecretsRecordedApprover(
+          device: 'mbp',
+          approverKey: (await mbp.trust.approverKey()).publicKey,
+          linkKey: (await mbp.trust.linkKey()).publicKey,
+          tokenKey: tokenKey,
+        ),
+      );
+      await srv.writeTrust();
+      mbp.trust.hosts.add(
+        TomSecretsRecordedHost(
+          host: 'srv',
+          linkKey: (await srv.trust.linkKey()).publicKey,
+          tokenKey: tokenKey,
+        ),
+      );
+      await mbp.writeTrust();
+      final mbpApprover = (await mbp.trust.approverKey()).publicKey.toJson();
+      final mbpSlot = (await mbp.trust.slotKey()).publicKey.toBase64();
+      final srvSlot = (await srv.trust.slotKey()).publicKey;
+      await adminA.request('lock');
+      final primary = await KdbxFormat().read(
+        File(demoA.primaryPath).readAsBytesSync(),
+        Credentials(ProtectedValue.fromString(primaryPassword)),
+      );
+      expect(
+        TomSecretsPrimaryVaults(primary).byName('svc')?.realmKey,
+        isNotNull,
+        reason: 'the primary keeps the realm key',
+      );
+      TomSecretsDeviceRecords(primary)
+        ..put(
+          TomSecretsDeviceRecord(
+            device: 'mbp',
+            paired: DateTime.utc(2026, 12),
+            approverKey: mbpApprover,
+            outerKey: mbpSlot,
+          ),
+        )
+        ..put(
+          TomSecretsDeviceRecord(
+            device: 'srv',
+            paired: DateTime.utc(2026, 12),
+            approverKey: (await srv.trust.approverKey()).publicKey.toJson(),
+            outerKey: srvSlot.toBase64(),
+            serverMode: true,
+          ),
+        );
+      File(demoA.primaryPath).writeAsBytesSync(await primary.save());
+      await adminA.unlock(primaryPassword);
+
+      // The vault's device list as the client admin reads it.
+      store = TomSecretsStoreClient(Uri.parse(relay.address), identity);
+      final mbpSession = await store.open(
+        client: client,
+        realm: 'main',
+        device: '${me['device']}',
+        key: await mbp.trust.approverKey(),
+      );
+      Future<List<Map<String, Object?>>> servers() async {
+        final got = await store.deviceLists(mbpSession, vault: _path);
+        final list = (got['lists']! as List).cast<Map>().single;
+        return [
+          for (final d in list['devices']! as List)
+            if ((d as Map)['role'] == 'server') d.cast<String, Object?>(),
+        ];
+      }
+
+      Future<String?> served() async {
+        final c = await TomSecretsClient.connect(
+          clientName: 'demo-client',
+          environment: demoB.clientEnvironment(),
+        );
+        try {
+          return (await c.get('svc/Svc/Token')).text;
+        } on TomSecretsClientException {
+          return null;
+        } finally {
+          await c.close();
+        }
+      }
+
+      // A key file written while the vault's list cannot be written (the
+      // server down): the realm key stays, as in a key file of before, and
+      // srv's status names it.
+      await relay.stop(keepStorage: true);
+      await adminA.request('host.keys.set', {
+        'host': 'srv',
+        'vaults': ['svc'],
+      });
+      await adminB.request('reload');
+      final before =
+          ((await adminB.request('status'))['control'] as Map?) ?? const {};
+      expect(before['realmKeyVaults'], ['svc'], reason: '$before');
+      expect(before['warnings'], contains('realm_key'), reason: '$before');
+      relay = await TsmRelay.start(port: relay.port, storage: relay.storage);
+      // mbp's next unlock writes the key file again: srv is listed by its
+      // slot key and its key file holds no realm key.
+      await adminA.request('lock');
+      await adminA.unlock(primaryPassword);
+      expect(await servers(), [
+        {
+          'device': 'srv',
+          'role': 'server',
+          'access': 'read',
+          'slotKey': srvSlot.toBase64(),
+          'slotKeyId': srvSlot.keyIdHex,
+        },
+      ]);
+      await adminB.request('reload');
+      expect(await served(), 'demo-given-by-slot');
+      final control =
+          ((await adminB.request('status'))['control'] as Map?) ?? const {};
+      expect(
+        control.containsKey('realmKeyVaults'),
+        isFalse,
+        reason: 'the key file holds no realm key: $control',
+      );
+
+      // The vault taken out of srv's key file: srv is off the list.
+      await adminA.request('host.keys.set', {'host': 'srv', 'vaults': []});
+      expect(await servers(), isEmpty);
+      await adminA.request('host.keys.set', {
+        'host': 'srv',
+        'vaults': ['svc'],
+      });
+      expect(await servers(), hasLength(1));
+
+      // srv revoked: off the list, refused at its next request.
+      final revoked = await adminA.requestSealed(
+        'device.change',
+        fields: {'action': 'revoke', 'device': 'srv'},
+        sealed: {'password': utf8.encode(primaryPassword)},
+      );
+      expect(revoked['state'], 'done', reason: '$revoked');
+      expect(await servers(), isEmpty);
+      final srvSession = store.openWithSlotKey(
+        client: client,
+        realm: 'main',
+        device: 'srv',
+        slot: await srv.trust.slotKey(),
+      );
+      await expectLater(
+        srvSession,
+        throwsA(
+          isA<TomSecretsStoreClientException>().having(
+            (e) => e.reason,
+            'reason',
+            'not_listed',
+          ),
+        ),
+      );
+    });
+  }, skip: tsmRelayDir == null ? 'TSM_RELAY_DIR is not set' : false);
 }

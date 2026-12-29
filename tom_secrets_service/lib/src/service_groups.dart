@@ -194,6 +194,15 @@ extension TomSecretsServiceGroups on TomSecretsService {
         return base;
       }
       changed = _withGroupVaultTokens(changed);
+      // [D] Every active member listed by its slot key in the tsm: vaults
+      // the group serves, a removed one taken off; the members then hold
+      // no realm key of them (protocol.md 6.11, 6.17, 6.28).
+      final owned = {
+        for (final m in [...?held?.keys.members, ...changed.members]) m.device,
+      };
+      changed = await _listServersBySlot(changed, {
+        for (final m in changed.activeMembers) m.device: m.slotKey,
+      }, owned);
       final next = changed.withApprovers(
         await _withSelfApprover(changed.approvers),
       );
@@ -221,6 +230,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
         TomSecretsService._hostKeysSeen(tomSecretsGroupHost(group)):
             sealed.keys.version,
       });
+      await _unlistLeftVaults(held?.keys, sealed.keys, owned);
       _noteMailRelays(tomSecretsGroupHost(group), sealed.keys);
       await _recordGroupKeys(group, sealed.keys);
       log.info('group_keys_written', {
@@ -2606,7 +2616,7 @@ extension TomSecretsServiceGroups on TomSecretsService {
     var allWritten = true;
     for (final g in _groups().list()) {
       try {
-        await updateGroupKeys(g.group, (keys) async {
+        final written = await updateGroupKeys(g.group, (keys) async {
           var next = keys;
           for (final v in keys.vaults) {
             if (v.removed) continue;
@@ -2623,6 +2633,13 @@ extension TomSecretsServiceGroups on TomSecretsService {
           if (next.configYaml != configYaml) next = next.withConfig(configYaml);
           return next;
         }, create: false);
+        // [D] A tsm: vault whose device list could not be written keeps
+        // its realm key: tried again at the next sync (protocol.md 6.10).
+        if (TomSecretsService._servedTsm(
+          written,
+        ).values.any((k) => k.realmKey != null)) {
+          allWritten = false;
+        }
       } on Object catch (e) {
         allWritten = false;
         log.error('group_keys_sync_failed', e);
