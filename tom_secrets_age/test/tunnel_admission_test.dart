@@ -301,6 +301,41 @@ void main() {
       expect(utf8.decode(await back), 'answer');
     });
 
+    test('close returns although nobody listens to the plaintext, or the '
+        'listener is paused', () async {
+      final (device, srv) = _pipe();
+      var deviceClosed = false;
+      final sessions = await Future.wait([
+        TomSecretsTunnelSession.connect(
+          incoming: device.incoming,
+          send: device.send,
+          close: () => deviceClosed = true,
+          serverKey: link.publicKey,
+          server: server,
+        ),
+        TomSecretsTunnelSession.accept(
+          incoming: srv.incoming,
+          send: srv.send,
+          close: () {},
+          key: link,
+          server: server,
+        ),
+      ]);
+      // The device's listener has taken its last message and stops there:
+      // a StreamIterator pauses its subscription after each moveNext.
+      final reader = StreamIterator(sessions[0].plaintext);
+      final next = reader.moveNext();
+      await sessions[1].write(utf8.encode('last'));
+      expect(await next.timeout(const Duration(seconds: 5)), isTrue);
+      expect(utf8.decode(reader.current), 'last');
+      await sessions[0].close().timeout(const Duration(seconds: 5));
+      expect(deviceClosed, isTrue);
+      // The server's plaintext is never listened to: a refused or abandoned
+      // stream the tunnel closes.
+      await sessions[1].close().timeout(const Duration(seconds: 5));
+      await reader.cancel();
+    });
+
     test('a stream to another key, or one a relay changed, fails', () async {
       final other = await TomSecretsServerLinkKey.generate();
       final (device, srv) = _pipe();
