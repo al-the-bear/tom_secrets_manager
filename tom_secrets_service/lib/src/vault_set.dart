@@ -2769,8 +2769,8 @@ final class TomSecretsVaultSet {
     return (file: rekeyed, newKeys: keys, listed: listed);
   }
 
-  /// Writes the re-keyed file of [name] ([_rekeyed]) as it is and makes its
-  /// new keys the store's.
+  /// Writes the re-keyed file of [name] (as [_opening] opened it) as it is
+  /// and makes its new keys the store's.
   Future<TomSecretsSaveResult> _saveRekeyed(
     String name,
     TomSecretsOpenedVault opened,

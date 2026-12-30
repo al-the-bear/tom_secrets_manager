@@ -2,7 +2,7 @@
 
 The public API of `package:tom_secrets_core/tom_secrets_core.dart`, one summary per module. Every type, function and constant of `lib/src/` is listed in exactly one module summary; this index links them by module and alphabetically.
 
-The library also re-exports the KDBX types the service and the apps handle from `tom_kdbx_store` (`Credentials`, `KdbxAutoTypeAssociation`, `KdbxAutoTypeSettings`, `KdbxEntry`, `KdbxFile`, `KdbxFormat`, `KdbxFormatException`, `KdbxGroup`, `KdbxInvalidKeyException`, `KdbxKey`, `KdbxKeyCommon`, `KdbxUuid`, `PlainValue`, `ProtectedValue`, `StringValue`); they are documented with that package. It re-exports `tom_secrets_age` too (the `age` format, the member keys, `tomSecretsHkdf`), documented in that package's `doc/api/api_summary_age.md`.
+The library also re-exports the KDBX types the service and the apps handle from `tom_kdbx_store` (`Credentials`, `KdbxAutoTypeAssociation`, `KdbxAutoTypeSettings`, `KdbxEntry`, `KdbxFile`, `KdbxFormat`, `KdbxFormatException`, `KdbxGroup`, `KdbxInvalidKeyException`, `KdbxKey`, `KdbxKeyCommon`, `KdbxUuid`, `PlainValue`, `ProtectedValue`, `StringValue`); they are documented with that package. It re-exports `tom_secrets_age` too (the `age` format, the member keys, `tomSecretsHkdf`), documented in that package's `doc/api/api_summary_age.md`. The approval link's and pairing's primitives its signatures name (`TomLinkKey`, `TomLinkPublicKey`, `TomLinkRandom`, `TomSystemLinkRandom`, `TomLinkCipher`, `TomLinkChannel`, `TomSocketChannel`, `TomLinkFrameReader`, `TomApprovalMatch`, SPAKE2) are `tom_secure_link`'s and documented with that package; it does not re-export them.
 
 ## Table of Contents
 
@@ -354,23 +354,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsGrantStore` | abstract interface class | Where the signed objects of a host's allow list are kept. | [→](api_summary_sharing.md#tomsecretsgrantstore) |
 | `TomSecretsGrantsGroup` | final class | The grants group of a primary vault `file`. | [→](api_summary_sharing.md#tomsecretsgrantsgroup) |
 | `TomSecretsHostKeysGrants` | final class | The grants list of a server's key file as a grant store. | [→](api_summary_sharing.md#tomsecretshostkeysgrants) |
-| `TomApprovalMatch` | typedef | What a token answers (9.6): the request waiting with `code`, with `decision`. | [→](api_summary_sharing.md#tomsecretstokenmatch) |
 | `TomSecretsLinkException` | final class | The handshake or the transport failed: the link closes. | [→](api_summary_sharing.md#tomsecretslinkexception) |
-| `TomLinkPublicKey` | final class | The public half of a link key: X25519 and ML-KEM-768, as pairing records it. | [→](api_summary_sharing.md#tomsecretslinkpublickey) |
-| `TomLinkKey` | final class | One side's static link key: X25519 and ML-KEM-768, from two 32-byte seeds (which the device settings keep; the ML-KEM seed is FIPS 203's 64 bytes, d \|\| z). | [→](api_summary_sharing.md#tomsecretslinkkey) |
-| `TomLinkRandom` | abstract interface class | The randomness of a handshake: system randomness by default; the tests give the vectors' seeds and coins. | [→](api_summary_sharing.md#tomsecretslinkrandom) |
-| `TomSystemLinkRandom` | final class | System randomness. | [→](api_summary_sharing.md#tomsecretssystemlinkrandom) |
-| `TomSecretsLinkKeys` | final class | What a finished handshake yields. | [→](api_summary_sharing.md#tomsecretslinkkeys) |
-| `TomSecretsLinkInitiator` | final class | The approver's side of the handshake (the initiator, who connects). | [→](api_summary_sharing.md#tomsecretslinkinitiator) |
-| `TomSecretsLinkResponder` | final class | The host's side of the handshake (the responder). | [→](api_summary_sharing.md#tomsecretslinkresponder) |
-| `TomLinkCipher` | final class | One direction of the transport: ChaCha20-Poly1305 with a counter nonce, empty associated data, REKEY on demand. | [→](api_summary_sharing.md#tomsecretslinkcipher) |
-| `TomLinkChannel` | abstract interface class | The approval link's byte stream: a TCP connection in phase A, the relay in phase C. | [→](api_summary_sharing.md#tomsecretsapprovalchannel) |
-| `TomSocketChannel` | final class | A channel over a TCP `Socket`. | [→](api_summary_sharing.md#tomsecretssocketchannel) |
-| `TomLinkFrameReader` | final class | The frames of a channel read one by one (`next`), for the protocols that share the approval link's framing (pairing): a frame over 1 MiB, or the channel's end, ends it. | [→](api_summary_sharing.md#tomsecretslinkframereader) |
 | `TomSecretsLinkSession` | final class | An established approval link: JSON messages both ways, encrypted per direction, `rekey` handled, closed on any failure. | [→](api_summary_sharing.md#tomsecretslinksession) |
 | `TomSecretsPairingCode` | final class | A pairing code: `<number>-<word>-<word>` (e.g. `7-guitar-orbit`), the number 1..999 (it finds the giving side, e.g. in its mDNS record), the words from `tomPairingWords`. Through a relay three words, and on a relay server the relay's join ticket after the number (`7kqfm-guitar-orbit-maple`). | [→](api_summary_sharing.md#tomsecretspairingcode) |
-| `TomSecretsSpake2Keys` | final class | What SPAKE2 derives (RFC 9382 §4): the shared secret `ke`, the transcript `tt`, and both confirmation MACs. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2keys) |
-| `TomSecretsSpake2` | final class | One side of SPAKE2-P256-SHA256-HKDF-HMAC: A (uses M) or B (uses N), with its associated data. | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2) |
 | `TomSecretsPairingVault` | final class | One vault the bundle hands over: its locator and the keys a device needs beyond the master password. | [→](api_summary_sharing.md#tomsecretspairingvault) |
 | `TomSecretsPairingToken` | final class | A GitHub token the user pasted on the giving side for the receiving device: never the giving side's own. | [→](api_summary_sharing.md#tomsecretspairingtoken) |
 | `TomSecretsPairingPeerKeys` | final class | A device's public keys for the approvals: its approver key pair (null when it is no approver) and its approval-link key, with the address its link listens on (null when it does not listen). | [→](api_summary_sharing.md#tomsecretspairingpeerkeys) |
@@ -747,7 +733,6 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | Name | Module | Link |
 | --- | --- | --- |
 | `TomSecretsAdminLink` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsadminlink) |
-| `TomLinkChannel` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretsapprovalchannel) |
 | `TomSecretsApproverKey` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverkey) |
 | `TomSecretsApproverPublicKey` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsapproverpublickey) |
 | `TomSecretsAutoTypeAction` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsautotypeaction) |
@@ -850,15 +835,7 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsKeyFile` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfile) |
 | `TomSecretsKeyFileException` | Key Files and Outer Encryption | [→](api_summary_protection.md#tomsecretskeyfileexception) |
 | `TomSecretsKeyStrength` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretskeystrength) |
-| `TomLinkCipher` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkcipher) |
 | `TomSecretsLinkException` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkexception) |
-| `TomLinkFrameReader` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkframereader) |
-| `TomSecretsLinkInitiator` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkinitiator) |
-| `TomLinkKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkkey) |
-| `TomSecretsLinkKeys` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkkeys) |
-| `TomLinkPublicKey` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkpublickey) |
-| `TomLinkRandom` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkrandom) |
-| `TomSecretsLinkResponder` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinkresponder) |
 | `TomSecretsLinkSession` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretslinksession) |
 | `TomSecretsLocalLocation` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretslocallocation) |
 | `TomSecretsLocatorException` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretslocatorexception) |
@@ -949,9 +926,6 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsSignedKind` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssignedkind) |
 | `TomSecretsSignedLabels` | Trust, Approvals and Pairing | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretssignedlabels) |
 | `TomSecretsSiteUrl` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssiteurl) |
-| `TomSocketChannel` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssocketchannel) |
-| `TomSecretsSpake2` | Trust, Approvals and Pairing (in `tom_secrets_age`) | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2) |
-| `TomSecretsSpake2Keys` | Trust, Approvals and Pairing (in `tom_secrets_age`) | [→](../../../tom_secrets_age/doc/api/api_summary_age.md#tomsecretsspake2keys) |
 | `TomSecretsSshAgentConnection` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentconnection) |
 | `TomSecretsSshAgentIdentity` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentconnection) |
 | `TomSecretsSshAgentMessage` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretssshagentmessage) |
@@ -967,8 +941,6 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsStore` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsstore) |
 | `TomSecretsStoreLocation` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsstorelocation) |
 | `TomSecretsStoreSpec` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretsstorespec) |
-| `TomSystemLinkRandom` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretssystemlinkrandom) |
-| `TomApprovalMatch` | Trust, Approvals and Pairing | [→](api_summary_sharing.md#tomsecretstokenmatch) |
 | `TomSecretsTotp` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotp) |
 | `TomSecretsTotpAlgorithm` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpalgorithm) |
 | `TomSecretsTotpFields` | Vaults and Resolution | [→](api_summary_vaults.md#tomsecretstotpfields) |
