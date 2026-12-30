@@ -16,16 +16,17 @@
 ///
 /// Answers the signer: the certificate's identity (its first URI or e-mail
 /// subject alternative name) and its OIDC issuer (Fulcio's extension
-/// `1.3.6.1.4.1.57264.1.8`, else `.1.1`). ECDSA over P-256 and P-384
-/// (pointycastle); the certificates read by a small DER reader.
+/// `1.3.6.1.4.1.57264.1.8`, else `.1.1`). The certificates, the chain
+/// (`TomX509Chain`) and ECDSA over P-256 and P-384 (`TomEcdsa`) are
+/// tom_crypto's; this keeps what is Sigstore's: the trust root's windows,
+/// Fulcio's extensions and the Rekor entry.
 library;
 
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
-
-import 'package:tom_secrets_attestation/x509.dart';
+import 'package:tom_crypto/tom_crypto.dart';
 
 /// Why a Sigstore signature does not hold.
 final class TomSecretsSigstoreException implements Exception {
@@ -60,11 +61,12 @@ final class TomSecretsSigstoreTrustRoot {
   }) : this._(
          [
            for (final p in fulcio)
-             for (final d in _pemBlocks(p)) (der: d, from: null, until: null),
+             for (final d in tomPemBlocks(p)) (der: d, from: null, until: null),
          ],
          [
            for (final p in rekor)
-             for (final d in _pemBlocks(p)) (der: d, from: null, until: null),
+             for (final d in tomPemBlocks(p, label: 'PUBLIC KEY'))
+               (der: d, from: null, until: null),
          ],
        );
 
@@ -198,10 +200,9 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
   required TomSecretsSigstoreTrustRoot root,
 }) {
   final leafDer = _single(signature.certificate);
-  final leaf = _Cert.parse(leafDer);
-  final chain = [
-    leaf,
-    for (final d in _pemBlocks(signature.chain)) _Cert.parse(d),
+  final leaf = _certificate(leafDer);
+  final intermediates = [
+    for (final d in tomPemBlocks(signature.chain)) _certificate(d),
   ];
   // The entry first: its time is when the certificate must have been
   // valid (Fulcio's certificates live ten minutes).
@@ -271,35 +272,27 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
       'the Rekor entry is not this signature',
     );
   }
-  // The chain, valid at the entry's time, up to a root of the trust root.
-  for (final c in chain) {
-    if (at.isBefore(c.notBefore) || at.isAfter(c.notAfter)) {
-      throw const TomSecretsSigstoreException(
-        'validity',
-        'a certificate was not valid at the entry\'s time',
-      );
-    }
-  }
-  final anchors = root._fulcioAt(at);
-  for (var i = 0; i < chain.length; i++) {
-    final c = chain[i];
-    final parents = i + 1 < chain.length
-        ? [chain[i + 1]]
-        : [for (final r in anchors) _Cert.parse(r.der)];
-    final anchored =
-        i + 1 >= chain.length && anchors.any((r) => _same(r.der, c.der));
-    if (anchored) break;
-    if (!parents.any(
-      (p) => _verifyEcdsa(p.key, c.tbs, c.signature, sha: c.sha),
-    )) {
-      throw const TomSecretsSigstoreException(
-        'chain',
-        'the certificate chain does not reach the trust root',
-      );
-    }
+  // The chain, every certificate valid at the entry's time, up to a Fulcio
+  // certificate of the trust root within its window.
+  try {
+    TomX509Chain.verify(
+      leaf: leaf,
+      intermediates: intermediates,
+      trusted: [for (final r in root._fulcioAt(at)) _certificate(r.der)],
+      at: at,
+    );
+  } on TomX509Exception catch (e) {
+    throw TomSecretsSigstoreException(
+      e.key == TomX509Exception.notValidAt ? 'validity' : 'chain',
+      e.key == TomX509Exception.notValidAt
+          ? 'a certificate was not valid at the entry\'s time'
+          : 'the certificate chain does not reach the trust root',
+    );
   }
   // The signature over the payload, which names the image.
-  if (!_verifyEcdsa(leaf.key, signature.payload, sigBytes)) {
+  final leafKey = leaf.publicKey.ecPublicKey;
+  if (leafKey == null ||
+      !TomEcdsa.verifyDer(leafKey, signature.payload, sigBytes)) {
     throw const TomSecretsSigstoreException(
       'signature',
       'the signature does not hold over the payload',
@@ -320,8 +313,8 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
       'the signature is for ${named ?? 'no image'}, not $digest',
     );
   }
-  final identity = leaf.identity;
-  final issuer = leaf.issuer;
+  final identity = _identityOf(leaf);
+  final issuer = _oidcIssuerOf(leaf);
   if (identity == null || issuer == null) {
     throw const TomSecretsSigstoreException(
       'format',
@@ -336,7 +329,7 @@ TomSecretsSigstoreSigner tomSecretsVerifyCosign(
   );
 }
 
-// ── DER, certificates and keys ───────────────────────────────────────────
+// ── Certificates and keys (tom_crypto) ───────────────────────────────────
 
 Uint8List _b64(String text, String what) {
   try {
@@ -354,87 +347,63 @@ bool _same(Uint8List a, Uint8List b) {
   return true;
 }
 
-List<Uint8List> _pemBlocks(String pem) => [
-  for (final m in RegExp(
-    r'-----BEGIN [A-Z ]+-----([\s\S]*?)-----END [A-Z ]+-----',
-  ).allMatches(pem))
-    base64.decode(m.group(1)!.replaceAll(RegExp(r'\s'), '')),
-];
-
 Uint8List _single(String pem) {
-  final blocks = _pemBlocks(pem);
+  final blocks = tomPemBlocks(pem);
   if (blocks.isEmpty) {
     throw const TomSecretsSigstoreException('format', 'no PEM certificate');
   }
   return blocks.first;
 }
 
-/// A DER element: its [tag], where it starts, where its content starts
-/// and where it ends.
-/// A certificate as the checks read it: the shared reading
-/// ([TomSecretsCertificate]) with Fulcio's identity and issuer.
-final class _Cert {
-  _Cert(this.c, this.identity, this.issuer);
-
-  final TomSecretsCertificate c;
-
-  /// Its first URI or e-mail subject alternative name.
-  final String? identity;
-
-  /// Fulcio's OIDC issuer extension (`.1.8`, else `.1.1`).
-  final String? issuer;
-
-  Uint8List get der => c.der;
-  Uint8List get tbs => c.tbs;
-  Uint8List get signature => c.signature;
-  int get sha => c.sha;
-  TomSecretsEcPublicKey get key => c.key;
-  DateTime get notBefore => c.notBefore;
-  DateTime get notAfter => c.notAfter;
-
-  static _Cert parse(Uint8List der) {
-    try {
-      final c = TomSecretsCertificate.parse(der);
-      String? identity;
-      if (c.extensions['2.5.29.17'] case final san?) {
-        for (final name in TomSecretsDer.at(san, 0).children) {
-          if ((name.tag == 0x86 || name.tag == 0x81) && identity == null) {
-            identity = utf8.decode(name.value);
-          }
-        }
-      }
-      final v2 = c.extensions['1.3.6.1.4.1.57264.1.8'];
-      final v1 = c.extensions['1.3.6.1.4.1.57264.1.1'];
-      return _Cert(
-        c,
-        identity,
-        v2 != null
-            ? utf8.decode(TomSecretsDer.at(v2, 0).value)
-            : v1 == null
-            ? null
-            : utf8.decode(v1),
-      );
-    } on Object catch (e) {
-      throw TomSecretsSigstoreException(
-        'format',
-        e is FormatException ? e.message : 'a malformed certificate',
-      );
-    }
+TomX509Certificate _certificate(Uint8List der) {
+  try {
+    return TomX509Certificate.fromDer(der);
+  } on TomX509Exception catch (e) {
+    throw TomSecretsSigstoreException('format', e.defaultUserMessage);
   }
 }
 
-bool _verifyEcdsa(
-  TomSecretsEcPublicKey key,
-  Uint8List message,
-  Uint8List signature, {
-  int sha = 256,
-}) => tomSecretsVerifyEcdsa(key, message, signature, sha: sha);
+/// [c]'s identity: its first URI or e-mail subject alternative name.
+String? _identityOf(TomX509Certificate c) {
+  try {
+    for (final name in c.subjectAltNames) {
+      if (name.kind == TomX509NameKind.uri ||
+          name.kind == TomX509NameKind.email) {
+        return name.value;
+      }
+    }
+    return null;
+  } on Object {
+    throw const TomSecretsSigstoreException(
+      'format',
+      'a malformed subject alternative name',
+    );
+  }
+}
+
+/// Fulcio's OIDC issuer extension of [c]: `1.3.6.1.4.1.57264.1.8` (a DER
+/// UTF8String), else the older `.1.1` (the raw text).
+String? _oidcIssuerOf(TomX509Certificate c) {
+  try {
+    if (c.extension('1.3.6.1.4.1.57264.1.8') case final v2?) {
+      return TomDerElement.readAll(v2.value).string;
+    }
+    final v1 = c.extension('1.3.6.1.4.1.57264.1.1');
+    return v1 == null ? null : utf8.decode(v1.value);
+  } on Object {
+    throw const TomSecretsSigstoreException(
+      'format',
+      'a malformed Fulcio issuer extension',
+    );
+  }
+}
 
 /// Whether a Rekor key ([der], a SubjectPublicKeyInfo) signed [message].
 bool _rekorKeyVerifies(Uint8List der, Uint8List message, Uint8List sig) {
   try {
-    return _verifyEcdsa(TomSecretsEcPublicKey.parse(der), message, sig);
-  } on FormatException {
+    final key = TomSubjectPublicKeyInfo.fromDer(der).ecPublicKey;
+    return key != null && TomEcdsa.verifyDer(key, message, sig);
+  } on Object {
     return false;
   }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.34
+
+- **[D]** The Sigstore check (`tomSecretsVerifyCosign`) reads the
+  certificates, walks the chain and verifies ECDSA with tom_crypto 1.17's
+  `TomX509Certificate`, `TomX509Chain` and `TomEcdsa` (strict DER; an
+  intermediate must be a CA allowed to sign certificates; an unprocessed
+  critical extension fails the chain). It keeps what is Sigstore's: the
+  trust root's windows, Fulcio's OIDC issuer extensions and the Rekor
+  entry.
+
 ## 0.6.33
 
 - **[D]** E4's `azure` proof (protocol.md 6.27) is the pod's own identity's

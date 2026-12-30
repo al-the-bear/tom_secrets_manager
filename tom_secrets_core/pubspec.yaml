@@ -3,7 +3,7 @@ description: >-
   The core of the Tom Secrets Manager: secret stores over KDBX files,
   overlays, dimensions and the resolution of secret references, the GitHub
   vault cycle and the outer encryption.
-version: 0.6.33
+version: 0.6.34
 homepage: https://enterprise-flutter.dev
 repository: https://github.com/al-the-bear/tom_secrets_manager
 
@@ -34,7 +34,7 @@ dependencies:
   pointycastle: ^4.0.0
   # A resolved value held masked and read as bytes zeroed after use
   # (TomProtectedValue).
-  tom_crypto: ^1.12.0
+  tom_crypto: ^1.17.0
   # TOTP codes (HMAC-SHA-1/256/512).
   crypto: ^3.0.6
   # A compaction's push over the git protocol (no git binary), DP-82, and
