@@ -509,6 +509,112 @@ void main() {
     });
   });
 
+  group('azure under AKS workload identity', () {
+    // A token of a user-assigned identity got through its federated
+    // credential, as Entra ID answers the pod: with or without
+    // `xms_mirid`.
+    Map<String, Object?> claims({bool managed = false}) => {
+      'iss': 'https://login.microsoftonline.com/$_tenant/v2.0',
+      'aud': 'api://tsm-enroll',
+      'tid': _tenant,
+      'oid': 'oid-pod-identity',
+      'sub': 'oid-pod-identity',
+      'azp': 'pod-identity-client-id',
+      if (managed)
+        'xms_mirid':
+            '/subscriptions/sub-1/resourcegroups/aks/providers/'
+            'Microsoft.ManagedIdentity/userAssignedIdentities/tsm-member',
+      'iat': now.millisecondsSinceEpoch ~/ 1000,
+      'exp': now.add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
+    };
+    const environment = {
+      'AZURE_FEDERATED_TOKEN_FILE': '/var/run/secrets/azure/tokens/token',
+      'AZURE_CLIENT_ID': 'pod-identity-client-id',
+      'AZURE_TENANT_ID': _tenant,
+      'AZURE_AUTHORITY_HOST': 'https://login.example.test/',
+      // The node pool's managed identity is there too; it must not be
+      // asked.
+      'IDENTITY_ENDPOINT': 'http://169.254.169.254/metadata/identity',
+    };
+
+    Future<Map<String, Object?>> Function(String) made({
+      bool managed = false,
+      List<Map<String, String>>? requests,
+    }) => (binding) => tomSecretsMakePlatformProof(
+      'azure',
+      binding,
+      environment: environment,
+      readFile: (path) async {
+        expect(path, environment['AZURE_FEDERATED_TOKEN_FILE']);
+        return 'projected-service-account-token';
+      },
+      httpClient: MockClient((r) async {
+        expect(
+          r.url.toString(),
+          'https://login.example.test/$_tenant/oauth2/v2.0/token',
+          reason: 'only Entra ID\'s token endpoint is asked',
+        );
+        requests?.add(Uri.splitQueryString(r.body));
+        return http.Response(
+          jsonEncode({
+            'access_token': signer.sign(claims(managed: managed)),
+            'expires_in': 3600,
+            'token_type': 'Bearer',
+          }),
+          200,
+        );
+      }),
+    );
+
+    test('the proof carries the pod\'s own identity\'s token', () async {
+      final requests = <Map<String, String>>[];
+      final r = await request(made(requests: requests));
+      expect(requests, hasLength(1));
+      expect(requests.single['client_id'], 'pod-identity-client-id');
+      expect(
+        requests.single['client_assertion'],
+        'projected-service-account-token',
+      );
+      expect(requests.single['scope'], 'api://tsm-enroll/.default');
+      final admitted = await proofs().verify(
+        r,
+        await policy([
+          TomSecretsEnrollRule(
+            platform: 'azure',
+            match: {'tenant': _tenant, 'principal': 'oid-pod-identity'},
+          ),
+        ]),
+      );
+      expect(admitted.shows['principal'], 'oid-pod-identity');
+    });
+
+    test('a token without xms_mirid is admitted only by a rule naming its '
+        'principal; with it a tenant\'s rule takes it', () async {
+      final tenantOnly = await policy([
+        TomSecretsEnrollRule(platform: 'azure', match: {'tenant': _tenant}),
+      ]);
+      await expectLater(
+        proofs().verify(await request(made()), tenantOnly),
+        refused(),
+      );
+      final managed = await proofs().verify(
+        await request(made(managed: true)),
+        tenantOnly,
+      );
+      expect(managed.shows['resourceGroup'], 'aks');
+      final other = await policy([
+        TomSecretsEnrollRule(
+          platform: 'azure',
+          match: {'tenant': _tenant, 'principal': 'someone-else'},
+        ),
+      ]);
+      await expectLater(
+        proofs().verify(await request(made()), other),
+        refused(),
+      );
+    });
+  });
+
   group('kubernetes', () {
     Map<String, Object?> claims({
       String namespace = 'web',

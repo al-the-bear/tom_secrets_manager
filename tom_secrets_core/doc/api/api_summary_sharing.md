@@ -2662,7 +2662,7 @@ The platform proof kinds (protocol.md 6.27).
 | `awsSts` | const | A signed `sts:GetCallerIdentity` request. |
 | `awsIid` | const | An EC2 instance identity document's PKCS#7 signature. |
 | `gcp` | const | A Google identity token. |
-| `azure` | const | An Azure managed identity token. |
+| `azure` | const | An Azure Entra ID token: the pod's own identity under AKS workload identity, else the managed identity. |
 | `kubernetes` | const | A Kubernetes projected service-account token. |
 | `all` | const | Every kind. |
 | `platformOf(kind)` | `static String?` | The platform of `kind` (`aws`, `gcp`, `azure`, `kubernetes`), or null for a kind that is none. |

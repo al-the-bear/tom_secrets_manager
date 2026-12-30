@@ -46,6 +46,16 @@ replaced instance as such ("Replaced by …") and raise no first-use alerts
 for the programs it took over. A policy trusts whoever controls what its
 rules name: an account's administrator can start a machine that joins.
 
+**Which identity an Azure member proves.** A VM or scale set proves its
+managed identity (a user-assigned one when `AZURE_CLIENT_ID` names it). A
+pod on AKS with workload identity set up (the service account annotated
+`azure.workload.identity/client-id`, the pod labelled
+`azure.workload.identity/use: "true"`) proves the pod's own user-assigned
+identity; without it, the node pool's, which every pod on those nodes
+shares. Name the identity's object id in the rule
+(`azure:tenant=…,principal=…`): a token without `xms_mirid` is admitted
+only by a rule naming its principal.
+
 ## The members' security profile
 
 `tsm groups profile <group> production|dev-server|dev-workstation` (or the

@@ -17,7 +17,10 @@
 /// - `aws-iid`: the instance identity document's PKCS#7 signature; each
 ///   instance enrolls once, within 10 minutes of its launch;
 /// - `gcp`: an identity token with the audience `tsm-enroll:<binding>`;
-/// - `azure`: a managed identity token for `api://tsm-enroll`, taken once;
+/// - `azure`: an Entra ID token for `api://tsm-enroll`, taken once: the
+///   pod's own identity under AKS workload identity, else the managed
+///   identity; a token that is no managed identity's (no `xms_mirid`) is
+///   admitted only by a rule naming its `principal`;
 /// - `kubernetes`: a projected service-account token with the audience
 ///   `tsm`, living at most 10 minutes, taken once.
 library;
@@ -44,7 +47,8 @@ abstract final class TomSecretsPlatformProofKind {
   /// A Google identity token.
   static const gcp = 'gcp';
 
-  /// An Azure managed identity token.
+  /// An Azure Entra ID token: the pod's own identity under AKS workload
+  /// identity, else the managed identity.
   static const azure = 'azure';
 
   /// A Kubernetes projected service-account token.
@@ -602,6 +606,10 @@ final class TomSecretsPlatformProofs {
           TomAzureManagedIdentityVerifier(
             tenants: {for (final r in rules) r.match['tenant']!},
             audiences: {TomSecretsPlatformProofKind.azureAudience},
+            // A token without `xms_mirid` (a workload identity's that
+            // carries none) is matched only by a rule naming its principal
+            // (`_matched`).
+            requireManagedIdentity: false,
             httpClient: _http,
             clock: _clock,
           ),
@@ -647,7 +655,14 @@ final class TomSecretsPlatformProofs {
     String? issuer,
   }) {
     final shows = tomSecretsEnrollShows(kind, identity, issuer: issuer);
+    // An Azure token that is no managed identity's (no `xms_mirid`): only a
+    // rule naming its object id takes it, never a rule of the tenant alone.
+    final unmanaged =
+        TomSecretsPlatformProofKind.platformOf(kind) ==
+            TomWorkloadPlatform.azure &&
+        shows['resourceId'] == null;
     for (final rule in rules) {
+      if (unmanaged && !rule.match.containsKey('principal')) continue;
       if (rule.matches(shows)) {
         return (kind: kind, rule: rule, identity: identity, shows: shows);
       }
@@ -792,7 +807,8 @@ final class TomSecretsPlatformProofs {
 /// **[D]** The machine's side of E4: the platform proof of [kind] for the
 /// request whose binding is [binding], made from what the machine's
 /// platform gives it. [environment] names the platform's endpoints and
-/// files (`AWS_*`, `AZURE_CLIENT_ID`, `GCE_METADATA_HOST`,
+/// files (`AWS_*`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+/// `AZURE_FEDERATED_TOKEN_FILE`, `GCE_METADATA_HOST`,
 /// `TSM_ENROLL_AWS_REGION`, `TSM_ENROLL_TOKEN_PATH`); [httpClient] reaches
 /// them. Throws [TomSecretsEnrollmentException] (`platform`).
 Future<Map<String, Object?>> tomSecretsMakePlatformProof(
@@ -868,10 +884,12 @@ Future<Map<String, Object?>> tomSecretsMakePlatformProof(
         }
         return {'kind': kind, 'jwt': answer.body.trim()};
       case TomSecretsPlatformProofKind.azure:
-        final jwt = await TomAzureManagedIdentityCredential(
+        // AKS workload identity (the pod's own identity) when its variables
+        // are set, else the managed identity (`AZURE_CLIENT_ID`'s first).
+        final jwt = await TomAzureCredential.fromEnvironment(
+          environment,
           resource: TomSecretsPlatformProofKind.azureAudience,
-          clientId: environment['AZURE_CLIENT_ID'],
-          environment: environment,
+          readFile: read,
           clock: clock,
         ).token(client);
         return {'kind': kind, 'jwt': jwt};

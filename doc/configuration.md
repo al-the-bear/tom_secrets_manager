@@ -861,7 +861,7 @@ confidential VM's slot key").
 | `TSM_ENROLL_AWS_REGION` | the enrollment mode, the service (`aws-sts`) | the STS region the proof is signed for; the group's policy rule must name it (`stsRegion`) | `us-east-1` |
 | `TSM_ENROLL_TOKEN_PATH` | the enrollment mode, the service (`kubernetes`) | the projected service-account token with the audience `tsm` | `/var/run/secrets/tokens/tsm` |
 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` | the enrollment mode, the service (`aws-iid`) | another instance metadata service than `http://169.254.169.254` | `http://169.254.169.254` |
-| `AZURE_CLIENT_ID` | the enrollment mode, the service (`azure`) | the user-assigned managed identity a machine with several proves itself as | the system-assigned one |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_AUTHORITY_HOST` | the enrollment mode, the service (`azure`) | AKS workload identity when the first three are set: the pod's own identity (the webhook sets them); else `AZURE_CLIENT_ID` alone names the user-assigned managed identity a machine with several proves itself as | the managed identity, the system-assigned one |
 | `TSM_KUBERNETES_CLUSTER` | the service | a node service (K-A, protocol.md 6.29, Linux): the cluster's name in its pods' grants (`k8s <cluster>/…`); set, the service binds the pods' socket and names its callers by their pods ([Kubernetes guide](kubernetes.md)) | — (no node service) |
 | `TSM_NODE_IP` | the service | the node's address, the kubelet's host | — |
 | `TSM_KUBELET_URL` | the service | the kubelet's address | `https://$TSM_NODE_IP:10250` |

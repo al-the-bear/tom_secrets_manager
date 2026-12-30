@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.33
+
+- **[D]** E4's `azure` proof (protocol.md 6.27) is the pod's own identity's
+  token under AKS workload identity (`AZURE_FEDERATED_TOKEN_FILE`,
+  `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`), else the managed identity's. A
+  token without `xms_mirid` (no managed identity's) is admitted only by a
+  rule naming its `principal`, never by a rule of the tenant alone.
+
 ## 0.6.32
 
 - **[D]** A server group's security profile (protocol.md 6.12, 6.28): a
