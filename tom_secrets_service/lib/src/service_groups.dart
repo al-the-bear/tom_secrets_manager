@@ -320,6 +320,14 @@ extension TomSecretsServiceGroups on TomSecretsService {
           for (final v in keys?.served ?? const <TomSecretsVaultKeys>[]) v.name,
         ],
         'policy': ?keys?.policy?['id'],
+        // The profile its members take (protocol.md 6.12, 6.28).
+        'profile':
+            (keys == null
+                ? null
+                : (await keys.hostSecurityProfile(realm: realmUid))
+                      ?.profile
+                      .id) ??
+            TomSecretsSecurityProfile.production.id,
         // Its members may seal their state (protocol.md 6.31).
         if (keys?.policy?['sealedState'] == true) 'sealedState': true,
         // Its release keys (protocol.md 6.31): id, programs, expiry.
@@ -2666,6 +2674,22 @@ extension TomSecretsServiceGroups on TomSecretsService {
       }
     }
     final written = await updateGroupKeys(group, (keys) async {
+      // The group's profile may not serve every vault (protocol.md 6.12):
+      // refused, nothing written.
+      final profile =
+          (await keys.hostSecurityProfile(realm: realmUid))?.profile ??
+          TomSecretsSecurityProfile.production;
+      for (final name in names) {
+        final kind = _vaults.kindOf(name);
+        if (kind == null ? profile.isDevelopment : !profile.serves(kind)) {
+          throw TomSecretsSaveException(
+            'denied',
+            'the group $group runs the ${profile.id} profile and may not '
+                'serve $name (${kind?.name ?? 'its kind is not known here'})',
+            reason: 'profile',
+          );
+        }
+      }
       var next = keys;
       for (final v in keys.vaults) {
         if (!v.removed && !names.contains(v.name)) {
@@ -2682,6 +2706,65 @@ extension TomSecretsServiceGroups on TomSecretsService {
       return next;
     });
     return written.version;
+  }
+
+  /// `group.profile` (protocol.md 6.12, 6.28): [group]'s security profile
+  /// set to [profile], a statement for the group's host (`group:<group>`)
+  /// signed by this device's approver key in the group's key file, which
+  /// every member takes that has no statement of its own; the vaults the
+  /// profile may not serve leave the file in the same write. Audited and
+  /// told (`security_profile`, `device` the group's host). The caller
+  /// checked the master password for a development profile. Answers the
+  /// key file's version and the vaults taken off.
+  Future<({int version, List<String> removed})> setGroupProfile(
+    String group,
+    TomSecretsSecurityProfile profile, {
+    required String by,
+  }) async {
+    _groupRecord(group);
+    final host = tomSecretsGroupHost(group);
+    final statement = await tomSecretsSignSecurityProfile(
+      device: host,
+      profile: profile,
+      approver: trust.device,
+      key: await trust.approverKey(),
+      set: now,
+      realm: realmUid,
+    );
+    final removed = <String>[];
+    final written = await updateGroupKeys(group, (keys) async {
+      removed.clear();
+      var next = keys.withSecurityProfile(statement);
+      for (final v in keys.vaults) {
+        if (v.removed) continue;
+        final kind = _vaults.kindOf(v.name);
+        if (kind == null ? profile.isDevelopment : !profile.serves(kind)) {
+          next = next.withoutVault(v.name);
+          removed.add(v.name);
+        }
+      }
+      return next;
+    });
+    auditAdd(
+      TomSecretsAuditRecord(
+        time: now,
+        host: config.host,
+        identity: {
+          'kind': 'security-profile',
+          'exe': 'set by $by on ${trust.device}',
+        },
+        refs: ['profile:$host=${profile.id}'],
+        outcome: 'security_profile',
+        approver: trust.device,
+      ),
+    );
+    log.info('security_profile_set', {
+      'device': host,
+      'profile': profile.id,
+      'removed': removed.length,
+    });
+    _emit({'op': 'security_profile', 'device': host, 'profile': profile.id});
+    return (version: written.version, removed: List.of(removed));
   }
 
   /// The member [device]'s removal (or compromise) applied to its group's
@@ -2969,7 +3052,8 @@ Future<TomSecretsEnrollmentSent> tomSecretsSendEnrollment(
 /// `group.members`, `group.member.remove`, `group.token.create`,
 /// `group.bundle`, `group.enrollments`, `group.enroll.answer`,
 /// `group.member.token.set`, `group.control.move`, `group.policy.set`,
-/// `group.releaseKey.set`, `group.release.publish`, `group.pin.set`.
+/// `group.releaseKey.set`, `group.release.publish`, `group.pin.set`,
+/// `group.profile`.
 extension _AdminSessionGroups on _AdminSession {
   Future<void> _groupRequest(int id, String op, Map<String, Object?> m) async {
     final service = this.service;
@@ -3225,6 +3309,41 @@ extension _AdminSessionGroups on _AdminSession {
               });
             }
           }
+        // The profile the group's members take (protocol.md 6.12, 6.28).
+        case 'group.profile':
+          final profile = TomSecretsSecurityProfile.of(m['profile'] as String?);
+          if (profile == null) {
+            return malformed(
+              'group.profile names a profile (production, dev-server, '
+                  'dev-workstation)',
+              'profile',
+            );
+          }
+          if (!isApp && !service.trust.cliApprovals) {
+            connection.sendError(
+              id,
+              'denied',
+              'command-line approvals are off on this device',
+              {'reason': 'cli_approvals_off'},
+            );
+            return;
+          }
+          if (profile.isDevelopment &&
+              !await _passwordProven(id, op, m, typed: true)) {
+            return;
+          }
+          final set = await service.setGroupProfile(
+            group! as String,
+            profile,
+            by: isApp ? 'app' : 'tsm',
+          );
+          connection.send({
+            'op': 'ok',
+            'id': id,
+            'profile': profile.id,
+            'version': set.version,
+            if (set.removed.isNotEmpty) 'removed': set.removed,
+          });
         // [D] The group's enrollment policy (protocol.md 6.27), signed by
         // this device; absent: removed.
         case 'group.policy.set':

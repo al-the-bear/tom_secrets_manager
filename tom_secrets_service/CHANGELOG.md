@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.137.0
+
+- On tom_secrets_core 0.6.32.
+- **[D]** A server group's security profile (protocol.md 6.12, 6.28):
+  `group.profile {group, profile, password?}` writes a statement for the
+  group's host into its key file (a development profile with the master
+  password typed again, tsm only where command-line approvals are on),
+  takes the vaults the profile may not serve off in the same write,
+  audits it and tells `security_profile`; a member without a statement of
+  its own takes the group's; `group.vaults.set` naming a vault the group's
+  profile may not serve is refused (`denied`, reason `profile`);
+  `groups.list` names each group's `profile`.
+
 ## 0.136.0
 
 - On tom_secrets_core 0.6.31 and tom_secrets_client 0.4.17.

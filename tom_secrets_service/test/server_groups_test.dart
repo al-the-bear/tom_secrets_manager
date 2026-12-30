@@ -243,6 +243,79 @@ void main() {
     );
   });
 
+  test('the group\'s security profile: every member takes it, the vaults '
+      'it may not serve leave the key file and giving them again is '
+      'refused; back to production (protocol.md 6.12, 6.28)', () async {
+    await startApprover();
+    final members = [for (var i = 0; i < 2; i++) await member('web-api-$i')];
+    for (final m in members) {
+      await admitByFile(m);
+      await m.admin.request('reload');
+      expect(await m.get('team/Api/Token'), 'demo-api-token', reason: m.name);
+    }
+    Future<String?> profileOf(_Member m) async =>
+        ((await m.status())['securityProfile'] as Map?)?['profile'] as String?;
+    Future<Object?> listed() async =>
+        (((await adminA.request('groups.list'))['groups']! as List).single
+            as Map)['profile'];
+    expect(await listed(), 'production');
+
+    // A development profile needs the master password typed again.
+    await expectLater(
+      adminA.request('group.profile', {
+        'group': _group,
+        'profile': 'dev-server',
+      }),
+      throwsA(isA<TomSecretsAdminException>()),
+    );
+    final set = await adminA.requestSealed(
+      'group.profile',
+      fields: {'group': _group, 'profile': 'dev-server'},
+      sealed: {'password': utf8.encode(primaryPassword)},
+    );
+    expect(set['profile'], 'dev-server');
+    // team is no development vault: a dev-server may not serve it.
+    expect(set['removed'], ['team']);
+    expect(await listed(), 'dev-server');
+    for (final m in members) {
+      await m.admin.request('reload');
+      expect(await profileOf(m), 'dev-server', reason: m.name);
+      expect(m.service.securityProfile.id, 'dev-server');
+      await expectLater(
+        m.get('team/Api/Token'),
+        throwsA(isA<TomSecretsClientException>()),
+        reason: m.name,
+      );
+    }
+    await expectLater(
+      adminA.request('group.vaults.set', {
+        'group': _group,
+        'vaults': ['team'],
+      }),
+      throwsA(
+        isA<TomSecretsAdminException>()
+            .having((e) => e.kind, 'kind', 'denied')
+            .having((e) => e.details['reason'], 'reason', 'profile'),
+      ),
+    );
+
+    // Production again (no password asked), the vault given back.
+    await adminA.request('group.profile', {
+      'group': _group,
+      'profile': 'production',
+    });
+    await adminA.request('group.vaults.set', {
+      'group': _group,
+      'vaults': ['team'],
+    });
+    expect(await listed(), 'production');
+    for (final m in members) {
+      await m.admin.request('reload');
+      expect(await profileOf(m), 'production', reason: m.name);
+      expect(await m.get('team/Api/Token'), 'demo-api-token', reason: m.name);
+    }
+  });
+
   test('E1: a server paired into the group is added as a member and '
       'serves', () async {
     await startApprover();

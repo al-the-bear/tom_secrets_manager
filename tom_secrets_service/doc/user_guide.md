@@ -1009,7 +1009,9 @@ status` (`profile …`) and the app:
   personal and shared vaults with every check, no system vault.
 
 The profile is a statement signed by the approver device that set it, in
-this device's record (in server mode, in its key file); the service reads
+this device's record (in server mode, in its key file; a server group's
+key file holds one for the group, `group.profile`, which every member
+without a statement of its own takes); the service reads
 it at the unlock and after each refresh that brings a new primary or key
 file, and is `production` without one that verifies. A vault the profile
 does not serve is closed to programs at once. The device settings
@@ -1017,10 +1019,13 @@ does not serve is closed to programs at once. The device settings
 that would loosen the profile is ignored, logged
 (`security_settings_ignored`) and named in status. Setting a development
 profile takes the master password typed again (the app's Pairing screen,
-`tsm devices profile`); every change is in the audit log
+`tsm devices profile`, for a group `tsm groups profile`); every change is
+in the audit log
 (`security_profile`). In server mode a key file naming a vault the profile
 may not serve is refused (`hostKeys` `refused`, reason `profile`) and
-nothing is served until an approver writes a fitting one.
+nothing is served until an approver writes a fitting one; an approver
+refuses to give a server or group such a vault and takes them off when it
+sets the profile.
 
 ## Its states
 

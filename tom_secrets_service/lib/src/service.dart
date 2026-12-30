@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.136.0';
+const String tomSecretsServiceVersion = '0.137.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -3949,7 +3949,8 @@ final class TomSecretsService
       _profileRelaxations;
 
   /// Reads this device's profile (its record, or in server mode its key
-  /// file) and applies it: the vault kinds served, the relaxations in
+  /// file: a group member's own statement there, else the group's) and
+  /// applies it: the vault kinds served, the relaxations in
   /// effect, the local settings that would loosen it ignored (named in
   /// status). In server mode a key file naming a vault the profile may not
   /// serve is refused: nothing is served. The other devices' profiles are
@@ -3961,10 +3962,16 @@ final class TomSecretsService
     if (serverMode) {
       final keys = _hostKeys;
       if (keys != null && trust != null) {
-        verified = await tomSecretsVerifySecurityProfile(
+        // A member of a group without a statement of its own takes the
+        // group's (protocol.md 6.12, 6.28).
+        verified = await tomSecretsServerSecurityProfile(
           config.host,
           keys.securityProfiles,
           (approver) => trust.approver(approver)?.approverKey,
+          groupHost: switch (memberGroup) {
+            final group? => tomSecretsGroupHost(group),
+            null => null,
+          },
           realm: realmUid,
         );
       }
@@ -19989,6 +19996,7 @@ final class _AdminSession {
           'group.enrollments' ||
           'group.enroll.answer' ||
           'group.policy.set' ||
+          'group.profile' ||
           'group.releaseKey.set' ||
           'group.enclave.get' ||
           'group.enclave.set' ||
