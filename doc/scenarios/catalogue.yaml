@@ -254,6 +254,8 @@ options:
 questions:
   - id: purpose
     text: What do you want to keep secrets for?
+    why: >-
+      People and programs need different setups: people unlock vaults with a master password, programs get values the grants give them, unattended.
     help: >-
       People's passwords and logins, the keys and tokens programs use, or
       both.
@@ -264,6 +266,8 @@ questions:
         text: Programs and servers
   - id: server
     text: Where should the vaults live?
+    why: >-
+      A server of your own changes who holds the vaults and who must keep it running; without one there is nothing to run.
     help: >-
       Without a server every device reaches the vaults in GitHub or a
       folder. A tsm server keeps them for you and your clients.
@@ -280,6 +284,8 @@ questions:
         text: On my server placed in the client's network
   - id: workload
     text: Where do the programs run?
+    why: >-
+      How the machines are made decides how they join: a server you log into is paired, machines from images enroll by the identity their platform proves.
     help: How the machines that use secrets are deployed.
     answers:
       - id: server
@@ -292,6 +298,8 @@ questions:
         text: In serverless functions
   - id: cvm
     text: Does the server run on a confidential VM?
+    why: >-
+      Only on a confidential VM can the server prove its image before it gets its key; the recommendation then takes the stronger setup.
     help: >-
       A confidential VM (AMD SEV-SNP on AWS, Google Cloud or Azure, Intel
       TDX on Google Cloud or Azure) keeps its memory from the cloud's
@@ -305,6 +313,8 @@ questions:
         text: No, an ordinary VM or machine
   - id: enclave
     text: Can the instances run AWS Nitro Enclaves?
+    why: >-
+      Only with Nitro Enclaves can the keys stay out of reach of root on the instance; the recommendation then takes the stronger setup.
     help: >-
       An instance type with Nitro Enclaves enabled keeps the vaults' keys in
       an enclave KMS releases them to only: root on the instance then reads
@@ -316,6 +326,8 @@ questions:
         text: No, or not on AWS
   - id: kubernetes
     text: How should pods get their secrets?
+    why: >-
+      Each way trades strength against how little the cluster changes; the ways are listed strongest first.
     help: The strongest first; the last gives up tsm's audit after the sync.
     answers:
       - id: socket
@@ -328,6 +340,8 @@ questions:
         text: As Kubernetes Secrets
   - id: serverless
     text: How should functions get their secrets?
+    why: >-
+      Each way trades strength against how little the functions change; the ways are listed strongest first.
     help: The strongest first; the last gives up tsm's audit after the sync.
     answers:
       - id: derived
@@ -338,6 +352,78 @@ questions:
         text: Sealed into the deployment
       - id: cloud-store
         text: From the cloud's secret store
+
+refinements:
+  - id: reach
+    text: Can the devices reach the server?
+    help: How devices and the app get to the server decides the reach mode.
+    why: >-
+      A server not reachable from outside needs a tunnel through a relay, a
+      VPN, or admission by files; the steps and files then say so.
+    appliesTo: [family-server, company-cloud, closed-network, managed-at-client]
+    answers:
+      - id: direct
+        text: Yes, at a public HTTPS address
+        value: R1
+        note: Devices reach the server's address directly (R1).
+      - id: vpn
+        text: Only over a VPN or the LAN
+        value: R2
+        note: Devices on the VPN or LAN reach it; invitations are redeemed there (R2).
+      - id: tunnel
+        text: No, only outbound connections are allowed
+        value: R3
+        note: The server keeps an outbound tunnel to a relay; devices connect through it, end to end encrypted (R3).
+      - id: third-party
+        text: Through Cloudflare Tunnel or Tailscale Funnel
+        value: R4
+        note: A third-party tunnel in front, end to end encrypted to the server (R4).
+      - id: offline
+        text: Not at all at first
+        value: R5
+        note: A person carries the admission files; later requests use another mode (R5).
+  - id: cloud
+    text: Which cloud runs the VM?
+    help: The commands that make a confidential VM differ per cloud.
+    why: >-
+      Only the cloud's own command line creates a confidential VM; the
+      generated script is the one of your cloud.
+    appliesTo: [isolated-server-cvm]
+    answers:
+      - id: gcp
+        text: Google Cloud
+        value: gcp
+        note: SEV-SNP or TDX on N2D or C3 machines.
+      - id: azure
+        text: Azure
+        value: azure
+        note: SEV-SNP or TDX under Azure's paravisor (azure-snp, azure-tdx).
+      - id: aws
+        text: AWS
+        value: aws
+        note: SEV-SNP on M6a, C6a or R6a instances.
+  - id: strictness
+    text: How strict should the machines be?
+    help: The security profile of a machine decides which vaults it serves and which checks it relaxes.
+    why: >-
+      A production machine serves every vault with every check; a
+      development profile serves development vaults with the checks they
+      relax, and never a system vault of production.
+    parameter: securityProfile
+    appliesTo: [isolated-server, isolated-server-cvm]
+    answers:
+      - id: production
+        text: Production, every check (recommended)
+        value: production
+        note: Every vault with every check.
+      - id: dev-server
+        text: A development server
+        value: dev-server
+        note: Development vaults only, with their relaxed checks.
+      - id: dev-workstation
+        text: A developer's workstation
+        value: dev-workstation
+        note: Development vaults (relaxed), personal and shared ones, no system vault.
 
 scenarios:
   - id: personal-fleet
@@ -406,15 +492,64 @@ scenarios:
         env and a profile entry (tsm env dev/app@env=dev -- ./run): every
         machine of yours runs it with the same variables, and its secrets go
         by file or pipe where they are sensitive.
+    effort: low
+    needs:
+      - A GitHub account with a private repository for the vaults
+      - The manager app on each desktop and phone
+    why: >-
+      No server to run or keep up: every device reaches the vaults in your
+      repository itself, unlocks them with the master password and gets
+      further devices only by pairing, so nothing secret is ever copied.
+    parameters:
+      - id: owner
+        label: GitHub account or organisation
+        sample: your-github-user
+      - id: repository
+        label: The private repository of the vaults
+        sample: tom_vault
+      - id: device
+        label: The name of a device to pair
+        sample: laptop
     steps:
       - title: Create the primary
         text: Run the First run on your first desktop and choose GitHub.
+        device: desktop
+        screen: firstRun
+        check:
+          text: The Status screen lists the primary as fetched now, and tsm status shows it unlocked.
+          command: tsm status
+        onFailure: >-
+          GitHub refused the token: make a fine-grained token for
+          {{owner}}/{{repository}} with Contents read and write (the First
+          run's GitHub page opens GitHub's page filled in) and try again.
+      - title: Print the emergency sheet
+        text: >-
+          The First run offers it; it holds the key file and the repository
+          key as QR codes, and a line for the master password you write by
+          hand.
+        device: desktop
+        screen: keys
+        check:
+          text: The sheet lists the primary with its key file's QR code and key id.
+        onFailure: Keys › the primary › Emergency sheet makes it again at any time.
       - title: Pair the other devices
         text: Open Pairing on the first desktop and pair each device by its code.
+        device: desktop
+        screen: pairing
+        commands:
+          - tsm pair <address:port of the pairing window> <code> --device {{device}}
+        check:
+          text: Pairing › Paired devices lists {{device}}; on it, tsm status shows the primary unlocked.
+          command: tsm status
+        onFailure: >-
+          Nothing answers: both devices on the same LAN or VPN, the window
+          still open (ten minutes); else pair through a relay (Also through
+          a relay, tsm pair --relay).
     templates:
       - file: bootstrap.yaml
+        format: yaml
         text: |
-          primary: github:<owner>/<repository>/primary.kdbx
+          primary: github:{{owner}}/{{repository}}/primary.kdbx
     specification: ['5.9', '6.4', '9.8']
 
   - id: family-server
@@ -476,22 +611,100 @@ scenarios:
       - Seal the backups to your backup keys so their place learns nothing.
       - Mirror each realm to GitHub so a family keeps reading if the server is gone.
       - Hold the owner key yourself; you admit clients, never read them.
+    effort: medium
+    needs:
+      - A host the internet reaches, with Docker and a DNS name
+      - A TLS proxy in front (Caddy, nginx) or a load balancer
+      - A second channel to send each household its invitation code
+    why: >-
+      One small server keeps every household's vaults without reading them:
+      each household is a client holding its own keys, the server holds
+      ciphertext, and a sealed backup tells its storage nothing.
+    parameters:
+      - id: host
+        label: The server's DNS name
+        sample: tsm.example.org
+      - id: client
+        label: A household's client id
+        sample: smith-family
     steps:
       - title: Deploy the server
         text: Run the server image with a volume and a TLS name (S1) or in your cloud (S2).
+        device: server
+        commands:
+          - docker compose up -d
+          - docker compose exec server /app/bin/tom_secrets_relay owner show config=/config/server.yaml
+        check:
+          text: https://{{host}}/ready answers 200, and owner show prints the server's words.
+          command: curl -fsS https://{{host}}/ready
+        onFailure: >-
+          docker compose logs server names the setting it refuses; the DNS
+          name must point at the host before the TLS proxy gets its
+          certificate.
       - title: Admit each household
         text: Create a client and an invitation; send the code by another channel.
+        device: server
+        screen: servers
+        commands:
+          - docker compose exec server /app/bin/tom_secrets_relay invitations create --client {{client}} --expires 7d config=/config/server.yaml
+        check:
+          text: The household's app shows the server's words equal to owner show's, and its realm appears in the realm switcher.
+        onFailure: >-
+          An expired, used or revoked invitation is refused: create another.
+          Five wrong codes burn it.
       - title: Plan the backups
         text: Configure the backup recipients and the GitHub mirror.
+        device: server
+        commands:
+          - docker compose exec server /app/bin/tom_secrets_relay backup keygen /backups/identity.txt
+          - docker compose exec server /app/bin/tom_secrets_relay backup --sealed config=/config/server.yaml
+        check:
+          text: tom_secrets_relay backups lists the new export, and /ready names the last backup.
+          command: curl -fsS https://{{host}}/ready
+        onFailure: >-
+          A target that fails makes the command fail after the export is
+          kept; move the backup identity file into your vault and off the
+          server.
     templates:
-      - file: relay.yaml
+      - file: server.yaml
+        format: yaml
         text: |
+          port: 47910
           relay:
-            publicUrl: https://tsm.example.org
-          storage:
-            local: /srv/tsm/storage
-          backup:
-            recipients: /srv/tsm/backup-recipients.txt
+            mode: token
+            tokens:
+              household: '<an instance token (openssl rand -hex 24), kept out of any repository>'
+            trustedProxies: [127.0.0.1, '::1', 172.16.0.0/12]
+            storage: /data
+            publicUrl: https://{{host}}
+          store:
+            enabled: true
+            backupDirectory: /backups
+            backupKeep: 7
+            backupRecipients:
+              - '<the recipient backup keygen printed (age1pq1...)>'
+      - file: docker-compose.yml
+        format: compose
+        text: |
+          name: tsm-server
+          services:
+            server:
+              image: ghcr.io/al-the-bear/tom-secrets-server:latest
+              restart: unless-stopped
+              user: "65532:65532"
+              read_only: true
+              cap_drop: [ALL]
+              security_opt: ["no-new-privileges:true"]
+              command: ["config=/config/server.yaml"]
+              volumes:
+                - ./server.yaml:/config/server.yaml:ro
+                - tsm-data:/data
+                - tsm-backups:/backups
+              ports:
+                - "127.0.0.1:47910:47910"
+          volumes:
+            tsm-data:
+            tsm-backups:
     specification: ['6.16', '6.19', '6.22', '6.25']
 
   - id: company-cloud
@@ -551,24 +764,105 @@ scenarios:
       - Keep the server on the VPN (R2) where every device has it.
       - Restrict the bucket policy to the server's cloud identity.
       - Keep a sealed backup outside the account.
+    effort: high
+    needs:
+      - An AWS account with a bucket, a role for the server and a KMS key
+      - A Kubernetes cluster (EKS) or a container service to run the image
+      - An administrator's machine for the owner key
+    why: >-
+      The company keeps everything in its own account: the bucket with
+      versioning, the server's identity from its role (no key kept), and
+      the server's keys wrapped by its KMS, so a copied disk opens nothing.
+    parameters:
+      - id: region
+        label: The AWS region
+        sample: eu-central-1
+      - id: account
+        label: The AWS account id
+        sample: '123456789012'
+      - id: bucket
+        label: The bucket of the realms
+        sample: tsm-company
+      - id: kmsKey
+        label: The KMS key's id
+        sample: 1234abcd-12ab-34cd-56ef-1234567890ab
+      - id: host
+        label: The server's DNS name
+        sample: tsm.company.example
     steps:
       - title: Create the bucket and the identity
         text: One bucket with versioning, a role the server runs as, the policy naming it alone.
+        device: cloud
+        commands:
+          - aws s3api create-bucket --bucket {{bucket}} --region {{region}} --create-bucket-configuration LocationConstraint={{region}}
+          - aws s3api put-bucket-versioning --bucket {{bucket}} --versioning-configuration Status=Enabled
+          - aws iam put-role-policy --role-name tsm-server --policy-name tsm-server --policy-document file://iam-policy.json
+        check:
+          text: The bucket's versioning is Enabled.
+          command: aws s3api get-bucket-versioning --bucket {{bucket}}
+        onFailure: >-
+          AccessDenied: run as an administrator of the account. A bucket
+          name already taken: choose another and change it in the files.
       - title: Deploy the server
         text: Run the image in the account with the object storage configured.
+        device: cluster
+        commands:
+          - helm install tsm deploy/helm/tom-secrets-server -n tsm --create-namespace -f values-company.yaml
+        check:
+          text: The rollout is complete and /ready answers 200.
+          command: kubectl -n tsm rollout status statefulset/tsm-tom-secrets-server
+        onFailure: >-
+          kubectl -n tsm logs names what stopped the start: a refused
+          credential, a missing bucket, a KMS key the role may not use.
       - title: Hold the owner key
-        text: Make the owner key on an administrator's machine, or wrap it with the KMS.
+        text: "Make the owner key on an administrator's machine, or wrap it with the KMS."
+        device: admin
+        screen: servers
+        commands:
+          - tom_secrets_relay owner keygen owner.json
+        check:
+          text: The Servers screen lists the server by its words, and its clients and invitations read.
+        onFailure: The owner key is the file owner keygen wrote; import it on the Servers screen (Owner key › Import).
     templates:
-      - file: relay.yaml
+      - file: server.yaml
+        format: yaml
         text: |
+          port: 47910
+          relay:
+            publicUrl: https://{{host}}
+          store:
+            enabled: true
           storage:
             object:
-              endpoint: https://s3.eu-central-1.amazonaws.com
-              bucket: tsm-company
-              region: eu-central-1
-              credentials: instance
+              endpoint: https://s3.{{region}}.amazonaws.com
+              bucket: {{bucket}}
+              region: {{region}}
+              credentials: role
           keys:
-            kms: aws:arn:aws:kms:eu-central-1:<account>:key/<id>
+            kms: aws:arn:aws:kms:{{region}}:{{account}}:key/{{kmsKey}}
+      - file: iam-policy.json
+        format: json
+        text: |
+          {
+            "Version": "2012-10-17",
+            "Statement": [
+              {"Effect": "Allow",
+               "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket", "s3:GetBucketVersioning"],
+               "Resource": ["arn:aws:s3:::{{bucket}}", "arn:aws:s3:::{{bucket}}/*"]},
+              {"Effect": "Allow",
+               "Action": ["kms:Encrypt", "kms:Decrypt", "kms:GenerateDataKey"],
+               "Resource": "arn:aws:kms:{{region}}:{{account}}:key/{{kmsKey}}"}
+            ]
+          }
+      - file: values-company.yaml
+        format: helm-values
+        text: |
+          server:
+            enabled: true
+          serviceAccount:
+            annotations:
+              eks.amazonaws.com/role-arn: arn:aws:iam::{{account}}:role/tsm-server
+          existingConfigSecret: tsm-server-config
     specification: ['6.24', '6.25', '6.26']
 
   - id: closed-network
@@ -628,18 +922,64 @@ scenarios:
     recommendations:
       - Run the relay yourself so no outside operator sees even metadata.
       - Admit devices that cannot reach the server with the admission files.
+    effort: high
+    needs:
+      - A machine on the client's LAN with Docker and a NAS share
+      - A relay where phones reach it, or a person carrying admission files
+    why: >-
+      Nothing of the client's network is opened to the internet: devices on
+      the LAN reach the server directly, others through an outbound tunnel
+      end to end encrypted to the server, and a device that reaches neither
+      is admitted by files.
+    parameters:
+      - id: nasPath
+        label: The NAS share mounted on the server
+        sample: /mnt/nas/tsm
+      - id: relayHost
+        label: The relay's DNS name
+        sample: relay.client.example
+      - id: client
+        label: The client id
+        sample: client
     steps:
       - title: Deploy the server and the relay
         text: The server on the LAN with a NAS share; the relay where phones reach it.
+        device: server
+        commands:
+          - docker compose up -d
+          - docker compose --profile tunnel up -d
+        check:
+          text: The server answers /ready on the LAN.
+          command: curl -fsS http://127.0.0.1:47910/ready
+        onFailure: docker compose logs server names the refused setting; the NAS share must be mounted before the start.
       - title: Admit the first device
         text: Redeem the invitation on the LAN, or with the admission files.
+        device: desktop
+        screen: addRealm
+        commands:
+          - tom_secrets_relay invitations create --client {{client}} --file --out /tmp/{{client}}
+          - tsm invite --offline <invitation>.tsm-invite
+          - tom_secrets_relay invitations import <invitation>.tsm-admission
+          - tsm invite --import <invitation>.tsm-admitted
+        check:
+          text: The device's realm switcher shows the new realm, and tsm realms lists it.
+          command: tsm realms
+        onFailure: An admission file is sealed to its invitation; a wrong code or an expired invitation needs a new invitation.
     templates:
-      - file: relay.yaml
+      - file: server.yaml
+        format: yaml
         text: |
+          port: 47910
+          relay:
+            storage: /data
+            publicUrl: https://tsm.lan
+          store:
+            enabled: true
           storage:
-            path: /mnt/nas/tsm
+            path: {{nasPath}}
           tunnel:
-            relay: tsm:https://relay.client.example
+            relay: tsm:https://{{relayHost}}
+            token: '<an instance token of the relay, kept out of any repository>'
     specification: ['6.22', '6.23']
 
   - id: managed-at-client
@@ -702,16 +1042,54 @@ scenarios:
     recommendations:
       - Two owner keys, threshold two, so neither of you acts alone.
       - Keep backups in the client's storage; a sealed copy for you shows you nothing.
+    effort: high
+    needs:
+      - A machine in the client's network with Docker
+      - A relay of yours the server keeps a tunnel to
+      - Two owner keys, yours and the client's
+    why: >-
+      You run the server, the client keeps a veto: with both owner keys
+      registered and threshold 2, no change to its clients or realms passes
+      without the client's signature, and the server needs no inbound port.
+    parameters:
+      - id: relayHost
+        label: Your relay's DNS name
+        sample: relay.operator.example
+      - id: clientKey
+        label: The client's owner public key (base64)
+        sample: <the client's public key>
     steps:
       - title: Place the server
-        text: Deploy it in the client's network with an outbound tunnel to your relay.
+        text: "Deploy it in the client's network with an outbound tunnel to your relay."
+        device: server
+        commands:
+          - docker compose up -d
+        check:
+          text: The server's log names the tunnel registered at the relay, and devices reach it through tsm:tunnel+https://{{relayHost}}.
+          command: docker compose logs server
+        onFailure: The relay must take the tunnel's instance token; the server reconnects by itself after a lost connection.
       - title: Share the owner key
         text: Register both owner keys with threshold 2.
+        device: admin
+        screen: servers
+        commands:
+          - tom_secrets_relay owner keygen operator-owner.json
+          - tom_secrets_relay owner keys set threshold=2 operator=operator-owner.json client={{clientKey}} key=operator-owner.json
+        check:
+          text: owner proposals shows a change waiting for the client's signature until it signs.
+        onFailure: Changing the owner set needs the old threshold; it drops every waiting proposal.
     templates:
-      - file: relay.yaml
+      - file: server.yaml
+        format: yaml
         text: |
+          port: 47910
+          relay:
+            storage: /data
+          store:
+            enabled: true
           tunnel:
-            relay: tsm:https://relay.operator.example
+            relay: tsm:https://{{relayHost}}
+            token: '<an instance token of your relay, kept out of any repository>'
           owner:
             threshold: 2
     specification: ['6.22', '6.26']
@@ -780,16 +1158,76 @@ scenarios:
         and their deliveries live in the vault, overlaid per environment;
         a changed profile asks again, so change it while an approver can
         answer.
+    effort: low
+    needs:
+      - SSH to the server and sudo there
+      - Your desktop with the manager app, to pair it and choose its vaults
+    why: >-
+      The server holds only the vaults you give it, in a key file sealed to
+      its own device key, behind the system install; it unlocks unattended
+      without a master password and asks you at your desktop for programs
+      it does not know.
+    parameters:
+      - id: host
+        label: The server's name
+        sample: web1
+      - id: profile
+        label: The environment profile the program runs with
+        sample: web/app@env=prod
+      - id: user
+        label: The user the program runs as
+        sample: app
     steps:
       - title: Install the service
         text: sudo tsm install --system on the server.
+        device: server
+        commands:
+          - sudo tsm install --system
+        check:
+          text: tsm status names the system install and the identity key's protection (system or tpm).
+          command: tsm status
+        onFailure: tsm doctor names what is missing (the group, the TPM's access, core dumps on).
       - title: Pair it
         text: tsm pair --server over SSH; choose the vaults it serves on your desktop.
+        device: server
+        screen: pairing
+        commands:
+          - tsm pair --server <address:port of the pairing window> <code> --device {{host}}
+          - tsm start --unlock
+        check:
+          text: Pairing › Paired devices names {{host}} as a server with its vaults, and tsm status shows them served.
+          command: tsm status
+        onFailure: >-
+          The pairing refuses without the system install on Linux; a key
+          file not yet written waits (tsm status: waiting for the key file)
+          until you choose its vaults on the desktop.
+      - title: Choose its security profile
+        text: >-
+          Production serves every vault with every check; a development
+          profile only development vaults, with the checks they relax.
+        device: desktop
+        screen: pairing
+        commands:
+          - tsm devices profile {{host}} {{securityProfile}}
+        check:
+          text: tsm status on {{host}} names the profile {{securityProfile}}.
+          command: tsm status
+        onFailure: A development profile asks for the master password again; a server's vaults of another kind leave its key file.
     templates:
       - file: tsm-app.service
+        format: systemd
         text: |
+          [Unit]
+          Description=The application, its secrets from Tom Secrets Manager
+          After=network-online.target
+
           [Service]
-          ExecStart=/usr/local/bin/tsm env web/app@env=prod -- /srv/app/run
+          User={{user}}
+          ExecStart=/usr/local/bin/tsm env {{profile}} -- /srv/app/run
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
     specification: ['5.9', '6.10', '6.11', '6.14']
 
   - id: isolated-server-cvm
@@ -859,27 +1297,99 @@ scenarios:
         and their deliveries live in the vault, overlaid per environment;
         a changed profile asks again, so change it while an approver can
         answer.
+    effort: high
+    needs:
+      - A confidential VM (SEV-SNP or TDX) on Google Cloud, Azure or AWS
+      - A signed release statement of the VM's image
+      - An approver reachable over the approval link (or the tsm server releasing it)
+    why: >-
+      The hypervisor and a copied disk get no key: the slot key is released
+      only to the VM's attested launch measurement, and kept in memory
+      alone. Root inside the VM still reads what the service holds.
+    parameters:
+      - id: host
+        label: The VM's name
+        sample: cvm1
+      - id: link
+        label: The approval link's address and port
+        sample: 10.0.0.7:47920
+      - id: group
+        label: The Azure resource group (Azure only)
+        sample: tsm
     steps:
       - title: Install and pair
         text: sudo tsm install --system on the VM, then tsm pair --server --link ADDRESS:PORT.
+        device: server
+        screen: pairing
+        commands:
+          - sudo tsm install --system
+          - tsm pair --server <address:port of the pairing window> <code> --device {{host}} --link {{link}}
+        check:
+          text: Pairing › Paired devices names {{host}} as a server.
+        onFailure: The VM's approval link must be reachable from the approver at {{link}}.
       - title: Expect the image
-        text: tsm release sign --cvm-measurement STATE (on Azure the vTPM's PCRs, pcr4:HEX pcr7:HEX ..., with --platform azure-snp or azure-tdx), then tsm server confidential HOST --platform sev-snp|tdx|azure-snp|azure-tdx --release STATEMENT on an approver.
+        text: "tsm release sign --cvm-measurement STATE (on Azure the vTPM's PCRs, pcr4:HEX pcr7:HEX ..., with --platform azure-snp or azure-tdx), then tsm server confidential HOST --platform sev-snp|tdx|azure-snp|azure-tdx --release STATEMENT on an approver."
+        device: admin
+        commands:
+          - tsm release sign --key <release key file> --cvm-measurement <launch measurement> --version <version>
+          - tsm server confidential {{host}} --platform sev-snp --release <statement>
+        check:
+          text: tsm server confidential {{host}} names the expected measurement and version.
+        onFailure: The measurement must be the image's launch measurement as the platform reports it; a release statement of another image is refused.
       - title: Escrow the slot key
         text: tsm server confidential HOST --escrow; the server keeps its slot key in memory only from then on.
+        device: admin
+        commands:
+          - tsm server confidential {{host}} --escrow
+        check:
+          text: tsm server confidential {{host}} names the slot key escrowed.
+        onFailure: Escrow needs the server paired and its expectation written first.
       - title: Start it
         text: tsm start --unlock waits for an approver; tsm status shows identity protection confidential.
+        device: server
+        commands:
+          - tsm start --unlock
+        check:
+          text: tsm status shows the identity protection confidential.
+          command: tsm status
+        onFailure: >-
+          release_refused names the reason (measurement, debug, tcb,
+          revoked, collateral); the approver's audit records it.
+      - title: Choose its security profile
+        text: >-
+          Production serves every vault with every check; a development
+          profile only development vaults, with the checks they relax.
+        device: desktop
+        screen: pairing
+        commands:
+          - tsm devices profile {{host}} {{securityProfile}}
+        check:
+          text: tsm status on {{host}} names the profile {{securityProfile}}.
+          command: tsm status
+        onFailure: A development profile asks for the master password again; a server's vaults of another kind leave its key file.
     templates:
       - file: gcloud-cvm.sh
+        format: shell
+        when: {cloud: gcp}
         text: |
-          gcloud compute instances create HOST --machine-type n2d-standard-2 \
+          gcloud compute instances create {{host}} --machine-type n2d-standard-2 \
             --confidential-compute-type SEV_SNP --min-cpu-platform "AMD Milan" \
             --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud
       - file: azure-cvm.sh
+        format: shell
+        when: {cloud: azure}
         text: |
-          az vm create --name HOST --resource-group GROUP --size Standard_DC2as_v5 \
+          az vm create --name {{host}} --resource-group {{group}} --size Standard_DC2as_v5 \
             --image Canonical:ubuntu-24_04-lts:cvm:latest \
             --security-type ConfidentialVM --os-disk-security-encryption-type VMGuestStateOnly \
             --enable-vtpm true --enable-secure-boot true
+      - file: aws-cvm.sh
+        format: shell
+        when: {cloud: aws}
+        text: |
+          aws ec2 run-instances --instance-type m6a.large --image-id <an Ubuntu 24.04 AMI id> \
+            --cpu-options AmdSevSnp=enabled \
+            --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value={{host}}}]'
     specification: ['5.9', '6.10', '6.11', '6.31']
 
   - id: server-group
@@ -948,19 +1458,82 @@ scenarios:
         profile entry for the group, overlaid per environment: one approval
         for the group, no list baked into the image; a changed profile asks
         again, so change it while an approver can answer.
+    effort: medium
+    needs:
+      - An approver (your desktop) to create the group and sign its policy
+      - The cloud identity the instances run as (an AWS role)
+      - An image pipeline
+    why: >-
+      Instances join by the identity their platform proves, under a policy
+      an approver signed; the image holds no key or token, and a member that
+      falls silent is removed by itself.
+    parameters:
+      - id: group
+        label: The group's name
+        sample: web
+      - id: vault
+        label: A vault the group serves
+        sample: web
+      - id: account
+        label: The AWS account id
+        sample: '123456789012'
+      - id: role
+        label: The role the instances run as
+        sample: web-instance
     steps:
       - title: Create the group
         text: group.create on an approver with the vaults the group serves.
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups create {{group}} --vault {{vault}}
+        check:
+          text: tsm groups list names {{group}} with its vaults.
+          command: tsm groups list
+        onFailure: Creating a group asks for the master password; a vault must be one of the primary's list.
       - title: Set the policy
         text: The account and role that may join, and the agent that adds them.
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups policy {{group}} --rule aws:account={{account}},role=arn:aws:iam::{{account}}:role/{{role}} --max 32
+        check:
+          text: tsm groups policy {{group}} names the rule in force.
+          command: tsm groups policy {{group}}
+        onFailure: A rule names at least its account; this device must be one of the policy's agents to admit without a person.
       - title: Bake the image
         text: The service and a bootstrap naming the group, never a key or token.
+        device: pipeline
+        commands:
+          - tsm groups bundle {{group}} --out bundle.json
+          - tsm doctor --image <image folder or image>
+        check:
+          text: tsm doctor --image finds no key, token or data directory in the image; a new instance appears in tsm groups members {{group}}.
+          command: tsm groups members {{group}}
+        onFailure: An instance that does not join logs its refusal (enrollment_refused); its proof must match the rule.
     templates:
-      - file: enrollment-policy.json
+      - file: enrollment-policy.sh
+        format: shell
         text: |
-          {"rules": [{"platform": "aws", "match": {"account": "<account>",
-            "role": "arn:aws:iam::<account>:role/<role>"}}],
-           "tokens": "approve", "maxMembers": 32}
+          tsm groups policy {{group}} \
+            --rule aws:account={{account}},role=arn:aws:iam::{{account}}:role/{{role}} \
+            --max 32 --stale-after 24h
+      - file: tsm-start.service
+        format: systemd
+        text: |
+          [Unit]
+          Description=Tom Secrets Manager service of the group {{group}}
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          Environment=TSM_ENROLL_PROOF=aws-sts
+          Environment=TSM_ENROLL_BUNDLE_FILE=/etc/tsm/bundle.json
+          ExecStart=/usr/local/bin/tsm start --unlock
+
+          [Install]
+          WantedBy=multi-user.target
     specification: ['5.9', '6.27', '6.28', '6.31']
 
   - id: server-group-enclave
@@ -1032,28 +1605,94 @@ scenarios:
         profile entry for the group, overlaid per environment: one approval
         for the group, no list baked into the image; a changed profile asks
         again, so change it while an approver can answer.
+    effort: high
+    needs:
+      - AWS instances with Nitro Enclaves enabled
+      - A KMS key whose policy names the enclave image's PCRs
+      - The enclave image built reproducibly (ci.sh :enclave)
+    why: >-
+      Root on an instance reads only the values the grants give its
+      programs, never the vaults whole: the keys are in an enclave the KMS
+      releases them to after checking its measured image.
+    parameters:
+      - id: group
+        label: The group's name
+        sample: web-api
+      - id: region
+        label: The AWS region
+        sample: eu-central-1
+      - id: kmsKey
+        label: The KMS key's ARN
+        sample: arn:aws:kms:eu-central-1:123456789012:key/1234abcd
+      - id: role
+        label: The instances' role ARN
+        sample: arn:aws:iam::123456789012:role/web-api
+      - id: bucket
+        label: The bucket of the sealed state
+        sample: tsm-state
+      - id: member
+        label: A member's name
+        sample: web-api-1
     steps:
       - title: Build the enclave image
         text: tom_secrets_build ci.sh :enclave; its enclave.pcrs.json and EIF in the release folder.
-      - title: Seal a member's state
+        device: admin
+        commands:
+          - ./ci.sh :enclave
+        check:
+          text: release/enclave-<version>/ holds the EIF and enclave.pcrs.json; two builds have the same PCRs.
+        onFailure: The build runs nitro-cli in a container; Docker must run.
+      - title: "Seal a member's state"
         text: Set a member up on one instance (E4), tsm state seal --to aws:KEY --store s3://...
+        device: server
+        commands:
+          - tsm state seal --to aws:{{kmsKey}} --store s3://{{bucket}}/{{group}}/{{member}}.tsmstate
+        check:
+          text: tsm status names the state sealed.
+          command: tsm status
+        onFailure: The group's policy must allow sealed state (tsm groups policy --sealed-state).
       - title: Write the key policy
         text: On an approver, tsm server enclave-policy GROUP --kms-key ARN --region R --principal ROLE --release STATEMENT.
+        device: desktop
+        commands:
+          - tsm server enclave-policy {{group}} --kms-key {{kmsKey}} --region {{region}} --principal {{role}} --release <enclave release statement>
+        check:
+          text: The KMS key's policy names the expected PCRs.
+        onFailure: The approver needs an AWS identity that may put the key policy.
       - title: Start the parent and the enclave
         text: tsm enclave parent /etc/tsm/enclave-parent.json, then nitro-cli run-enclave; tsm status shows protection measured.
+        device: server
+        commands:
+          - sudo systemctl enable --now tsm-enclave-parent.service
+        check:
+          text: tsm status shows the identity protection measured.
+          command: tsm status
+        onFailure: >-
+          tsm doctor names enclave_not_running or enclave_unexpected; a KMS
+          refusal names its PCRs and those expected.
     templates:
       - file: enclave-parent.json
+        format: json
         text: |
           {"channel": "vsock:3:5005",
            "dataDirectory": "/var/lib/tsm/data",
-           "sealedState": "s3://<bucket>/<group>/<member>.tsmstate",
-           "kms": {"region": "<region>"},
+           "sealedState": "s3://{{bucket}}/{{group}}/{{member}}.tsmstate",
+           "kms": {"region": "{{region}}"},
            "expectedPcrs": "/opt/tsm/enclave.pcrs.json"}
       - file: tsm-enclave-parent.service
+        format: systemd
         text: |
+          [Unit]
+          Description=Tom Secrets Manager enclave parent of the group {{group}}
+          After=network-online.target nitro-enclaves-allocator.service
+
           [Service]
           ExecStart=/usr/local/bin/tsm enclave parent /etc/tsm/enclave-parent.json --foreground
           ExecStartPost=/usr/bin/nitro-cli run-enclave --eif-path /opt/tsm/tom-secrets-enclave.eif --cpu-count 2 --memory 2048
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
     specification: ['5.9', '6.11', '6.28', '6.31']
 
   - id: kubernetes-node-service
@@ -1112,21 +1751,76 @@ scenarios:
     recommendations:
       - Pin images by digest or Sigstore signer in the grants.
       - Mount the socket only into the namespaces that may use it.
+    effort: medium
+    needs:
+      - A cluster with an OIDC issuer and a privileged namespace for the DaemonSet
+      - helm and kubectl with cluster-admin rights
+      - An approver to create the group and its grants
+    why: >-
+      The strongest Kubernetes way: each pod asks the service on its node
+      and is named by its service account and image, nothing lands in etcd,
+      and every value is audited.
+    parameters:
+      - id: cluster
+        label: The cluster's name
+        sample: prod-eu
+      - id: group
+        label: The group of the node services
+        sample: k8s-prod-nodes
+      - id: issuer
+        label: The cluster's OIDC issuer
+        sample: https://oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE
+      - id: namespace
+        label: The workload's namespace
+        sample: web
+      - id: serviceAccount
+        label: The workload's service account
+        sample: web-api
+      - id: vault
+        label: A vault the pods read
+        sample: web
     steps:
       - title: Create the group and its policy
-        text: A Kubernetes rule naming the cluster's issuer and the DaemonSet's service account.
+        text: "A Kubernetes rule naming the cluster's issuer and the DaemonSet's service account."
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups create {{group}} --vault {{vault}}
+          - tsm groups policy {{group}} --rule kubernetes:issuer={{issuer}},namespace=tsm,serviceAccount=tsm-tom-secrets-server-node
+          - tsm groups bundle {{group}} --out bundle.json
+        check:
+          text: tsm groups policy {{group}} names the Kubernetes rule.
+          command: tsm groups policy {{group}}
+        onFailure: An issuer the approver cannot reach needs its key set (--jwks FILE).
       - title: Deploy the DaemonSet
-        text: The chart's node service (nodeService.enabled) in a privileged namespace, the group's bundle as a Secret.
+        text: "The chart's node service (nodeService.enabled) in a privileged namespace, the group's bundle as a Secret."
+        device: cluster
+        commands:
+          - kubectl create namespace tsm
+          - kubectl label namespace tsm pod-security.kubernetes.io/enforce=privileged
+          - kubectl -n tsm create secret generic tsm-node-bundle --from-file=bundle.json
+          - helm install tsm deploy/helm/tom-secrets-server -n tsm -f values-node-service.yaml
+        check:
+          text: Every node's pod is ready (it is ready once enrolled and unlocked).
+          command: kubectl -n tsm rollout status daemonset/tsm-tom-secrets-server-node
+        onFailure: kubectl -n tsm logs names the enrollment refusal; the policy's rule must name the chart's service account.
       - title: Pre-approve the workloads
-        text: A grant per service account for every member (tsm allow group:<group> "k8s <cluster>/<namespace>/<serviceAccount> image <digest>" <ref>); a pod no grant names is refused.
+        text: 'A grant per service account for every member (tsm allow group:<group> "k8s <cluster>/<namespace>/<serviceAccount> image <digest>" <ref>); a pod no grant names is refused.'
+        device: desktop
+        commands:
+          - tsm allow group:{{group}} "k8s {{cluster}}/{{namespace}}/{{serviceAccount}} image sha256:<digest>" {{vault}}/<entry>
+        check:
+          text: The pod reads its value; tsm audit on a member records it.
+        onFailure: A pod no grant names is refused (pod); a changed image is refused (image) until its digest is granted.
     templates:
       - file: values-node-service.yaml
+        format: helm-values
         text: |
           server: {enabled: false}
           nodeService:
             enabled: true
-            cluster: prod-eu
-            group: k8s-prod-nodes
+            cluster: {{cluster}}
+            group: {{group}}
             bundle: {existingSecret: tsm-node-bundle}
     specification: ['6.29']
 
@@ -1174,24 +1868,65 @@ scenarios:
         mounted into its pods' files.
     recommendations:
       - Prefer the socket (K-A) where the program can ask; files stay in the pod.
+    effort: medium
+    needs:
+      - The Secrets Store CSI driver in the cluster
+      - The node service of the chart as its provider
+      - An approver for the grants
+    why: >-
+      For programs that read files: the driver mounts each pod's values from
+      the node service, decided by the same grants, without Kubernetes
+      Secrets in etcd.
+    parameters:
+      - id: name
+        label: The SecretProviderClass's name
+        sample: web-api
+      - id: ref
+        label: A reference the pod mounts
+        sample: web/Db/Main
+      - id: file
+        label: The file it is mounted as
+        sample: db-password
     steps:
       - title: Install the CSI driver
         text: The Secrets Store CSI driver with tokenRequests [{audience tsm-csi}] and enableSecretRotation, then the node service as its provider (nodeService.csi.enabled).
+        device: cluster
+        commands:
+          - helm install csi secrets-store-csi-driver/secrets-store-csi-driver -n kube-system --set tokenRequests[0].audience=tsm-csi --set enableSecretRotation=true
+          - helm upgrade tsm deploy/helm/tom-secrets-server -n tsm --reuse-values --set nodeService.csi.enabled=true
+        check:
+          text: The driver's pods and the node service are ready.
+          command: kubectl -n kube-system get pods -l app=secrets-store-csi-driver
+        onFailure: The driver must request the token audience tsm-csi, else the provider refuses the mount.
       - title: Pre-approve the workloads
         text: A grant per service account, as for the node service; a mount no grant covers is refused and retried.
+        device: desktop
+        commands:
+          - tsm allow group:<group> "k8s <cluster>/<namespace>/<serviceAccount>" {{ref}}
+        check:
+          text: The pod starts with its file mounted.
+        onFailure: kubectl describe pod shows the mount's PERMISSION_DENIED until a grant names the pod.
       - title: Name the references
         text: A SecretProviderClass of provider tsm per workload, its objects listing ref, field, path and mode.
+        device: cluster
+        commands:
+          - kubectl apply -f secretproviderclass.yaml
+        check:
+          text: The file is in the pod at its path, mode 0400.
+          command: kubectl exec <pod> -- ls -l /mnt/secrets
+        onFailure: A ref that does not resolve fails the whole mount; the pod's events name it.
     templates:
       - file: secretproviderclass.yaml
+        format: yaml
         text: |
           apiVersion: secrets-store.csi.x-k8s.io/v1
           kind: SecretProviderClass
-          metadata: {name: web-api}
+          metadata: {name: {{name}}}
           spec:
             provider: tsm
             parameters:
               objects: |
-                - {ref: web/Db/Main, path: db-password, mode: "0400"}
+                - {ref: {{ref}}, path: {{file}}, mode: "0400"}
     specification: ['6.29']
 
   - id: kubernetes-sidecar
@@ -1239,15 +1974,61 @@ scenarios:
         serves; nothing of the other pods.
     recommendations:
       - Use it where pods of different trust share nodes.
+    effort: medium
+    needs:
+      - A chart you change, to add the sidecar's named templates
+      - An approver for the group's policy and grants
+    why: >-
+      Where a node service is not allowed: each pod brings its own service
+      as a native sidecar, enrolled by the pod's identity, gone with the
+      pod.
+    parameters:
+      - id: group
+        label: The group of the sidecars
+        sample: web-pods
+      - id: issuer
+        label: The cluster's OIDC issuer
+        sample: https://oidc.eks.eu-central-1.amazonaws.com/id/EXAMPLE
+      - id: namespace
+        label: The application's namespace
+        sample: web
+      - id: serviceAccount
+        label: The application's service account
+        sample: web-api
+      - id: cluster
+        label: The cluster's name
+        sample: prod-eu
     steps:
       - title: Create the group and its policy
-        text: A Kubernetes rule naming the cluster's issuer, the application's namespace and service account; each pod joins as a member, one removed once its audit stops for staleAfter.
+        text: "A Kubernetes rule naming the cluster's issuer, the application's namespace and service account; each pod joins as a member, one removed once its audit stops for staleAfter."
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups policy {{group}} --rule kubernetes:issuer={{issuer}},namespace={{namespace}},serviceAccount={{serviceAccount}} --stale-after 1h
+        check:
+          text: tsm groups policy {{group}} names the rule.
+          command: tsm groups policy {{group}}
+        onFailure: An issuer the approver cannot reach needs its key set (--jwks FILE).
       - title: Add the sidecar
-        text: The chart's named templates in the pod template (a native sidecar running as root, an emptyDir socket, the group's bundle as a Secret); the application runs as another user with TSM_NODE_SERVICE=1.
+        text: "The chart's named templates in the pod template (a native sidecar running as root, an emptyDir socket, the group's bundle as a Secret); the application runs as another user with TSM_NODE_SERVICE=1."
+        device: cluster
+        commands:
+          - helm upgrade --install web ./web-chart -n {{namespace}}
+        check:
+          text: The pod is ready once its sidecar enrolled (about six seconds).
+          command: kubectl -n {{namespace}} get pods
+        onFailure: The sidecar's log names the enrollment refusal; the rule must name the application's service account.
       - title: Pre-approve the workload
         text: A grant of k8s <cluster>/<namespace>/<serviceAccount> for the group; a pod no grant names is refused.
+        device: desktop
+        commands:
+          - tsm allow group:{{group}} "k8s {{cluster}}/{{namespace}}/{{serviceAccount}}" <reference>
+        check:
+          text: The application reads its value.
+        onFailure: A pod no grant names is refused (pod).
     templates:
       - file: pod-template.yaml
+        format: text
         text: |
           # In a chart depending on tom-secrets-server (values under tsm):
           spec:
@@ -1311,23 +2092,74 @@ scenarios:
     recommendations:
       - Only for programs that cannot read anything else; every reader of the Secrets reads them.
       - Turn on etcd encryption at rest.
+    effort: low
+    needs:
+      - helm and kubectl with rights to create a Role per namespace
+      - Encryption of Secrets at rest in etcd
+      - The approvers' exception for each production secret
+    why: >-
+      Only where a program needs a Kubernetes Secret: the controller writes
+      the values entries ask for, but after the sync etcd, its backups and
+      every account that may get secrets hold them, outside tsm's audit.
+    parameters:
+      - id: cluster
+        label: The cluster's name
+        sample: prod-eu
+      - id: group
+        label: The controller's group
+        sample: k8s-sync
+      - id: namespace
+        label: The namespace it writes Secrets into
+        sample: web
+      - id: secret
+        label: The Secret's name
+        sample: db
     steps:
       - title: Create the group and its policy
-        text: A Kubernetes rule naming the cluster's issuer and the controller's service account.
+        text: "A Kubernetes rule naming the cluster's issuer and the controller's service account."
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups policy {{group}} --rule kubernetes:issuer=<issuer>,namespace=tsm,serviceAccount=tsm-tom-secrets-server-sync
+        check:
+          text: tsm groups policy {{group}} names the rule.
+          command: tsm groups policy {{group}}
+        onFailure: The rule must name the controller's service account.
       - title: Deploy the controller
-        text: The chart's sync.enabled with the namespaces it writes Secrets into, the group's bundle as a Secret.
+        text: "The chart's sync.enabled with the namespaces it writes Secrets into, the group's bundle as a Secret."
+        device: cluster
+        commands:
+          - kubectl -n tsm create secret generic tsm-sync-bundle --from-file=bundle.json
+          - helm install tsm-sync deploy/helm/tom-secrets-server -n tsm -f values-sync.yaml
+        check:
+          text: The controller is ready.
+          command: kubectl -n tsm rollout status deployment/tsm-sync-tom-secrets-server-sync
+        onFailure: kubectl -n tsm logs names a refused enrollment or a namespace without its Role.
       - title: Mark the entries
-        text: tsm.sync.kubernetes names the Secret (<namespace>/<name>), tsm.sync.kubernetes.keys its keys; a production secret also needs the approvers' exception (tsm allow group:<group> "k8s-sync <cluster>/<namespace>" <ref> --expires 30d).
+        text: 'tsm.sync.kubernetes names the Secret (<namespace>/<name>), tsm.sync.kubernetes.keys its keys; a production secret also needs the approvers'' exception (tsm allow group:<group> "k8s-sync <cluster>/<namespace>" <ref> --expires 30d).'
+        device: desktop
+        commands:
+          - tsm allow group:{{group}} "k8s-sync {{cluster}}/{{namespace}}" <reference> --expires 30d
+        check:
+          text: The Secret exists, labelled managed-by tom-secrets-manager.
+          command: kubectl -n {{namespace}} get secret {{secret}} --show-labels
+        onFailure: A production secret without the exception is refused (production), audited once.
     templates:
       - file: values-sync.yaml
+        format: helm-values
         text: |
           server: {enabled: false}
           sync:
             enabled: true
-            cluster: prod-eu
-            group: k8s-sync
+            cluster: {{cluster}}
+            group: {{group}}
             bundle: {existingSecret: tsm-sync-bundle}
-            namespaces: [web]
+            namespaces: [{{namespace}}]
+      - file: entry-fields.txt
+        format: text
+        text: |
+          tsm.sync.kubernetes: {{namespace}}/{{secret}}
+          tsm.sync.kubernetes.keys: password=Password,user=UserName
     specification: ['6.29']
 
   - id: serverless-gateway
@@ -1385,30 +2217,78 @@ scenarios:
       - Configure the functions with the group's approver keys, which are public.
       - Grant by role, one role per function.
       - Pass TLS through the load balancer; share one certificate between members.
+    effort: high
+    needs:
+      - Group members in server mode reachable inside the functions' network
+      - An internal load balancer with TCP passthrough
+      - The functions' roles, granted per role
+    why: >-
+      Functions keep nothing at rest: each start opens a session with the
+      function's own role and reads its values through the gateway, decided
+      by grants and audited per function.
+    parameters:
+      - id: gateway
+        label: The gateway's internal address
+        sample: gateway.internal:8443
+      - id: group
+        label: The gateway's group
+        sample: serverless
+      - id: account
+        label: The AWS account id
+        sample: '123456789012'
+      - id: role
+        label: A function's role
+        sample: orders-function
+      - id: refs
+        label: The references a function reads
+        sample: serverless/Db/Main
     steps:
       - title: Run the gateway
-        text: >-
-          Group members in server mode with TSM_GATEWAY_LISTEN and the trust
-          rules (the chart's gateway.enabled), behind an internal load
-          balancer with TCP passthrough.
+        text: "Group members in server mode with TSM_GATEWAY_LISTEN and the trust rules (the chart's gateway.enabled), behind an internal load balancer with TCP passthrough."
+        device: cluster
+        commands:
+          - helm install tsm-gateway deploy/helm/tom-secrets-server -n tsm -f values-gateway.yaml
+        check:
+          text: The gateway answers /ready.
+          command: curl -fsk https://{{gateway}}/ready
+        onFailure: /ready names the reason (locked, key_file, draining).
       - title: Grant the functions
         text: A grant per function role, gateway aws:<account>:<role>.
+        device: desktop
+        commands:
+          - tsm allow group:{{group}} "gateway aws:{{account}}:{{role}}" {{refs}}
+        check:
+          text: A function's first read answers its value.
+        onFailure: A function no grant names is refused at once (approval_needed).
       - title: Configure the functions
-        text: >-
-          TSM_GATEWAY, TSM_GATEWAY_GROUP and TSM_GROUP_APPROVERS (from tsm
-          groups bundle); the client opens a session with the function's
-          role.
+        text: "TSM_GATEWAY, TSM_GATEWAY_GROUP and TSM_GROUP_APPROVERS (from tsm groups bundle); the client opens a session with the function's role."
+        device: pipeline
+        commands:
+          - tsm groups bundle {{group}} --out bundle.json
+        check:
+          text: The Lambda extension is ready at INIT and serves the values on 127.0.0.1:2774.
+        onFailure: A session refused names its reason (group, member, signature, tls, expired).
     templates:
       - file: function.env
+        format: env
         text: |
-          TSM_GATEWAY=https://gateway.internal:8443
-          TSM_GATEWAY_GROUP=serverless
-          TSM_GROUP_APPROVERS=<approvers of tsm groups bundle serverless>
+          TSM_GATEWAY=https://{{gateway}}
+          TSM_GATEWAY_GROUP={{group}}
+          TSM_GROUP_APPROVERS=<the approvers of tsm groups bundle {{group}}>
+          TSM_LAMBDA_REFERENCES={{refs}}
       - file: gateway-trust.json
+        format: json
         text: |
           {"rules": [{"platform": "aws", "proofs": ["aws-sts"],
-            "match": {"account": "<account>",
-                      "role": "arn:aws:iam::<account>:role/<role>"}}]}
+            "match": {"account": "{{account}}",
+                      "role": "arn:aws:iam::{{account}}:role/{{role}}"}}]}
+      - file: values-gateway.yaml
+        format: helm-values
+        text: |
+          server: {enabled: false}
+          gateway:
+            enabled: true
+            group: {{group}}
     specification: ['6.30']
 
   - id: serverless-bundle
@@ -1458,20 +2338,49 @@ scenarios:
     recommendations:
       - Give the bundle a short expiry and redeploy at each rotation.
       - Let only the function's role decrypt with the KMS key.
+    effort: low
+    needs:
+      - A pipeline with tsm and a grant (or command-line approvals)
+      - A KMS key the function's role may decrypt with
+    why: >-
+      The simplest serverless way: the values are sealed under a KMS key at
+      deploy and opened with one KMS call at a cold start; a rotation needs
+      a new deploy, and nothing is audited per read.
+    parameters:
+      - id: kmsKey
+        label: The KMS key's ARN
+        sample: arn:aws:kms:eu-central-1:123456789012:key/1234abcd
+      - id: function
+        label: The function's name
+        sample: orders
     steps:
       - title: Seal at deploy
-        text: >-
-          tsm bundle in the pipeline, with a grant for the pipeline or
-          command-line approvals.
+        text: tsm bundle in the pipeline, with a grant for the pipeline or command-line approvals.
+        device: pipeline
+        commands:
+          - tsm bundle --refs function.refs --kms aws:{{kmsKey}} --subject {{function}} --expires 30d --out secrets.tsmb
+        check:
+          text: secrets.tsmb is written; its header names the subject and the expiry.
+          command: head -1 secrets.tsmb
+        onFailure: >-
+          approval_needed: grant the pipeline (tsm allow) or answer it in
+          the app once.
       - title: Open at cold start
-        text: >-
-          TomSecretsBundle.open (tom_secrets_provider) with the function's
-          own role: one KMS call.
+        text: "TomSecretsBundle.open (tom_secrets_provider) with the function's own role: one KMS call."
+        device: cloud
+        check:
+          text: The function reads its values at its first start.
+        onFailure: kms names a key the role may not use; expired a bundle past its date.
     templates:
       - file: deploy.sh
+        format: shell
         text: |
-          tsm bundle --refs function.refs --kms aws:<key-arn> \
-            --subject <function> --expires 30d --out secrets.tsmb
+          tsm bundle --refs function.refs --kms aws:{{kmsKey}} \
+            --subject {{function}} --expires 30d --out secrets.tsmb
+      - file: function.env
+        format: env
+        text: |
+          TSM_BUNDLE=/var/task/secrets.tsmb
     specification: ['6.30']
 
   - id: serverless-derived
@@ -1518,14 +2427,34 @@ scenarios:
         holds a derived credential only until it expires.
     recommendations:
       - The safest choice where the function needs only cloud or GitHub access.
+    effort: medium
+    needs:
+      - An AWS role the source may assume
+      - A group member that derives the credentials
+    why: >-
+      The safest serverless way: a function gets only short-lived
+      credentials the service derives (an STS session, a GitHub App token);
+      the long-lived source never leaves the vault.
+    parameters:
+      - id: account
+        label: The AWS account id
+        sample: '123456789012'
+      - id: role
+        label: The role the credentials assume
+        sample: orders-deploy
     steps:
       - title: Mark the sources
         text: Keep the long-lived keys as derivation sources (tsm.derive).
+        device: desktop
+        check:
+          text: The entry editor's Test (Derive short-lived credentials) answers credentials with their expiry.
+        onFailure: unavailable reason derive names a source AWS refuses; the source itself is never served.
     templates:
       - file: source.txt
+        format: text
         text: |
           tsm.derive: aws
-          roleArn: arn:aws:iam::<account>:role/<role>
+          roleArn: arn:aws:iam::{{account}}:role/{{role}}
     specification: ['5.2', '6.30']
 
   - id: serverless-cloud-store
@@ -1574,20 +2503,49 @@ scenarios:
     recommendations:
       - The cloud account's administrators read the synced values.
       - Give the controller's identity write access to its own names only.
+    effort: low
+    needs:
+      - A group member in server mode with a cloud identity that may write the store
+      - The approvers' cloud-sync exception for each production secret
+    why: >-
+      For functions that already read the cloud's secret store: the values
+      are synced there, but after the sync the store and its readers hold
+      them, outside tsm's audit.
+    parameters:
+      - id: name
+        label: The sync's name
+        sample: prod
+      - id: region
+        label: The region
+        sample: eu-central-1
+      - id: secretName
+        label: The secret's name in the store
+        sample: prod/web/db-password
     steps:
       - title: Choose the secrets
-        text: >-
-          The field tsm.sync.<store> on each entry names its secret there; a
-          production secret also needs the approvers' cloud-sync exception.
+        text: "The field tsm.sync.<store> on each entry names its secret there; a production secret also needs the approvers' cloud-sync exception."
+        device: desktop
+        commands:
+          - tsm allow group:<group> "cloud-sync aws-secrets-manager/{{name}}" <reference> --expires 30d
+        check:
+          text: The entry's field names its secret.
+        onFailure: A production secret without the exception is refused (production).
       - title: Run the sync
-        text: >-
-          tsm sync --to <store> --name <name> on a group member in server
-          mode, with the cloud identity that may write the store.
+        text: tsm sync --to <store> --name <name> on a group member in server mode, with the cloud identity that may write the store.
+        device: server
+        commands:
+          - tsm sync --to aws-secrets-manager --name {{name}} --region {{region}}
+        check:
+          text: The secret exists, tagged tom-writer tom-secrets-manager.
+          command: aws secretsmanager describe-secret --secret-id {{secretName}} --region {{region}}
+        onFailure: A secret another writer made is never touched; the sync names it.
     templates:
       - file: entry-fields.txt
+        format: text
         text: |
-          tsm.sync.aws-secrets-manager: prod/web/db-password
+          tsm.sync.aws-secrets-manager: {{secretName}}
       - file: sync.sh
+        format: shell
         text: |
-          tsm sync --to aws-secrets-manager --name prod --region eu-central-1
+          tsm sync --to aws-secrets-manager --name {{name}} --region {{region}}
     specification: ['6.30']

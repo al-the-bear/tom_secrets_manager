@@ -18,7 +18,14 @@ written from it, so the two never say different things.
     environment profiles run by `tsm env`, K-A to K-D, L-A to L-D);
   - the update options, each of one kind: `state`, `programs`, `service`
     or `restart`.
-- **`questions`**: what the setup assistant asks, with its answers.
+- **`questions`**: what the setup assistant asks, with its answers, the
+  short explanation (`help`) and "Why do we ask?" (`why`).
+- **`refinements`**: questions asked once the scenario is chosen, for the
+  scenarios they apply to (`appliesTo`): whether devices reach the server,
+  which cloud runs a confidential VM, how strict the machines are. An
+  answer carries a `note` shown with the steps and a `value` that fills the
+  refinement's `parameter`; a template's `when` names the answers it is
+  for. They never change the scenario.
 - **`scenarios`**: each with:
   - the answers that lead to it;
   - its choice of every option, and alternatives;
@@ -32,7 +39,20 @@ written from it, so the two never say different things.
     machine gets running a rebuilt binary, and what root or an
     administrator gets ([the security model](../security.md), "A rebuilt
     or modified service");
-  - its recommendations, steps and configuration templates;
+  - its `effort` (low, medium, high), what it `needs`, and `why` it is
+    recommended for its answers (the assistant's comparison);
+  - its `parameters`: the values the user gives (names, addresses,
+    regions, groups; never a secret), each with a sample, written
+    `{{id}}` in the steps and templates;
+  - its recommendations;
+  - its steps, each with the `device` that runs it (desktop, phone, server,
+    admin, cluster, cloud, pipeline), the `commands` to copy, the `check`
+    that shows it worked (text and command), what to do `onFailure`, and
+    the app's `screen` that does it (firstRun, pairing, serverGroups,
+    servers, keys, addRealm);
+  - its configuration templates, each with its `format` (yaml, json,
+    compose, helm-values, systemd, shell, env, text); a secret in a
+    template is a `<...>` saying where it comes from;
   - the protocol sections that specify it;
   - its `status`: `built`, or `specified` (described in the protocol
     document and not built yet).
@@ -47,8 +67,16 @@ update options explained, then one section per scenario under
 
 ## How the assistant reads it
 
+The manager app bundles the catalogue (`tom_secrets_ui`'s
+`lib/src/state/scenario_catalogue.g.dart`, written by
+`dart run tool/scenario_catalogue.dart` in `tom_secrets_ui`), so the
+assistant needs no network.
+
 The assistant asks the questions in order. It skips a question that no
-scenario still possible answers, and it stops when one scenario is left.
+scenario still possible answers (or that all of them answer alike), and it
+stops when one scenario is left; then it asks that scenario's refinements.
+The scenarios behind the other answers of the last question asked are the
+alternatives of the comparison.
 A workload scenario (the programs' side) names the vaults where they live
 by default; it combines with any setup for the people's side, whose
 scenario says where the realm is kept.
@@ -71,4 +99,16 @@ scenario says where the realm is kept.
   that one approving programs by hand delivers through the apps (where a
   person answers the prompt);
 - that `operations.md` carries every scenario's update procedure under
-  its name in "Updating", as the catalogue words it.
+  its name in "Updating", as the catalogue words it;
+- for the assistant: that every refinement applies to scenarios there are
+  and its parameter is used; that every `{{placeholder}}` is a parameter
+  of its scenario or of a refinement asked for it, and every parameter is
+  used; that a template's `when` names a refinement asked for its scenario
+  and one of its answers; that no sample, step or template holds what
+  looks like a secret; and that the questions lead to every scenario;
+- that every template, rendered with the samples, is a valid file of its
+  format: YAML and Helm values parse, JSON decodes, a Compose file passes
+  `docker compose config` where Docker runs, a systemd unit has its
+  sections and passes `systemd-analyze verify` where it runs, a shell
+  script passes `bash -n`, an env file is `NAME=value` lines;
+- that the app's bundled copy is the catalogue as it is.

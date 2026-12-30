@@ -4,34 +4,83 @@
   "title": "Tom Secrets Manager scenario catalogue",
   "description": "Every way to deploy Tom Secrets Manager, as data: the options, the setup assistant's questions and the scenarios. The scenario documents and the app's setup assistant read it. Checked by tom_secrets_build's scenario catalogue test, which also checks what a schema cannot: every id a scenario names is an option, every answer a question offers, every option used, and no two scenarios reached by the same answers.",
   "type": "object",
-  "required": ["version", "options", "questions", "scenarios"],
+  "required": [
+    "version",
+    "options",
+    "questions",
+    "refinements",
+    "scenarios"
+  ],
   "additionalProperties": false,
   "properties": {
-    "version": {"const": 1},
+    "version": {
+      "const": 1
+    },
     "options": {
       "type": "object",
-      "required": ["setups", "reach", "storage", "backups", "ownerKeys", "enrollment", "delivery", "updates"],
+      "required": [
+        "setups",
+        "reach",
+        "storage",
+        "backups",
+        "ownerKeys",
+        "enrollment",
+        "delivery",
+        "updates"
+      ],
       "additionalProperties": false,
       "properties": {
-        "setups": {"$ref": "#/$defs/optionList"},
-        "reach": {"$ref": "#/$defs/optionList"},
-        "storage": {"$ref": "#/$defs/optionList"},
-        "backups": {"$ref": "#/$defs/optionList"},
-        "ownerKeys": {"$ref": "#/$defs/optionList"},
-        "enrollment": {"$ref": "#/$defs/optionList"},
-        "delivery": {"$ref": "#/$defs/optionList"},
+        "setups": {
+          "$ref": "#/$defs/optionList"
+        },
+        "reach": {
+          "$ref": "#/$defs/optionList"
+        },
+        "storage": {
+          "$ref": "#/$defs/optionList"
+        },
+        "backups": {
+          "$ref": "#/$defs/optionList"
+        },
+        "ownerKeys": {
+          "$ref": "#/$defs/optionList"
+        },
+        "enrollment": {
+          "$ref": "#/$defs/optionList"
+        },
+        "delivery": {
+          "$ref": "#/$defs/optionList"
+        },
         "updates": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["id", "kind", "name", "summary"],
+            "required": [
+              "id",
+              "kind",
+              "name",
+              "summary"
+            ],
             "additionalProperties": false,
             "properties": {
-              "id": {"$ref": "#/$defs/id"},
-              "kind": {"enum": ["state", "programs", "service", "restart"]},
-              "name": {"$ref": "#/$defs/text"},
-              "summary": {"$ref": "#/$defs/text"}
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "kind": {
+                "enum": [
+                  "state",
+                  "programs",
+                  "service",
+                  "restart"
+                ]
+              },
+              "name": {
+                "$ref": "#/$defs/text"
+              },
+              "summary": {
+                "$ref": "#/$defs/text"
+              }
             }
           }
         }
@@ -42,24 +91,47 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "text", "help", "answers"],
+        "required": [
+          "id",
+          "text",
+          "help",
+          "why",
+          "answers"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/$defs/id"},
-          "text": {"$ref": "#/$defs/text"},
-          "help": {"$ref": "#/$defs/text"},
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "$ref": "#/$defs/text"
+          },
+          "help": {
+            "$ref": "#/$defs/text"
+          },
           "answers": {
             "type": "array",
             "minItems": 2,
             "items": {
               "type": "object",
-              "required": ["id", "text"],
+              "required": [
+                "id",
+                "text"
+              ],
               "additionalProperties": false,
               "properties": {
-                "id": {"$ref": "#/$defs/id"},
-                "text": {"$ref": "#/$defs/text"}
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "text": {
+                  "$ref": "#/$defs/text"
+                }
               }
             }
+          },
+          "why": {
+            "description": "The assistant's \"Why do we ask?\".",
+            "$ref": "#/$defs/text"
           }
         }
       }
@@ -67,105 +139,360 @@
     "scenarios": {
       "type": "array",
       "minItems": 1,
-      "items": {"$ref": "#/$defs/scenario"}
+      "items": {
+        "$ref": "#/$defs/scenario"
+      }
+    },
+    "refinements": {
+      "description": "Questions the assistant asks once the scenario is chosen: they refine its steps and files (a parameter, which templates apply) and never change the scenario.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "help",
+          "why",
+          "appliesTo",
+          "answers"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "$ref": "#/$defs/text"
+          },
+          "help": {
+            "$ref": "#/$defs/text"
+          },
+          "why": {
+            "$ref": "#/$defs/text"
+          },
+          "parameter": {
+            "description": "The parameter an answer's value fills.",
+            "$ref": "#/$defs/parameterId"
+          },
+          "appliesTo": {
+            "description": "The scenarios it is asked for.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "answers": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "text",
+                "value",
+                "note"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "text": {
+                  "$ref": "#/$defs/text"
+                },
+                "value": {
+                  "type": "string"
+                },
+                "note": {
+                  "$ref": "#/$defs/text"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
-    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"},
-    "text": {"type": "string", "minLength": 1},
-    "ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
     "optionList": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["id", "name", "summary"],
+        "required": [
+          "id",
+          "name",
+          "summary"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": {"$ref": "#/$defs/id"},
-          "name": {"$ref": "#/$defs/text"},
-          "summary": {"$ref": "#/$defs/text"}
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name": {
+            "$ref": "#/$defs/text"
+          },
+          "summary": {
+            "$ref": "#/$defs/text"
+          }
         }
       }
     },
     "scenario": {
       "type": "object",
-      "required": ["id", "name", "status", "summary", "answers", "setup", "reach", "storage", "backups", "ownerKey", "enrollment", "delivery", "updates", "updating", "risk", "recommendations", "steps", "templates", "specification"],
+      "required": [
+        "id",
+        "name",
+        "status",
+        "summary",
+        "answers",
+        "setup",
+        "reach",
+        "storage",
+        "backups",
+        "ownerKey",
+        "enrollment",
+        "delivery",
+        "updates",
+        "updating",
+        "risk",
+        "recommendations",
+        "steps",
+        "templates",
+        "specification",
+        "effort",
+        "needs",
+        "why",
+        "parameters"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": {"$ref": "#/$defs/id"},
-        "name": {"$ref": "#/$defs/text"},
-        "status": {"enum": ["built", "specified"]},
-        "summary": {"$ref": "#/$defs/text"},
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "status": {
+          "enum": [
+            "built",
+            "specified"
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/text"
+        },
         "answers": {
           "type": "object",
           "minProperties": 1,
-          "additionalProperties": {"$ref": "#/$defs/id"}
+          "additionalProperties": {
+            "$ref": "#/$defs/id"
+          }
         },
-        "setup": {"$ref": "#/$defs/id"},
-        "reach": {"$ref": "#/$defs/ids"},
-        "storage": {"$ref": "#/$defs/ids"},
-        "backups": {"$ref": "#/$defs/ids"},
-        "ownerKey": {"$ref": "#/$defs/id"},
+        "setup": {
+          "$ref": "#/$defs/id"
+        },
+        "reach": {
+          "$ref": "#/$defs/ids"
+        },
+        "storage": {
+          "$ref": "#/$defs/ids"
+        },
+        "backups": {
+          "$ref": "#/$defs/ids"
+        },
+        "ownerKey": {
+          "$ref": "#/$defs/id"
+        },
         "alternatives": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "setup": {"$ref": "#/$defs/ids"},
-            "reach": {"$ref": "#/$defs/ids"},
-            "storage": {"$ref": "#/$defs/ids"},
-            "backups": {"$ref": "#/$defs/ids"},
-            "ownerKey": {"$ref": "#/$defs/ids"}
+            "setup": {
+              "$ref": "#/$defs/ids"
+            },
+            "reach": {
+              "$ref": "#/$defs/ids"
+            },
+            "storage": {
+              "$ref": "#/$defs/ids"
+            },
+            "backups": {
+              "$ref": "#/$defs/ids"
+            },
+            "ownerKey": {
+              "$ref": "#/$defs/ids"
+            }
           }
         },
-        "enrollment": {"$ref": "#/$defs/ids"},
-        "delivery": {"$ref": "#/$defs/ids"},
+        "enrollment": {
+          "$ref": "#/$defs/ids"
+        },
+        "delivery": {
+          "$ref": "#/$defs/ids"
+        },
         "updates": {
           "type": "object",
-          "required": ["state", "programs", "service", "restart"],
+          "required": [
+            "state",
+            "programs",
+            "service",
+            "restart"
+          ],
           "additionalProperties": false,
           "properties": {
-            "state": {"$ref": "#/$defs/ids"},
-            "programs": {"$ref": "#/$defs/ids"},
-            "service": {"$ref": "#/$defs/ids"},
-            "restart": {"$ref": "#/$defs/ids"}
+            "state": {
+              "$ref": "#/$defs/ids"
+            },
+            "programs": {
+              "$ref": "#/$defs/ids"
+            },
+            "service": {
+              "$ref": "#/$defs/ids"
+            },
+            "restart": {
+              "$ref": "#/$defs/ids"
+            }
           }
         },
         "updating": {
           "description": "How the setup is updated without pairing or enrolling again by hand and without a prompt nobody answers (protocol.md 6.31): a new image or release, a new service version, a new version of a program that reads secrets, what survives it, and the trade-off of the ways chosen. The setup assistant shows it as \"Updating this setup\"; doc/scenarios/operations.md carries it under the scenario's name.",
           "type": "object",
-          "required": ["newImage", "newService", "newProgram", "survives", "tradeoff"],
+          "required": [
+            "newImage",
+            "newService",
+            "newProgram",
+            "survives",
+            "tradeoff"
+          ],
           "additionalProperties": false,
           "properties": {
-            "newImage": {"$ref": "#/$defs/text"},
-            "newService": {"$ref": "#/$defs/text"},
-            "newProgram": {"$ref": "#/$defs/text"},
-            "survives": {"$ref": "#/$defs/text"},
-            "tradeoff": {"$ref": "#/$defs/text"}
+            "newImage": {
+              "$ref": "#/$defs/text"
+            },
+            "newService": {
+              "$ref": "#/$defs/text"
+            },
+            "newProgram": {
+              "$ref": "#/$defs/text"
+            },
+            "survives": {
+              "$ref": "#/$defs/text"
+            },
+            "tradeoff": {
+              "$ref": "#/$defs/text"
+            }
           }
         },
         "risk": {
           "description": "What a rebuilt or modified service gets in this setup (security.md, A rebuilt or modified service; protocol.md 6.11): the identity-key protection levels of the machines that serve its secrets unattended (empty: no such machine), what an ordinary user of such a machine gets running a rebuilt binary, and what root or an administrator gets. The setup assistant shows it with the scenario.",
           "type": "object",
-          "required": ["protection", "rebuiltAsUser", "root"],
+          "required": [
+            "protection",
+            "rebuiltAsUser",
+            "root"
+          ],
           "additionalProperties": false,
           "properties": {
-            "protection": {"type": "array", "uniqueItems": true, "items": {"enum": ["measured", "confidential", "system", "tpm", "signature", "user", "file"]}},
-            "rebuiltAsUser": {"$ref": "#/$defs/text"},
-            "root": {"$ref": "#/$defs/text"}
+            "protection": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "measured",
+                  "confidential",
+                  "system",
+                  "tpm",
+                  "signature",
+                  "user",
+                  "file"
+                ]
+              }
+            },
+            "rebuiltAsUser": {
+              "$ref": "#/$defs/text"
+            },
+            "root": {
+              "$ref": "#/$defs/text"
+            }
           }
         },
-        "recommendations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "recommendations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
         "steps": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["title", "text"],
+            "required": [
+              "title",
+              "text",
+              "device",
+              "check",
+              "onFailure"
+            ],
             "additionalProperties": false,
             "properties": {
-              "title": {"$ref": "#/$defs/text"},
-              "text": {"$ref": "#/$defs/text"}
+              "title": {
+                "$ref": "#/$defs/text"
+              },
+              "text": {
+                "$ref": "#/$defs/text"
+              },
+              "device": {
+                "$ref": "#/$defs/device"
+              },
+              "screen": {
+                "$ref": "#/$defs/screen"
+              },
+              "commands": {
+                "description": "The commands to copy, {{parameter}} filled in; <...> is for the user to fill.",
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/text"
+                }
+              },
+              "check": {
+                "type": "object",
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "text": {
+                    "$ref": "#/$defs/text"
+                  },
+                  "command": {
+                    "$ref": "#/$defs/text"
+                  }
+                }
+              },
+              "onFailure": {
+                "description": "What to do when the check fails.",
+                "$ref": "#/$defs/text"
+              }
             }
           }
         },
@@ -174,20 +501,125 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["file", "text"],
+            "required": [
+              "file",
+              "format",
+              "text"
+            ],
             "additionalProperties": false,
             "properties": {
-              "file": {"$ref": "#/$defs/text"},
-              "text": {"$ref": "#/$defs/text"}
+              "file": {
+                "$ref": "#/$defs/text"
+              },
+              "text": {
+                "$ref": "#/$defs/text"
+              },
+              "format": {
+                "description": "What the file is: how the build checks it renders into a valid file.",
+                "enum": [
+                  "yaml",
+                  "json",
+                  "compose",
+                  "helm-values",
+                  "systemd",
+                  "shell",
+                  "env",
+                  "text"
+                ]
+              },
+              "when": {
+                "description": "Only for these refinement answers: refinement id to answer id.",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/id"
+                }
+              }
             }
           }
         },
         "specification": {
           "type": "array",
           "minItems": 1,
-          "items": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"}
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]+)?$"
+          }
+        },
+        "effort": {
+          "description": "How much it takes to set up and keep.",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "needs": {
+          "description": "What you need for it (the comparison's column).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "why": {
+          "description": "Why the assistant recommends it for its answers.",
+          "$ref": "#/$defs/text"
+        },
+        "parameters": {
+          "description": "The values the user gives (names, addresses, regions, groups; never a secret), written {{id}} in the steps' commands and the templates; each with a sample.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "sample"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/parameterId"
+              },
+              "label": {
+                "$ref": "#/$defs/text"
+              },
+              "sample": {
+                "type": "string"
+              },
+              "help": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
         }
       }
+    },
+    "parameterId": {
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]*$"
+    },
+    "device": {
+      "description": "Which device runs a step: a person's desktop with the manager app, a phone, the server itself, an administrator's machine, a machine with kubectl and helm for the cluster, the cloud's console or command line, a deployment pipeline.",
+      "enum": [
+        "desktop",
+        "phone",
+        "server",
+        "admin",
+        "cluster",
+        "cloud",
+        "pipeline"
+      ]
+    },
+    "screen": {
+      "description": "The manager app's screen that does a step: the First run, Pairing, its server groups, the Servers screen, Keys, Add a realm.",
+      "enum": [
+        "firstRun",
+        "pairing",
+        "serverGroups",
+        "servers",
+        "keys",
+        "addRealm"
+      ]
     }
   }
 }
