@@ -427,7 +427,7 @@ refinements:
       development profile serves development vaults with the checks they
       relax, and never a system vault of production.
     parameter: securityProfile
-    appliesTo: [isolated-server, isolated-server-cvm]
+    appliesTo: [isolated-server, isolated-server-cvm, server-group]
     answers:
       - id: production
         text: Production, every check (recommended)
@@ -1681,6 +1681,21 @@ scenarios:
           text: tsm groups policy {{group}} names the rule in force.
           command: tsm groups policy {{group}}
         onFailure: A rule names at least its tenant; this device must be one of the policy's agents to admit without a person.
+      - title: Choose the members' security profile
+        text: >-
+          The profile every member takes (production unless you choose a
+          development one); the vaults it may not serve leave the group.
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups profile {{group}} {{securityProfile}}
+        check:
+          text: tsm groups list names the group's profile; a member's tsm status shows it.
+          command: tsm groups list
+        onFailure: >-
+          A development profile asks for the master password and needs
+          command-line approvals on; a dev-server serves development vaults
+          only.
       - title: Bake the image
         text: The service and a bootstrap naming the group, never a key or token.
         device: pipeline
