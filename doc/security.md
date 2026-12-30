@@ -156,25 +156,23 @@ The keychain is the OS's: the macOS login keychain, the Secret Service
 name `tom-secrets-manager` (`client/admin/keychain_names.dart`).
 
 **What the keychain stops on macOS.** Each program keeps its secrets in one
-login-keychain item it makes itself (`SecItemAdd`), so the item's access
-list trusts that program alone: the service's item (the primary's key file
-and repository key and their next keys, the container key, the slot key,
-the GitHub tokens and App session, the relay tokens), the app's (its admin
-keys, its remote-admin link key) and `tsm`'s (its admin keys). Another
-program of the user asking for an item gets the system's prompt, never a
-silent read; another user and a copied disk get nothing (the login
-keychain is encrypted with the user's password). It does not stop a user
-who answers the prompt with "Allow", nor code running inside the trusted
-program. The ad-hoc signature changes with every build, so each update
-prompts once per program; a team-signed build keeps it stable. No item of
-the product trusts `/usr/bin/security`: the items an older version made
-with it are moved and deleted. The First run hands the secrets it makes to
-the service (`keychain.take`); the app keeps none of the service's.
-On Linux and Windows the keychain is per user, not per program: the
-user's own programs read it. (`tom_core_storage`'s `io/mac_keychain.dart`
-under `client/admin/keychain_names.dart`'s names,
-`core/keychain_stores.dart`, `service/service_keychain.dart`,
-configuration.md, The keychain.)
+login-keychain item it makes itself (`SecItemAdd`), so the item's access list
+trusts that program alone: the service's item (the primary's key file and
+repository key and their next keys, the container key, the slot key, the GitHub
+tokens and App session, the relay tokens), the app's (its admin keys, its
+remote-admin link key) and `tsm`'s (its admin keys). Another program of the user
+asking for an item gets the system's prompt, never a silent read; another user
+and a copied disk get nothing (the login keychain is encrypted with the user's
+password). It does not stop a user who answers the prompt with "Allow", nor code
+running inside the trusted program. The ad-hoc signature changes with every
+build, so each update prompts once per program; a team-signed build keeps it
+stable. No item of the product trusts `/usr/bin/security`: an item that trusts
+it is moved into an item of the product's own and deleted. The First run hands
+the secrets it makes to the service (`keychain.take`); the app keeps none of the
+service's. On Linux and Windows the keychain is per user, not per program: the
+user's own programs read it. (`tom_core_storage`'s `io/mac_keychain.dart` under
+`client/admin/keychain_names.dart`'s names, `core/keychain_stores.dart`,
+`service/service_keychain.dart`, configuration.md, The keychain.)
 
 This diagram shows which key opens which.
 
@@ -1833,14 +1831,12 @@ they are.
 
 A server's key file, waiting requests and audit batches live in a **control
 location** of its own (protocol.md 6.14), so a server needs no access to the
-primary vault's repository. Control locations are built: a server paired
-or made a server from now on gets one (L1–L4 below, never in the primary's
-repository), a server on L0 moves off without a stop (`host.control.move`,
-the Pairing screen's "Control location…"), and `tsm doctor` flags a server
-still on L0 and a control location shared with a writable server.
-Read-only servers, the relay route and the servers' own tokens are built
-too. Each server machine has one fine-grained token of its own,
-`tsm-<host>` on GitHub, typed on an approving device and kept in its key
+primary vault's repository. A server paired or made a server gets one (L1–L4
+below, never in the primary's repository), a server beside the primary (L0)
+moves off without a stop (`host.control.move`, the Pairing screen's "Control
+location…"), and `tsm doctor` flags a server on L0 and a control location shared
+with a writable server. Each server machine has one fine-grained token of its
+own, `tsm-<host>` on GitHub, typed on an approving device and kept in its key
 file; the approver's service checks it before it keeps it:
 
 - it reaches every repository the server's layout gives it (its vaults'
@@ -1954,10 +1950,10 @@ records). What it protects and what it does not:
   own group that opens with its slot under the approvers it trusts, one
   step only; a forged pointer cannot be signed, and a pointer to another
   place gives a member nothing it would accept.
-- **Older key files.** A key file signed before a field was added to its
-  signed fields is accepted in that older form only while it holds none of
-  the added fields, so an added field (a pointer, a server section) cannot
-  be slipped under an older signature.
+- **Key files of an earlier format.** A key file signed over fewer fields
+  is accepted in that form only while it holds none of the fields its
+  signature does not cover, so a field (a pointer, a server section)
+  cannot be slipped under a signature that does not name it.
 
 **Enrollment** (protocol.md 6.27) is how a machine joins. It makes its own
 identity, approver and slot keys; its request is signed with its new
@@ -2082,8 +2078,15 @@ What keeps a profile from opening a hole:
   `dev-workstation` stops serving its system vaults; a server's approver
   takes the vaults its new profile may not serve off its key file in the
   same write, refuses to give them back (`profile`), and a server whose key
-  file names one anyway (written by an older approver) refuses the whole
-  file and serves nothing.
+  file names one anyway refuses the whole file and serves nothing.
+- **A server group takes the group's profile.** The group key file holds a
+  statement for the group's host `group:<group>` (`group.profile`, the
+  app's Server groups › "Security profile…", `tsm groups profile`), signed
+  by the approver that set it and covered by the file's signature. A
+  member reads its own statement first, else the group's, else it is
+  `production`. Setting it takes the vaults the profile may not serve off
+  the group's key file in the same write, and `group.vaults.set` refuses
+  them (`profile`).
 
 A development profile also lets a development vault's source of derived
 credentials be served directly when its entry allows it (above); every
@@ -2349,11 +2352,10 @@ It can hold back a version, which the head log shows (protocol.md 6.21).
 secrets three ways: the identity key at rest, a replaced service binary,
 and the running service's memory. A measured key release binds the
 server's keys to measurements of the platform and the service, so that a
-changed binary or boot no longer receives them. What each form of it stops
-was analysed before any was built; what follows is that analysis and the
-decision.
+changed binary or boot does not receive them. The table says what each
+form stops and which forms the product offers.
 
-**Whatever is built, root keeps one way.** The programs a server serves
+**Whatever form is used, root keeps one way.** The programs a server serves
 run under root's control: the service learns who asks from the kernel root
 commands (protocol.md 7.1), so root can pose as any granted program and
 receive every value a grant gives it. No release of keys changes that.
@@ -2361,16 +2363,16 @@ What a release can change is whether root also gets the keys (and so the
 vaults whole, offline, and the values no grant gives), and whether every
 value it takes is recorded where it cannot erase the record.
 
-| Form | What it stops | What it does not stop | Decision |
+| Form | What it stops | What it does not stop | In the product |
 | --- | --- | --- | --- |
-| M1a: the identity key sealed to the TPM alone | a copy of the identity file (a backup, a snapshot, a disk) used on another machine | root on this machine: it unseals as the service does, or reads the memory | **Built**: the Linux system install (`tpm`), as the Windows system install |
-| M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not built: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
-| M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not built: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
-| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Recommended; built** for a single server, with an approver or the tsm server of its realm releasing (the live checks on a cloud account still to come): the approver checks the report (SEV-SNP signed by the VCEK or VLEK of AMD's chain, TDX a DCAP quote of Intel's chain); the level `confidential` |
-| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Recommended; built** (its live check on an EC2 instance is still to come): the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
+| M1a: the identity key sealed to the TPM alone | a copy of the identity file (a backup, a snapshot, a disk) used on another machine | root on this machine: it unseals as the service does, or reads the memory | **Offered**: the Linux system install (`tpm`), as the Windows system install |
+| M1b: M1a bound to the boot measurements (PCR 7, or a signed policy over a signed kernel image's PCR 11) | the disk booted into another system, or another boot chain on this machine | root on the running machine: it unseals while the PCRs hold, and reads the memory | Not offered: on a server that runs, the boot PCRs always hold, so it adds little to M1a and breaks the start at every firmware or kernel update unless the policy is signed and re-sealed |
+| M1c: M1b bound to the service binary's measurement | a replaced binary after a reboot, only if the measured kernel itself refuses an unsigned binary (Secure Boot with a signed kernel image, and IMA appraisal or dm-verity) and the PCR is extended once the service unsealed | root before the reboot: it reads the running service's memory | Not offered: Linux IMA's PCR 10 is a log of every program run, which no seal can name; a PCR the service extends itself is extended by root with the expected value; Windows' TPM cannot check an Authenticode signature. The protection holds only on a locked-down boot the product does not control, and never against the memory |
+| M2: a confidential VM (AMD SEV-SNP, Intel TDX) whose attestation report a releasing party checks against the expected launch measurement and service version | the cloud's hypervisor and its operators, and a copy of the VM's disk started elsewhere | root inside the VM: it reads the memory | **Offered; recommended** for a single server, with an approver or the tsm server of its realm releasing (not checked live on a cloud account): the approver checks the report (SEV-SNP signed by the VCEK or VLEK of AMD's chain, TDX a DCAP quote of Intel's chain); the level `confidential` |
+| M3: an enclave (AWS Nitro Enclaves) holding the keys and the vaults; the parent instance reaches it over vsock; KMS releases the key only to the enclave's attested image (PCR0 to PCR8) | the keys and the vaults whole: root on the parent never holds them; values no grant gives | root on the parent asking for every value a grant gives (it controls who seems to ask); each such read is recorded in the enclave's signed audit, which root can only stop sending (the lag alert) | **Offered; recommended** (not checked live on an EC2 instance): the only form that earns `measured`; the admin-breach warning then shrinks to the values grants give |
 
-**The enclave and its parent (M3).** What the release rests on is built
-and tested: an attestation document is checked against the pinned AWS
+**The enclave and its parent (M3).** What the release rests on is
+tested: an attestation document is checked against the pinned AWS
 Nitro root, its certificate chain and validity, its ES384 signature, its
 age, its nonce and the PCRs a key policy names, and a debug-mode enclave is
 refused; the key policy's condition is written from the expected PCRs.
@@ -2451,16 +2453,16 @@ both (`status.identity.enclave`).
   image the group's key file does not expect, which no key policy written
   by `tsm server enclave-policy` names.
 
-The live check on a Nitro instance is still to come.
+It is not checked live on a Nitro instance.
 
 **Who releases the key.**
 
 - **The cloud's KMS** (M3): its key policy names the enclave image's
   measurements; nothing of the product holds the key outside the enclave.
-- **An approver over the approval link** (M2, built): it checks the
+- **An approver over the approval link** (M2): it checks the
   report against the expected measurements its approvers wrote into the
   server's key file, then sends the slot key sealed to the report's key.
-- **The tsm server** (M2, for a realm on it; built): the same check,
+- **The tsm server** (M2, for a realm on it): the same check,
   against the expected measurements a client admin wrote there, when no
   approver releases the key in time (below).
 
@@ -2669,37 +2671,35 @@ versions until the history is cut, so the app offers to mark the vault's
 entries for rotation: the tag `rotate`, expiring today, which the health
 report lists. (`core/shared_vault.dart`, `ui/state/session_state.dart`.)
 
-**Shares** are `tsm.share` documents in an `age` file: to members'
-hybrid keys, to a passphrase (`age`'s scrypt, work factor 18), or to
-classical keys alone. Encryption to a member's public key says nothing of
-who wrote a share: anyone holding that public key could write one naming
-any sender. So a share is signed by its sender's member signing key
-(Ed25519 and ML-DSA-65, derived from the member key's seed, `tsm-share-v2`
-over its body: the sender, the member ids it is written to, the signing
-key and the entries). The published key file names the signing key's id,
-and the fingerprint people compare covers the public key and that id, so
-the comparison binds both. The receiving app checks the signature against
-the signing key it recorded for the member the share names: verified;
-passed on (signed by the member, written to someone else); not signed (a
-QR code, which a signature does not fit, or an older version), said as
-such; a member recorded without a signing key, said as such; signed by
-another key or not verifying, refused and not imported, also by the
-session. The `to` list makes a share passed on visible; it does not stop
-a member from passing one on. An inbox package expires after 30 days; a relay
-server gives a mailbox's items only to a client that answers a challenge
-encrypted to the member key. The challenge's text names the relay as the
-client reached it (`tsm-relay-proof-v1 <relay> <recipient> <token>`). The
-client sends the token back only to that relay, so a relay that passes on
-another relay's challenge gets nothing it could use there. A token opens
-the mailbox for one request within 5 minutes. The relay counts challenges
-per asking address, so a stranger who knows a member's key cannot use up
-the member's. One sender (an instance token, in open mode an address)
-leaves at most 50 items or 10 MB in a mailbox, so it cannot fill it for
-the others. An imported share sets none of the product's own fields: a
-`tsm.*` or overlay field a sender put in (other than the entry's type and
-`tsm.key`, which shares carry) is kept as `(imported) <name>`, as every
-importer keeps it. A passphrase share's scrypt work factor is at most 20
-(1 GiB) on reading. (`core/share.dart`, `core/server_relay.dart`,
+**Shares** are `tsm.share` documents in an `age` file: to members' hybrid keys,
+to a passphrase (`age`'s scrypt, work factor 18), or to classical keys alone.
+Encryption to a member's public key says nothing of who wrote a share: anyone
+holding that public key could write one naming any sender. So a share is signed
+by its sender's member signing key (Ed25519 and ML-DSA-65, derived from the
+member key's seed, `tsm-share-v2` over its body: the sender, the member ids it
+is written to, the signing key and the entries). The published key file names
+the signing key's id, and the fingerprint people compare covers the public key
+and that id, so the comparison binds both. The receiving app checks the
+signature against the signing key it recorded for the member the share names:
+verified; passed on (signed by the member, written to someone else); not signed
+(a QR code, which a signature does not fit, or a share of format version 1),
+said as such; a member recorded without a signing key, said as such; signed by
+another key or not verifying, refused and not imported, also by the session. The
+`to` list makes a share passed on visible; it does not stop a member from
+passing one on. An inbox package expires after 30 days; a relay server gives a
+mailbox's items only to a client that answers a challenge encrypted to the
+member key. The challenge's text names the relay as the client reached it
+(`tsm-relay-proof-v1 <relay> <recipient> <token>`). The client sends the token
+back only to that relay, so a relay that passes on another relay's challenge
+gets nothing it could use there. A token opens the mailbox for one request
+within 5 minutes. The relay counts challenges per asking address, so a stranger
+who knows a member's key cannot use up the member's. One sender (an instance
+token, in open mode an address) leaves at most 50 items or 10 MB in a mailbox,
+so it cannot fill it for the others. An imported share sets none of the
+product's own fields: a `tsm.*` or overlay field a sender put in (other than the
+entry's type and `tsm.key`, which shares carry) is kept as `(imported) <name>`,
+as every importer keeps it. A passphrase share's scrypt work factor is at most
+20 (1 GiB) on reading. (`core/share.dart`, `core/server_relay.dart`,
 `tom_secrets_relay/lib/src/mailbox.dart`.)
 
 **Rotation with a migration period.** A rotation of a vault's keys, a
@@ -2870,37 +2870,14 @@ are held in memory.
 
 ## A tsm server and realms
 
-protocol.md 4.8 and 6.15 to 6.32 describe it. The tsm server's store and
-administration are built (`tom_secrets_relay` 0.5.0: clients, realms,
-the signed challenge and sessions, the device lists, signed writes, owner
-requests), and so are invitations (`tom_secrets_relay` 0.6.0, the device's
-side in `tom_secrets_core` 0.2.86 and `tsm invite`) and the reach modes R3
-(the outbound tunnel) and R5 (offline admission; `tom_secrets_relay` 0.7.0,
-`tom_secrets_core` 0.2.87, `tsm` 0.2.64), and so are further vaults kept on
-a tsm server and moved between backends (`tom_secrets_core` 0.2.88,
-`tom_secrets_service` 0.71.0, `tsm` 0.2.66: the server's identity key is
-pinned in the primary's vault entry once the user compared its words, a
-changed key stops every request before anything is sent, and the realm key
-the primary keeps is listed in the vault's device list by the creating
-device as the client's admin), and so are GitHub realms on a server with
-adoption, parallel access, server-only mode and migration between storage
-kinds (`tom_secrets_relay` 0.10.0, `tom_secrets_core` 0.2.89,
-`tom_secrets_service` 0.72.0, `tsm` 0.2.67), and so is split-view
-protection with signed heads, the head log with its proofs and the gossip
-between devices (`tom_secrets_relay` 0.11.0, `tom_secrets_core` 0.2.90,
-`tom_secrets_service` 0.73.0), and so is R4, a third-party tunnel in front
-of the server, end to end through `/v1/e2e` (`tom_secrets_relay` 0.18.0,
-`tom_secrets_core` 0.5.1, `tom_secrets_service` 0.77.1, `tsm` 0.2.69),
-and so are the realm's audit and the devices' subscriptions
-(`tom_secrets_relay` 0.21.0, `tom_secrets_age` 0.5.0, `tom_secrets_core`
-0.5.4, `tom_secrets_service` 0.79.0, `tom_secrets_client` 0.3.2, `tsm`
-0.2.70),
-and so are several realms on one device (`tom_secrets_service` 0.103.0)
-with realm uids in the signed bytes and the approval link
-(`tom_secrets_service` 0.104.0, below); the realm management requests and
-the rest of the deployment and workload parts are built as each section
-says. It says
-what the design protects against, so the code is held to it.
+protocol.md 4.8 and 6.15 to 6.33 describe them. A tsm server keeps the
+vaults of its clients' realms (its store, its owner's administration,
+invitations, the reach modes R1 to R5, `local`, `object`, `github` and
+`path` storage, GitHub realms adopted with parallel access, the head log,
+the realm's audit and the devices' subscriptions, mirrors and backups),
+and a device holds several primaries as realms, each bound by its realm
+uid. This part says what each protects against and what it does not, so
+the code is held to it.
 
 ### Realms on one device
 
@@ -2918,22 +2895,21 @@ key, nothing else.
   realm's approvers: copied into another realm's primary it is signed by
   keys that realm never recorded and does not count. Two realms holding
   the same store and key names answer each its own.
-- **The realm uid binds what is signed.** A realm made from now on carries
-  a uid in its primary (`tsm.realm`); each device records it once in its
-  trust material (from the primary, or from the pairing or enrollment that
-  set it up, so a server that never opens the primary has it too). Every
-  realm-bound object (grants, revocations, approval records, key changes,
-  device changes, waiting requests, key files, profiles, audit heads,
-  group key files, enrollment policies) is signed over its realm's uid,
-  and the approval link's handshake hashes it: an object or a link of one
-  realm fails in another even under the same key, and an object of a
-  legacy realm fails in a realm with a uid. A legacy realm keeps its bytes
-  unchanged and never gets a uid, so nothing signed before changes. Shares,
-  enrollment requests, group member statements, release statements and the
-  store's objects carry no uid: they are checked against keys outside the
-  realm (a person's member key, a machine not in the realm yet, the
-  approvers a function pins, a release key the realm-bound group key file
-  lists, a tsm server that never learns the uid).
+- **The realm uid binds what is signed.** A primary made by a First run,
+  `realm.create` or an invitation carries a uid in its meta (`tsm.realm`), which
+  a merge never changes or drops; each device records it once in its trust
+  material (from the primary, or from the pairing or enrollment that set it up,
+  so a server that never opens the primary has it too). Every realm-bound object
+  (grants, revocations, approval records, key changes, device changes, waiting
+  requests, key files, profiles, audit heads, group key files, enrollment
+  policies) is signed over its realm's uid, and the approval link's handshake
+  hashes it: an object or a link of one realm fails in another even under the
+  same key. A primary without a uid is signed without one, and an object signed
+  so fails in a realm with a uid. Shares, enrollment requests, group member
+  statements, release statements and the store's objects carry no uid: they are
+  checked against keys outside the realm (a person's member key, a machine not
+  in the realm yet, the approvers a function pins, a release key the realm-bound
+  group key file lists, a tsm server that never learns the uid).
 - **Unlocked one by one, locked together.** Each realm has its own master
   password, its own unlock and its own quick unlock; a realm left locked
   is not served while another is. The default realm's lock timer and every
@@ -2966,9 +2942,9 @@ anything is sent. A token answered in the clear to a slot key's request is
 refused, as it shows the server did not check who asked. Taking the host
 out of a vault's list ends its session at its next request: its approvers do
 so when the vault leaves its key file, when it is revoked or found
-compromised, and for a group member when it is removed. A key file written
-before still holds the realm keys of its `tsm:` vaults until an approver
-writes it again; the server's status names them (`realm_key`).
+compromised, and for a group member when it is removed. A key file
+that still holds the realm keys of its `tsm:` vaults keeps them until an
+approver writes it again; the server's status names them (`realm_key`).
 
 What it does not give: the host still holds every value of those vaults
 once read, as any server does (root on the host reads them, protocol.md
@@ -3122,8 +3098,8 @@ between them:
 - **Separate keys.** In each realm the device makes its own approver,
   slot and link keys. An approver of one realm is nobody in another: its
   grants, revocations and device changes do not verify there.
-- **Separate signatures.** A realm made from now on has a uid, written
-  into the signed bytes of every grant, revocation, approval record,
+- **Separate signatures.** A realm with a uid writes it into the signed
+  bytes of every grant, revocation, approval record,
   key file and statement of that realm. An object copied from one realm
   into another's primary does not verify, even when one device signed
   both.
@@ -3193,6 +3169,20 @@ which device fetched and wrote what, the device lists' public keys.
   and a request for another client's realm is the same `not_found` as for
   none. Separate storage per realm means a mistake in one path cannot
   reach another client's files.
+
+**Client admins and device lists.** A client's admins are devices,
+listed with their approver keys in the client's admin list
+(`tsm-store-admins-v1`); the first is admitted by an invitation, and only a
+current admin changes the list, which never becomes empty. They sign each
+vault's device list (`tsm-store-devices-v1`): the devices that may read
+or write it, each by its keys. A device opens a session by signing the
+server's single-use challenge (60 seconds) with a key a list names; a
+server-mode host listed by its slot key alone gets a read-only session
+whose token is sealed to that key (above). The server enforces the lists
+on every request, and a device verifies them at every head it takes:
+signed by an admin of the admin list, never older than the list it saw
+last, naming the writer of the head. Revoking a device is a new list
+without it: its sessions and subscriptions end at once.
 
 **A shared vault on a tsm server** is shared within one client: its
 members are devices of that client. The vault has a key of its own on the

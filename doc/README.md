@@ -17,7 +17,8 @@ explain each part in detail; these documents tie them together.
 | [Security model](security.md) | The encryption layers, every key with its lifecycle, unlocking, trust between programs, machines and people, post-quantum protection, rotation, memory hygiene, the threat model, and how it is verified |
 | [Serverless](serverless.md) | How serverless functions get their secrets: a KMS-sealed bundle opened at cold start, a sync into the cloud's secret store, derived credentials; their trade-offs, the rotation rule, Lambda, Cloud Run and Azure Functions |
 | [Kubernetes](kubernetes.md) | How pods get their secrets: the node service on every node, its chart values, RBAC, a pod's spec and its limits; the other three ways and what they give up |
-| [Scenario catalogue](scenarios/README.md) | Every way to deploy it as data (setups, reach, storage, backups, owner keys, enrollment, delivery, updates), the setup assistant's questions, steps and templates; specified scenarios marked; a test holds it complete |
+| [Choosing a setup](scenarios/index.md) | How to choose among every way to run it, a decision diagram and all scenarios compared; one document per family (personal and fleet, your own tsm server, isolated servers, server groups, Kubernetes, serverless) with every step, check, configuration file and what a compromise exposes, and operations (updates, monitoring, rotation, a compromised member, disaster recovery) |
+| [Scenario catalogue](scenarios/README.md) | Every way to deploy it as data (setups, reach, storage, backups, owner keys, enrollment, delivery, updates), the setup assistant's questions, steps and templates, the source of the scenario documents; a test holds it complete |
 | [Architecture](architecture.md) | The repositories, the packages and their dependencies, the layers, the main types inside each component, the runtime views, and where a change plugs in |
 | [Diagram style](diagram_style.md) | How the diagrams look, and why |
 
@@ -28,7 +29,7 @@ Each part's own documentation:
 | The core library | [`tom_secrets_core` README](../tom_secrets_core/README.md) |
 | The secrets service | [`tom_secrets_service` README](../tom_secrets_service/README.md) |
 | Running and operating the service | [operator's guide](../tom_secrets_service/doc/user_guide.md) |
-| Hosting a relay server | [relay operator's guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_relay/doc/user_guide.md) |
+| Running a tsm server or a relay | [tsm server operator's guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_relay/doc/user_guide.md) and its [deployment guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_relay/doc/deployment.md) |
 | The protocol between the service and its clients | [protocol document](https://github.com/al-the-bear/tom_secrets_clients/blob/main/protocol/protocol.md) |
 | The command line `tsm` | [`tsm` user guide](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md) |
 | The desktop app | [app user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_app/doc/user_guide.md) |

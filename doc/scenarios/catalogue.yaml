@@ -571,7 +571,7 @@ scenarios:
 
   - id: family-server
     name: A server for families and small teams
-    status: specified
+    status: built
     summary: >-
       You run one tsm server for several households or a small team, each
       a client with its own realms.
@@ -726,7 +726,7 @@ scenarios:
 
   - id: company-cloud
     name: A company that wants control
-    status: specified
+    status: built
     summary: >-
       The company runs the server in its own cloud account; nothing leaves
       it.
@@ -1024,7 +1024,7 @@ scenarios:
 
   - id: closed-network
     name: A closed network
-    status: specified
+    status: built
     summary: >-
       The server runs on the client's premises and is not reachable from
       outside; phones reach it through a relay the client also runs.
@@ -1141,7 +1141,7 @@ scenarios:
 
   - id: managed-at-client
     name: A managed service at a client
-    status: specified
+    status: built
     summary: >-
       Your server runs in the client's network and keeps an outbound tunnel
       to your relay; you and the client share the owner key.
@@ -1551,7 +1551,7 @@ scenarios:
 
   - id: server-group
     name: A group of servers from images
-    status: specified
+    status: built
     summary: >-
       Every instance of one application server joins a group by its cloud
       identity and shares the group's key file.
@@ -2716,7 +2716,7 @@ scenarios:
 
   - id: serverless-derived
     name: Serverless with derived credentials only
-    status: specified
+    status: built
     summary: Functions use their role and short-lived credentials; no stored secret reaches them.
     answers: {purpose: machines, workload: serverless, serverless: derived}
     setup: none

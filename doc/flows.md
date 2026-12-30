@@ -108,9 +108,9 @@ given), `notAVault`. A machine can also be set up by pairing (below).
 This diagram shows `tsm install`, the service installed on its own for one
 user.
 
-![Installing the service](images/diagrams/flows/62-install.svg)
+![Installing the service](images/diagrams/flows/4-install.svg)
 
-<!-- diagram 62-install
+<!-- diagram 4-install
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -146,9 +146,9 @@ drops the group before it reads anything the caller controls.
 
 This diagram shows the app starting the service and attaching to it.
 
-![Starting and attaching](images/diagrams/flows/4-start-attach.svg)
+![Starting and attaching](images/diagrams/flows/5-start-attach.svg)
 
-<!-- diagram 4-start-attach
+<!-- diagram 5-start-attach
 ```mermaid
 sequenceDiagram
   participant A as App or tsm
@@ -192,9 +192,9 @@ service refuses a claim not sealed to the one-time key (`malformed`
 This diagram shows `tsm unlock` claiming a service whose admin key it does
 not hold, as on a server reached over SSH.
 
-![Claiming the service](images/diagrams/flows/58-claim.svg)
+![Claiming the service](images/diagrams/flows/6-claim.svg)
 
-<!-- diagram 58-claim
+<!-- diagram 6-claim
 ```mermaid
 sequenceDiagram
   participant T as tsm
@@ -235,9 +235,9 @@ Fails with: `denied` `bad_password` and `bad_seal` (counted, delayed as
 
 This diagram shows an unlock with the master password.
 
-![Unlocking with the password](images/diagrams/flows/5-unlock-password.svg)
+![Unlocking with the password](images/diagrams/flows/7-unlock-password.svg)
 
-<!-- diagram 5-unlock-password
+<!-- diagram 7-unlock-password
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -260,9 +260,9 @@ Fails with: `denied` `bad_password` (counted as a failed authentication),
 
 This diagram shows the OS unlock.
 
-![Unlocking with the OS unlock](images/diagrams/flows/6-unlock-os.svg)
+![Unlocking with the OS unlock](images/diagrams/flows/8-unlock-os.svg)
 
-<!-- diagram 6-unlock-os
+<!-- diagram 8-unlock-os
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -288,9 +288,9 @@ service.
 This diagram shows the quick unlock: set up at an unlock with the master
 password, used after an idle or screen lock.
 
-![The quick unlock](images/diagrams/flows/59-unlock-quick.svg)
+![The quick unlock](images/diagrams/flows/9-unlock-quick.svg)
 
-<!-- diagram 59-unlock-quick
+<!-- diagram 9-unlock-quick
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -327,9 +327,9 @@ reached, the offline cache off).
 
 This diagram shows what locks the service and what locking does.
 
-![Locking](images/diagrams/flows/7-lock.svg)
+![Locking](images/diagrams/flows/10-lock.svg)
 
-<!-- diagram 7-lock
+<!-- diagram 10-lock
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -364,9 +364,9 @@ the approval timeout (3 minutes by default). With no subscribed admin, or
 
 This diagram shows a request a grant answers.
 
-![A request a grant answers](images/diagrams/flows/8-get-granted.svg)
+![A request a grant answers](images/diagrams/flows/11-get-granted.svg)
 
-<!-- diagram 8-get-granted
+<!-- diagram 11-get-granted
 ```mermaid
 sequenceDiagram
   participant C as Client
@@ -390,9 +390,9 @@ not speak), `denied` (`bad_token` on Windows, `other_user`,
 
 This diagram shows a request no grant answers, approved in the app.
 
-![A request the app approves](images/diagrams/flows/9-get-approver.svg)
+![A request the app approves](images/diagrams/flows/12-get-approver.svg)
 
-<!-- diagram 9-get-approver
+<!-- diagram 12-get-approver
 ```mermaid
 sequenceDiagram
   participant C as Client
@@ -420,9 +420,9 @@ meanwhile, `rate_limited` `too_many_prompts`.
 This diagram shows a request answered by an approval code, when no
 approver is within reach.
 
-![A request answered by an approval code](images/diagrams/flows/10-get-code.svg)
+![A request answered by an approval code](images/diagrams/flows/13-get-code.svg)
 
-<!-- diagram 10-get-code
+<!-- diagram 13-get-code
 ```mermaid
 sequenceDiagram
   participant C as Client
@@ -451,9 +451,9 @@ times out (5 minutes by default). A code never issues a client token.
 This diagram shows a request on a server approved on the user's desktop
 over the approval link.
 
-![A server's prompt approved on the desktop](images/diagrams/flows/11-get-headless.svg)
+![A server's prompt approved on the desktop](images/diagrams/flows/14-get-headless.svg)
 
-<!-- diagram 11-get-headless
+<!-- diagram 14-get-headless
 ```mermaid
 sequenceDiagram
   participant C as Client (server)
@@ -484,9 +484,9 @@ Fails with: `unavailable` (the host cannot be reached), `approval_closed`
 This diagram shows a request on a server that no approver reaches,
 published beside the primary vault and answered on a trusted device.
 
-![A server's request answered through the vault](images/diagrams/flows/58-get-watch.svg)
+![A server's request answered through the vault](images/diagrams/flows/15-get-watch.svg)
 
-<!-- diagram 58-get-watch
+<!-- diagram 15-get-watch
 ```mermaid
 sequenceDiagram
   participant C as Client (server)
@@ -518,6 +518,50 @@ against the approver key it recorded at pairing. Fails with: `not_found`
 sign), `denied` `no_slot` (written before this device was its approver),
 `denied` `no_approver` on the server when its code expires first.
 
+### A device in two realms
+
+A device that holds a further realm (here `work`, beside its default
+realm) answers every client for both (protocol.md 4.8, 6.15). Each realm
+runs as an engine of its own inside the service, with its own primary,
+grants, approvals, audit and security profile; the client socket is the
+service's one.
+
+![A request across two realms](images/diagrams/flows/16-get-realms.svg)
+
+<!-- diagram 16-get-realms
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant S as Service (default realm)
+  participant W as Engine of the realm work
+  participant A as App
+  C-&gt;&gt;S: hello (features: realms)
+  S--&gt;&gt;C: welcome (features: realms)
+  C-&gt;&gt;S: getMany (team/Db/Main, work:ci/Deploy/Token)
+  Note over S: split by the realm each reference names
+  S-&gt;&gt;W: get (ci/Deploy/Token), on this client's session
+  Note over W: its own grants decide, its own approvers answer
+  W-&gt;&gt;A: event approval_needed (realm work)
+  A-&gt;&gt;W: approve (in the realm work)
+  W--&gt;&gt;S: value (entry.realm work)
+  Note over S: team/Db/Main decided in the default realm
+  S--&gt;&gt;C: values, merged
+```
+-->
+
+An unqualified reference means the device's default realm; a `<realm>:`
+prefix or a `[realm:<name>]` binding names another, and `tsm --realm
+NAME` (or `TSM_REALM`) reads every reference of one call there. A client
+library refuses a reference naming a realm as `unsupported` before it
+reaches a service that does not offer the feature `realms`, so it is
+never read in that service's default realm. Each realm is unlocked on its
+own (its master password, PIN or OS unlock); a lock locks every realm,
+and a request for a locked realm makes the apps ask with `unlock_needed`
+naming it. A grant signed in one realm is refused in another: its signed
+bytes carry the realm's uid. Fails with: `not_found` reason `realm` (no
+realm of that name), `bad_realm`, `duplicate_realm`, and each realm's own
+refusals.
+
 ## Pairing a new device
 
 Every route runs the same exchange; only the way the two devices reach
@@ -525,9 +569,9 @@ each other differs.
 
 This diagram shows the exchange every route runs.
 
-![The pairing exchange](images/diagrams/flows/12-pair-exchange.svg)
+![The pairing exchange](images/diagrams/flows/17-pair-exchange.svg)
 
-<!-- diagram 12-pair-exchange
+<!-- diagram 17-pair-exchange
 ```mermaid
 sequenceDiagram
   participant N as New device (A)
@@ -557,9 +601,9 @@ or a step timed out), `refused` (the new device cannot use the bundle).
 
 This diagram shows pairing on the LAN, where the code finds the window.
 
-![Pairing on the LAN](images/diagrams/flows/13-pair-lan.svg)
+![Pairing on the LAN](images/diagrams/flows/18-pair-lan.svg)
 
-<!-- diagram 13-pair-lan
+<!-- diagram 18-pair-lan
 ```mermaid
 sequenceDiagram
   participant N as New desktop (First run)
@@ -583,9 +627,9 @@ code's. None, or more than one: the user types the address instead.
 
 This diagram shows pairing over a VPN, which mDNS does not cross.
 
-![Pairing over a VPN](images/diagrams/flows/14-pair-vpn.svg)
+![Pairing over a VPN](images/diagrams/flows/19-pair-vpn.svg)
 
-<!-- diagram 14-pair-vpn
+<!-- diagram 19-pair-vpn
 ```mermaid
 sequenceDiagram
   participant N as New device
@@ -602,9 +646,9 @@ when the address does not answer; a relay named too is tried next.
 
 This diagram shows a phone set up from the desktop's QR code.
 
-![Pairing a phone by QR code](images/diagrams/flows/15-pair-qr.svg)
+![Pairing a phone by QR code](images/diagrams/flows/20-pair-qr.svg)
 
-<!-- diagram 15-pair-qr
+<!-- diagram 20-pair-qr
 ```mermaid
 sequenceDiagram
   participant P as Phone
@@ -625,9 +669,9 @@ address does not answer and a relay is named, the phone uses the relay.
 This diagram shows a server set up with `tsm pair`, which links no core:
 the service's executable does the pairing.
 
-![Pairing a server with tsm pair](images/diagrams/flows/16-pair-tsm.svg)
+![Pairing a server with tsm pair](images/diagrams/flows/21-pair-tsm.svg)
 
-<!-- diagram 16-pair-tsm
+<!-- diagram 21-pair-tsm
 ```mermaid
 sequenceDiagram
   participant T as tsm pair
@@ -741,8 +785,8 @@ taken out of `bootstrap.yaml`.
 
 ### Moving a server into server mode
 
-A server paired before server mode unlocks the primary. It is moved by an
-approver and then by itself.
+A server paired without server mode unlocks the primary. It is moved by
+an approver and then by itself.
 
 1. On a desktop that approves for it, the Pairing screen's "Make it a
    server…" (or `tsm server make <host> --vault NAME ...`, with the master
@@ -774,9 +818,9 @@ approver and then by itself.
 
 This diagram shows pairing through a repository both devices can reach.
 
-![Pairing through a GitHub repository](images/diagrams/flows/17-pair-github.svg)
+![Pairing through a GitHub repository](images/diagrams/flows/22-pair-github.svg)
 
-<!-- diagram 17-pair-github
+<!-- diagram 22-pair-github
 ```mermaid
 sequenceDiagram
   participant G as Giving app
@@ -801,9 +845,9 @@ polling or writing failures.
 
 This diagram shows pairing through the product's relay server.
 
-![Pairing through a relay server](images/diagrams/flows/18-pair-relay.svg)
+![Pairing through a relay server](images/diagrams/flows/23-pair-relay.svg)
 
-<!-- diagram 18-pair-relay
+<!-- diagram 23-pair-relay
 ```mermaid
 sequenceDiagram
   participant G as Giving app
@@ -827,9 +871,9 @@ no answer within 30 seconds. A quiet channel gets the relay's `ping` every
 
 This diagram shows pairing through a magic-wormhole mailbox server.
 
-![Pairing through magic-wormhole](images/diagrams/flows/19-pair-wormhole.svg)
+![Pairing through magic-wormhole](images/diagrams/flows/24-pair-wormhole.svg)
 
-<!-- diagram 19-pair-wormhole
+<!-- diagram 24-pair-wormhole
 ```mermaid
 sequenceDiagram
   participant G as Giving app
@@ -863,9 +907,9 @@ device's record.
 
 This diagram shows what the giving side records.
 
-![What the giver records](images/diagrams/flows/20-pair-record.svg)
+![What the giver records](images/diagrams/flows/25-pair-record.svg)
 
-<!-- diagram 20-pair-record
+<!-- diagram 25-pair-record
 ```mermaid
 sequenceDiagram
   participant G as Giving app
@@ -890,9 +934,9 @@ the link with the code the owner sent by another channel (protocol.md
 6.19). `tsm invite` runs the device's side in the service executable's
 invitation mode, which links the post-quantum code tsm does not.
 
-![An invitation redeemed](images/diagrams/flows/63-invite.svg)
+![An invitation redeemed](images/diagrams/flows/26-invite.svg)
 
-<!-- diagram 63-invite
+<!-- diagram 26-invite
 ```mermaid
 sequenceDiagram
   participant O as Owner (tom_secrets_relay invitations)
@@ -933,8 +977,10 @@ saying whether the link or the code was wrong, and counts one of five
 tries; the fifth burns the invitation. A burnt, used, revoked or expired
 invitation is answered with its reason after the device's `hello`. A
 refused enrolment (`policy`, `storage`, `token`, `exists`) keeps the
-invitation open. A device that has a primary already is refused by `tsm
-invite` (exit 5): the app adds an invited realm beside it.
+invitation open. On a device that has a primary already, `tsm invite
+--name <realm>` has the running service redeem the invitation into a
+further realm of that local name (`invite.redeem`), as the app's "Add a
+realm" does.
 
 ### A device through the server's tunnel
 
@@ -942,9 +988,9 @@ A server with no inbound access keeps an outbound tunnel to a relay
 (protocol.md 6.22, R3). The device's every connection is one stream
 through the relay, end to end encrypted to the server link key.
 
-![A device through the server's tunnel](images/diagrams/flows/64-tunnel.svg)
+![A device through the server's tunnel](images/diagrams/flows/27-tunnel.svg)
 
-<!-- diagram 64-tunnel
+<!-- diagram 27-tunnel
 ```mermaid
 sequenceDiagram
   participant D as Device (tunnel proxy)
@@ -974,9 +1020,9 @@ connects again after 1, 2, 4 … at most 60 seconds when the relay restarts.
 A device that cannot reach the server at all is admitted by two files
 carried by a person (protocol.md 6.23, R5).
 
-![An admission by files](images/diagrams/flows/65-offline-admission.svg)
+![An admission by files](images/diagrams/flows/28-offline-admission.svg)
 
-<!-- diagram 65-offline-admission
+<!-- diagram 28-offline-admission
 ```mermaid
 sequenceDiagram
   participant O as Owner (tom_secrets_relay invitations)
@@ -1011,9 +1057,9 @@ service fetches it at the unlock and refreshes it like a `github:` vault:
 in memory only unless the offline cache is on, the version checked, a save
 merged when another device wrote meanwhile.
 
-![Opening a server vault](images/diagrams/flows/66-tsm-vault.svg)
+![Opening a server vault](images/diagrams/flows/29-tsm-vault.svg)
 
-<!-- diagram 66-tsm-vault
+<!-- diagram 29-tsm-vault
 ```mermaid
 sequenceDiagram
   participant S as Service
@@ -1045,16 +1091,16 @@ confirmed (`vault.dropCopy`).
 
 ### Adopting a direct-access realm
 
-A realm whose vaults are in a GitHub repository today is served by a tsm
+A realm whose vaults are in a GitHub repository is served by a tsm
 server without copying anything (protocol.md 6.20). A client admin's
 device registers the repository; each device switches when it is ready;
 until the realm is server-only, a device that has not switched still
 writes the repository directly, and both paths keep to the version counter
 and the non-fast-forward rule.
 
-![Adopting a direct-access realm](images/diagrams/flows/67-adoption.svg)
+![Adopting a direct-access realm](images/diagrams/flows/30-adoption.svg)
 
-<!-- diagram 67-adoption
+<!-- diagram 30-adoption
 ```mermaid
 sequenceDiagram
   participant A as Service (client admin)
@@ -1095,9 +1141,9 @@ in it, and tells its other devices over the approval link what it saw. A
 server that showed two devices different heads cannot keep both stories
 in one log, and the devices' gossip brings the two together.
 
-![A fetch with proofs](images/diagrams/flows/68-head-log.svg)
+![A fetch with proofs](images/diagrams/flows/31-head-log.svg)
 
-<!-- diagram 68-head-log
+<!-- diagram 31-head-log
 ```mermaid
 sequenceDiagram
   participant S as Service
@@ -1154,15 +1200,164 @@ Every `pingSeconds` the server sends `ping` so a proxy keeps the socket
 open. A lost subscription is opened again after 1, 2, 4 ... 60 seconds;
 meanwhile the normal refresh goes on.
 
+## Server groups and workloads
+
+A server group is the set of machines that run one service, every
+instance of an application server, a node of a cluster or a gateway
+(protocol.md 6.27, 6.28). Its members share one key file,
+`hosts/groups/<group>.tsmx` in the group's control location, sealed to
+each active member's own slot and the approvers'. Each machine makes its
+own keys; no key, key file or token is baked into an image.
+
+### Enrollment into a group
+
+A machine joins a group by one of four ways of enrollment:
+
+| Way | How | The request travels |
+| --- | --- | --- |
+| E1 | pairing over SSH: `tsm pair --server --group <group>`, the app's pairing choice "Joins *group*" | the pairing itself (`pair.record` with the group) |
+| E2 | files: `tsm enroll --request` writes the request, an approver admits it (`tsm groups admit`), `tsm enroll --import` reads the answer | a person carries the files |
+| E3 | a single-use token (`tsm groups token`, 60 minutes by default) and the group's bundle in the deployment: `TSM_ENROLL_TOKEN` (or `TSM_ENROLL_TOKEN_FILE`) and `TSM_ENROLL_BUNDLE_FILE` at the first `tsm start` | the group's tsm server, the approvers' relay mailboxes, or a writable group's control location |
+| E4 | the machine's platform identity under the group's signed enrollment policy: `TSM_ENROLL_PROOF` (`aws-sts`, `aws-iid`, `gcp`, `azure`, `kubernetes`) and the bundle | as E3 |
+
+This diagram shows E3 and E4 through the group's tsm server.
+
+![A machine enrolled into a group](images/diagrams/flows/32-enroll.svg)
+
+<!-- diagram 32-enroll
+```mermaid
+sequenceDiagram
+  participant M as Machine (service, enrollment mode)
+  participant V as Group's tsm server
+  participant A as Approver or enrollment agent
+  Note over M: keys made (identity, approver, slot), the bundle read
+  Note over M: the proof made: the token's HMAC, or the platform's evidence
+  M-&gt;&gt;V: POST /v1/enroll: enroll.request (signed request, proof)
+  Note over V: the pinned identity key proved first, then kept sealed for the client's admins
+  V--&gt;&gt;M: enroll.accepted (id, waiting)
+  A-&gt;&gt;V: store.enrollments (at every sync)
+  Note over A: signatures, group, proof checked: token unused and unexpired, or the policy's rules matched
+  A-&gt;&gt;A: the group key file written with the member's slot
+  A-&gt;&gt;V: store.enroll.answer (approve)
+  M-&gt;&gt;V: POST /v1/enroll/status (at most once a minute)
+  V--&gt;&gt;M: enroll.state (approved, where the key file is)
+  Note over M: reads the key file, takes the pins and versions seen, serves
+```
+-->
+
+The token is passed to the service executable's enrollment mode on stdin,
+never in the service's environment; the request travels by the first way
+the bundle gives that takes it and goes again every hour while the
+machine is no member (a machine still enrolling fetches its key file
+every 5 seconds). An approver takes a request only when its signatures
+verify and it names a group the realm keeps. A token request waits for a
+person unless the policy says `tokens: auto`.
+
+Under E4 the policy decides (`tsm groups policy`, the app's "Enrollment
+policy…"): its rules name per platform at least the account, project,
+tenant or the cluster's issuer and namespace, with `maxMembers`,
+`expires`, `confirm` and `staleAfter`. An enrollment agent, an approver
+key the policy names, admits a request it covers at once unless
+`confirm` is set (audited `enrolled:policy`, told as
+`enrollment_admitted`); otherwise the request waits in the app with what
+the proof showed. The new member records `enrolled:policy` in its own
+audit, which raises a first-use alert on the approvers. A member the
+policy admitted whose audit stops for `staleAfter` (24 hours by default)
+is removed and revoked at the agent's next refresh.
+
+Fails with: `denied` reason `enroll_token` (a used, expired or wrong
+token), `denied` reason `enroll_policy` (a proof that does not verify,
+was presented before, or matches no rule; the group full; the policy
+expired), `unavailable` reason `platform` (the platform cannot be asked),
+and a machine more than one protocol version apart (reason `versions`).
+A refused request is audited and told as `enrollment_refused`.
+
+### A server group's security profile
+
+The members of a group take the group's security profile (protocol.md
+6.12, 6.28), set by an approver.
+
+![A group's security profile set](images/diagrams/flows/33-group-profile.svg)
+
+<!-- diagram 33-group-profile
+```mermaid
+sequenceDiagram
+  participant A as App or tsm (approver)
+  participant S as Service (approver)
+  participant F as Group key file
+  participant M as Member
+  A-&gt;&gt;S: group.profile (group, dev-server, master password)
+  Note over S: statement tsm-profile-v1 for group:[group], signed by this approver
+  S-&gt;&gt;F: written: the statement, the vaults it may not serve taken off
+  S--&gt;&gt;A: ok (profile, version, removed)
+  Note over S: audited security_profile, event security_profile
+  M-&gt;&gt;F: next fetch
+  Note over M: its own statement first, else the group's, checked against the approvers
+  Note over M: serves only the vaults the profile allows
+```
+-->
+
+`tsm groups profile <group> <profile>` and the app's Server groups ›
+"Security profile…" send it; a development profile needs the master
+password typed again, `production` none. A member whose own statement
+verifies keeps its own; one without a statement that verifies runs
+`production`. `group.vaults.set` naming a vault the group's profile may
+not serve is refused (`denied`, reason `profile`); a member whose key file
+names one anyway refuses the whole file and serves nothing.
+
+### A function's gateway session
+
+A function reaches a group member in server mode over HTTPS inside its
+network (L-B, protocol.md 6.30). It trusts the group's approver keys, never
+a member or a certificate authority.
+
+![A function's gateway session](images/diagrams/flows/34-gateway.svg)
+
+<!-- diagram 34-gateway
+```mermaid
+sequenceDiagram
+  participant F as Function (serverless library)
+  participant P as Platform (STS, metadata, issuer)
+  participant G as Gateway (group member)
+  participant S as Its service
+  F-&gt;&gt;P: platform proof bound to the nonce and the group
+  F-&gt;&gt;G: POST /v1/session: gateway.auth (proof, nonce)
+  Note over G: proof verified against TSM_GATEWAY_TRUST, mapped to a subject
+  G--&gt;&gt;F: gateway.session (token, subject, identity, member statement, tls, signature)
+  Note over F: statement under the configured approver keys, signer an active member, signature, TLS certificate hash
+  F-&gt;&gt;G: POST /v1/client: get or getMany (Authorization: Tsm token)
+  G-&gt;&gt;S: the request, on a client session named gateway [subject]
+  Note over S: grants, profile, rate limits and audit of the client endpoint
+  S--&gt;&gt;G: values
+  G--&gt;&gt;F: values
+```
+-->
+
+The session lasts 15 minutes; a warm function answers from its session,
+and the function talks to the gateway over no other certificate than the
+one the session names, so a load balancer must pass TCP through. A call no
+grant covers waits for an approval when the function asks to wait;
+otherwise it is refused at once with `denied` reason `approval_needed`.
+The subject is `aws:<account>:<role>`, `gcp:<project>:<email>`,
+`azure:<tenant>:<objectId>` or `k8s:<cluster>/<namespace>/<sa>`, and a
+grant names it as `gateway <subject>`. Fails with: 400 `malformed`, 401
+`denied` reason `session`, 403 `denied` reason `identity`, 429
+`rate_limited` (10 failed proofs a minute block an address for an hour,
+100 sessions a minute per subject), 503 `unavailable`; the function's
+check refuses a session for its reason (`format`, `group`, `member`,
+`signature`, `tls`, `expired`). The libraries in Dart, Go, Node.js, Python
+and Java retry a refused or dropped connection within their retry window;
+the [serverless guide](serverless.md) has them.
+
 ## The approval link
 
 ### Opened directly
 
 This diagram shows an approver opening the link to a host's address.
 
-![The approval link, opened directly](images/diagrams/flows/21-link-direct.svg)
+![The approval link, opened directly](images/diagrams/flows/35-link-direct.svg)
 
-<!-- diagram 21-link-direct
+<!-- diagram 35-link-direct
 ```mermaid
 sequenceDiagram
   participant D as Approver's service
@@ -1190,9 +1385,9 @@ again after 5 seconds, doubling up to 5 minutes.
 This diagram shows the link through a relay server, when the host's
 address does not answer.
 
-![The approval link through a relay server](images/diagrams/flows/22-link-relay.svg)
+![The approval link through a relay server](images/diagrams/flows/36-link-relay.svg)
 
-<!-- diagram 22-link-relay
+<!-- diagram 36-link-relay
 ```mermaid
 sequenceDiagram
   participant H as Host's service
@@ -1219,9 +1414,9 @@ send is binary.
 
 This diagram shows a device revoked on one device and approved on another.
 
-![A device change](images/diagrams/flows/60-device-change.svg)
+![A device change](images/diagrams/flows/37-device-change.svg)
 
-<!-- diagram 60-device-change
+<!-- diagram 37-device-change
 ```mermaid
 sequenceDiagram
   participant A as App (device 1)
@@ -1266,9 +1461,9 @@ key file gave it, which the app offers to rotate as for any revoked device.
 This diagram shows a paired host's device settings changed from the app
 over the approval link.
 
-![A host's settings over the approval link](images/diagrams/flows/61-link-settings.svg)
+![A host's settings over the approval link](images/diagrams/flows/38-link-settings.svg)
 
-<!-- diagram 61-link-settings
+<!-- diagram 38-link-settings
 ```mermaid
 sequenceDiagram
   participant A as App (approver)
@@ -1302,9 +1497,9 @@ and reason.
 
 This diagram shows the service's refresh of a `github:` vault.
 
-![The refresh](images/diagrams/flows/23-sync-refresh.svg)
+![The refresh](images/diagrams/flows/39-sync-refresh.svg)
 
-<!-- diagram 23-sync-refresh
+<!-- diagram 39-sync-refresh
 ```mermaid
 sequenceDiagram
   participant S as Service
@@ -1333,9 +1528,9 @@ written over the blob it replaces, which GitHub refuses when the file moved
 update that is not forced. This diagram shows a save that meets another
 device's commit.
 
-![A save merged with another device's commit](images/diagrams/flows/24-sync-save.svg)
+![A save merged with another device's commit](images/diagrams/flows/40-sync-save.svg)
 
-<!-- diagram 24-sync-save
+<!-- diagram 40-sync-save
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1363,9 +1558,9 @@ branch kept moving through every attempt), `history_rewritten` (below),
 This diagram shows a vault through an outage, with the vaults in memory
 only (the default).
 
-![An outage](images/diagrams/flows/25-sync-offline.svg)
+![An outage](images/diagrams/flows/41-sync-offline.svg)
 
-<!-- diagram 25-sync-offline
+<!-- diagram 41-sync-offline
 ```mermaid
 sequenceDiagram
   participant S as Service
@@ -1399,9 +1594,9 @@ unwritten save in memory like the default (below).
 
 This diagram shows a conflict from the merge to its settling.
 
-![A conflict](images/diagrams/flows/26-sync-conflict.svg)
+![A conflict](images/diagrams/flows/42-sync-conflict.svg)
 
-<!-- diagram 26-sync-conflict
+<!-- diagram 42-sync-conflict
 ```mermaid
 sequenceDiagram
   participant S as Service
@@ -1423,9 +1618,9 @@ recorded, in the entry's custom data, until it is settled.
 
 This diagram shows a compaction and how other devices follow it.
 
-![History compaction](images/diagrams/flows/27-sync-compaction.svg)
+![History compaction](images/diagrams/flows/43-sync-compaction.svg)
 
-<!-- diagram 27-sync-compaction
+<!-- diagram 43-sync-compaction
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1450,9 +1645,9 @@ landing (three attempts).
 
 This diagram shows a branch rewritten without a compaction.
 
-![The force-push question](images/diagrams/flows/28-sync-force-push.svg)
+![The force-push question](images/diagrams/flows/44-sync-force-push.svg)
 
-<!-- diagram 28-sync-force-push
+<!-- diagram 44-sync-force-push
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1476,9 +1671,9 @@ everything of both sides, since without a base nothing counts as deleted.
 This diagram shows the phone's refresh in the foreground and the
 background.
 
-![The phone's refresh](images/diagrams/flows/29-sync-phone.svg)
+![The phone's refresh](images/diagrams/flows/45-sync-phone.svg)
 
-<!-- diagram 29-sync-phone
+<!-- diagram 45-sync-phone
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -1504,9 +1699,9 @@ the foreground.
 
 This diagram shows two people exchanging member keys.
 
-![Exchanging member keys](images/diagrams/flows/30-share-member-key.svg)
+![Exchanging member keys](images/diagrams/flows/46-share-member-key.svg)
 
-<!-- diagram 30-share-member-key
+<!-- diagram 46-share-member-key
 ```mermaid
 sequenceDiagram
   participant A as Alice's app
@@ -1528,9 +1723,9 @@ Bob's member entry records the signing key he compared.
 This diagram shows a shared vault created by one member and opened by
 another.
 
-![Creating and joining a shared vault](images/diagrams/flows/31-share-vault.svg)
+![Creating and joining a shared vault](images/diagrams/flows/47-share-vault.svg)
 
-<!-- diagram 31-share-vault
+<!-- diagram 47-share-vault
 ```mermaid
 sequenceDiagram
   participant A as Alice's app
@@ -1555,9 +1750,9 @@ that does not exist. Fails with: `target_exists` (a file is there already),
 
 This diagram shows a member added and another removed.
 
-![Adding and removing a member](images/diagrams/flows/32-share-members.svg)
+![Adding and removing a member](images/diagrams/flows/48-share-members.svg)
 
-<!-- diagram 32-share-members
+<!-- diagram 48-share-members
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1580,9 +1775,9 @@ the recipients file again.
 
 This diagram shows an entry shared through a shared vault's inbox folder.
 
-![A share through the inbox folder](images/diagrams/flows/33-share-inbox.svg)
+![A share through the inbox folder](images/diagrams/flows/49-share-inbox.svg)
 
-<!-- diagram 33-share-inbox
+<!-- diagram 49-share-inbox
 ```mermaid
 sequenceDiagram
   participant A as Alice's app
@@ -1607,9 +1802,9 @@ A package older than 30 days is deleted by whichever member syncs next.
 
 This diagram shows an entry shared through a relay server's mailbox.
 
-![A share through a relay mailbox](images/diagrams/flows/34-share-mailbox.svg)
+![A share through a relay mailbox](images/diagrams/flows/50-share-mailbox.svg)
 
-<!-- diagram 34-share-mailbox
+<!-- diagram 50-share-mailbox
 ```mermaid
 sequenceDiagram
   participant A as Alice's app
@@ -1634,9 +1829,9 @@ limits).
 
 This diagram shows the Keys screen rotating a vault's keys at once.
 
-![Rotating a vault's keys](images/diagrams/flows/35-rotate-hand.svg)
+![Rotating a vault's keys](images/diagrams/flows/51-rotate-hand.svg)
 
-<!-- diagram 35-rotate-hand
+<!-- diagram 51-rotate-hand
 ```mermaid
 sequenceDiagram
   participant A as App (Keys)
@@ -1673,9 +1868,9 @@ one that does not serve the vault.
 
 This diagram shows a guided rotation across two devices.
 
-![The guided rotation](images/diagrams/flows/36-rotate-guided.svg)
+![The guided rotation](images/diagrams/flows/52-rotate-guided.svg)
 
-<!-- diagram 36-rotate-guided
+<!-- diagram 52-rotate-guided
 ```mermaid
 sequenceDiagram
   participant A as App (device 1)
@@ -1698,9 +1893,9 @@ is refused while the first runs.
 
 This diagram shows a member key rotated.
 
-![Rotating a member key](images/diagrams/flows/37-rotate-member.svg)
+![Rotating a member key](images/diagrams/flows/53-rotate-member.svg)
 
-<!-- diagram 37-rotate-member
+<!-- diagram 53-rotate-member
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1717,9 +1912,9 @@ sequenceDiagram
 
 This diagram shows a shared vault's keys rotated.
 
-![Rotating a shared vault's keys](images/diagrams/flows/38-rotate-shared.svg)
+![Rotating a shared vault's keys](images/diagrams/flows/54-rotate-shared.svg)
 
-<!-- diagram 38-rotate-shared
+<!-- diagram 54-rotate-shared
 ```mermaid
 sequenceDiagram
   participant A as App
@@ -1737,9 +1932,9 @@ sequenceDiagram
 This diagram shows a device rotating its approver and link key pairs and
 its service's identity key.
 
-![Rotating the device's key pairs](images/diagrams/flows/39-rotate-device.svg)
+![Rotating the device's key pairs](images/diagrams/flows/55-rotate-device.svg)
 
-<!-- diagram 39-rotate-device
+<!-- diagram 55-rotate-device
 ```mermaid
 sequenceDiagram
   participant A as App (Keys)
@@ -1769,9 +1964,9 @@ signed. A system-installed service's identity key is not rotated
 
 This diagram shows the device flow sign-in.
 
-![Signing in with GitHub](images/diagrams/flows/40-github-sign-in.svg)
+![Signing in with GitHub](images/diagrams/flows/56-github-sign-in.svg)
 
-<!-- diagram 40-github-sign-in
+<!-- diagram 56-github-sign-in
 ```mermaid
 sequenceDiagram
   participant A as App or tsm login
@@ -1799,9 +1994,9 @@ returns to the pasted tokens.
 
 This diagram shows a pasted token checked and kept.
 
-![A pasted token](images/diagrams/flows/41-github-token.svg)
+![A pasted token](images/diagrams/flows/57-github-token.svg)
 
-<!-- diagram 41-github-token
+<!-- diagram 57-github-token
 ```mermaid
 sequenceDiagram
   participant A as App (Keys)
@@ -1825,9 +2020,9 @@ with `denied` `token_refused`, `token_no_access` or `token_read_only`.
 
 This diagram shows the page's logins listed at a field.
 
-![The list at a field](images/diagrams/flows/42-browser-list.svg)
+![The list at a field](images/diagrams/flows/58-browser-list.svg)
 
-<!-- diagram 42-browser-list
+<!-- diagram 58-browser-list
 ```mermaid
 sequenceDiagram
   participant P as Content script
@@ -1854,9 +2049,9 @@ travel in this step. Fails with: no host (`unreachable`), `not_running`,
 
 This diagram shows a login filled.
 
-![The fill](images/diagrams/flows/43-browser-fill.svg)
+![The fill](images/diagrams/flows/59-browser-fill.svg)
 
-<!-- diagram 43-browser-fill
+<!-- diagram 59-browser-fill
 ```mermaid
 sequenceDiagram
   participant L as List page
@@ -1881,9 +2076,9 @@ page.
 
 This diagram shows a browser's first lookup approved.
 
-![The browser approval](images/diagrams/flows/44-browser-approval.svg)
+![The browser approval](images/diagrams/flows/60-browser-approval.svg)
 
-<!-- diagram 44-browser-approval
+<!-- diagram 60-browser-approval
 ```mermaid
 sequenceDiagram
   participant H as tsm-browser-host
@@ -1906,9 +2101,9 @@ approver connected, or refused, the list is empty.
 
 This diagram shows a new login offered and saved.
 
-![A proposal saved](images/diagrams/flows/45-browser-proposal.svg)
+![A proposal saved](images/diagrams/flows/61-browser-proposal.svg)
 
-<!-- diagram 45-browser-proposal
+<!-- diagram 61-browser-proposal
 ```mermaid
 sequenceDiagram
   participant P as Content script
@@ -1939,9 +2134,9 @@ login, becomes a new one, or is dropped. Fails with `unavailable`
 
 This diagram shows a request from Safari.
 
-![A request from Safari](images/diagrams/flows/46-browser-safari.svg)
+![A request from Safari](images/diagrams/flows/62-browser-safari.svg)
 
-<!-- diagram 46-browser-safari
+<!-- diagram 62-browser-safari
 ```mermaid
 sequenceDiagram
   participant E as Safari extension
@@ -1962,9 +2157,9 @@ sequenceDiagram
 
 This diagram shows a sign-in with a passkey in the browser.
 
-![Signing in with a passkey in the browser](images/diagrams/flows/47-passkey-get.svg)
+![Signing in with a passkey in the browser](images/diagrams/flows/63-passkey-get.svg)
 
-<!-- diagram 47-passkey-get
+<!-- diagram 63-passkey-get
 ```mermaid
 sequenceDiagram
   participant W as Page script
@@ -1993,9 +2188,9 @@ takes over. Fails with `denied` `rp_id`, `not_matched`, `unavailable`
 
 This diagram shows a passkey created in the browser.
 
-![Creating a passkey in the browser](images/diagrams/flows/48-passkey-create.svg)
+![Creating a passkey in the browser](images/diagrams/flows/64-passkey-create.svg)
 
-<!-- diagram 48-passkey-create
+<!-- diagram 64-passkey-create
 ```mermaid
 sequenceDiagram
   participant B as Background
@@ -2022,9 +2217,9 @@ page gets `InvalidStateError`), `no_approver`, `refused`, `timeout`,
 
 This diagram shows the AutoFill provider signing in and creating a passkey.
 
-![Passkeys through macOS AutoFill](images/diagrams/flows/49-passkey-macos.svg)
+![Passkeys through macOS AutoFill](images/diagrams/flows/65-passkey-macos.svg)
 
-<!-- diagram 49-passkey-macos
+<!-- diagram 65-passkey-macos
 ```mermaid
 sequenceDiagram
   participant M as macOS
@@ -2047,9 +2242,9 @@ works at once, before the app saves it.
 
 This diagram shows a passkey request on Android.
 
-![Passkeys on Android](images/diagrams/flows/50-passkey-android.svg)
+![Passkeys on Android](images/diagrams/flows/66-passkey-android.svg)
 
-<!-- diagram 50-passkey-android
+<!-- diagram 66-passkey-android
 ```mermaid
 sequenceDiagram
   participant M as Credential Manager
@@ -2075,9 +2270,9 @@ before the site gets its answer.
 
 This diagram shows Windows' passkey dialog asking the plugin.
 
-![Passkeys on Windows](images/diagrams/flows/51-passkey-windows.svg)
+![Passkeys on Windows](images/diagrams/flows/67-passkey-windows.svg)
 
-<!-- diagram 51-passkey-windows
+<!-- diagram 67-passkey-windows
 ```mermaid
 sequenceDiagram
   participant W as Windows passkey dialog
@@ -2102,9 +2297,9 @@ service's refusals mapped to cancelled or excluded.
 
 This diagram shows ssh signing with a key from the vaults.
 
-![The ssh-agent](images/diagrams/flows/52-ssh-agent.svg)
+![The ssh-agent](images/diagrams/flows/68-ssh-agent.svg)
 
-<!-- diagram 52-ssh-agent
+<!-- diagram 68-ssh-agent
 ```mermaid
 sequenceDiagram
   participant H as ssh
@@ -2129,9 +2324,9 @@ in the app. Locked, the agent waits for an unlock. Refusals are an agent
 
 This diagram shows git asking `git-credential-tsm` for a login.
 
-![git's credential helper](images/diagrams/flows/53-git-helper.svg)
+![git's credential helper](images/diagrams/flows/69-git-helper.svg)
 
-<!-- diagram 53-git-helper
+<!-- diagram 69-git-helper
 ```mermaid
 sequenceDiagram
   participant G as git
@@ -2155,9 +2350,9 @@ sequenceDiagram
 
 This diagram shows a command run with a key file from the vaults.
 
-![tsm run with a file](images/diagrams/flows/54-tsm-run-file.svg)
+![tsm run with a file](images/diagrams/flows/70-tsm-run-file.svg)
 
-<!-- diagram 54-tsm-run-file
+<!-- diagram 70-tsm-run-file
 ```mermaid
 sequenceDiagram
   participant T as tsm run
@@ -2176,9 +2371,9 @@ sequenceDiagram
 
 This diagram shows the three tools' helpers.
 
-![The AWS, Docker and kubectl helpers](images/diagrams/flows/55-tool-helpers.svg)
+![The AWS, Docker and kubectl helpers](images/diagrams/flows/71-tool-helpers.svg)
 
-<!-- diagram 55-tool-helpers
+<!-- diagram 71-tool-helpers
 ```mermaid
 sequenceDiagram
   participant W as aws, docker, kubectl
@@ -2203,9 +2398,9 @@ sequenceDiagram
 
 This diagram shows an import.
 
-![An import](images/diagrams/flows/56-import.svg)
+![An import](images/diagrams/flows/72-import.svg)
 
-<!-- diagram 56-import
+<!-- diagram 72-import
 ```mermaid
 sequenceDiagram
   participant U as User
@@ -2227,9 +2422,9 @@ entries, never values.
 
 This diagram shows an export.
 
-![An export](images/diagrams/flows/57-export.svg)
+![An export](images/diagrams/flows/73-export.svg)
 
-<!-- diagram 57-export
+<!-- diagram 73-export
 ```mermaid
 sequenceDiagram
   participant U as User

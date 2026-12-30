@@ -113,6 +113,25 @@ TSM_GATEWAY_LISTEN=0.0.0.0:8443 TSM_GATEWAY_TRUST=/etc/tsm/gateway-trust.json \
   Service's endpoints, then its SIGTERM drains it (no new connection, open
   requests finish for up to 10 seconds; protocol.md 6.31).
 
+The gateway's values in the tsm server's chart
+(`tom_secrets_relay/deploy/helm/tom-secrets-server`):
+
+| Value | Meaning | Default |
+| --- | --- | --- |
+| `gateway.enabled` | the gateway's Deployment, its service account, Service and NetworkPolicy | `false` |
+| `gateway.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
+| `gateway.replicas` | its members; more than one needs `tls.existingSecret` | `1` |
+| `gateway.port` | the HTTPS port it listens on | `8443` |
+| `gateway.readiness` | `exec` (`tsm status --ready`, every image) or `https` (`GET /ready`; service images 0.102.0 and later), answering by the same rule | `exec` |
+| `gateway.group` | the server group it joins (shown in the notes) | — |
+| `gateway.bundle.existingSecret` | the Secret holding the group's `bundle.json` | — |
+| `gateway.enrollAudience` | the audience of its pods' enrollment tokens | `tsm` |
+| `gateway.trust.rules`, `.clusters` | the platform identities it takes (`TSM_GATEWAY_TRUST`): rules in the enrollment rules' form, and the cluster name of each issuer | — |
+| `gateway.tls.existingSecret` | a `kubernetes.io/tls` Secret every member serves; unset: each member makes a self-signed certificate | — |
+| `gateway.service.type`, `.port`, `.annotations` | `ClusterIP`, or `LoadBalancer` with TCP passthrough | `ClusterIP`, `8443` |
+| `gateway.allowFrom` | the NetworkPolicy peers allowed to its port (any when empty) | — |
+| `gateway.serviceAccountName`, `.resources` | its service account, which the group's policy names, and its resources | `tsm-gateway`; 50m CPU and 128 MiB requested, 512 MiB limit |
+
 ### The function's side
 
 In Dart, with `tom_secrets_provider`'s `gateway.dart`:
@@ -329,7 +348,9 @@ The function then names the layer and sets:
 A fetch that fails (a refused grant, an unreachable gateway, a key the role
 may not use) fails the function's INIT with the error type
 `Extension.TsmUnavailable`; Lambda then retries at the next invocation.
-The extension's log line names how long it took, never a value.
+The extension's log line names how long it took, never a value. Once
+ready, it answers from the values it holds; a `refresh=1` while the
+gateway restarts is tried again for the retry window, then answered `502`.
 
 ### The cold start
 
@@ -592,9 +613,13 @@ secrets:
 ## Configuration
 
 The entry fields and variables are in the
-[configuration reference](configuration.md) (`tsm.sync.<store>`,
-`TSM_BUNDLE`, the cloud identities' variables); `tsm bundle` and `tsm sync`
-in the tsm guide:
+[configuration reference](configuration.md): the gateway's
+`TSM_GATEWAY_LISTEN`, `TSM_GATEWAY_TRUST`, `TSM_GATEWAY_CERT`,
+`TSM_GATEWAY_KEY` and `TSM_METRICS_LISTEN`; the function's `TSM_GATEWAY`,
+`TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS`, `TSM_GATEWAY_PROOF` and
+`TSM_BUNDLE`; the Lambda extension's `TSM_LAMBDA_REFERENCES`,
+`TSM_LAMBDA_TOKEN` and `TSM_LAMBDA_PORT`; `tsm.sync.<store>` and the cloud
+identities' variables. `tsm bundle` and `tsm sync` are in the tsm guide:
 [tsm_user_guide.md](https://github.com/al-the-bear/tom_secrets_clients/blob/main/clients/dart/tsm/doc/tsm_user_guide.md).
 
 [ops]: ../tom_secrets_service/doc/user_guide.md#health-readiness-and-metrics

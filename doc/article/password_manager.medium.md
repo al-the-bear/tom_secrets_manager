@@ -2,21 +2,21 @@
 
 # Tom Secrets Manager as your password manager
 
-*Your logins, passkeys and one-time codes in KeePass files that you own, kept in a private GitHub repository, filled in the browser, on the phone and in the operating system's own dialogs, with post-quantum protection between your devices. This article follows one person from the first start to the daily use, describes every way to add a device and to answer what asks for a secret, and names the security feature at work in each step.*
+*Your logins, passkeys and one-time codes in KeePass files that you own, kept in a private GitHub repository, in a folder or on a tsm server of your family or company, filled in the browser, on the phone and in the operating system's own dialogs, with post-quantum protection between your devices. This article follows one person from the first start to the daily use, describes every way to add a device, to keep several accounts in one app, to join a server by invitation and to answer what asks for a secret, and names the security feature at work in each step.*
 
 ## Why another password manager
 
-A commercial password manager keeps your vault in its own cloud, in its own format, behind its own account. Tom Secrets Manager keeps it in files you own: KDBX files, the format of KeePass, in a private GitHub repository of yours or in a folder on your disk. Any KeePass app can still open them. GitHub stores the encrypted files and keeps their history; there is no server of the product's own that holds your data.
+A commercial password manager keeps your vault in its own cloud, in its own format, behind its own account. Tom Secrets Manager keeps it in files you own: KDBX files, the format of KeePass, in a private GitHub repository of yours or in a folder on your disk. Any KeePass app can still open them. GitHub stores the encrypted files and keeps their history; there is no server of the product's own that holds your data. A family or a company that wants a server of its own runs a **tsm server**: it keeps the same encrypted files for its members and never holds a key that opens them.
 
 The same files can also hold the API keys and tokens of your programs, which the [article on developer and server secrets](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md) describes. This article is about the person: the logins, passkeys, notes, one-time codes and keys you use every day.
 
 ## The pieces you use
 
-This diagram shows the ways you reach your vaults, and the one service on each computer that holds them.
+This diagram shows the ways you reach your vaults, the one service on each computer that holds them, and where the vaults live.
 
 ![The ways you reach your vaults](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/1-pieces.png)
 
-On a computer, a **secrets service** runs in the background and holds the unlocked vaults in memory. Everything else asks it: the **desktop app**, where you browse and edit; the **browser extension**, which fills web pages; the operating system's own **autofill and passkey dialogs**. On a phone, which runs no background service, the **mobile app** carries the same engine inside itself.
+On a computer, a **secrets service** runs in the background and holds the unlocked vaults in memory. Everything else asks it: the **desktop app**, where you browse and edit; the **browser extension**, which fills web pages; the operating system's own **autofill and passkey dialogs**. On a phone, which runs no background service, the **mobile app** carries the same engine inside itself. The vaults live in a GitHub repository, in a folder on your disk or on a tsm server ([below](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md#where-your-vaults-live)); the pieces on your devices are the same for each.
 
 **Security at this step.**
 
@@ -31,6 +31,38 @@ This diagram shows what the First run wizard sets up.
 ![What the first start sets up](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/2-first-run.png)
 
 The wizard creates your **primary vault**: the one vault you unlock, which lists every other vault with its keys. You choose where it lives (a new or an existing private GitHub repository, or a file) and a **master password**. It can generate a **key file**, which adds to the master password, and a **repository key** for the outer encryption around the file on GitHub; both are recommended. It keeps them in the operating system's keychain, where the service takes them at each unlock, and offers the **emergency sheet**: a printout with every key as a QR code and a blank line for the master password, which you write by hand.
+
+Not sure which setup fits you? Help › **"Set up Tom Secrets Manager…"** opens the **setup assistant**, which the wizard's last page offers too. It asks one question at a time (what you keep secrets for, where the vaults live), recommends a setup with its alternatives, and lists the steps with the device that runs each, opening the app's own screen where the app does the step. It needs no network and keeps nothing secret. The [scenarios](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/index.md) describe the same setups in full.
+
+## Where your vaults live
+
+Each vault lives on one **backend**, and a vault's place is shown on the Keys screen. You choose it when you make the vault ("New vault…" beside the primary), and you can move it later.
+
+| Backend | Who can read what | Without a network |
+| --- | --- | --- |
+| A GitHub repository | GitHub sees encrypted files, their names, sizes and times; each device reaches the repository with its own token | the copy held in memory is served; a change waits in memory until GitHub answers |
+| A file on this computer | nobody but this computer's user; the file stays on its disk | always there; only this computer reaches it |
+| A tsm server | the server sees encrypted files and which device fetched or wrote what, never the content | as for GitHub; a mirror on GitHub keeps the vault readable while the server is down |
+
+**A GitHub repository** is the default: private, yours, with the encrypted files' history, which a workflow cuts at the retention you chose. Each device has a fine-grained token for that repository alone, or signs in with the product's GitHub App, so you revoke one device's access without touching the others.
+
+**A file on this computer** suits a vault that only this computer uses: nothing travels over the network. Your other devices reach the vaults that live in GitHub or on a tsm server.
+
+**A tsm server** is run by someone you trust for it: you, your family's administrator or your company. Its owner admits you by an invitation (below), and the server then keeps your realm either in its own storage or in a GitHub repository it reaches with a token of its own. What it adds:
+
+- **Each device's access.** The server serves a vault only to the devices on its device list, which your own devices sign. Take a device off and the server refuses it at once.
+- **An audit you receive.** Every read, write and refusal is recorded with the device, the vault, the time and the address. Your admin devices receive the records, signed by the server, and check them; Clients › Audit log shows them, and Clients › Alerts what looks unusual.
+- **Changes pushed at once.** Another device's save reaches yours within a second, without waiting for the next refresh.
+- **A mirror on GitHub.** The Keys screen's "Mirror on GitHub…" has every save pushed to a repository as well, newest version only. While the server cannot be reached, the vault is read from the mirror, read-only; "Restore the server from the mirror" puts it back on the same server or on another one.
+
+**Moving a vault.** A further vault's menu in the tree has **"Move to another backend…"**: to a GitHub repository, a file on this computer or a realm on a tsm server, in any direction. The service writes the vault at the new place first, then the primary names it; your other devices follow at their next sync. The vault keeps its keys, and the old copy stays until you choose "Remove the old copy". A shared vault takes its recipients file and its inbox along. The primary itself is not moved this way. A realm whose vaults are in GitHub repositories can also be served by a tsm server without copying anything: "Serve through a tsm server…" in the realm's menu, described in the [app's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_app/doc/user_guide.md#realms).
+
+**Security at this step.**
+
+- On every backend the vault is encrypted on your device; no backend ever holds its keys or your master password.
+- A tsm server's identity key is pinned once you compared its eight words; a server whose key changes gets no request at all.
+- A tsm server **cannot forge or roll back** a write: every write is signed by one of your listed devices and must carry a higher version than the last. Showing two devices different versions is **detected**: the server logs every version in an append-only log whose heads it signs, and your devices check it at every fetch and compare what they saw.
+- The mirror is served only while the server is down, only when it is newer than what your device checked last, and never written back.
 
 **Security at this step.**
 
@@ -155,7 +187,7 @@ Clients › Grants lists every grant, with filters by device, program, secret, d
 
 ## Adding your other devices
 
-Every further device joins by **pairing** with one you have: a desktop with the manager app and the primary vault unlocked gives, the new device receives. On the giving desktop, the Pairing screen's "Pair a device" opens a **window** and shows a code such as `7-guitar-orbit` (a number and two words), its QR code and the desktop's address. The window takes the first device that connects and closes after five minutes.
+Every further device joins by **pairing** with one you have: a desktop with the manager app and the primary vault unlocked gives, the new device receives. On the giving desktop, the Pairing screen's "Pair a device" opens a **window** and shows a code such as `7-guitar-orbit` (a number and two words), its QR code and the desktop's address. The window takes the first device that connects and closes after five minutes. A device can also be paired into a further realm beside the ones it has, as [Several accounts in one app](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md#several-accounts-in-one-app) describes.
 
 This diagram shows the routes a pairing can take.
 
@@ -211,6 +243,86 @@ A phone joins by **pairing** with the desktop app, as above: it scans the QR cod
 - On Android the app's screens cannot be captured; on iOS a cover hides them when the app leaves the foreground. A copied value goes to the local clipboard, marked sensitive, never to other devices.
 - Android Autofill fills a web form only from browsers on an allow-list and only the focused frame; an app is served only when the site's Digital Asset Links name it.
 
+## Several accounts in one app
+
+A **realm** is a primary vault with its own vaults, devices, grants and master password. One device holds several side by side, as several accounts in one password manager: your personal vaults, the family's, the ones of your work. The realm of the primary you set the device up with is its **default realm**.
+
+**Adding a realm.** On the desktop, the person button under the realms in the rail opens **"Add a realm"**; on the phone, the button left of the sync button in the top bar. A realm comes from:
+
+- **a new primary**, or **an existing one** in a GitHub repository or a file (desktop), with its master password;
+- **a pairing** with a device of that realm: there, open Pairing in the realm to give, and type the link of its QR code (or its code and address) here;
+- **an invitation** of a tsm server (next section);
+- **a further realm on a tsm server** where this device is one of its client's admins: "On *server* (*client*)" shows the client's policy first ("1 of 3 realms used") and makes the realm with an empty primary.
+
+**Switching.** Each realm has an avatar in its colour with its first letter, and a lock while it is locked: in the rail on the desktop and on a tablet, behind the top bar's realm button on a phone. Clicking one works in that realm: the vault browser, search, Health, Keys, Clients, Pairing and Settings are that realm's.
+
+**Unlocking.** Each realm unlocks with its own master password, PIN, Touch ID, Face ID, Windows Hello or fingerprint. The Unlock screen names the realm and lists the others to choose instead. "Lock" locks every realm.
+
+**All realms.** With more than one realm, the avatar with the loop shows every unlocked realm at once, each row with its realm's chip: the entries, searched together, and the health findings; on the desktop also the keys due, the alerts, grants and audit, and the devices of every realm, each acted on in its own realm.
+
+**Filling across realms.** The browser extension, Password AutoFill on macOS, Windows' passkey dialog and Android's Autofill and passkey provider offer the logins and passkeys of every unlocked realm, whichever realm you work in. Once more than one realm is unlocked, each names its realm (a chip after the title in the browser, `Mail · work` in Windows' list). Locking one realm takes its logins out at once.
+
+**Leaving.** A realm's menu (hold or right-click its avatar on the desktop, the three dots in the phone's list) has **"Remove from this device…"**, which deletes its keys and data here and leaves its primary where it is, and **"Leave this realm…"**, which also asks the realm's approvers to revoke this device: they confirm it with **"It left: revoke …"** on their Pairing screen. A phone holds no approver key, so after it leaves, revoke it on a desktop of that realm. On the desktop the menu also renames a realm and makes it the default.
+
+**Security at this step.**
+
+- **Nothing crosses realms.** Each realm has its own keys on the device, its own grants and its own approvers. A reference is resolved only in the realm it names, and a grant counts only in the realm that signed it: a program granted a secret of `work` gets nothing of `family`.
+- Every grant, revocation and device change is signed over its realm's own id, so one copied into another realm's primary does not verify, even when one device signed both.
+- A device joins each realm by its own pairing or invitation, and a revocation in one realm takes it out of that realm only.
+- **What is shared** is the device itself: whoever controls it while it is unlocked controls every realm open on it, as for one primary.
+- A system vault of any realm never fills a browser or a form.
+
+## Joining a family's or company's server
+
+The owner of a tsm server keeps it for its **clients**: a person, a family, a team, a company, each with its own realms. You join as a client's first device by an **invitation**.
+
+This diagram shows a client's first device joining by invitation.
+
+![Joining a tsm server by invitation](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/13-invitation.png)
+
+**The owner invites.** On the Servers screen (Settings › This app › "Servers I own…") the owner chooses "New invitation…" for the client, where its first realm lives and how many days it is valid (seven by default). The app hands it over in two steps, never on one screen: first the **link** (`tsm-invite:https://…`), then, after "Next: the code", the **code** (eight digits or four words) with the server's eight **words**. The owner sends the code by another channel than the link: a call, another messenger, in person.
+
+**You join.** Click the link: the app opens "Add a realm" at the invitation with the link filled in, once it is unlocked. Or choose "An invitation of a tsm server" (desktop) or "I have an invitation" (phone) and paste the link, or scan its QR code on the phone. Then:
+
+1. **"Check the server"**: the app reads the server's identity key, checks it against the link and shows its words. Compare them with the words the owner gave you.
+2. Only after **"The words are the same"** does the app ask for the code. You type it; it is never taken from the link or the clipboard.
+3. Choose where the first realm lives: as the invitation says, on the server, or in a GitHub repository with a fine-grained token for that repository alone, which the server checks and keeps. "Make a token on GitHub…" opens GitHub's page for it.
+4. Set the realm's master password. The realm is made, its primary written, and the realm unlocked; its emergency sheet is offered at once.
+
+A wrong code says how many tries are left. An invitation that expired, was used, was revoked or was burnt by five wrong codes says so: ask the owner for a new one. The device that redeemed the invitation is the client's **admin**: it makes further realms on the server within the client's policy and adds your other devices.
+
+**Security at this step.**
+
+- **The words come first.** The server's identity key is checked against the link before anything is sent, and you compare its words before you type the code. A server that is not the one in the link gets nothing, and it cannot sign the handshake under the link's key.
+- **Link and code together.** SPAKE2 over the link's secret and the code, with ML-KEM-768 inside, makes the key: the link alone fails, five wrong codes burn the invitation, and the code alone lacks the link's 128-bit secret. A recording stays unreadable even to a future quantum computer.
+- The server keeps neither the link secret nor the code, serves one invitation once, and limits the tries per address. If someone used a copied link and code first, the owner sees which device it admitted and revokes it.
+- **The owner never handles your keys.** Your device makes them; the server learns only their public halves, and your realm's keys are kept inside the realm's primary, under your master password.
+
+### When the server is only reachable inside the company
+
+The link names how the app reaches the server, and every way keeps the same checks: the identity key against the link, the words, the code.
+
+- **A VPN or office address.** When the owner names another address, fill in "Reach the server at another address": the app connects there and still checks the server's key against the link.
+- **An outbound tunnel through a relay.** A server behind a firewall keeps a connection open to a relay, and the link names the relay (`tsm-invite:tunnel+https://…`). The relay carries encrypted bytes only, end to end between your device and the server.
+- **A third-party tunnel** such as Cloudflare Tunnel or Tailscale Funnel in front of the server (`tsm-invite:e2e+https://…`). The tunnel's provider terminates its own TLS, so the device runs an end-to-end encrypted stream to the server inside it.
+- **No connection at all**, on the desktop: admission by files, which a person carries.
+
+This diagram shows the admission by files.
+
+![Admission by files carried by a person](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/14-offline-admission.png)
+
+The owner writes an **invitation file** and sends the code another way. In "Add a realm" choose the invitation file and **"Write the request file"**: the app shows the server's words to compare and writes a request, which the owner imports on the server. The server answers with an **answer file**; choose **"Import the answer file…"** and type the code again. The realm is made at the device's first connection, by the way the answer names. The request is sealed to the server's key and proven with the link's secret and the code, so a wrong one counts as a wrong code; the answer is signed by the server and sealed to your device. The phone joins online only.
+
+### Your other devices in that realm
+
+Your further devices join the realm by **pairing** with a device that is already in it, never through the server's owner.
+
+This diagram shows a further device paired into a realm on a tsm server.
+
+![Pairing a further device into a server realm](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/15-realm-pairing.png)
+
+On a device of the realm, open Pairing while you work in that realm: it gives that realm only, and its QR code names the realm, the server and the client. On the new device choose "Add a realm" and pair; it becomes a further realm there, beside the ones it has. The giving device, as the client's admin, lists the new device's own keys in the realm's device lists on the server. **"Also a client admin"** (off by default) lets the new device make realms on the server too. A device in realms of two clients is two unrelated keys to the server. The [scenarios for personal use and a fleet](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/personal_and_fleet.md) and [for a tsm server](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/tsm_server.md) go through each setup step by step.
+
 ## Every device in sync
 
 This diagram shows two devices saving at the same time.
@@ -240,7 +352,7 @@ This diagram shows a vault shared with another person.
 
 ![A vault shared with another person](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/password_manager/10-share.png)
 
-Each person has a **member key**, which the Sharing screen makes the first time it opens and shows as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key. A single entry can be shared without a shared vault: as an encrypted **share** for chosen members, or under a passphrase, handed over as text, a QR code, a file, or put into the member's inbox beside a shared vault or on a relay server, where it waits 30 days. The Sharing screen lists what arrived ("1 entry, says it is from Bob") to import or decline.
+Each person has a **member key**, which the Sharing screen makes the first time it opens and shows as text, a file or a QR code. A **shared vault** keeps its keys in a recipients file beside it, encrypted to every member's key. A single entry can be shared without a shared vault: as an encrypted **share** for chosen members, or under a passphrase, handed over as text, a QR code, a file, or put into the member's inbox beside a shared vault or on a relay server, where it waits 30 days. The Sharing screen lists what arrived ("1 entry, says it is from Bob") to import or decline. A shared vault can live on a tsm server too ("On a tsm server" in "New shared vault…"): it is shared among the devices of one client, under a key of its own there that its recipients file carries to the members.
 
 **Security at this step.**
 
@@ -256,6 +368,8 @@ Each person has a **member key**, which the Sharing screen makes the first time 
 - **An alert.** The app watches what your servers' audit shows: a secret served to a program for the first time, many secrets read at once, or repeated refusals. Clients › Alerts offers "Revoke this grant", "This device was compromised…" or "Expected".
 - **A device that cannot unlock.** The emergency sheet holds the key files and repository keys; with the master password they open the vaults anywhere, in any KeePass app once the outer encryption is removed.
 - **A forgotten master password.** Nothing recovers it: it exists only in your head and on the blank line of your sheet, if you wrote it there.
+- **The server cannot be reached.** Your devices serve the copies they hold; a vault with a mirror on GitHub is read from the mirror, read-only, until the server answers again. A server that lost the vault is restored from the mirror, or the vault moves to another server.
+- **A server whose words differ** at an invitation, or whose key changed: type no code and ask the owner. The app sends nothing to a server whose key does not match its pin.
 - **A key that is due.** The Keys screen shows every key with its age and rotates it: a guided rotation adds the new key beside the old one, waits until every device has it, switches and then drops the old one.
 
 ## What it does not protect against
@@ -264,6 +378,7 @@ Each person has a **member key**, which the Sharing screen makes the first time 
 - A keylogger that catches the master password, together with the key file from the keychain.
 - A master password and an emergency sheet both lost.
 - What GitHub sees around the files: names, sizes and commit times.
+- What a tsm server sees: its clients and realms, sizes, times, and which device fetched or wrote what. A server can also withhold or delay a vault; your devices keep serving their copies.
 
 The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md) treats every layer and key in depth.
 
@@ -275,3 +390,4 @@ The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/mai
 - [The mobile app's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_mobile/doc/user_guide.md).
 - [The browser extension's user guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_browser/doc/user_guide.md).
 - [The flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md): every flow step by step.
+- [The scenarios](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/index.md): every setup, as the setup assistant shows it, in particular [personal use and a fleet](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/personal_and_fleet.md) and [a tsm server](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/tsm_server.md).

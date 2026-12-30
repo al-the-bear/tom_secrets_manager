@@ -16,7 +16,9 @@ Kubernetes", "Workload machines compared").
 
 The rest of this guide is K-A, K-B, which the same node service serves
 ("The CSI provider (K-B)"), K-C ("The sidecar per pod (K-C)") and K-D
-("Sync into Kubernetes Secrets (K-D)").
+("Sync into Kubernetes Secrets (K-D)"). The same chart also runs the
+network gateway for serverless functions (`gateway.enabled`), described in
+[Secrets for serverless functions](serverless.md).
 
 ## How the node service works
 
@@ -208,9 +210,10 @@ own user. Every client library and `tsm` do so.
 
 ## Grants by image signature
 
-A grant pinned to an image digest needs a new grant (or a release
-statement) for every new image. A grant naming a Sigstore signer covers
-every image that signer signs:
+A grant pinned to an image digest follows a new image only through a
+release statement for it (an image release, protocol.md 6.31), an approval
+of the next version ahead (`tsm grants prepare`), or a new grant. A grant
+naming a Sigstore signer covers every image that signer signs:
 
 ```text
 tsm allow demo-host "k8s prod/web/web-api signer https://github.com/acme/web-api/.github/workflows/release.yml@refs/heads/main|https://token.actions.githubusercontent.com" team/Api/Token
@@ -437,6 +440,20 @@ Setting it up:
    `.image.tag` set. `helm template` with `sidecar.example.enabled=true`
    renders a complete Deployment built the same way, to copy from.
 
+The values each named template reads:
+
+| Value | Meaning | Default |
+| --- | --- | --- |
+| `sidecar.cluster` | the cluster's name in grants (`k8s <cluster>/…`); required | — |
+| `sidecar.group` | the server group the pods join (shown in the notes) | — |
+| `sidecar.bundle.existingSecret` | the Secret in the application's namespace holding the group's `bundle.json`; required | — |
+| `sidecar.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
+| `sidecar.enrollAudience` | the audience of the pod's enrollment token, which the policy's rule expects | `tsm` |
+| `sidecar.socketDir` | where the application finds the socket (an `emptyDir` both containers mount) | `/run/tsm` |
+| `sidecar.extraVolumeMounts` | more mounts for the sidecar container, e.g. a `file:` vault | — |
+| `sidecar.resources` | the sidecar's requests and limits | 20m CPU and 96 MiB requested, 384 MiB limit |
+| `sidecar.example.enabled`, `.name`, `.replicas`, `.serviceAccountName`, `.app`, `.extraVolumes` | an example Deployment with the sidecar and an application running as user 1000 | `false` |
+
 The chart does not offer a mutating webhook that injects the sidecar: such
 a webhook can change every pod the cluster admits, needs a TLS certificate
 the API server trusts and RBAC of its own, and a failure of it blocks or
@@ -478,8 +495,10 @@ restarted inside the pod keeps the member and its state.
 
 - **Separation per pod, not per program:** a grant limited to a program
   (`exe <path>`) or pinned to an image never names a sidecar's caller.
-- **The policy admits without a person**: whoever can create a pod with the
-  trusted service account in the namespace gets a member.
+- **The policy admits without a person**: a policy whose rules are all
+  Kubernetes ones needs no confirmation unless it is set with `--confirm`,
+  so whoever can create a pod with the trusted service account in the
+  namespace gets a member.
 - **An application running as root** reaches everything the sidecar holds.
 
 ## Sync into Kubernetes Secrets (K-D)
@@ -580,11 +599,22 @@ is removed after the policy's `staleAfter`.
 
 The node service reads these from its environment (the chart sets them;
 [configuration reference](configuration.md#environment-variables)):
-`TSM_KUBERNETES_CLUSTER`, `TSM_NODE_IP` or `TSM_KUBELET_URL`,
-`TSM_KUBELET_TOKEN_PATH`, `TSM_KUBELET_CA`, `TSM_KUBELET_INSECURE_TLS`,
-`TSM_NODE_SOCKET`; for a sidecar `TSM_KUBERNETES_SIDECAR`, `TSM_POD_NAME`,
-`TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT`; for the CSI
-provider `TSM_CSI_SOCKET`,
-`TSM_CSI_AUDIENCE`, `TSM_CSI_ISSUER`, `TSM_CSI_API_URL`,
-`TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`; the sync controller's image
-`TSM_SYNC` (the arguments of `tsm sync` it runs beside the service).
+
+- the node service: `TSM_KUBERNETES_CLUSTER`, `TSM_NODE_IP` or
+  `TSM_KUBELET_URL`, `TSM_KUBELET_TOKEN_PATH`, `TSM_KUBELET_CA`,
+  `TSM_KUBELET_INSECURE_TLS`, `TSM_NODE_SOCKET`;
+- the sidecar: `TSM_KUBERNETES_SIDECAR`, `TSM_POD_NAME`,
+  `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT`;
+- the CSI provider: `TSM_CSI_SOCKET`, `TSM_CSI_AUDIENCE`, `TSM_CSI_ISSUER`,
+  `TSM_CSI_API_URL`, `TSM_CSI_API_TOKEN_PATH`, `TSM_CSI_API_CA`;
+- the enrollment at the first start: `TSM_ENROLL_PROOF` (`kubernetes`),
+  `TSM_ENROLL_TOKEN_PATH` (the projected token),
+  `TSM_ENROLL_BUNDLE_FILE`;
+- the state: `TSM_STATE_DIR`, `TSM_STATE_EPHEMERAL`;
+- grants by image signature: `TSM_SIGSTORE_TRUST_ROOT`,
+  `TSM_SIGSTORE_INSECURE_REGISTRIES`;
+- the operations listener: `TSM_METRICS_LISTEN`;
+- the sync controller's image: `TSM_SYNC` (the arguments of `tsm sync` it
+  runs beside the service).
+
+A pod's client reads `TSM_NODE_SERVICE` and `TSM_RUNTIME_DIR`.

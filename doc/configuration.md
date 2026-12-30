@@ -69,18 +69,18 @@ way.
 | `audit/<yyyy-mm-dd>.log` | the audit log, one encrypted record per line (an entry of the shipped chain, or a record kept local), kept 90 days and, on a device with approvers, until an approver acknowledged every entry in it (protocol.md 7.7) | the service |
 | `audit/chain.state`, `audit/heads.log` | the audit chain's state (its last entry and hash, the acknowledged entry, the last signed head, the repository batches written) and the signed heads, encrypted under the audit-log key | the service |
 | `audit-app/` | the audit log of the manager app's own service while a service of its own runs beside it (protocol.md 6.7): kept apart, never shipped | the app's own service |
-| `sealed-state.json` | **[D]** where a server group member seals its state (`{to, store, endpoint?, member}`, protocol.md 6.31), so it seals it again after each change and a restored instance goes on doing so | the service (`tsm state seal`) |
+| `sealed-state.json` | where a server group member seals its state (`{to, store, endpoint?, member}`, protocol.md 6.31), so it seals it again after each change and a restored instance goes on doing so | the service (`tsm state seal`) |
 | `audit-hosts/<host>/` | on an approver, the audit chain each host it approves for shipped: `entries.log`, `heads.log` and `state`, encrypted under this device's audit-log key (protocol.md 7.7) | the service |
 | `service.log`, `service.log.1` to `.3` | the operational log, rotated at 1 MiB | the service |
 | `service-app.log`, `.1` to `.3` | the operational log of the manager app's own service (protocol.md 6.7) | the app's own service |
 | `agent_keys.json` | the public keys the ssh-agent lists while locked | the service |
-| `enrollment.json` | **[D]** a machine enrolling into a server group (protocol.md 6.27): the bundle's public part (group, key file, approvers, relays, the group's tsm server, whether it is writable) and, for E3, its request and its id on the tsm server (`storeId`), sent again every hour (or asked after on the server) until the group key file opens for it; deleted then | the enrollment mode, the service |
-| `control/hosts/groups/<group>.tsmx` | **[D]** a group key file carried in by hand (`tsm enroll --import`, E2) where the machine cannot read the control location | `tsm` |
-| `state.json` | **[D]** the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
-| `store-heads.json` | **[D]** what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
+| `enrollment.json` | a machine enrolling into a server group (protocol.md 6.27): the bundle's public part (group, key file, approvers, relays, the group's tsm server, whether it is writable) and, for E3, its request and its id on the tsm server (`storeId`), sent again every hour (or asked after on the server) until the group key file opens for it; deleted then | the enrollment mode, the service |
+| `control/hosts/groups/<group>.tsmx` | a group key file carried in by hand (`tsm enroll --import`, E2) where the machine cannot read the control location | `tsm` |
+| `state.json` | the state versions (protocol.md 6.31): each state component's format version (`container`, `trust`, `hostKeys`, `groupKeys`, `audit`, `storeHeads`), the service version that wrote it, and after a migration the versions before and the backups kept (`<file>.v<n>.bak`, beside their files until the next start that unlocks); no secret | the service, at its start (before anything else reads the data directory); `tsm state rollback` |
+| `store-heads.json` | what the device knows of the tsm server realms' head logs (protocol.md 6.21): per realm the tree head it verified, the heads it saw and handed over, the split views found; no secret (vault paths, versions, blobs, signatures), mode 0600 | the service, at every head of a `tsm:` vault it takes and at a split view |
 | `remote-admin.json` | remote admin (protocol.md 6.9): the service's admin link key, the devices paired with it and the `remoteAdmin` address, encrypted under a key derived from the identity key, so it opens before the unlock and only for this service | a standalone service, at its first start and when a device is paired or revoked |
-| `realms/<name>/` | **[D]** a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself; `realm-uid`, its realm uid once an unlock read it; `keychain-names`, the prefix of its keychain items when it is not the one its place gives (written when the default realm moves and before a realm without a uid is renamed; empty for today's names); `server-reach.json`, the address its tsm server is reached at when not at its public URL (an invitation redeemed with an address); no `bootstrap.yaml`, identity key or endpoint of its own; no secret in these files | the service's engine of that realm; `realm.add`, `realm.create`, `realm.rename`, `realm.default`, `invite.*` |
-| `realm-default-backup/<time>/` | **[D]** the realm states copied before the default realm moved (`realm.default`, protocol.md 6.15): `root/` the data directory's, `<name>/` the new default's folder; kept until removed by hand | the service, at `realm.default` |
+| `realms/<name>/` | a further realm's own state (protocol.md 6.15): its device settings container, trust material, audit log, state manifest, store heads and `service.log`, laid out as the data directory itself; `realm-uid`, its realm uid once an unlock read it; `keychain-names`, the prefix of its keychain items when it is not the one its place gives (written when the default realm moves and before a realm without a uid is renamed; empty when its items carry the names of its place); `server-reach.json`, the address its tsm server is reached at when not at its public URL (an invitation redeemed with an address); no `bootstrap.yaml`, identity key or endpoint of its own; no secret in these files | the service's engine of that realm; `realm.add`, `realm.create`, `realm.rename`, `realm.default`, `invite.*` |
+| `realm-default-backup/<time>/` | the realm states copied before the default realm moved (`realm.default`, protocol.md 6.15): `root/` the data directory's, `<name>/` the new default's folder; kept until removed by hand | the service, at `realm.default` |
 | `app-preferences.json` | the desktop app's preferences (below) | the app |
 | `app.port` | the desktop app's one-instance channel while it runs: the localhost port and a token made at this start (mode 0600); a later launch proves the token to the running app, and the running app proves it back, without sending it (security.md, The one-instance channel) | the app |
 
@@ -124,7 +124,7 @@ alerted), `told` the alerts already notified (kept 30 days), `decision`
 read again from the held audit at every start. Deleting it starts
 watching anew, from the records held then.
 
-**[D]** With several realms (protocol.md 6.15) the app watches every
+With several realms (protocol.md 6.15) the app watches every
 unlocked realm on its own: `alerts.json` is the default realm's (the one
 `tsm alerts` reads), a further realm's state is `alerts.<realm>.json`
 beside it, in the same form.
@@ -214,11 +214,11 @@ The secrets, by handle (on Linux and Windows each is an item of its own):
 | `tsm.github-token.<owner>:<repo>`, `tsm.github-token-expiry.<owner>:<repo>` | a pasted GitHub token and its expiry (ISO 8601) | the service (from the First run too) |
 | `tsm.github-app.session` | the GitHub App's access and refresh tokens | the service |
 | `tsm.relay-token.<relay>` | a relay server's instance token (`<relay>` base64url, unpadded) | the service |
-| `tsm.server-realms`, `tsm.server-realm.<owner>/<repo>` | **[D]** the adopted repositories this device reaches through a tsm server (a JSON list), and each one's record: the server, client, realm, the server's identity key and the realm key (protocol.md 6.20); read before the primary is opened, which may be fetched through the server | the service (`serverRealm.useServer`) |
-| `tsm.own-server-realms`, `tsm.own-server-realm.<client>/<realm>` | **[D]** the phone's own records of server realms (a JSON list, then each record: the server, client, realm, the server's identity key and the phone's own store keys), kept by a pairing into a server realm and by a realm made on a server; its primary opens with them, and a client-admin key among them makes further realms there (protocol.md 6.15, 9.8) | the phone (`realm.pair`, `realm.create` with `server`) |
+| `tsm.server-realms`, `tsm.server-realm.<owner>/<repo>` | the adopted repositories this device reaches through a tsm server (a JSON list), and each one's record: the server, client, realm, the server's identity key and the realm key (protocol.md 6.20); read before the primary is opened, which may be fetched through the server | the service (`serverRealm.useServer`) |
+| `tsm.own-server-realms`, `tsm.own-server-realm.<client>/<realm>` | the phone's own records of server realms (a JSON list, then each record: the server, client, realm, the server's identity key and the phone's own store keys), kept by a pairing into a server realm and by a realm made on a server; its primary opens with them, and a client-admin key among them makes further realms there (protocol.md 6.15, 9.8) | the phone (`realm.pair`, `realm.create` with `server`) |
 | `tsm.admin.<serviceStart>`, `tsm.admin.index` | the admin key of each service start, and the list of starts | the app and `tsm`, each its own (on macOS neither reads the other's: the one without a key claims its own, protocol.md 6.2) |
 | `tsm.remote-admin.link-key` | this app device's admin link key for remote services (protocol.md 6.9): its X25519 and ML-KEM-768 seeds, made at its first pairing with one | the desktop app |
-| `tsm.owner-key` | **[D]** this device's owner key of tsm servers (protocol.md 6.26): the key file `tom_secrets_relay owner keygen` writes (public and secret key), made or imported on the Servers screen | the desktop app |
+| `tsm.owner-key` | this device's owner key of tsm servers (protocol.md 6.26): the key file `tom_secrets_relay owner keygen` writes (public and secret key), made or imported on the Servers screen | the desktop app |
 
 The First run makes the service's secrets in the app: it holds them in
 memory, starts the service and hands them over (`keychain.take`) before the
@@ -232,9 +232,9 @@ never reads or writes the items above, so a headless server without a
 keyring logs no `keychain_failed`; on a desktop a keychain that fails is
 logged as `keychain_failed`.
 
-Items an older version made with the `security` command line (each handle
-its own item, trusting `/usr/bin/security`, so any program of the user read
-it without a prompt) are moved once into the new items and deleted: the
+Items in the form the `security` command line writes (each handle its own
+item, trusting `/usr/bin/security`, so any program of the user reads it
+without a prompt) are moved once into the items above and deleted: the
 service's at its start, the admin keys and the link key by the app or `tsm`
 (whichever runs first). Only a program on the user's own data directory
 moves them (not with `TSM_DATA_DIR`), so a test's service never takes the
@@ -330,19 +330,19 @@ uid, once an unlock read it from the primary, in `realm-uid` (no secret).
 Its keychain items are named `tsm.realm.<uid>.<handle>`, by its local
 name (`tsm.realm.<name>.<handle>`) until its uid is known; every item under
 the name moves to the uid's name as soon as the uid is known. The default
-realm keeps today's names. Each realm's items are listed in an index item
-of its own (`tsm.realm-index` under its prefix), so a removed realm's
-items go with it. The device's identity key is the default realm's, one
-per device. Unlock a realm with the admin request `unlock {realm,
-password}`; references name it with a prefix (`work:team/Api/Token`, `tsm
---realm work`).
+realm's items carry the names above, without a realm prefix. Each
+realm's items are listed in an index item of its own (`tsm.realm-index`
+under its prefix), so a removed realm's items go with it. The device's
+identity key is the default realm's, one per device. Unlock a realm with
+the admin request `unlock {realm, password}`; references name it with a
+prefix (`work:team/Api/Token`, `tsm --realm work`).
 
 The service edits `bootstrap.yaml` itself for the realm requests
 (protocol.md 6.15), line by line, every other line and comment kept:
 `realm.add` and `realm.create` add an item to `realms:` (making the list
 at the end when there is none), `realm.remove` takes it out,
 `realm.rename` renames it, and `realm.default` lists every realm under
-`realms:` with the new default marked `default: true` (the former
+`realms:` with the new default marked `default: true` (the
 `primary:` becomes the item of its realm). A list written in flow style
 (`realms: [...]`) is not edited: the request is refused.
 
@@ -356,8 +356,8 @@ further vault by one; `bootstrap.yaml` names the primary by one.
 | --- | --- | --- |
 | `file:<absolute path>` | the local disk | |
 | `github:<owner>/<repository>[@<branch>]/<path>` | a file in a GitHub repository, through the REST API | the repository's token from the keychain, the entry or the GitHub App sign-in |
-| `tsm:https://<server>[:<port>]/<client>/<realm>/<path>` | **[D]** a vault in a realm of a tsm server (protocol.md 6.16) | `<client>` and `<realm>` 3 to 32 characters of `a-z`, `0-9` and `-`; `<path>` a relative path of `A-Za-z0-9._-` segments; `tsm:http://` only on loopback (tests) |
-| `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<path>` | **[D]** the same, reached through the server's outbound tunnel (protocol.md 6.22) | `<server>` the server's identity fingerprint (64 hex digits) |
+| `tsm:https://<server>[:<port>]/<client>/<realm>/<path>` | a vault in a realm of a tsm server (protocol.md 6.16) | `<client>` and `<realm>` 3 to 32 characters of `a-z`, `0-9` and `-`; `<path>` a relative path of `A-Za-z0-9._-` segments; `tsm:http://` only on loopback (tests) |
+| `tsm:tunnel+https://<relay>/<server>/<client>/<realm>/<path>` | the same, reached through the server's outbound tunnel (protocol.md 6.22) | `<server>` the server's identity fingerprint (64 hex digits) |
 | `git:` | recognised, not opened | |
 
 A `tsm:` vault's entry in the primary also keeps the server's identity
@@ -556,8 +556,8 @@ the ceiling alone. A new vault is held to both.
 | `tsm.derive.github.permissions` | `name:level` pairs, comma-separated | the installation's own | the service: the token narrowed to them |
 | `tsm.derive.source` | a reference to a source in the same vault | none | the service: a login whose password is the source's credential (git's GitHub App token) |
 | `tsm.derive.serveSource` | `allowed` | not served | the service: on a development profile, a development vault's source served as stored when a field is named |
-| `tsm.ownerKey` | the owner key's fingerprint | none | **[D]** a personal vault's entry keeps the owner key of tsm servers (its Password the key file); the app's Servers screen, "Keep it in a vault…" and "From a vault" |
-| `tsm.profile` | an environment profile's definition, JSON: `variables` (`name`, `reference`, `delivery` `env` / `file` / `pipe`), `dimensions` (`required`, `values`, `default`), `includes`, `description` | none | **[D]** an `env-profile` entry: `tsm env`, `tsm run --profile`, a client library's `loadProfile` (protocol.md 5.9); its overlays are the profile's per dimension |
+| `tsm.ownerKey` | the owner key's fingerprint | none | a personal vault's entry keeps the owner key of tsm servers (its Password the key file); the app's Servers screen, "Keep it in a vault…" and "From a vault" |
+| `tsm.profile` | an environment profile's definition, JSON: `variables` (`name`, `reference`, `delivery` `env` / `file` / `pipe`), `dimensions` (`required`, `values`, `default`), `includes`, `description` | none | an `env-profile` entry: `tsm env`, `tsm run --profile`, a client library's `loadProfile` (protocol.md 5.9); its overlays are the profile's per dimension |
 | `tsm.maxAgeDays` | days, a positive whole number | the vault's | a system vault's entry: the longest its secret may go unchanged (protocol.md 7.3); the app's entry editor, "Maximum age" |
 
 Tags: `favorite`, and `rotate` (with Expires today), which the app sets on a
@@ -609,11 +609,11 @@ never.
 | `.tom-secrets/removed-vaults` (primary) | as `.tom-secrets/vaults` | the keys of vaults removed with "Forget its keys" off (`vault.remove`), for adding them again (`vault.add`); never served |
 | `.tom-secrets/next-keys` (primary) | the primary's own next keys | a guided rotation of the primary |
 | `.tom-secrets/devices` (primary) | `tsm.platform`, `tsm.paired`, `tsm.paired-by`, `tsm.key-ids`, `tsm.approver-key-id`, `tsm.link-key-since`, `tsm.approver-key-since`, `tsm.revoked`, `tsm.compromised` (when it was declared compromised, protocol.md 6.13), `tsm.github-auth` (`app`, `token`), `tsm.github-token-expires`, `tsm.service-key` (the public identity key of the device's secrets service, base64), `tsm.slot-key` (its slot public key, base64), `tsm.approver-key` (its approver public key, JSON), `tsm.revocation` (the approved device change that revoked it, JSON), `tsm.addresses` (its network addresses, JSON, written by the device itself) and `tsm.addresses-seen`, `tsm.labels` (the user's labels, JSON), `tsm.via-server` (the adopted repositories it reaches through their tsm server, JSON, written by the device itself; protocol.md 6.20), `tsm.link-address` and `tsm.link-address-seen` (where its approval link listens and when it said so, written by the device itself; seen without an address: its link is off; protocol.md 9.8), `tsm.server-mode`, `tsm.held-primary`, `tsm.served-vaults` (a server's served vault identities, JSON), `tsm.security-profile` (the device's security profile statement `tsm-profile-v1`, signed by the approver that set it, JSON; absent: `production`, protocol.md 6.12), `tsm.control` and `tsm.layout` (a server's control location and its layout, protocol.md 6.14; absent: beside the primary, L0), `tsm.server-group` (the server group it is a member of, protocol.md 6.28), `tsm.control-moved-from` (the old key file of a move not finished), `tsm.admin-risk` (a server's acknowledgement of the admin-breach warning `{acknowledged, by, at, level, vaults}`, JSON, protocol.md 6.11), `tsm.identity-protection` (how the device's service protects its identity key: `measured`, `system`, `tpm`, `signature`, `user`, `file`; written by the device itself, a server's by its approvers from its audit) | the device records |
-| `.tom-secrets/realm-device` (a realm's primary on a tsm server) | `Password` (the device's realm keys: its approver key's seeds and its slot secret, JSON), `tsm.realm.server`, `tsm.realm.fingerprint`, `tsm.realm.client`, `tsm.realm.realm`, `tsm.realm.device`, `tsm.realm.keyId` | **[D]** this device's keys for a realm it was admitted to by an invitation (protocol.md 6.19), kept only there |
-| `.tom-secrets/server-realms` (primary) | title the repository (`owner/name`), Password the record (JSON: `repository`, `address`, `client`, `realm`, `serverIdentity`, `realmDevice`, `realmKey`, `serverOnly`, `adopted`) | **[D]** the repositories adopted by a tsm server (protocol.md 6.20): every device reaches their vaults through the server once it uses it, every device once the realm is server-only |
-| `.tom-secrets/server-groups` (primary) | title the group, `tsm.group` the record (JSON: `group`, `control`, `layout`, `readOnly`, `store`, `created`, `createdBy`; while its key file moves `movedFrom`, the old file's locator, and `followed`, the members that reported the new place) | **[D]** the server groups this realm keeps (protocol.md 6.28); their key files are `hosts/groups/<group>.tsmx` in each group's control location |
-| `.tom-secrets/release-keys` (primary) | title the host, `tsm.releaseKeys` the host's release keys (JSON list, each `keyId`, `key`, `scope` {`programs`, `expires`}, `added`, `addedBy`) | **[D]** the release keys of hosts outside a server group that read the primary (protocol.md 6.31): their statements lie in `releases/<host>/` beside the primary |
-| `.tom-secrets/enroll-tokens` (primary) | title the token id, Password the proof key (base64), `tsm.enroll.group`, `tsm.enroll.expires` | **[D]** the enrollment tokens still open (protocol.md 6.27): only the key their proofs are checked with, never the token; removed when a token is used or expired |
+| `.tom-secrets/realm-device` (a realm's primary on a tsm server) | `Password` (the device's realm keys: its approver key's seeds and its slot secret, JSON), `tsm.realm.server`, `tsm.realm.fingerprint`, `tsm.realm.client`, `tsm.realm.realm`, `tsm.realm.device`, `tsm.realm.keyId` | this device's keys for a realm it was admitted to by an invitation (protocol.md 6.19), kept only there |
+| `.tom-secrets/server-realms` (primary) | title the repository (`owner/name`), Password the record (JSON: `repository`, `address`, `client`, `realm`, `serverIdentity`, `realmDevice`, `realmKey`, `serverOnly`, `adopted`) | the repositories adopted by a tsm server (protocol.md 6.20): every device reaches their vaults through the server once it uses it, every device once the realm is server-only |
+| `.tom-secrets/server-groups` (primary) | title the group, `tsm.group` the record (JSON: `group`, `control`, `layout`, `readOnly`, `store`, `created`, `createdBy`; while its key file moves `movedFrom`, the old file's locator, and `followed`, the members that reported the new place) | the server groups this realm keeps (protocol.md 6.28); their key files are `hosts/groups/<group>.tsmx` in each group's control location |
+| `.tom-secrets/release-keys` (primary) | title the host, `tsm.releaseKeys` the host's release keys (JSON list, each `keyId`, `key`, `scope` {`programs`, `expires`}, `added`, `addedBy`) | the release keys of hosts outside a server group that read the primary (protocol.md 6.31): their statements lie in `releases/<host>/` beside the primary |
+| `.tom-secrets/enroll-tokens` (primary) | title the token id, Password the proof key (base64), `tsm.enroll.group`, `tsm.enroll.expires` | the enrollment tokens still open (protocol.md 6.27): only the key their proofs are checked with, never the token; removed when a token is used or expired |
 | `.tom-secrets/control-repositories` (primary) | title the repository (`owner/name`), Password the token, `tsm.expires` | the approvers' GitHub tokens for control repositories that hold no vault (protocol.md 6.14, `token.set` with `control`) |
 | `.tom-secrets/rotations` | `tsm.rotation.kind`, `tsm.rotation.target`, `tsm.rotation.old-key-id`, `tsm.rotation.new-key-id`, `tsm.rotation.started`, `tsm.rotation.switched`, `tsm.rotation.ends`, `tsm.rotation.by`, `tsm.rotation.pending` | the rotation records (kinds `member-key`, `shared-vault`, `vault-keys`, `repository-key`) |
 | `tsm.grants/<host>` (primary) | `tsm.kind`, the signatures, `lastUsed`, `expires`, `unit` (Linux: the systemd unit the program must run in, `<name>.service`; a grant naming one is signed as `tsm-grant-v3`, protocol.md 7.3) | the grants of each host |
@@ -639,7 +639,7 @@ keychain).
 A share is a JSON document of the format `tsm.share`, version 2: its
 `body` (a JSON text: `created`, `from`, `to`, `signingKey`, `entries`) and
 the `signatures` over it (protocol.md 9.4). Version 1 (the members beside
-`format` and `version`, no signature) is still read.
+`format` and `version`, no signature) is read too.
 
 ## The system install (Linux)
 
@@ -841,13 +841,13 @@ confidential VM's slot key").
 | `TSM_RUNTIME_DIR` | the service, every client, the app | the runtime directory; a list of several (`:`, `;` on Windows): the service binds in the first, a client takes the first holding the service | the OS's candidates (above) |
 | `TSM_DATA_DIR` | the app, `tsm` | the data directory | the OS's (above) |
 | `TSM_CONFIG_DIR` | the app, `tsm` | the directory of the pin file | the OS's (above) |
-| `TSM_STATE_DIR` | `tsm` | **[D]** the one folder all state lies below (protocol.md 6.31, the state volume): `TSM_DATA_DIR` defaults to it and `TSM_CONFIG_DIR` to its `config`; either set on its own wins | — (`/var/lib/tsm` in the node image) |
-| `TSM_STATE_FROM` | `tsm start` | **[D]** a store (`file:`, `s3://`, `ssm:`, `k8s-secret:`) whose sealed state an instance with an empty data directory restores first (`--state-from`) | — |
-| `TSM_STATE_KMS_ENDPOINT` | `tsm start` | **[D]** another KMS endpoint for that restore (`--kms-endpoint`) | the provider's |
-| `TSM_STATE_EPHEMERAL` | the node image's entrypoint | **[D]** `1`: a state that goes with the pod is meant (members as cattle, sealed state); `tsm doctor --state --ephemeral` | — (set by the chart for the sidecar, the gateway and the sync controller) |
-| `TSM_STATE_SEAL_TO`, `TSM_STATE_STORE` | the node image's entrypoint | **[D]** seal the state under that KMS key into that store once started (`tsm state seal`), where the group allows it | — |
+| `TSM_STATE_DIR` | `tsm` | the one folder all state lies below (protocol.md 6.31, the state volume): `TSM_DATA_DIR` defaults to it and `TSM_CONFIG_DIR` to its `config`; either set on its own wins | — (`/var/lib/tsm` in the node image) |
+| `TSM_STATE_FROM` | `tsm start` | a store (`file:`, `s3://`, `ssm:`, `k8s-secret:`) whose sealed state an instance with an empty data directory restores first (`--state-from`) | — |
+| `TSM_STATE_KMS_ENDPOINT` | `tsm start` | another KMS endpoint for that restore (`--kms-endpoint`) | the provider's |
+| `TSM_STATE_EPHEMERAL` | the node image's entrypoint | `1`: a state that goes with the pod is meant (members as cattle, sealed state); `tsm doctor --state --ephemeral` | — (set by the chart for the sidecar, the gateway and the sync controller) |
+| `TSM_STATE_SEAL_TO`, `TSM_STATE_STORE` | the node image's entrypoint | seal the state under that KMS key into that store once started (`tsm state seal`), where the group allows it | — |
 | `TSM_INSTALL_DIR` | the app, `tsm`, the service's admin check | another folder for the service installed on its own (tests) | the OS's (above) |
-| `TSM_REALM` | `tsm` | **[D]** the realm every reference of a call is read in (protocol.md 4.8), as `--realm` gives it; `--realm` wins | — (each reference as written) |
+| `TSM_REALM` | `tsm` | the realm every reference of a call is read in (protocol.md 4.8), as `--realm` gives it; `--realm` wins | — (each reference as written) |
 | `TSM_SERVICE` | `tsm`, the app | the service executable to start, and one an admin expects to answer on the admin endpoint (protocol.md 6.0) | `tom_secrets_service` beside `tsm` or in the app's `tsm/bin` |
 | `TSM_LOGIN_ITEM` | the desktop app | `off`: a development run; no login item is registered, an old one is removed | on |
 | `TSM_RELAY_CONFIG` | the relay server | its configuration file | `config=` argument, else `./relay.yaml` |
@@ -855,50 +855,50 @@ confidential VM's slot key").
 | `TSM_BACKUP_ACCESS_KEY_ID`, `TSM_BACKUP_SECRET_ACCESS_KEY` | `tom_secrets_relay storage backup-keys`, `restore object:…` | the backup bucket's access keys: sealed into the secret store, or read by a restore on a new host | — |
 | `TSM_BACKUP_GIT_TOKEN` | `tom_secrets_relay storage backup-git-token`, `restore git:https://…` | the token of a `git:` backup target's remote | — |
 | `TSM_NOW` | the compaction script in each vault repository | the clock in epoch seconds, for tests | the current time |
-| `TSM_ENROLL_TOKEN`, `TSM_ENROLL_TOKEN_FILE` | `tsm start` | **[D]** an enrollment token (E3, protocol.md 6.27), or the file holding it: on a machine not set up yet, `tsm start` joins the group first; removed from the environment the service inherits; ignored on a machine set up already | — |
-| `TSM_ENROLL_BUNDLE_FILE` | `tsm start`, `tsm enroll` | **[D]** the group's enrollment bundle (`tsm groups bundle`) | `--bundle` |
-| `TSM_ENROLL_PROOF` | `tsm start` | **[D]** the platform proof a machine joins with (E4, protocol.md 6.27): `aws-sts`, `aws-iid`, `gcp`, `azure` or `kubernetes`; no secret, the enrollment mode makes the proof from the platform | — |
+| `TSM_ENROLL_TOKEN`, `TSM_ENROLL_TOKEN_FILE` | `tsm start` | an enrollment token (E3, protocol.md 6.27), or the file holding it: on a machine not set up yet, `tsm start` joins the group first; removed from the environment the service inherits; ignored on a machine set up already | — |
+| `TSM_ENROLL_BUNDLE_FILE` | `tsm start`, `tsm enroll` | the group's enrollment bundle (`tsm groups bundle`) | `--bundle` |
+| `TSM_ENROLL_PROOF` | `tsm start` | the platform proof a machine joins with (E4, protocol.md 6.27): `aws-sts`, `aws-iid`, `gcp`, `azure` or `kubernetes`; no secret, the enrollment mode makes the proof from the platform | — |
 | `TSM_ENROLL_AWS_REGION` | the enrollment mode, the service (`aws-sts`) | the STS region the proof is signed for; the group's policy rule must name it (`stsRegion`) | `us-east-1` |
 | `TSM_ENROLL_TOKEN_PATH` | the enrollment mode, the service (`kubernetes`) | the projected service-account token with the audience `tsm` | `/var/run/secrets/tokens/tsm` |
 | `AWS_EC2_METADATA_SERVICE_ENDPOINT` | the enrollment mode, the service (`aws-iid`) | another instance metadata service than `http://169.254.169.254` | `http://169.254.169.254` |
 | `AZURE_CLIENT_ID` | the enrollment mode, the service (`azure`) | the user-assigned managed identity a machine with several proves itself as | the system-assigned one |
-| `TSM_KUBERNETES_CLUSTER` | the service | **[D]** a node service (K-A, protocol.md 6.29, Linux): the cluster's name in its pods' grants (`k8s <cluster>/…`); set, the service binds the pods' socket and names its callers by their pods ([Kubernetes guide](kubernetes.md)) | — (no node service) |
-| `TSM_NODE_IP` | the service | **[D]** the node's address, the kubelet's host | — |
-| `TSM_KUBELET_URL` | the service | **[D]** the kubelet's address | `https://$TSM_NODE_IP:10250` |
-| `TSM_KUBELET_TOKEN_PATH` | the service | **[D]** the token the kubelet is asked with (`nodes/proxy` `get`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
-| `TSM_KUBELET_CA` | the service | **[D]** the CA (PEM) the kubelet's certificate is checked against | the system's roots |
-| `TSM_KUBELET_INSECURE_TLS` | the service | **[D]** `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
-| `TSM_NODE_SOCKET` | the service | **[D]** the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
-| `TSM_SYNC` | the node image's entrypoint | **[D]** the arguments of `tsm sync` (K-D, L-D) run beside the service, e.g. `--to kubernetes --cluster prod-eu --namespace web` or `--to aws-secrets-manager --name prod`; set, its ending ends the container | — (no sync) |
-| `TSM_GATEWAY_LISTEN` | the service | **[D]** the network gateway (L-B, protocol.md 6.30): `host:port` it listens on with HTTPS (HTTP/2 and HTTP/1.1), beside its local sockets; it serves once its group key file is read ([serverless guide](serverless.md)) | — (no gateway) |
-| `TSM_GATEWAY_TRUST` | the service | **[D]** with `TSM_GATEWAY_LISTEN`, required: a JSON file `{rules, clusters?}`, the platform identities the gateway takes in the enrollment rules' form (protocol.md 6.27), `clusters` a Kubernetes issuer's cluster name in subjects | — |
-| `TSM_GATEWAY_CERT`, `TSM_GATEWAY_KEY` | the service | **[D]** the gateway's TLS certificate chain and private key (PEM files, both or neither), which several members behind one load balancer share | a self-signed certificate made at each start |
-| `TSM_METRICS_LISTEN` | the service | **[D]** the operations listener (protocol.md 6.32): `host:port` (a bare port: loopback) where it serves `/health`, `/ready`, `/v1/version` and `/metrics` (Prometheus text) over plain HTTP, open through a drain; an in-app service never listens | — (no listener) |
-| `TSM_ENCLAVE_CHANNEL` | the service's `--enclave` mode | **[D]** where an enclave reaches its parent instance: `vsock:<cid>:<port>` (the parent is CID 3) or `unix:<path>`, the stand-in for vsock (security.md, Measured key release) | `vsock:3:5005` |
-| `TSM_ENCLAVE_SCRATCH` | the service's `--enclave` mode | **[D]** a folder of the enclave's own for its handover sockets (the connections it makes through the parent) | `<temp>/tsm-enclave` |
-| `TSM_ENCLAVE_PARENT_LOG` | the service's `--enclave-parent` mode | **[D]** the file its log is appended to; `tsm enclave parent` sets it when it starts the parent in the background | — (standard error) |
-| `TSM_NITRO_ENCLAVES_DEVICE` | `tsm doctor` | **[D]** the device whose presence says the instance has Nitro Enclaves enabled (another path, for tests) | `/dev/nitro_enclaves` |
-| `TSM_GATEWAY`, `TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` | `tom_secrets_provider`'s `TomSecretsGatewayClient.fromEnvironment`, the Go serverless module's `GatewayClientFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `GatewayClient.fromEnvironment`, `tsm_serverless.GatewayClient.from_environment`, Java's `GatewayClient.fromEnvironment`, `tsm-lambda-extension` | **[D]** a function's gateway (`https://…`), its group, and the group's approver public keys (a JSON array of `{ed25519, mlDsa65}` or `{device, approverKey}`, as `tsm groups bundle` prints them); no secret | — |
-| `TSM_GATEWAY_PROOF`, `TSM_GATEWAY_AWS_REGION`, `TSM_GATEWAY_TOKEN_PATH` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go serverless module's `ProofFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `proofFromEnvironment`, `tsm_serverless.proof_from_environment`, Java's `Identity.proofFromEnvironment` | **[D]** the proof a function makes (`aws-sts`, `gcp`, `azure`, `kubernetes`), the STS region it signs for, the Kubernetes projected token's file | guessed from the environment (below); `us-east-1`; `/var/run/secrets/tokens/tsm` |
-| `AWS_LAMBDA_FUNCTION_NAME`, `AWS_ROLE_ARN` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go, Node.js, Python and Java serverless packages | **[D]** without `TSM_GATEWAY_PROOF`: a Lambda function, or a role to assume by web identity (EKS), makes an `aws-sts` proof (so do `AWS_ACCESS_KEY_ID`; else the Kubernetes token's file, else `gcp`) | — |
-| `TSM_BUNDLE` | `tom_secrets_provider`'s `TomBundleSecretsProvider.file`, the Go serverless module's `OpenBundleFile`, `@al-the-bear/tom-secrets-serverless`'s `TomSecretsBundle.openFile`, `tsm_serverless.Bundle.open_file`, Java's `TomSecretsBundle.openFile`, `tsm-lambda-extension` | **[D]** the deployed bundle a Tom server's `secret:bundle:` values are read from (L-C, protocol.md 6.30); for the Lambda extension, relative to the function's code (`LAMBDA_TASK_ROOT`), and unset it reads from the gateway | `secrets.tsmb` in the working directory |
-| `TSM_LAMBDA_REFERENCES` | `tsm-lambda-extension` | **[D]** the references the extension reads at INIT and serves, `<ref>[#<field>]`, comma-separated or a JSON array; only these are served | — (required) |
-| `TSM_LAMBDA_PORT` | `tsm-lambda-extension` | **[D]** the port on `127.0.0.1` it serves the function on | `2774` |
-| `TSM_LAMBDA_TOKEN` | `tsm-lambda-extension` | **[D]** the token a function sends in `X-Tsm-Token`; a request without it is refused | `AWS_SESSION_TOKEN` (which Lambda gives the function and its extensions) |
+| `TSM_KUBERNETES_CLUSTER` | the service | a node service (K-A, protocol.md 6.29, Linux): the cluster's name in its pods' grants (`k8s <cluster>/…`); set, the service binds the pods' socket and names its callers by their pods ([Kubernetes guide](kubernetes.md)) | — (no node service) |
+| `TSM_NODE_IP` | the service | the node's address, the kubelet's host | — |
+| `TSM_KUBELET_URL` | the service | the kubelet's address | `https://$TSM_NODE_IP:10250` |
+| `TSM_KUBELET_TOKEN_PATH` | the service | the token the kubelet is asked with (`nodes/proxy` `get`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
+| `TSM_KUBELET_CA` | the service | the CA (PEM) the kubelet's certificate is checked against | the system's roots |
+| `TSM_KUBELET_INSECURE_TLS` | the service | `true`: the kubelet's certificate is not checked (a self-signed kubelet certificate, on the node's own address) | `false` |
+| `TSM_NODE_SOCKET` | the service | the pods' client socket (its folder 0755, the socket 0666) | `/run/tsm/client.sock` |
+| `TSM_SYNC` | the node image's entrypoint | the arguments of `tsm sync` (K-D, L-D) run beside the service, e.g. `--to kubernetes --cluster prod-eu --namespace web` or `--to aws-secrets-manager --name prod`; set, its ending ends the container | — (no sync) |
+| `TSM_GATEWAY_LISTEN` | the service | the network gateway (L-B, protocol.md 6.30): `host:port` it listens on with HTTPS (HTTP/2 and HTTP/1.1), beside its local sockets; it serves once its group key file is read ([serverless guide](serverless.md)) | — (no gateway) |
+| `TSM_GATEWAY_TRUST` | the service | with `TSM_GATEWAY_LISTEN`, required: a JSON file `{rules, clusters?}`, the platform identities the gateway takes in the enrollment rules' form (protocol.md 6.27), `clusters` a Kubernetes issuer's cluster name in subjects | — |
+| `TSM_GATEWAY_CERT`, `TSM_GATEWAY_KEY` | the service | the gateway's TLS certificate chain and private key (PEM files, both or neither), which several members behind one load balancer share | a self-signed certificate made at each start |
+| `TSM_METRICS_LISTEN` | the service | the operations listener (protocol.md 6.32): `host:port` (a bare port: loopback) where it serves `/health`, `/ready`, `/v1/version` and `/metrics` (Prometheus text) over plain HTTP, open through a drain; an in-app service never listens | — (no listener) |
+| `TSM_ENCLAVE_CHANNEL` | the service's `--enclave` mode | where an enclave reaches its parent instance: `vsock:<cid>:<port>` (the parent is CID 3) or `unix:<path>`, the stand-in for vsock (security.md, Measured key release) | `vsock:3:5005` |
+| `TSM_ENCLAVE_SCRATCH` | the service's `--enclave` mode | a folder of the enclave's own for its handover sockets (the connections it makes through the parent) | `<temp>/tsm-enclave` |
+| `TSM_ENCLAVE_PARENT_LOG` | the service's `--enclave-parent` mode | the file its log is appended to; `tsm enclave parent` sets it when it starts the parent in the background | — (standard error) |
+| `TSM_NITRO_ENCLAVES_DEVICE` | `tsm doctor` | the device whose presence says the instance has Nitro Enclaves enabled (another path, for tests) | `/dev/nitro_enclaves` |
+| `TSM_GATEWAY`, `TSM_GATEWAY_GROUP`, `TSM_GROUP_APPROVERS` | `tom_secrets_provider`'s `TomSecretsGatewayClient.fromEnvironment`, the Go serverless module's `GatewayClientFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `GatewayClient.fromEnvironment`, `tsm_serverless.GatewayClient.from_environment`, Java's `GatewayClient.fromEnvironment`, `tsm-lambda-extension` | a function's gateway (`https://…`), its group, and the group's approver public keys (a JSON array of `{ed25519, mlDsa65}` or `{device, approverKey}`, as `tsm groups bundle` prints them); no secret | — |
+| `TSM_GATEWAY_PROOF`, `TSM_GATEWAY_AWS_REGION`, `TSM_GATEWAY_TOKEN_PATH` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go serverless module's `ProofFromEnvironment`, `@al-the-bear/tom-secrets-serverless`'s `proofFromEnvironment`, `tsm_serverless.proof_from_environment`, Java's `Identity.proofFromEnvironment` | the proof a function makes (`aws-sts`, `gcp`, `azure`, `kubernetes`), the STS region it signs for, the Kubernetes projected token's file | guessed from the environment (below); `us-east-1`; `/var/run/secrets/tokens/tsm` |
+| `AWS_LAMBDA_FUNCTION_NAME`, `AWS_ROLE_ARN` | `tom_secrets_provider`'s `TomSecretsGatewayProofs`, the Go, Node.js, Python and Java serverless packages | without `TSM_GATEWAY_PROOF`: a Lambda function, or a role to assume by web identity (EKS), makes an `aws-sts` proof (so do `AWS_ACCESS_KEY_ID`; else the Kubernetes token's file, else `gcp`) | — |
+| `TSM_BUNDLE` | `tom_secrets_provider`'s `TomBundleSecretsProvider.file`, the Go serverless module's `OpenBundleFile`, `@al-the-bear/tom-secrets-serverless`'s `TomSecretsBundle.openFile`, `tsm_serverless.Bundle.open_file`, Java's `TomSecretsBundle.openFile`, `tsm-lambda-extension` | the deployed bundle a Tom server's `secret:bundle:` values are read from (L-C, protocol.md 6.30); for the Lambda extension, relative to the function's code (`LAMBDA_TASK_ROOT`), and unset it reads from the gateway | `secrets.tsmb` in the working directory |
+| `TSM_LAMBDA_REFERENCES` | `tsm-lambda-extension` | the references the extension reads at INIT and serves, `<ref>[#<field>]`, comma-separated or a JSON array; only these are served | — (required) |
+| `TSM_LAMBDA_PORT` | `tsm-lambda-extension` | the port on `127.0.0.1` it serves the function on | `2774` |
+| `TSM_LAMBDA_TOKEN` | `tsm-lambda-extension` | the token a function sends in `X-Tsm-Token`; a request without it is refused | `AWS_SESSION_TOKEN` (which Lambda gives the function and its extensions) |
 | `AWS_LAMBDA_RUNTIME_API`, `LAMBDA_TASK_ROOT` | `tsm-lambda-extension` (set by Lambda) | the Extensions API it registers with and follows; the function's code folder a relative `TSM_BUNDLE` is in | —; `/var/task` |
-| `TSM_SIGSTORE_TRUST_ROOT` | the service | **[D]** a node service: a JSON file, Sigstore's `trusted_root.json` or `{fulcio: [PEM], rekor: [PEM]}`, the Sigstore trust root pods' image signatures are verified against (`k8s ... signer` grants, protocol.md 6.31); the chart's `nodeService.sigstore.trustRoot` | — (no `signer` grant holds) |
-| `TSM_SIGSTORE_INSECURE_REGISTRIES` | the service | **[D]** comma-separated `host[:port]`: registries the image signatures are fetched from over plain HTTP (a cluster's own registry) | — (HTTPS only) |
-| `TSM_KUBERNETES_SIDECAR` | the service | **[D]** `1`: with `TSM_KUBERNETES_CLUSTER`, a sidecar beside one pod's application (K-C, protocol.md 6.29): no kubelet, every peer of `TSM_NODE_SOCKET` is its own pod | — (a node service) |
-| `TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT` | the service | **[D]** a sidecar's pod, from the downward API (`metadata.name`, `metadata.namespace`, `metadata.uid`, `spec.serviceAccountName`); required with `TSM_KUBERNETES_SIDECAR` | — |
-| `TSM_CSI_SOCKET` | the service | **[D]** with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
-| `TSM_CSI_AUDIENCE` | the service | **[D]** the audience of the pods' tokens the CSI driver passes (its `tokenRequests`) | `tsm-csi` |
-| `TSM_CSI_ISSUER` | the service | **[D]** the cluster's service-account issuer: the pods' tokens are checked against its key set, without API access | — (TokenReview) |
-| `TSM_CSI_API_URL` | the service | **[D]** the API server the pods' tokens are reviewed at (TokenReview) | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` |
-| `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | the service | **[D]** the API server's address, as Kubernetes sets it in every pod (TokenReview, above) | port `443` |
-| `TSM_CSI_API_TOKEN_PATH` | the service | **[D]** the node service's token for the TokenReview API (`tokenreviews` `create`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
-| `TSM_CSI_API_CA` | the service | **[D]** the CA (PEM) the API server's certificate is checked against | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` |
-| `TSM_NODE_SERVICE` | every client library, `tsm` | **[D]** `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
-| `TSM_IDENTITY_TOKEN_FILE` | `tom_secrets_provider`'s key-encryption key of kind `tsm` | **[D]** the file of the installation's identity token (a projected service-account token the tenant trusts), read for every request to the tenant key service when no credential is registered | — |
+| `TSM_SIGSTORE_TRUST_ROOT` | the service | a node service: a JSON file, Sigstore's `trusted_root.json` or `{fulcio: [PEM], rekor: [PEM]}`, the Sigstore trust root pods' image signatures are verified against (`k8s ... signer` grants, protocol.md 6.31); the chart's `nodeService.sigstore.trustRoot` | — (no `signer` grant holds) |
+| `TSM_SIGSTORE_INSECURE_REGISTRIES` | the service | comma-separated `host[:port]`: registries the image signatures are fetched from over plain HTTP (a cluster's own registry) | — (HTTPS only) |
+| `TSM_KUBERNETES_SIDECAR` | the service | `1`: with `TSM_KUBERNETES_CLUSTER`, a sidecar beside one pod's application (K-C, protocol.md 6.29): no kubelet, every peer of `TSM_NODE_SOCKET` is its own pod | — (a node service) |
+| `TSM_POD_NAME`, `TSM_POD_NAMESPACE`, `TSM_POD_UID`, `TSM_POD_SERVICE_ACCOUNT` | the service | a sidecar's pod, from the downward API (`metadata.name`, `metadata.namespace`, `metadata.uid`, `spec.serviceAccountName`); required with `TSM_KUBERNETES_SIDECAR` | — |
+| `TSM_CSI_SOCKET` | the service | with `TSM_KUBERNETES_CLUSTER`: the Secrets Store CSI driver's provider socket (K-B, protocol.md 6.29; mode 0600), `<the driver's provider folder>/tsm.sock` | — (no CSI provider) |
+| `TSM_CSI_AUDIENCE` | the service | the audience of the pods' tokens the CSI driver passes (its `tokenRequests`) | `tsm-csi` |
+| `TSM_CSI_ISSUER` | the service | the cluster's service-account issuer: the pods' tokens are checked against its key set, without API access | — (TokenReview) |
+| `TSM_CSI_API_URL` | the service | the API server the pods' tokens are reviewed at (TokenReview) | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` |
+| `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | the service | the API server's address, as Kubernetes sets it in every pod (TokenReview, above) | port `443` |
+| `TSM_CSI_API_TOKEN_PATH` | the service | the node service's token for the TokenReview API (`tokenreviews` `create`) | `/var/run/secrets/kubernetes.io/serviceaccount/token` |
+| `TSM_CSI_API_CA` | the service | the CA (PEM) the API server's certificate is checked against | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` |
+| `TSM_NODE_SERVICE` | every client library, `tsm` | `1`: the service in `TSM_RUNTIME_DIR` is a node service, its folder, socket and process root's (protocol.md 3.3) | — |
+| `TSM_IDENTITY_TOKEN_FILE` | `tom_secrets_provider`'s key-encryption key of kind `tsm` | the file of the installation's identity token (a projected service-account token the tenant trusts), read for every request to the tenant key service when no credential is registered | — |
 | a name given to `--token-env` | `tsm pair` | the relay's instance token or the GitHub token, by convention `TSM_PAIR_TOKEN` | — |
 | `KUBERNETES_EXEC_INFO` | `tsm kube-credential` | the `apiVersion` kubectl asks for | `v1` |
 
@@ -1084,8 +1084,8 @@ escalating blocks), so the framework's own `rateLimits` key is not read.
 | `pairing.frameBytes`, `pairing.channelBytes` | int | 65536, 1048576 | frame and channel limits |
 | `link.perToken` | int | 10 | links per instance token |
 | `link.opensPerHour` | int | 120 | link connections per address per hour, refused or not |
-| `tunnels.opensPerHour` | int | 600 | **[D]** tunnel connections (`/v1/tunnel/…`, devices' and servers') per address per hour, refused or not |
-| `tunnels.streamsPerServer` | int | 64 | **[D]** device streams one registered server may have open at once |
+| `tunnels.opensPerHour` | int | 600 | tunnel connections (`/v1/tunnel/…`, devices' and servers') per address per hour, refused or not |
+| `tunnels.streamsPerServer` | int | 64 | device streams one registered server may have open at once |
 | `link.frameBytes` | int | 65536 | the link's frame limit |
 | `link.aloneHours` | int | 24 | how long one side waits alone |
 | `link.pingSeconds` | int | 30 | how often the relay sends a keepalive frame (the text `ping`, which clients ignore) on every pairing channel and approval link, so a reverse proxy's idle timeout does not close it; 0: never |
@@ -1099,8 +1099,9 @@ escalating blocks), so the framework's own `rateLimits` key is not read.
 | `expiryMinutes` | int | 10 | how often expired items are removed |
 
 **The store** (`TomSecretsStoreConfig`): the relay grown into a tsm server
-keeps vaults for clients (protocol.md 6.16 to 6.18) under three more
-top-level sections.
+keeps vaults for clients (protocol.md 6.16 to 6.18). Its keys are in six
+further top-level sections: `store:`, `owner:`, `storage:`, `tunnel:`,
+`keys:` and `database:`.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1112,37 +1113,41 @@ top-level sections.
 | `store.challengesPerMinute` | int | 60 | store challenges per address |
 | `store.requestsPerMinute` | int | 1200 | store requests per device key: its sessions' operations and blobs and its signed client-admin requests |
 | `store.invitationOpensPerHour` | int | 10 | invitation redemptions (`/v1/invite/<invitation>`) per address, refused or not |
-| `store.githubApi` | URL | `https://api.github.com` | **[D]** the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
-| `store.watchSeconds` | int | 60 | **[D]** how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
-| `store.awsStsRegions` | list | `[us-east-1]` | **[D]** the STS regions a tenant key service's AWS identity proof (`TSM-AWS`, protocol.md 6.33) may be signed for |
-| `store.awsStsEndpoints` | list | the regions' own | **[D]** the STS endpoints such a proof may name and is sent to (a VPC endpoint; `http://` only on the loopback address, for tests); a proof naming another is refused before anything is sent |
-| `store.backupDirectory` | path | `backups` beside the store's folder | **[D]** where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): a folder the server makes gets mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group; a folder that exists (a volume's root) keeps its mode |
-| `store.backupKeep` | int | 7 | **[D]** how many exports the backup folder keeps; the oldest go after each backup |
-| `store.backupRecipients` | list of `age1pq1…` | none | **[D]** the owner's backup recipients a sealed backup (B3, `backup --sealed`) is sealed to: hybrid recipients only (`tom_secrets_relay backup keygen` makes an identity and prints its recipient) |
-| `store.backupObject` | map | none | **[D]** the bucket service `backup --to object:<bucket>/<prefix>` writes to and `restore object:…` reads from: `endpoint`, `region`, `pathStyle`, `credentials` (`keys`: sealed with `tom_secrets_relay storage backup-keys`, or `TSM_BACKUP_ACCESS_KEY_ID` / `TSM_BACKUP_SECRET_ACCESS_KEY` for a restore; `role`; `gcp`); the bucket comes from the target |
-| `tunnel.relay` | `tsm:https://<relay>` | none | **[D]** the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
-| `tunnel.token` | text | none | **[D]** an instance token of that relay, which the tunnel registers with |
-| `tunnel.maxBackoffSeconds` | int | 60 | **[D]** the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
+| `store.githubApi` | URL | `https://api.github.com` | the GitHub API the `github` realms are reached through: GitHub Enterprise Server's `https://<host>/api/v3` (`http://` only on the loopback address, for tests) |
+| `store.watchSeconds` | int | 60 | how often a `github` realm's repository with subscribed devices is asked for its head (a conditional request; protocol.md 6.17): a commit the server did not make reaches the devices by push within this |
+| `store.awsStsRegions` | list | `[us-east-1]` | the STS regions a tenant key service's AWS identity proof (`TSM-AWS`, protocol.md 6.33) may be signed for |
+| `store.awsStsEndpoints` | list | the regions' own | the STS endpoints such a proof may name and is sent to (a VPC endpoint; `http://` only on the loopback address, for tests); a proof naming another is refused before anything is sent |
+| `store.backupDirectory` | path | `backups` beside the store's folder | where `owner.backup.run` (`tom_secrets_relay backup`) writes its exports (protocol.md 6.25): a folder the server makes gets mode 0750 with the exports 0640, outside the store's owner-only folder, so a backup account of the host reads them through the folder's group; a folder that exists (a volume's root) keeps its mode |
+| `store.backupKeep` | int | 7 | how many exports the backup folder keeps; the oldest go after each backup |
+| `store.backupRecipients` | list of `age1pq1…` | none | the owner's backup recipients a sealed backup (B3, `backup --sealed`) is sealed to: hybrid recipients only (`tom_secrets_relay backup keygen` makes an identity and prints its recipient) |
+| `store.backupObject` | map | none | the bucket service `backup --to object:<bucket>/<prefix>` writes to and `restore object:…` reads from: `endpoint`, `region`, `pathStyle`, `credentials` (`keys`: sealed with `tom_secrets_relay storage backup-keys`, or `TSM_BACKUP_ACCESS_KEY_ID` / `TSM_BACKUP_SECRET_ACCESS_KEY` for a restore; `role`; `gcp`); the bucket comes from the target |
+| `store.confidential.kds` | URL | `https://kdsintf.amd.com` | AMD's key distribution service, where the server fetches a confidential server's VCEK, AMD's chain and revocation list before it releases its slot key (protocol.md 6.11); another address for a private collateral cache or tests |
+| `store.confidential.pcs`, `store.confidential.pcsRootCrl` | URL | Intel's | Intel's provisioning certification service (`https://api.trustedservices.intel.com`) and its root CA's revocation list, for a TDX server's collateral |
+| `store.confidential.amdArks` | map of product to SHA-256 (64 hex) | AMD's | the AMD root keys trusted, per product |
+| `store.confidential.tdxRoots` | list of SHA-256 (64 hex) | Intel's | the Intel root certificates trusted |
+| `tunnel.relay` | `tsm:https://<relay>` | none | the relay this server keeps its outbound tunnel to (protocol.md 6.22, R3); unset: no tunnel |
+| `tunnel.token` | text | none | an instance token of that relay, which the tunnel registers with |
+| `tunnel.maxBackoffSeconds` | int | 60 | the longest wait before the tunnel connects again (1, 2, 4 … seconds up to it) |
 | `owner.publicKey` | base64 | none | the owner's composite public key when the owner key is kept elsewhere; unset: the server makes it in `keys/owner-key.json` |
 | `owner.loopbackOnly` | bool | `false` | owner requests only from the loopback address |
-| `owner.keys` | list of `{label, publicKey}` | none | **[D]** several owner keys (K3, protocol.md 6.26), at most 8: taken at the first start into `keys/owner-set.json`, which wins afterwards (changed only by `owner.keys.set`) |
-| `owner.threshold` | int | 1 | **[D]** the signatures of different owner keys a change needs, with `owner.keys` |
-| `keys.kms` | `aws:<key>`, `gcp:<key name>` or `azure:<key URL>` | none | **[D]** the cloud KMS the server's key files are wrapped by (K4): AWS KMS (a key id, ARN or alias), Google Cloud KMS (`projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`), Azure Key Vault (`https://<vault>.vault.azure.net/keys/<name>[/<version>]`); unset: the key files are kept in the clear (`tom_secrets_relay keys wrap` converts them) |
-| `keys.kmsRegion` | text | the ARN's, else `AWS_REGION` | **[D]** AWS: the region of the KMS key |
-| `keys.kmsEndpoint` | URL | the provider's | **[D]** AWS and Google: a private endpoint or an emulator in place of the public one |
-| `keys.kmsAlgorithm` | `RSA-OAEP-256`, `RSA-OAEP`, `A256KW` | `RSA-OAEP-256` | **[D]** Azure: the wrapping algorithm (`A256KW` on a Managed HSM) |
-| `storage.keysDirectory` | path | `<storage.directory>/keys` | **[D]** the server's key files (identity, owner, link key): several instances of one store take the same set read-only from here (a Kubernetes Secret), made beforehand by `tom_secrets_relay owner show` |
+| `owner.keys` | list of `{label, publicKey}` | none | several owner keys (K3, protocol.md 6.26), at most 8: taken at the first start into `keys/owner-set.json`, which wins afterwards (changed only by `owner.keys.set`) |
+| `owner.threshold` | int | 1 | the signatures of different owner keys a change needs, with `owner.keys` |
+| `keys.kms` | `aws:<key>`, `gcp:<key name>` or `azure:<key URL>` | none | the cloud KMS the server's key files are wrapped by (K4): AWS KMS (a key id, ARN or alias), Google Cloud KMS (`projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>`), Azure Key Vault (`https://<vault>.vault.azure.net/keys/<name>[/<version>]`); unset: the key files are kept in the clear (`tom_secrets_relay keys wrap` converts them) |
+| `keys.kmsRegion` | text | the ARN's, else `AWS_REGION` | AWS: the region of the KMS key |
+| `keys.kmsEndpoint` | URL | the provider's | AWS and Google: a private endpoint or an emulator in place of the public one |
+| `keys.kmsAlgorithm` | `RSA-OAEP-256`, `RSA-OAEP`, `A256KW` | `RSA-OAEP-256` | Azure: the wrapping algorithm (`A256KW` on a Managed HSM) |
+| `storage.keysDirectory` | path | `<storage.directory>/keys` | the server's key files (identity, owner, link key): several instances of one store take the same set read-only from here (a Kubernetes Secret), made beforehand by `tom_secrets_relay owner show` |
 | `storage.directory` | path | `<relay.storage>/store` | the store's keys (`keys/`, unless `storage.keysDirectory`), its default database (`store.sqlite`, also the audit trail and the block list) with its migration tree (`migrations/`), the audit's anchors (`audit-anchors/`), realms (`clients/<client>/realms/<realm>/`) and uploads |
-| `database.type` | `sqlite`, `mariadb`, `postgresql` | `sqlite` | **[D]** the store's database (protocol.md 6.24): the clients as tenants, the realms, device lists, invitations, used nonces and the secret store; `sqlite` for one instance, `mariadb` or `postgresql` shared by several |
-| `database.databaseName` | text | `store.sqlite` | **[D]** SQLite: the file (relative: in `storage.directory`; `:memory:` for none); MariaDB, PostgreSQL: the database |
-| `database.host`, `database.port`, `database.username`, `database.password` | text, int | none, the engine's port | **[D]** MariaDB, PostgreSQL: where the database is and who the server is there |
-| `database.sslMode` | `disable`, `require`, `verifyFull` | `require` | **[D]** PostgreSQL: TLS to the database |
-| `database.busyTimeoutMs`, `database.journalMode`, `database.foreignKeys` | int, text, bool | the driver's (`wal`) | **[D]** SQLite: how long a writer waits for the file's lock, its journal mode, foreign keys |
-| `storage.object.endpoint` | URL | none | **[D]** the service of the server's bucket for `object` realms (protocol.md 6.24): Amazon S3, MinIO, Google Cloud Storage (`https://storage.googleapis.com`: its JSON API with `credentials: gcp`, its XML API with HMAC keys); with `credentials: gcp` it defaults to `https://storage.googleapis.com`; unset (no `storage.object`): no `object` realm |
-| `storage.object.bucket` | text | none | **[D]** the server's own bucket; each realm under `clients/<client>/realms/<realm>/` |
-| `storage.object.region` | text | `us-east-1` | **[D]** the region the signatures name (`auto` for Google Cloud Storage's XML API); not used with `gcp` |
-| `storage.object.pathStyle` | bool | `true` | **[D]** `<endpoint>/<bucket>/<key>` (MinIO); `false`: `<bucket>.<host>/<key>`; not used with `gcp` |
-| `storage.object.credentials` | `keys`, `role` or `gcp` | `keys` | **[D]** `keys`: the access keys kept in the secret store (`tom_secrets_relay storage object-keys`, from `TSM_OBJECT_ACCESS_KEY_ID` and `TSM_OBJECT_SECRET_ACCESS_KEY`); `role`: the AWS role the server runs under (an ECS task, EKS Pod Identity or an EC2 instance; not IRSA's web identity token); `gcp`: the Google Cloud service account the server runs as (Compute Engine, GKE workload identity, Cloud Run), its OAuth token from the metadata server (`GCE_METADATA_HOST` names another), no key kept |
+| `database.type` | `sqlite`, `mariadb`, `postgresql` | `sqlite` | the store's database (protocol.md 6.24): the clients as tenants, the realms, device lists, invitations, used nonces and the secret store; `sqlite` for one instance, `mariadb` or `postgresql` shared by several |
+| `database.databaseName` | text | `store.sqlite` | SQLite: the file (relative: in `storage.directory`; `:memory:` for none); MariaDB, PostgreSQL: the database |
+| `database.host`, `database.port`, `database.username`, `database.password` | text, int | none, the engine's port | MariaDB, PostgreSQL: where the database is and who the server is there |
+| `database.sslMode` | `disable`, `require`, `verifyFull` | `require` | PostgreSQL: TLS to the database |
+| `database.busyTimeoutMs`, `database.journalMode`, `database.foreignKeys` | int, text, bool | the driver's (`wal`) | SQLite: how long a writer waits for the file's lock, its journal mode, foreign keys |
+| `storage.object.endpoint` | URL | none | the service of the server's bucket for `object` realms (protocol.md 6.24): Amazon S3, MinIO, Google Cloud Storage (`https://storage.googleapis.com`: its JSON API with `credentials: gcp`, its XML API with HMAC keys); with `credentials: gcp` it defaults to `https://storage.googleapis.com`; unset (no `storage.object`): no `object` realm |
+| `storage.object.bucket` | text | none | the server's own bucket; each realm under `clients/<client>/realms/<realm>/` |
+| `storage.object.region` | text | `us-east-1` | the region the signatures name (`auto` for Google Cloud Storage's XML API); not used with `gcp` |
+| `storage.object.pathStyle` | bool | `true` | `<endpoint>/<bucket>/<key>` (MinIO); `false`: `<bucket>.<host>/<key>`; not used with `gcp` |
+| `storage.object.credentials` | `keys`, `role` or `gcp` | `keys` | `keys`: the access keys kept in the secret store (`tom_secrets_relay storage object-keys`, from `TSM_OBJECT_ACCESS_KEY_ID` and `TSM_OBJECT_SECRET_ACCESS_KEY`); `role`: the AWS role the server runs under (an ECS task, EKS Pod Identity or an EC2 instance; not IRSA's web identity token); `gcp`: the Google Cloud service account the server runs as (Compute Engine, GKE workload identity, Cloud Run), its OAuth token from the metadata server (`GCE_METADATA_HOST` names another), no key kept |
 
 ```yaml
 port: 47910
@@ -1151,10 +1156,42 @@ relay:
   tokens:
     team-a: replace-with-a-long-random-token
   storage: relay-data
+  publicUrl: https://tsm.example.org
   dos:
     perSecond: 10
     perMinute: 120
     perDay: 2000
+```
+
+A tsm server with its store on PostgreSQL and object storage, its keys
+wrapped by a cloud KMS and sealed backups:
+
+```yaml
+store:
+  enabled: true
+  backupRecipients:
+    - age1pq1examplerecipient
+owner:
+  keys:
+    - label: owner-a
+      publicKey: <base64>
+    - label: owner-b
+      publicKey: <base64>
+  threshold: 2
+storage:
+  object:
+    endpoint: https://s3.eu-central-1.amazonaws.com
+    bucket: tsm-example-store
+    region: eu-central-1
+    pathStyle: false
+    credentials: role
+keys:
+  kms: aws:alias/tsm-example
+database:
+  type: postgresql
+  host: db.example.internal
+  databaseName: tsm
+  username: tsm
 ```
 
 ## The build
@@ -1222,9 +1259,9 @@ Kept by the mobile app in its preferences.
 | `mobile.device` | set at setup | — | this device's name |
 | `mobile.tokenExpires` | — | JSON of `owner/repo` to date | the GitHub tokens' expiry, for the reminder two weeks ahead |
 | `mobile.vaultVersions` | — | JSON of locator to version | the highest version seen of each vault (protocol.md 6.8): no older file is taken as current |
-| `mobile.realms` | — | JSON `[{name}]` | **[D]** the phone's further realms (protocol.md 6.15), in the order they were added; each keeps its own preferences under `mobile.realm.<name>.` and its keychain items under `tsm.realm.<name>.` |
-| `mobile.headBook` | — | JSON | **[D]** what the phone knows of the tsm server realms' head logs (protocol.md 6.21): the tree heads verified, the heads seen, the split views found; no secret |
-| `mobile.serverReach` | — | JSON | **[D]** the addresses the tsm servers of a realm are reached at instead of their public URLs (`{origin: address}`, a VPN, protocol.md 6.22 R2), named when an invitation was redeemed with one; no secret |
+| `mobile.realms` | — | JSON `[{name}]` | the phone's further realms (protocol.md 6.15), in the order they were added; each keeps its own preferences under `mobile.realm.<name>.` and its keychain items under `tsm.realm.<name>.` |
+| `mobile.headBook` | — | JSON | what the phone knows of the tsm server realms' head logs (protocol.md 6.21): the tree heads verified, the heads seen, the split views found; no secret |
+| `mobile.serverReach` | — | JSON | the addresses the tsm servers of a realm are reached at instead of their public URLs (`{origin: address}`, a VPN, protocol.md 6.22 R2), named when an invitation was redeemed with one; no secret |
 
 A vault whose Argon2 asks for more memory than the phone can spare (256 MiB
 when the device's limit is not known) is refused at the unlock, not opened.
@@ -1252,8 +1289,8 @@ Kept in `app-preferences.json` in the data directory.
 | `relays.list`, `relays.pairing` | — | the relays and the one used for pairing |
 | `service.remembered`, `service.history` | — | the service chosen at the start (`inApp`, `local`, `remote:<id>`) and the ones used before |
 | `service.remotes` | — | the services on other machines paired for remote admin (protocol.md 6.9): id, name, address, when paired, this device's name there, the service's public identity and link keys |
-| `owner.servers` | — | **[D]** the tsm servers this device owns (the Servers screen, protocol.md 6.26): id, name, address and the pinned identity key |
-| `owner.declined` | — | **[D]** the proposals this owner declined (`<server id>/<proposal id>`), not told again while they wait |
-| `tenantKeys.clients` | — | **[D]** the tsm server clients added on the Servers screen's Tenant keys (protocol.md 6.33): address, client, the server's identity key and its words |
+| `owner.servers` | — | the tsm servers this device owns (the Servers screen, protocol.md 6.26): id, name, address and the pinned identity key |
+| `owner.declined` | — | the proposals this owner declined (`<server id>/<proposal id>`), not told again while they wait |
+| `tenantKeys.clients` | — | the tsm server clients added on the Servers screen's Tenant keys (protocol.md 6.33): address, client, the server's identity key and its words |
 | `reminders.snoozed`, `reminders.notifiedOn`, `reminders.ageNotifiedOn` | — | the key reminders' state; `ageNotifiedOn` the day the weekly notification of the system secrets' ages was last shown |
 | `approvalWatch.on` | off | `true`: Clients › "Waiting on a server" polls the paired servers' published requests every 15 seconds (protocol.md 7.5) |

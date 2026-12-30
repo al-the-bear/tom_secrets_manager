@@ -2,13 +2,13 @@
 
 # Tom Secrets Manager for developers and servers
 
-*API keys, tokens, database passwords, SSH keys and certificates for the programs on a developer's machine and on production servers: kept in encrypted vaults instead of environment variables, handed out by a local service that checks which program asks, and approved from the desktop even for a server without a screen. This article follows a secret from the vault to the program, describes every way a request is approved and every way a machine is paired, and names the security feature at work in each step.*
+*API keys, tokens, database passwords, SSH keys and certificates for the programs on a developer's machine, on production servers, in server groups, Kubernetes pods and serverless functions: kept in encrypted vaults on GitHub or on a company's own tsm server instead of environment variables, handed out by a local service that checks which program asks, and approved from the desktop even for a server without a screen. This article follows a secret from the vault to the program, describes every way a request is approved and every way a machine is paired or enrolled, and names the security feature at work in each step.*
 
 ## The problem with environment variables
 
 A developer's machine holds keys for the cloud accounts, the LLM providers, the package registries, the databases and the servers. Most of them live in a shell profile, in `.env` files beside the code or in an editor's settings. Every program the user starts can read them; they are copied to servers by hand; and after a rotation nobody knows which machine still holds the old one.
 
-Tom Secrets Manager keeps them in **system vaults**: KDBX files in a private GitHub repository, the same format and app as the [password manager](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md). A **secrets service** on every machine holds them unlocked in memory and answers programs that ask for a value by name. Each program must be allowed, once, before it gets anything.
+Tom Secrets Manager keeps them in **system vaults**: KDBX files in a private GitHub repository or on a **tsm server** a company runs for itself ([below](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#a-companys-own-tsm-server)), the same format and app as the [password manager](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/password_manager.md). A **secrets service** on every machine holds them unlocked in memory and answers programs that ask for a value by name. Each program must be allowed, once, before it gets anything.
 
 ## The model in one picture
 
@@ -53,6 +53,23 @@ tsm run --env-file deploy.tsm.env -- ./deploy.sh
 - `tsm` finds the command as the OS would, names its real path in the request and starts that very file. A grant holds only for that command, started in that folder with those arguments, and, pinned, only while its file is unchanged. A `tsm get` grant names the program that called it and who started that program. No grant of `tsm` itself, its folder or its parent covers the service's own `tsm`.
 - Nothing is written to disk by `--map`. A `--file` is mode 600 in a 700 directory (in memory under `/dev/shm` on Linux), overwritten and deleted when the command ends, also on Ctrl-C, SIGTERM and SIGHUP.
 - A value in a command's environment is readable by every process of the same user while the command runs (`/proc/<pid>/environ`, `ps eww`, the process's memory on Windows), without asking the service, and every program the command starts inherits it. A `--file` keeps it out of the environment, but the user's programs can read the file. A `--pipe` is removed as soon as the command opens it; the value then lives in the command's memory, which on Linux and macOS another program of the user cannot read. A program that should hold a secret only while it uses it asks the service itself, through a client library.
+
+### Environment profiles
+
+A project with many variables, several environments and a few key files keeps them in one place: an entry of type **environment profile** in a vault. It lists the variables (a name, a reference, and whether each goes into the environment, a file or a pipe), the dimensions with their allowed values and defaults (`env`, `region`), and the profiles it includes.
+
+```sh
+tsm env fleet/Profiles/Web@env=prod -- ./server --port 8080
+tsm env fleet/Profiles/Web@env=prod --check
+```
+
+The first line starts the server with every variable of the profile, in one request and one approval, each delivered as the profile says. The second lists what each variable resolves to (its delivery, its reference, the overlay that wins and the include it came from), never a value. The app edits a profile through its own fields and checks it the same way; every client library loads one for a program that starts others. The same profile serves a laptop, an isolated server and a server group.
+
+**Security at this step.**
+
+- The service resolves the profile itself and checks the request against that plan: a profile changed since `tsm` read it is refused (`profile_changed`).
+- A lasting grant names the profile's digest with the command, its folder and its arguments, so a changed profile asks again; a `tsm run` grant never covers a run with a profile.
+- The prompt and the audit name the profile, its dimensions and its variables. On `production` a system vault's variable that names no delivery goes by pipe (Linux, macOS), never into the environment.
 
 ### A program with a client library
 
@@ -503,7 +520,7 @@ This diagram shows a server's audit reaching its approvers.
 
 ![The audit shipped to the approvers](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/17-audit.png)
 
-Every service records each value it hands out (never the value), each refusal, approval, grant change, unlock, lock and failed unlock, and every admin request that changes something. The records form a hash chain whose head the service signs with its approver key every 100 records, every minute and at least every hour. It ships them to its approvers: over the approval link within seconds, else every five minutes as a file beside the primary, sealed to the approvers' slot keys. Your desktop verifies them and keeps them in its own data directory: Clients › Audit log per device, "Verify the audit of …", Export as JSON.
+Every service records each value it hands out (never the value), each refusal, approval, grant change, unlock, lock and failed unlock, and every admin request that changes something. The records form a hash chain whose head the service signs with its approver key every 100 records, every minute and at least every hour. It ships them to its approvers: over the approval link within seconds, else every five minutes as a file in its control location (a read-only server: into its approvers' relay mailboxes), sealed to the approvers' slot keys. Your desktop verifies them and keeps them in its own data directory: Clients › Audit log per device, "Verify the audit of …", Export as JSON.
 
 **Security at this step.** Root on the server can delete its own log, not what its approvers already hold. A record missing, reordered or changed breaks the chain, and the desktop shows the server red with a notification: when the chain broke, when records wait more than ten minutes without a signature, or when nothing signed came for 24 hours (7 days on a development profile). An attacker in control of the server can stop the shipping or record lies from then on; the audit shows when it fell silent.
 
@@ -525,15 +542,253 @@ When a server, a desktop or a phone was stolen or broken into, "This device was 
 - **The report:** what its audit, as the approvers hold it, shows it served (certain), with the derived credentials still valid; every vault it held keys for (the worst case); a warning when the audit is behind or broken; its GitHub access to revoke on GitHub. It is saved as a Markdown file where you choose.
 - **The rotation,** preselected: a guided rotation of every vault it could reach, and every served secret tagged `rotate`, expiring today.
 
+## A company's own tsm server
+
+GitHub is the vaults' default home. A company, a family or a team that wants its vaults off GitHub, or one place that records every fetch, keeps them on a **tsm server**: the product's relay server with its store switched on. It keeps ciphertext only, for several **clients** (a company, a household, a team), each with its own **realms**: a realm is a primary with its vaults, its devices and its grants. Every device still encrypts and decrypts for itself; the server never holds a vault key or a master password. The scenarios are compared in [the scenario catalogue](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/index.md), and [the tsm server's scenarios](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/tsm_server.md) walk through each setup.
+
+### Where it runs and how devices reach it
+
+This diagram shows the five places a tsm server runs, and the usual way devices reach each.
+
+![The setups and their reach](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/18-setups.png)
+
+A setup is five choices: where the server runs (S1 to S5), how devices reach it (R1 to R5), where the vaults lie (`local` on its disk, `object` in an S3-compatible bucket, `github` in a repository per realm, `path` on a NAS share), how it is backed up (B1 to B5, [below](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#the-github-mirror-and-backups)) and who holds the owner key (K1 to K4, [below](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/server_secrets.md#the-owner-and-the-clients)).
+
+| Setup | Who runs it | Usual reach | What it exposes, to whom |
+| --- | --- | --- | --- |
+| S1 an internet-facing host | an operator | R1 | the operator: every client's metadata and ciphertext; the internet: that the server exists |
+| S2 the operator's public cloud | an operator | R1 | as S1, and the cloud provider |
+| S3 the client's own cloud | the client | R1 or R2 | the client's administrators and its cloud provider; no operator |
+| S4 the client's premises | the client | R2, R3 for phones, R5 | the client's administrators only |
+| S5 the operator's server at the client | the operator, remotely | R3 | the operator's remote view and the client's administrators |
+
+- **R1, direct HTTPS.** The certificate authority hardly matters: a forged certificate fails at the server's identity key, which every device pins.
+- **R2, a VPN or the LAN only**, for a server kept off the internet.
+- **R3, an outbound tunnel** the server keeps to a relay, its own or the client's. Each device's connection is a stream through the relay, end to end encrypted to the server's link key (Noise NK with ML-KEM-768); the relay sees which server, when and how much, never a client, a realm or content.
+- **R4, a third-party tunnel** in front of the server, end to end to the same link key; the provider sees addresses and volumes.
+- **R5, offline admission by files** a person carries: the invitation file, the device's request sealed to the link key and proven with the code, the server's answer signed and sealed to the device. The device reaches the server later by R1 to R4.
+
+The server comes as a container image with its software bill of materials, with kits for Docker Compose, a Helm chart, Amazon EKS and ECS, Google GKE, Azure AKS and the client's premises, described in the relay's [deployment guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_relay/doc/deployment.md). The Compose kit and the chart are tested with MinIO and in a local kind cluster; the cloud examples are rendered and checked, and their first run in each cloud is the operator's. Several instances share one MariaDB or PostgreSQL database and one bucket; a vault's index is written with a conditional write, so of two instances only one wins a write.
+
+**Security at this step.**
+
+- Whatever the setup, a device pins the server's identity key (ML-DSA-65 with Ed25519) once its user compared its words. A changed key stops every request before anything is sent (`service_key_changed`).
+- No choice gives anyone a vault's content. What a choice changes is who sees metadata (ids, names, sizes, times), who holds ciphertext and who can stop the service.
+- A request that came through a tunnel's stream is never taken as one from the server's own host, so the owner's loopback-only requests cannot be sent from outside.
+
+### The owner and the clients
+
+The server's **owner key** admits, changes, suspends and removes clients, sets their policies (how many realms, which storage kinds, a quota in bytes) and makes invitations. It sees ids, names, sizes and times, never a vault, and it signs no device list. Four ways to hold it:
+
+- **K1, the operator,** or **K2, the client:** one key. It can be made on the owner's own machine (`tom_secrets_relay owner keygen`), the server then holding only its public half.
+- **K3, both:** up to eight owner keys with a threshold. A read needs one signature; a change waits as a **proposal** that every holder reads (what it does, who proposed it, who signed) until the threshold has signed it, and is dropped after 7 days. In S5 it is two of {operator, client}.
+- **K4, wrapped by a cloud KMS:** the identity, owner and link keys lie on disk only sealed under data keys that AWS KMS, Google Cloud KMS or Azure Key Vault wraps, and are unwrapped into memory with the server's cloud identity.
+
+The owner works from the desktop app's **Servers** screen (Settings › This app › "Servers I own…"): the owner key made there or imported from `owner keygen`'s file, kept in the app's keychain item and, if chosen, in a personal vault; the server pinned by its words; each client's usage (realms of its limit, devices, bytes), "Policy…", "New client…", Suspend, Resume and Remove; the proposals to sign or decline, with a badge when one waits for this key; the last backup. On the server's host `tom_secrets_relay owner show`, `clients …`, `realms …` and `invitations …` sign the same requests, and `tom_secrets_relay owner sign <id> key=<file>` cosigns a proposal from wherever an owner key is.
+
+**Security at this step.**
+
+- Every owner request is signed one by one over the server's identity, the request, a nonce and the time: it cannot be replayed or carried to another server.
+- Under K3 one stolen owner key, or one holder acting alone, reads the owner's views and changes nothing. Changing the set of owner keys needs the old threshold and drops every waiting proposal.
+- Under K4 a copied disk, snapshot or backup holds no usable key: the copy cannot start, pose as the server or sign as the owner, and every unwrap is in the cloud's audit log. Tested against a fake KMS of each provider.
+
+### Invitations
+
+A client's first device comes by an **invitation**. The owner makes one (`tom_secrets_relay invitations create --client acme`, or "New invitation…" on the Servers screen) and gets three things: the link, `tsm-invite:https://<server>/<invitation>?k=<fingerprint>#<secret>`, a verification code of 8 digits or 4 words shown once, and the server's words. The link goes by e-mail; the code and the words go by another channel. The person runs `tsm invite '<link>'`, or the app's Add a realm › An invitation of a tsm server (on the phone: I have an invitation, the link pasted or its QR code scanned). The device checks the server's key against the link, shows the words to compare, and only then asks for the code. It becomes the client's first admin, creates the first realm within the policy and writes its empty primary under a master password chosen there. Further devices join through the client's own devices, without the owner.
+
+**Security at this step.**
+
+- Link secret and code are proven together by SPAKE2 with ML-KEM-768 inside; neither crosses the network, and the server keeps neither.
+- A link that leaked alone opens nothing. The code is typed, never taken from the link or the clipboard.
+- An invitation is used once and valid 7 days by default (at most 30); five wrong codes burn it. Redemptions are limited per address, and every step is in the server's audit trail.
+
+### Per-device access
+
+Inside a realm the client's admins decide which devices read and write which vault: each vault has a **device list** that the admins sign. A device opens a session by signing a single-use challenge (60 seconds) with a key the list names; every write is signed, newer than the head, a fast-forward and within the client's quota. A device paired into a realm on a server answers keys of its own for the store, which the giving device, as the client's admin, writes into the lists; the owner takes no part.
+
+A server in server mode that serves a server vault is listed by its **slot key** only, with the role `server` and read access. The tsm server answers its session token sealed to that slot key, so only the host holding the key gets a session. The session reads the vaults whose lists name the host and writes none: a save is refused (`read_only`) before anything is sent. The server's key file names such a vault with the tsm server's identity key and no realm key.
+
+**Security at this step.**
+
+- A revoked or compromised device, and a removed group member, is taken off the lists: the server refuses it at once (`not_listed`) and closes its subscriptions.
+- A taken-over server can neither write its vaults nor read the realm's others: it holds a read-only slot key, not the realm key.
+- A device in realms of two clients has unrelated keys in each; the server cannot link them.
+
+### A write and a fetch, with the head log
+
+This diagram shows a write by one device and the fetch by another, both checked against the realm's head log.
+
+![A write and a fetch with the head log](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/19-head-log.png)
+
+A server could try to show two devices different versions of one vault: a **split view**. The devices make that impossible to hide. Every head a device takes or writes is signed by it and handed to the server, which keeps, per realm, an append-only Merkle log (RFC 6962) of the write records and signed heads, and signs its tree head after every append and at least every minute. At every head the device checks that the tree head is signed by the pinned key, never smaller than the one it verified, consistent with it, and that its heads are in the log. Over the approval link the devices tell each other what they saw; a phone checks through the log alone.
+
+**Security at this step.**
+
+- A fork, an inconsistent or rewritten log, or a missing one raises `split_view`: writes to the vault stop, reads go on from the copy verified last, the apps are told and it is audited. The app shows what each device was shown and keeps the head the user chooses, written over every other as a new version.
+- Several instances of the server serving one realm keep one log and sign the same tree heads.
+- The version inside every vault file still holds: a server that hands an older file is refused, as GitHub would be.
+
+### The fetch audit and push
+
+The tsm server records every head read, blob fetch, write, removal, device-list and admin-list change and refusal of a realm: the device and its key, the vault, the version, the time and the source address, never a blob. The records form a hash chain per realm whose head the server's identity key signs, kept until every client admin has acknowledged them, then 30 days.
+
+While unlocked, every device subscribes to the realms it serves, over a WebSocket opened with its session token. The server pushes at once a new head after a write, a list change, a revocation, and to the client admins the audit and its alerts. A lost subscription is opened again after 1 to 60 seconds while the normal refresh goes on.
+
+**Security at this step.**
+
+- A client admin's service checks the chain and the server's signature, keeps the records and acknowledges them; a broken chain is `audit_broken`.
+- The approvers' apps compute the alerts: a revoked device trying again, a vault fetched by a device for the first time, the fetch volume and refusal bursts (Clients › Alerts, Clients › Audit log, "server vaults").
+- A device taken off a list loses its subscriptions and sessions at once; its next try is refused and recorded, and the admins are alerted.
+
+### The GitHub mirror and backups
+
+A server vault's entry may name a **mirror** on GitHub (the Keys screen's "Mirror on GitHub…"). The device that writes a version to the server pushes the same file there, one commit holding the newest version only; a push GitHub refuses waits for the next refresh and never fails the server write. While the server cannot be reached and the mirror is newer than the head verified last, the vault is served from the mirror, read-only. "Restore the server from the mirror" writes the mirror's newest version to a new or emptied server under the same identity key, or, when the server and its keys are lost for good, onto a realm of another server whose words the user compared; every other device takes the new entry at its next sync. A shared vault is not restored this way.
+
+This diagram shows the backup options of the server.
+
+![The backups of a tsm server](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/20-backups.png)
+
+`tom_secrets_relay backup` writes the **export**: a tar archive whose manifest names every file's SHA-256, with the server's public keys and every client's records, realms, device lists, kept vault versions, head logs and realm audits; the server holds its writes back for the snapshot. It goes to a folder, a bucket (`object:`) or a git repository (`git:`), and `--sealed` seals it to the owner's backup keys. `tom_secrets_relay restore` puts it back into a stopped server's empty store that holds the old keys.
+
+- **B1:** a trusted machine pulls the export over the VPN into a private repository.
+- **B2:** cloud snapshots or bucket versioning, with a copy in another account or region.
+- **B3:** the export sealed to the owner's backup keys, kept anywhere; the backup key goes on the owner's emergency sheet.
+- **B4:** each realm mirrored to GitHub, as above.
+- **B5:** in S5, backups into the client's storage only, with an optional sealed copy for the operator.
+
+**Security at this step.**
+
+- No export holds a vault key, a master password, a GitHub realm's token, an invitation or the server's or owner's secret key: a stolen backup is ciphertext with its metadata.
+- A sealed export (B3) shows nothing but a size and a time, not even the clients' names.
+- A mirror older than a version a device has seen is refused, like any rolled-back file. Every target, plain and sealed, is tested, the bucket against MinIO.
+
+### Adopting a GitHub realm
+
+This diagram shows a realm on GitHub served by a tsm server while some devices still write the repository directly.
+
+![Adopting a GitHub realm](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/21-adoption.png)
+
+A realm whose vaults are in a GitHub repository today moves to a tsm server without a copy and without a stop. A client admin's device adopts the repository (`tsm realms adopt`, or the app's realm menu "Serve through a tsm server…"); the server keeps the vaults where the devices put them. Each device switches when it is ready (`tsm realms use-server`, "Use the server on this device"): its `github:` vaults of that repository, the primary included, are then served through the server. Until then it writes GitHub directly: **parallel access**. A write through the server goes only on the blob it replaces, so an outside write in between makes the device merge and write again, and the server watches the repository every minute while it has subscribers and pushes the heads it did not make. **Server-only** (`tsm realms server-only`) routes every device, the phone too, drops the repository's tokens from the primary and names the devices whose GitHub access to revoke. `tsm realms migrate` moves a realm between `github` and `local`: it first states what is left behind (the repository's history, the older versions kept), then copies each vault's newest version while writes are refused.
+
+**Security at this step.**
+
+- While parallel access is on, the server does not guard what devices write to GitHub directly; the app says so beside each device's route.
+- Once the realm is server-only, a later outside write is marked `outside_write`, kept and alerted to the client admins.
+- The version counter and the fast-forward rule hold on both paths, so neither route can roll a vault back.
+
+## Workloads: fleets, pods and functions
+
+A server paired by hand is one case. Machines started from images, pods and functions cannot each wait for a person with a pairing code. The same service serves them in server mode, joined into **server groups**, enrolled by policy and updated without pairing again. The scenarios: [isolated servers](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/isolated_servers.md), [server groups](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/server_groups.md), [Kubernetes](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/kubernetes.md) and [serverless](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/serverless.md); the guides [Secrets for Kubernetes pods](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/kubernetes.md) and [Secrets for serverless functions](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/serverless.md).
+
+### An isolated server
+
+An isolated server is the server of [What a server holds](#what-a-server-holds): server mode, its own key file with its own vaults, a control location that is never the primary's, read-only where it can be, and a fine-grained token of its own. It needs no inbound port: it asks over the approval link, through the relay mailboxes, or by an approval code. Its vaults may lie on GitHub or on a tsm server, which lists it by its slot key, read-only. It starts programs with `tsm run`, `tsm env` or a client library.
+
+### Server groups and enrollment
+
+A **server group** is a set of machines that serve the same vaults to the same programs: the instances of one application. Its members share one key file, `hosts/groups/<group>.tsmx` in the group's control location, sealed to each active member's own slot and to the approvers'. A grant "for every member" serves the program on every machine, and each member may read with a token of its own. A machine joins by **enrollment** and always makes its own keys.
+
+This diagram shows the four ways a machine joins a group.
+
+![Four ways into a server group](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/22-enrollment.png)
+
+- **E1, pairing over SSH:** `tsm pair --server --group <group>`, the group chosen on the desktop's Pairing screen ("Joins *group*"). A person is there each time; an isolated server pairs the same way without a group.
+- **E2, files over SSH:** `tsm enroll --request` writes the machine's request, an approver admits it (`tsm groups admit`) comparing the words the machine printed, and the group key file is carried back (`tsm enroll --import`) when the machine cannot read the control location.
+- **E3, a single-use token** in the deployment (`tsm groups token`, at most a day): the machine's first `tsm start` sends its request by the first way the group's bundle gives, and an approver approves it. Only for machines whose state lasts.
+- **E4, platform identity:** no secret in the deployment at all. The machine starts with `TSM_ENROLL_PROOF` (`aws-sts`, `aws-iid`, `gcp`, `azure`, `kubernetes`) and the bundle, and an enrollment policy decides.
+
+This diagram shows an enrollment by platform identity, admitted by the group's policy.
+
+![Enrollment by platform identity](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/23-enroll-policy.png)
+
+The **enrollment policy** (`tsm groups policy`, the app's "Enrollment policy…") is signed by an approver into the group key file: rules per platform that name at least the account, project or tenant, or the cluster's issuer and namespace, with the most members, an expiry, whether a person confirms each enrollment, and the approver devices that act as its **agents**. An agent admits a machine whose proof fits without a person, unless the policy asks for confirmation; otherwise the request waits with what the proof showed. Members a policy admitted whose audit stops for 24 hours (`staleAfter`) are removed and revoked.
+
+**Security at this step.**
+
+- The proofs are checked with tom_core's workload-identity verifiers, bound to the request or taken once; a used, expired or unknown token is refused, audited and told.
+- An E3 token is never in the service's environment: the enrollment mode reads it on its standard input. `tsm doctor --image` finds a data directory, a key file, a token, a bundle or a secret key baked into an image.
+- E4 trusts the cloud account: its administrator can start a machine with a matching identity and enroll it, so narrow the rules to roles, namespaces and clusters. Every member stays visible to the approvers.
+- Only an approver that is neither a server nor a group member is trusted as a key file's signer.
+
+### Kubernetes
+
+Four ways bring secrets to pods. The **node service** (K-A) runs on every node as a DaemonSet, a member of a group enrolled by the node pod's own service-account token (E4). The **CSI provider** (K-B) is the same node service serving the Secrets Store CSI driver, which mounts the values as files. The **sidecar** (K-C) runs the service beside the application in each pod, one member per pod. **Sync into Secrets** (K-D) writes values into Kubernetes Secrets, for programs that read nothing else.
+
+This diagram shows a pod's program asking the node service.
+
+![A pod asks the node service](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/24-node-service.png)
+
+The service reads the caller's pod from its cgroup and asks the node's own kubelet for its namespace, service account and image digest. Grants name pods as `k8s <cluster>/<namespace>/<serviceAccount>`, optionally with an image digest, a program path or a Sigstore signer, and hold on every node of the group. The approval prompt shows the pod, its account and image, with "Only for this image" preselected. Clients reach the node service with `TSM_NODE_SERVICE=1`, in every client library and `tsm`.
+
+**Security at this step.**
+
+- A pod whose service account no grant names is refused at connect (`pod`), a changed image is refused (`image`), and a pod the kubelet does not know is `unidentifiable`.
+- A CSI mount checks the pod's own service-account token and is all or nothing; the files sit in the pod's tmpfs.
+- Root on a node can pose as any pod on it, and a cluster admin can schedule a pod with an allowed account: pin images by digest or by signer. With K-D every reader of the Secrets, and etcd, reads the values, and tsm's audit ends at the write; a production secret is synced only under an approver's exception with an expiry.
+- Each way is checked in a local kind cluster: a granted pod served, another account and another image refused.
+
+### Serverless functions
+
+A function has no machine of its own. Four ways serve it: **derived credentials** only (L-A), a **network gateway** (L-B), a **KMS-sealed bundle** deployed with it (L-C), or **sync** into AWS Secrets Manager, Parameter Store, Google Secret Manager or Azure Key Vault (L-D).
+
+This diagram shows a function served by the network gateway.
+
+![A function served by the gateway](https://raw.githubusercontent.com/al-the-bear/tom_secrets_manager/main/doc/article/images/server_secrets/25-gateway.png)
+
+The gateway is a group member in server mode that also listens on HTTPS inside the VPC. A function proves its identity (a signed AWS `GetCallerIdentity`, a Google or Azure identity token, a Kubernetes service-account token), checks the gateway's signed answer and then asks as a local client would: grants naming `gateway <subject>`, profiles, limits and audit are the client endpoint's. A function that does not wait is refused at once with `approval_needed`. The function's side is a small library for Dart, Go, Node.js, Python and Java, and an AWS Lambda extension serves the values to the function over loopback.
+
+`tsm bundle --refs <file> --kms aws:<key>` writes a bundle that only the function's role opens, with one KMS call and an expiry of at most a year; `tsm sync --to aws-secrets-manager --name <name>` on a group member keeps a cloud store level with the vaults.
+
+**Security at this step.**
+
+- The function trusts no certificate authority: it takes the gateway's session only when an approver key from its configuration signed the member statement and the connection's certificate is the one signed.
+- A compromised gateway serves what its grants give any function, from then on, and cannot forge another group's statement: revoke the member.
+- A bundle's values are fixed until the next deploy; a synced store hands the guard to the cloud store's access control, and tsm's audit ends at the write. A production secret is synced only under an approver's exception.
+- Tested against fakes and emulators: a fake gateway and fake KMS servers in the conformance suite, LocalStack, the Lambda Runtime Interface Emulator.
+
+### Updates without pairing again
+
+No setup pairs or enrolls again for an update, and an unattended machine never waits on a prompt (the scenarios' [operations](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/operations.md) give each setup's procedure).
+
+- **The state survives:** on a state volume (`TSM_STATE_DIR`, checked by `tsm doctor --state`), or, for VMs replaced as a whole, sealed under a cloud KMS key (`tsm state seal`) and restored into the new instance (`tsm start --state-from`), which is then the same device. Sealed state is allowed only where an approver turned it on with an E4 policy. Members a policy admits may be replaced as **cattle**: nobody pins a member, and a new instance takes pins and vault versions from the group key file.
+- **Programs keep their grants:** a **release statement** signed in the program's pipeline with a release key an approver registered carries a pinned grant to the next build; a **signer grant** holds for any build of one signer (a macOS designated requirement, an Authenticode publisher, a Sigstore identity for images); `tsm grants prepare` approves the next version's hash ahead of the deploy.
+- **The service is replaced** one member at a time: every state file carries its format version, a newer service migrates it forward and keeps the old files until its next good start (`tsm state rollback`), and the client libraries retry for ten seconds while the service restarts. `/health`, `/ready` and Prometheus metrics tell an orchestrator when a member serves.
+
+**Security at this step.**
+
+- A release statement counts only for a grant that exists, pinned to the build before, within the key's path patterns and expiry; every one taken is audited and the approvers' alerts see the new build.
+- On `production` a fresh member never trusts a program at its first use: without the group's pin it asks.
+- Whoever holds a release key, or signs as the granted signer, gets that grant's secrets: scope the keys narrowly and remove one to stop all its statements at the next refresh.
+
+### Confidential VMs and Nitro enclaves
+
+Where root on the cloud host, not only on the machine, is a concern, the server's keys can wait for evidence. On a **confidential VM** (AMD SEV-SNP or Intel TDX, also under Azure's paravisor) the approvers keep the expected launch measurement, from a release statement of the image, with the server's slot secret in escrow. At each start the server sends its evidence over the approval link, bound to the link's handshake; the approver checks it against the vendor's chain and revocation lists and releases the secret, or a tsm server does so when no approver answers. In a **Nitro enclave** the server is split in two: the enclave holds the keys, vaults, grants and audit and takes its sealed state through a KMS key policy that names its image's measurements; the parent instance measures and forwards the clients.
+
+**Security at this step.** The hypervisor and a copied disk get no key; root inside the VM, or the enclave's grants, still give what the service serves. The checks are tested with recorded evidence of real platforms and with fakes for every refusal; the live checks on the clouds' hardware are the operator's.
+
+## Servers in several realms
+
+A desktop or a server may hold realms of several owners: the user's own, a family's, an employer's, or clients of several companies on one machine. Each realm is a primary (or, for a server, a key file) of its own, named in `bootstrap.yaml`; `tsm pair --realm acme --server …` pairs a server into a further realm, and it stays locked until that realm's key file arrives. A reference names its realm as a prefix (`acme:db.main`) or `tsm --realm acme`; one without names the default realm.
+
+**Security at this step.**
+
+- Each realm runs as an engine of its own inside the service: its own data directory, keychain names, approver, slot and link keys, grants, approvals, audit, security profile and key file. A grant of one realm is nobody's in another.
+- Every realm-bound object (grants, revocations, key files, policies, audit heads) is signed over the realm's uid, and the approval link hashes it: an object copied into another realm does not verify, even under the same key.
+- Each realm unlocks with its own master password; a lock locks every realm.
+- What is shared is the machine: root on it reads every realm open on it. An owner who does not trust the other owners' machines does not share one with them.
+
 ## What it does not protect against
 
 - **Root on the server**, or code running as the service's user without the system install, while the service is unlocked: it can read what the service holds.
 - **What a program does with a value** once it has it: logs it, sends it on, or keeps it in an environment other processes of the user can read.
 - **A derived credential already handed out** after you revoke a grant or a device: it works until it expires (one hour by default); revoke it at AWS or GitHub when that is too long.
 - **A program used the way the real one is used:** a stolen program or token reading what it always reads, at its usual pace, raises no alert.
-- **What GitHub and a relay see** around the data: names, sizes, times.
+- **What GitHub, a relay and a tsm server see** around the data: names, sizes, times, which device fetched what.
+- **Root on a Kubernetes node**, which can pose as any pod on it, and the administrator of a cloud account that an enrollment policy trusts, who can start a machine that joins the group.
+- **A stolen release key or signing identity:** it carries its grants to builds of the thief's choosing until it is removed or expires.
+- **What leaves tsm by design:** values synced into Kubernetes Secrets or a cloud's secret store, whose readers tsm's audit no longer sees.
 
-The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md) treats the threat model in depth.
+The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md) treats the threat model in depth and compares every setup and workload option in [Deployment setups compared](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md#deployment-setups-compared) and [Workload machines compared](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/security.md#workload-machines-compared).
 
 ## Where to go next
 
@@ -543,4 +798,7 @@ The [security model](https://github.com/al-the-bear/tom_secrets_manager/blob/mai
 - [The service operator's guide](https://github.com/al-the-bear/tom_secrets_manager/blob/main/tom_secrets_service/doc/user_guide.md).
 - [The protocol document](https://github.com/al-the-bear/tom_secrets_clients/blob/main/protocol/protocol.md): for writing a client in another language.
 - [The flows](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/flows.md): every flow step by step.
+- [The scenarios](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/index.md): every setup compared, with [the tsm server](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/tsm_server.md), [isolated servers](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/isolated_servers.md), [server groups](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/server_groups.md), [Kubernetes](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/kubernetes.md) and [serverless](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/serverless.md).
 - [The scenarios' operations](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/scenarios/operations.md#updating): how each deployment is updated without pairing or enrolling again.
+- [Secrets for Kubernetes pods](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/kubernetes.md) and [Secrets for serverless functions](https://github.com/al-the-bear/tom_secrets_manager/blob/main/doc/serverless.md): the guides.
+- [The relay operator's guide](https://github.com/al-the-bear/tom_app_secrets_manager/blob/main/tom_secrets_relay/doc/user_guide.md): running a relay and a tsm server, and choosing a setup.

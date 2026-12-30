@@ -14,12 +14,15 @@ given as declared; a file path is relative to its package's root.
 | Component | Package | Repository |
 | --- | --- | --- |
 | Core library | `tom_secrets_core`, `tom_secrets_age` | `tom_secrets_manager` |
+| Confidential VM evidence checks | `tom_secrets_attestation` | `tom_secrets_manager` |
 | Import test data | `tom_secrets_import_cleaner` | `tom_secrets_manager` |
 | Secrets service | `tom_secrets_service` | `tom_secrets_manager` |
+| Windows service host | `tom_secrets_service_host` | `tom_secrets_manager` |
 | Dart client and admin library | `tom_secrets_client` | `tom_secrets_clients` |
 | Command line | `tom_secrets_tsm` (`tsm`) | `tom_secrets_clients` |
-| Tom server secrets provider | `tom_secrets_provider` | `tom_secrets_clients` |
+| Tom server secrets provider, a function's Dart client | `tom_secrets_provider` | `tom_secrets_clients` |
 | Other language clients | `clients/typescript`, `python`, `go`, `rust`, `java`, `c`, `cpp` | `tom_secrets_clients` |
+| Serverless clients | `clients/go/serverless`, `typescript/serverless`, `python/serverless`, `java/serverless` | `tom_secrets_clients` |
 | Protocol and conformance | `protocol/`, `conformance/` | `tom_secrets_clients` |
 | App screens | `tom_secrets_ui` | `tom_app_secrets_manager` |
 | Desktop platform code | `tom_secrets_desktop` | `tom_app_secrets_manager` |
@@ -27,7 +30,7 @@ given as declared; a file path is relative to its package's root.
 | Mobile app | `tom_secrets_mobile` | `tom_app_secrets_manager` |
 | Browser host and extension | `tom_secrets_browser` | `tom_app_secrets_manager` |
 | Windows passkey plugin | `tom_secrets_passkey_plugin` | `tom_app_secrets_manager` |
-| Relay server | `tom_secrets_relay` | `tom_app_secrets_manager` |
+| tsm server and relay | `tom_secrets_relay`, `tom_secrets_relay_api` | `tom_app_secrets_manager` |
 | Manual CI and release | `tom_secrets_build`, `tom_secrets_testkit` | `tom_app_secrets_manager` |
 | Post-quantum primitives | `tom_pqc` | `tom_basics` |
 
@@ -35,21 +38,26 @@ given as declared; a file path is relative to its package's root.
 
 The product lives in three public repositories, each BSD-3:
 
-- **`tom_secrets_manager`** holds the core, the `age` format and the
-  service, these documents, and `tsm_import_cleaner`, a maintainers' tool
-  that cleans a password manager's export for testing the import.
+- **`tom_secrets_manager`** holds the core, the `age` format, the
+  attestation checks, the service with its Windows service host, these
+  documents with the scenario catalogue (`doc/scenarios/catalogue.yaml`),
+  and `tsm_import_cleaner`, a maintainers' tool that cleans a password
+  manager's export for testing the import.
 - **`tom_secrets_clients`** holds the protocol document with its schemas
   and test vectors, the conformance suite, and every client library,
-  `tsm` included.
+  `tsm` and the serverless packages included.
 - **`tom_app_secrets_manager`** holds the apps, the browser host and
-  extension, the passkey plugin, the relay server and the manual CI.
+  extension, the passkey plugin, the tsm server (the relay server with its
+  store) with its API package, and the manual CI.
 
 | Package | Kind | Language | Published as |
 | --- | --- | --- | --- |
 | `tom_secrets_core` | library | Dart | pub.dev `tom_secrets_core` |
 | `tom_secrets_age` | library | Dart | pub.dev `tom_secrets_age` |
+| `tom_secrets_attestation` | library | Dart | pub.dev `tom_secrets_attestation` |
 | `tom_secrets_import_cleaner` | tool | Dart | not published |
 | `tom_secrets_service` | service | Dart | pub.dev `tom_secrets_service` |
+| `tom_secrets_service_host` | Windows service | C | inside the Windows release archives |
 | `tom_secrets_client` | library | Dart | pub.dev `tom_secrets_client` |
 | `tom_secrets_provider` | library | Dart | pub.dev `tom_secrets_provider` |
 | `tsm` | tool | Dart | pub.dev `tom_secrets_tsm` |
@@ -60,7 +68,12 @@ The product lives in three public repositories, each BSD-3:
 | `clients/java` | library | Java | Maven `net.kyaw.tom:tom-secrets-client` |
 | `clients/c` | library | C | source, by tag (CMake) |
 | `clients/cpp` | library | C++ | source, by tag (CMake) |
+| `clients/go/serverless` | library and Lambda extension | Go | Go module `github.com/al-the-bear/tom_secrets_clients/clients/go/serverless` |
+| `clients/typescript/serverless` | library | TypeScript | npm `@al-the-bear/tom-secrets-serverless` |
+| `clients/python/serverless` | library | Python | PyPI `tom-secrets-serverless` |
+| `clients/java/serverless` | library | Java | Maven `net.kyaw.tom:tom-secrets-serverless` |
 | `conformance/fake_service` | test tool | Dart | not published |
+| `conformance/fake_gateway` | test tool | Dart | not published |
 | `tom_secrets_ui` | library | Dart, Flutter | not published |
 | `tom_secrets_desktop` | library (plugin) | Dart, Swift, C++ | not published |
 | `tom_secrets_app` | app | Dart, Flutter, Swift | release archives, the Windows MSIX package |
@@ -68,6 +81,7 @@ The product lives in three public repositories, each BSD-3:
 | `tom_secrets_browser` | tool and extension | Dart, TypeScript | release archives, browser stores |
 | `tom_secrets_passkey_plugin` | tool | C++ | inside the Windows package |
 | `tom_secrets_relay` | service | Dart | container image |
+| `tom_secrets_relay_api` | library | Dart | not published |
 | `tom_secrets_build` | tool | Dart, Node.js | not published |
 | `tom_secrets_testkit` | test library | Dart | not published |
 | `tom_pqc` | library | Dart, C | pub.dev `tom_pqc` |
@@ -86,6 +100,7 @@ dependencies only).
 flowchart BT
   pqc["tom_pqc"]:::library
   age["tom_secrets_age"]:::library
+  att["tom_secrets_attestation"]:::library
   client["tom_secrets_client"]:::library
   core["tom_secrets_core"]:::library
   service("tom_secrets_service"):::program
@@ -97,14 +112,19 @@ flowchart BT
   mobile("tom_secrets_mobile"):::program
   browser("tom_secrets_browser"):::program
   relay("tom_secrets_relay"):::program
+  rapi["tom_secrets_relay_api"]:::library
   age --&gt; pqc
+  att --&gt; age
   core --&gt; age
+  core --&gt; att
   core --&gt; client
   core --&gt; pqc
   service --&gt; core
   service --&gt; client
   tsm --&gt; client
+  tsm --&gt; provider
   provider --&gt; client
+  provider --&gt; age
   ui --&gt; core
   desktop --&gt; ui
   app --&gt; desktop
@@ -112,23 +132,39 @@ flowchart BT
   mobile --&gt; service
   browser --&gt; client
   relay --&gt; age
+  relay --&gt; att
+  relay --&gt; rapi
+  relay --&gt; client
 ```
 -->
 
-An arrow points from a package to one it depends on. Four things stand
+An arrow points from a package to one it depends on. Six things stand
 out:
 
 - `tom_secrets_client` depends on no other package of the product: every
   program that only asks the service (`tsm`, the browser host, any
   program) links neither the core nor KDBX.
 - `tsm` takes the core and the service only as test dependencies; its
-  pairing and the post-quantum steps of its identity check run in the
-  service's executable beside it.
+  pairing, invitations, enrollment and the post-quantum steps of its
+  identity check run in the service's executable beside it. It takes
+  `tom_secrets_provider` for the format of the bundles `tsm bundle` seals.
 - `tom_secrets_provider` is the secrets provider for Tom servers
   (`secret:local:`): it implements `tom_core_server`'s contract over the
   client. The product depends on tom_core, never the reverse: no tom_core
   package depends on a package of the product, and a Tom server takes the
-  client only when it adds this package and registers the provider.
+  client only when it adds this package and registers the provider. Its
+  other libraries are a serverless function's Dart side (`bundle.dart`
+  opens a KMS-sealed bundle, `gateway.dart` is the network gateway's
+  client) and the tenant key service's key-encryption-key kind
+  (`tenant_keys.dart`).
+- `tom_secrets_relay`, the tsm server, takes `tom_secrets_age` and
+  `tom_secrets_attestation` but never the core: it checks signatures,
+  proofs and a confidential VM's evidence without the vault format, and
+  holds no vault key. Its annotated service interface, configuration and
+  tables are the package `tom_secrets_relay_api`.
+- `tom_secrets_attestation` checks confidential VMs' evidence (AMD
+  SEV-SNP, Intel TDX, guests under Azure's paravisor) in pure Dart; the
+  core re-exports it.
 - The mobile app links the service's library, because a phone runs the
   service's vault code inside the app.
 
@@ -146,15 +182,17 @@ of the service's and the relay's identity keys),
 channels, the pairing, invitation and admission cores, approval codes,
 the word lists, the key-slot envelope of `.tsmx` and the signed objects;
 in `tom_secrets_age`, the core, the service and the relay), `tom_basics`,
-the Tom UI modules for the apps, `tom_core_server` for the relay and
+the Tom UI modules for the apps, `tom_core_server` for the tsm server
+(its tenancy, blob stores, audit trail, rate limits and health checks) and
 `tom_secrets_provider`, and `tom_build_base` for the tools. tsm keeps its
 labels, payloads, object types and file names on top of them; the formats
 are tsm's, byte for byte (the protocol's vectors are tests of both).
-`tom_secrets_client` takes only `tom_local_service`, and `tsm` adds
-`tom_core_storage` for its keychain item: `tsm` links no post-quantum
-code, and the client's identity words, constant-time compare, pins and
-identity check are its own (the same lists and formats as the
-framework's), so a program that reads secrets links no framework.
+`tom_secrets_client` takes only `tom_local_service`: the client's
+identity words, constant-time compare, pins and identity check are its
+own (the same lists and formats as the framework's), so a program that
+reads secrets links no framework. `tsm` adds `tom_core_storage` for its
+keychain item, and tom_core's secrets providers and cloud credentials for
+`tsm sync` and `tsm bundle`; it calls no post-quantum code itself.
 
 This diagram shows the other languages' clients and the native parts, and
 what each talks to.
@@ -198,15 +236,20 @@ flowchart TB
   plat["Platform: tom_secrets_desktop"]:::library
   ui["Screens and state: tom_secrets_ui"]:::library
   svc("Service: tom_secrets_service"):::program
-  core["Core: tom_secrets_core, tom_secrets_age"]:::library
+  relay("tsm server: tom_secrets_relay"):::program
+  core["Core: tom_secrets_core"]:::library
+  fmt["Formats: tom_secrets_age,<br/&gt;tom_secrets_attestation"]:::library
   client["Protocol: tom_secrets_client"]:::library
   apps --&gt; plat
   apps --&gt; ui
   plat --&gt; ui
   ui --&gt; core
   svc --&gt; core
+  core --&gt; fmt
   core --&gt; client
   ui --&gt; client
+  relay --&gt; fmt
+  relay --&gt; client
 ```
 -->
 
@@ -224,6 +267,10 @@ The rules:
   platform only through ports (abstract classes) that the host fills in.
 - **`tom_secrets_desktop`** implements those ports for macOS, Windows and
   Linux; **the apps** only wire things together.
+- **The tsm server** stands beside the service, not on the core: it takes
+  the signed formats (`tom_secrets_age`), the evidence checks
+  (`tom_secrets_attestation`) and the client's hardening, never KDBX or a
+  vault key.
 
 **The licence boundary.** KDBX is reached only through
 `tom_secrets_core`, which reaches it only through `tom_kdbx_store`. No
@@ -412,6 +459,44 @@ flowchart LR
   `relay_test.dart`, `server_relay_test.dart`,
   `wormhole_relay_test.dart`.
 
+The core also holds what servers and the tsm server's devices share with
+the apps:
+
+- **Servers and groups.** `TomSecretsHostKeys` (`lib/src/host_keys.dart`)
+  is a server's key file, and a server group's (with its
+  `TomSecretsGroupMember`s); `TomSecretsServerGroup` and
+  `TomSecretsServerGroups` (`lib/src/server_groups.dart`) are the groups
+  the primary lists; `TomSecretsServerLayout` and
+  `tomSecretsCheckControlLocation` (`lib/src/control_location.dart`) a
+  server's control location; `TomSecretsWaitingList`
+  (`lib/src/waiting_requests.dart`) its published waiting requests.
+  Enrollment is `TomSecretsEnrollRequest`, `TomSecretsEnrollToken` and
+  `TomSecretsEnrollmentBundle` (`lib/src/enrollment.dart`), decided by a
+  `TomSecretsEnrollPolicy` with its platform proofs
+  (`lib/src/enroll_policy.dart`); `TomSecretsRelease` and
+  `TomSecretsReleaseKey` (`lib/src/releases.dart`) are release statements
+  and their keys. Tests: `host_keys_test.dart`, `server_groups_test.dart`,
+  `control_location_test.dart`, `enroll_policy_test.dart`,
+  `releases_test.dart`.
+- **The tsm server's client.** `TomSecretsTsmLocator`
+  (`lib/src/locator.dart`) names a `tsm:` vault. `TomSecretsStoreClient`
+  (`lib/src/store_client.dart`) signs in with the server's challenge,
+  reads heads and blobs, writes signed fast-forwards and subscribes to
+  pushes (`TomSecretsStoreSubscription`); `TomSecretsTunnelProxy`
+  (`lib/src/tunnel_proxy.dart`) reaches a server through a relay's tunnel
+  (R3) or a third-party tunnel (R4). `TomSecretsHeadBook`
+  (`lib/src/head_book.dart`) is a device's book of the realms' signed heads
+  and verified tree heads, which finds a `TomSecretsSplitView`;
+  `TomSecretsServerRealms` (`lib/src/server_realms.dart`) the adopted
+  repositories the primary records. `TomSecretsInvitationAdmission`
+  (`lib/src/invitation_admission.dart`) redeems an invitation, and
+  `lib/src/offline_admission.dart` does it by files (R5);
+  `TomSecretsOwnerClient` (`lib/src/owner_client.dart`) sends an owner's
+  signed requests. Tests: `tsm_locator_test.dart`, `head_book_test.dart`,
+  `server_realms_test.dart`, `invitation_admission_test.dart`,
+  `offline_admission_test.dart`, `owner_client_test.dart`,
+  `tunnel_proxy_e2e_test.dart`.
+
 This diagram shows sharing: member keys, shared vaults and shares.
 
 ![The core's sharing](images/diagrams/architecture/7-core-sharing.svg)
@@ -469,6 +554,11 @@ with its own test:
 | The service's identity key (on `tom_core_pqc`) | `TomSecretsServiceIdentityKey`, `TomSecretsOneTimeKey`, `TomSecretsPqcIdentityCrypto` | `service_identity.dart` | `service_identity_test.dart` |
 | The keychain items (on `tom_core_storage`) | `TomSecretsKeychainBundleStore`, `tomSecretsKeychainItem`, `tomSecretsLegacyKeychain`, `tomSecretsDeleteDataDirectoryKeychainItems` | `keychain_stores.dart` | `keychain_stores_test.dart`, `mac_keychain_items_test.dart` |
 | GitHub tokens | `tomSecretsParseTokenExpiration` | `github_token.dart` | — |
+| Environment profiles | `TomSecretsEnvProfile`, `tomSecretsResolveProfile`, `tomSecretsProfileDigest` | `env_profile.dart` | `env_profile_test.dart` |
+| Sync plans for Kubernetes Secrets and cloud stores | `tomSecretsKubernetesSyncPlan`, `tomSecretsSyncPlan` | `kubernetes_sync.dart` | `kubernetes_sync_test.dart` |
+| Derived credentials | `TomSecretsDeriver`, `TomSecretsAwsSource`, `TomSecretsGitHubAppSource` | `derived_credentials.dart` | `derived_credentials_test.dart` |
+| Security profiles | `TomSecretsSecurityProfile`, `tomSecretsSignSecurityProfile` | `security_profile.dart` | `security_profile_test.dart` |
+| Realm uids | `tomSecretsGiveRealmUid`, `tomSecretsRealmUidOf` | `realm_uid.dart` | `realm_uid_test.dart` |
 | Logins and typing | `tomSecretsMatchLogins`, `TomSecretsTotp`, `TomSecretsPasswordGenerator`, `tomSecretsParseAutoType` | `url_match.dart`, `totp.dart`, `password_generator.dart`, `auto_type.dart` | `url_match_test.dart`, `totp_setup_test.dart`, `password_generator_test.dart`, `auto_type_test.dart` |
 
 All files are in `lib/src/`, all tests in `test/`.
@@ -482,10 +572,15 @@ the tsm server shares).
 Installed for the
 system on Linux (`TomSecretsSystemMode`, `lib/src/system_mode.dart`), it
 takes the user's identity key with the group `tsm-identity`'s rights and
-drops the group for good. It then reads one line from its standard input:
-an identity-helper request (it answers `tsm`'s identity checks until the
-input ends), a pairing handover, for which it runs the pairing mode
-(`tomSecretsRunPairingMode`, `lib/src/pairing_mode.dart`), or the service
+drops the group for good. Started with `--enclave` or `--enclave-parent`
+it runs one half of a server split around a Nitro enclave (below).
+Otherwise it reads one line from its standard input: an identity-helper
+request (it answers `tsm`'s identity checks until the input ends), a
+pairing handover, for which it runs the pairing mode
+(`tomSecretsRunPairingMode`, `lib/src/pairing_mode.dart`), an enrollment
+(`tomSecretsRunEnrollMode`, `lib/src/enroll_mode.dart`), an invitation
+(`tomSecretsRunInvitationMode`, `lib/src/invitation_mode.dart`), a
+restore of sealed state for `tsm start --state-from`, or the service
 handover. For the last, `TomSecretsBootstrap` (`lib/src/bootstrap.dart`)
 reads `bootstrap.yaml` and `TomSecretsService.launch`
 (`lib/src/service.dart`) starts the service with a
@@ -653,7 +748,53 @@ flowchart LR
   a further realm goes to an admin session in the engine authenticated as
   the admin is. An engine's events, prompts and approver checks go to the
   default realm's subscribers with `realm` added; its lock follows the
-  default realm's. Test: `realms_test.dart`.
+  default realm's. The realm requests (`realm.add`, `realm.create`,
+  `realm.pair`, `invite.redeem`, ...) are answered by the default realm's
+  service, which edits `bootstrap.yaml` and starts or stops the engines
+  (`lib/src/service_realms.dart`). Tests: `realms_test.dart`,
+  `realm_requests_test.dart`, `realm_pairing_test.dart`,
+  `realm_fills_test.dart`.
+- **tsm server vaults.** Beside `TomSecretsTsmOpener`,
+  `TomSecretsStorePushes` (`lib/src/store_push.dart`) keeps a subscription
+  to every served realm while unlocked and refreshes a store at once on a
+  push; a client admin's service checks and acknowledges the realm's
+  audit. `tomSecretsResolveSplitView` (`lib/src/split_views.dart`) settles
+  a split view the core's head book found. Tests: `tsm_push_test.dart`,
+  `tsm_split_view_test.dart`, `tsm_mirror_test.dart`,
+  `tsm_adoption_test.dart`, `tsm_shared_vault_test.dart`.
+- **Server mode and groups.** A `bootstrap.yaml` naming `host_keys:` runs
+  the service in server mode over the core's `TomSecretsHostKeys`: it never
+  opens the primary, and its grants and vaults come from its key file or
+  its group's key file (`lib/src/service_groups.dart`, with the enrollment
+  routes and the release folders). `lib/src/sealed_state.dart` seals the
+  data directory under a cloud KMS key for an instance replaced as a
+  whole; `lib/src/state_versions.dart` migrates the state forward at the
+  start and back for `tsm state rollback` (`tomSecretsMigrateState`,
+  `tomSecretsStateRollback`). Tests: `server_mode_test.dart`,
+  `server_groups_test.dart`, `platform_enrollment_test.dart`,
+  `release_statements_test.dart`, `sealed_state_test.dart`,
+  `state_versions_test.dart`, `group_rolling_update_test.dart`.
+- **Kubernetes and functions.** `lib/src/kubernetes.dart` names a pod's
+  connection (`TomSecretsPodResolver` over the node's
+  `TomSecretsKubeletClient`; `TomSecretsSidecarPeerMeasurer` in a
+  sidecar); `TomSecretsCsiServer` (`lib/src/csi_provider.dart`) serves the
+  Secrets Store CSI driver's provider interface; `TomSecretsGatewayServer`
+  (`lib/src/gateway.dart`) is the network gateway's HTTPS listener for
+  functions; `TomSecretsOperationsServer` (`lib/src/operations.dart`)
+  answers `/health`, `/ready` and `/metrics` (`TomSecretsServiceMetrics`).
+  Each runs a caller's requests through a client session inside the
+  service, so grants, limits and audit are the client endpoint's. Tests:
+  `kubernetes_test.dart`, `csi_provider_test.dart`, `gateway_test.dart`,
+  `operations_test.dart`; in kind `node_kind_test.dart`,
+  `sidecar_kind_test.dart`, `sync_kind_test.dart`.
+- **Confidential servers.** `lib/src/confidential.dart` reads a
+  confidential VM's evidence (`TomSecretsConfigfsTsmGuest`,
+  `TomSecretsAzureVtpmGuest`) for the release of its slot key; the checks
+  are `tom_secrets_attestation`'s. `TomSecretsEnclave` and
+  `TomSecretsEnclaveParent` (`lib/src/enclave.dart`,
+  `lib/src/enclave_modes.dart`) split a server between a Nitro enclave
+  that holds the keys and its parent instance, over vsock. Tests:
+  `confidential_release_test.dart`, `enclave_test.dart`.
 - **Logs.** `TomSecretsLog` (`lib/src/log.dart`) is the operational log;
   `TomSecretsAuditLog` (`lib/src/audit.dart`) the encrypted audit log.
 - **Hardening.** `tomSecretsHardenProcess`, from `tom_secrets_client`'s
@@ -775,14 +916,28 @@ when printed and overwritten when closed.
 | `clients/c` | `include/tsm/tsm.h`, `src/client.c` | `tsm_client` |
 | `clients/cpp` | `include/tsm/tsm.hpp` | `tsm::Client` |
 
+The serverless packages (`clients/go/serverless`,
+`clients/typescript/serverless`, `clients/python/serverless`,
+`clients/java/serverless`, and in Dart `tom_secrets_provider`) are a
+function's side of protocol.md 6.30: the network gateway's client and the
+KMS-sealed bundle's opener; the Go module also builds
+`tsm-lambda-extension` (`cmd/`). They check ML-DSA-65 signatures with a
+vetted permissive library (circl in Go, `@noble/post-quantum` in Node.js,
+pyca `cryptography` in Python, Bouncy Castle in Java), so the base
+clients stay without dependencies; `protocol/vectors/serverless.json` is
+what each is tested against.
+
 The suite (`conformance/`) keeps its case tables in `cases/` and one
-runner per language in `runners/<language>/` (nine: Dart, TypeScript,
-JavaScript, Python, Go, Rust, Java, C, C++). `tool/conformance.py` runs
-every runner against every table, with `fake_service/` playing the
-service; `tool/parity_gate.sh` breaks one expectation and then one input,
-and requires every runner to fail each time, so no runner passes by
-ignoring a table. The protocol folder (`protocol/`) holds `protocol.md`,
-a JSON schema per message in `schema/` and test vectors in `vectors/`.
+runner per language in `runners/<language>/`: nine for the clients (Dart,
+TypeScript, JavaScript, Python, Go, Rust, Java, C, C++) and five for the
+serverless packages (`dart_serverless`, `go_serverless`,
+`typescript_serverless`, `python_serverless`, `java_serverless`).
+`tool/conformance.py` runs every runner against every table, with
+`fake_service/` playing the service and `fake_gateway/` the network
+gateway and the KMS; `tool/parity_gate.sh` breaks one expectation and then one
+input, and requires every runner to fail each time, so no runner passes by
+ignoring a table. The protocol folder (`protocol/`) holds `protocol.md`, a JSON
+schema per message in `schema/` and test vectors in `vectors/`.
 
 ### `tom_secrets_ui`
 
@@ -852,6 +1007,25 @@ flowchart LR
   hides the app's own groups (`.tom-secrets`, `tsm.grants`, `tsm.sharing`
   and each vault's metadata entry) unless "Show the app's own groups" shows
   them read-only.
+- **Realms.** `TomSecretsRealmSwitcher`, `TomSecretsAddRealmDialog` and
+  `TomSecretsAllRealmsView` (`screens/realms_view.dart`), with the All
+  realms tabs of Keys, Clients and Pairing (`all_realms_tabs.dart`) over
+  `TomSecretsAllRealms` (`state/all_realms.dart`); the connection names
+  the realm worked in on every request.
+- **Servers.** `TomSecretsOwnerView` (`screens/owner_view.dart`) is the
+  Servers screen of a tsm server's owner, over `TomSecretsOwnerConsole`
+  (`state/owner_console.dart`); `TomSecretsServerGroupsSection` and
+  `TomSecretsTenantKeysSection` are server groups on the Pairing screen
+  and a client's tenant keys.
+- **The setup assistant.** `TomSecretsSetupAssistant`
+  (`screens/setup_assistant.dart`) walks the scenario catalogue as
+  `TomSecretsScenario`s (`state/scenario_catalogue.dart`), read from the
+  bundled `state/scenario_catalogue.g.dart`, which `tom_secrets_build`'s
+  `bin/scenario_bundle.dart` writes from `doc/scenarios/catalogue.yaml`.
+  `TomSecretsSetupHandoff` (`state/setup_handoff.dart`) hands a step's
+  values to the screen that does it, and `TomSecretsSetupStore`
+  (`state/setup_progress.dart`) keeps the setups on the device, refusing a
+  value that looks like a secret.
 
 Tests (`test/`) run the screens against `test/support/fake_service.dart`:
 `FakeService` implements `TomSecretsAdminChannel` over real demo vaults,
@@ -958,7 +1132,9 @@ same `TomSecretsAdminChannel` the desktop reaches the service through, so
 itself over the service library's `TomSecretsVaultSet`, without an offline
 cache. `TomSecretsMobileApp` (`lib/src/mobile_app.dart`) is the root;
 `TomSecretsMobileServiceHost` (`lib/src/mobile_host.dart`) hands the
-engine to the screens.
+engine to the screens. `TomSecretsMobileRealms`
+(`lib/src/mobile_realms.dart`) answers the same channel for several
+realms, an engine per realm under its own preferences and keychain names.
 
 On Android, `TomSecretsAutofillService.kt` and
 `TomSecretsCredentialService.kt` (in
@@ -1074,56 +1250,99 @@ frames (`lib/src/framing.dart`), checks the caller
 (`TomSecretsBrowserCaller`, `lib/src/caller.dart`) and asks the service
 through `TomSecretsClientBrowserService`, a `TomSecretsClient`.
 
-### `tom_secrets_relay`
+### `tom_secrets_relay`, the tsm server
 
-This diagram shows the relay server's parts.
+This diagram shows the parts of the relay server and of the tsm server it
+becomes with its store switched on.
 
-![The relay server](images/diagrams/architecture/17-relay.svg)
+![The relay and tsm server](images/diagrams/architecture/17-relay.svg)
 
 <!-- diagram 17-relay
 ```mermaid
 flowchart LR
-  req["Requests"]:::client
-  guard["TomSecretsRelayAddressGuard"]:::library
-  api["TomRelayServer<br/&gt;tom_core_relay"]:::library
-  store["TomSecretsRelayServer<br/&gt;relay_api.dart"]:::library
-  rv["TomRelayRendezvous"]:::library
-  mb["TomRelayMailbox"]:::library
-  disk[("Storage directory")]:::vault
-  req --&gt; guard
-  guard --&gt; api
-  guard -- store, owner --&gt; store
-  api -- pairing, links --&gt; rv
-  api -- mailbox --&gt; mb
-  mb --&gt; disk
-  guard -- blocks --&gt; disk
+  req["Devices, owners,<br/&gt;relayed peers"]:::client
+  core["tom_core_server:<br/&gt;authenticators,<br/&gt;address filters, blocks"]:::library
+  relay["TomRelayServer<br/&gt;(tom_core_relay)"]:::library
+  store["TomSecretsStoreService"]:::library
+  db[("Store database:<br/&gt;tenancy, head logs,<br/&gt;audits")]:::vault
+  blobs[("Realm storage:<br/&gt;disk, bucket, GitHub")]:::vault
+  req --&gt; core
+  core -- "pairing, links,<br/&gt;mailbox, tunnels" --&gt; relay
+  core -- "store, owner,<br/&gt;invitations" --&gt; store
+  store --&gt; db
+  store --&gt; blobs
 ```
 -->
 
-A `tom_core_server` application started by
-`bin/tom_secrets_relay.dart`. The relay's routes — pairing nameplates, the
-pairing and link WebSockets, the mailbox with its challenge, the tunnels —
-are `tom_core_relay`'s `TomRelayServer` over a `TomRelayState`
-(`TomRelayRendezvous` joins two sides of a channel, `TomRelayMailbox`
-stores items with their expiry, `TomRelayProofs` checks a recipient's
-proof, `TomRelayTunnels` carries a server's tunnel). On those WebSockets
-it sends the text frame `ping` every `link.pingSeconds` (30 s by default,
-0 never), which clients ignore, so proxies keep the connection open. tsm
-gives it its recipient proof (`TomSecretsAgeRecipientProof`: the proof
-text encrypted with `age` to the member key) and its tunnel registrar
-(`TomSecretsTunnelRegistrar`: the server's signed `tunnel.register`), in
-`lib/src/relay_proofs.dart`; a store server's own tunnel is
-`tom_core_relay_client`'s `TomRelayTunnelHost`
-(`lib/src/store/tunnel_host.dart`). `TomSecretsRelayServer`
-(`lib/src/relay_api.dart`) serves the store, its owner, invitations, the
-identity and the server key.
-`TomSecretsRelayAddressGuard` (`lib/src/address_guard.dart`) applies the
-allow and deny lists, the per-address limits and the blocks.
-`TomSecretsRelayConfig` (`lib/src/config.dart`) reads `relay:` from the
-YAML configuration. `TomSecretsRelayApp` (`lib/src/relay_app.dart`)
-starts and stops it, with the expiry job; `TomSecretsRelayState`
-(`lib/src/relay_state.dart`) is what a running relay holds. The package's
-`Dockerfile` builds the image.
+A `tom_core_server` application started by `bin/tom_secrets_relay.dart`:
+the relay server, and with `store.enabled` the tsm server. Its annotated
+service interface, configuration and tables are the package
+`tom_secrets_relay_api` (`TomSecretsRelayService`,
+`TomSecretsRelayServerConfiguration`, the rows of `lib/src/store_tables.dart`),
+with a reflection segment of its own. `TomSecretsRelayConfig`
+(`lib/src/config.dart`) reads the YAML configuration;
+`TomSecretsRelayApp` (`lib/src/relay_app.dart`) starts and stops it, with
+the expiry job, and hardens the process with the client's
+`hardening.dart`; `TomSecretsRelayState` (`lib/src/relay_state.dart`) is
+what a running relay holds.
+
+- **The relay.** The routes — pairing nameplates, the pairing and link
+  WebSockets, the mailbox with its challenge, the tunnels — are
+  `tom_core_relay`'s `TomRelayServer` over a `TomRelayState`
+  (`TomRelayRendezvous` joins two sides of a channel, `TomRelayMailbox`
+  stores items with their expiry, `TomRelayProofs` checks a recipient's
+  proof, `TomRelayTunnels` carries a server's tunnel). On those WebSockets
+  it sends the text frame `ping` every `link.pingSeconds` (30 s by
+  default, 0 never), which clients ignore, so proxies keep the connection
+  open. tsm gives it its recipient proof (`TomSecretsAgeRecipientProof`:
+  the proof text encrypted with `age` to the member key) and its tunnel
+  registrar (`TomSecretsTunnelRegistrar`: the server's signed
+  `tunnel.register`), in `lib/src/relay_proofs.dart`.
+- **Admission.** Every credential is a tom_core request authenticator
+  (`lib/src/relay_authenticators.dart`: `TomSecretsStoreAuthenticator`
+  for device sessions, `TomSecretsOwnerAuthenticator` for signed owner
+  requests, `TomSecretsInstanceTokenAuthenticator`,
+  `TomSecretsRecipientProofAuthenticator`) that resolves the principal and
+  its client before the handler. The address filters and the escalating
+  blocks are tom_core's (`TomAddressFilters`, `TomAddressBlocks`), set up
+  in `lib/src/address_guard.dart`; `TomSecretsRelayReadiness`
+  (`lib/src/relay_health.dart`) adds the store's checks to `/ready`.
+- **The store** (`lib/src/store/`). `TomSecretsStoreService`
+  (`store_service.dart`, behind `TomSecretsRelayServer` in
+  `lib/src/relay_api.dart`) answers the store API, the client admins' and
+  the owner's requests and the invitations. `tenancy.dart` holds the
+  clients, realms and invitations (`TomSecretsClientRecord`,
+  `TomSecretsRealmRecord`, `TomSecretsInvitationRecord`) as tenants of
+  tom_core's `TomTenancy`, in `TomSecretsStoreDatabase`
+  (`store_database.dart`: SQLite, MariaDB or PostgreSQL, the migrations in
+  `migrations/`). `TomSecretsRealmStorage` (`realm_storage.dart`) keeps a
+  realm's blobs and index, as `TomSecretsDirectoryRealmStorage`,
+  `TomSecretsGitHubRealmStorage` or `TomSecretsObjectRealmStorage`
+  (`object_storage.dart`, over tom_core's `TomS3BlobStore` and
+  `TomGcsBlobStore`). `TomSecretsRealmHeadLog` (`head_log.dart`) is a
+  realm's head log, `TomSecretsStorePush` and `TomSecretsRealmAudit`
+  (`store_push.dart`) the devices' subscriptions and the realm's audit,
+  `TomSecretsStoreAudit` (`store_audit.dart`) the store's own audit trail
+  with anchors signed by the identity key.
+- **Keys and owners.** `TomSecretsServerKeys` (`server_keys.dart`) are the
+  identity and link keys, `TomSecretsOwnerSet` and
+  `TomSecretsOwnerProposals` (`owner_set.dart`) the owner keys with their
+  threshold and waiting proposals, `TomSecretsKeyWrapper` (`key_wrap.dart`)
+  their wrapping by a cloud KMS, `TomSecretsServerSecretStore`
+  (`secret_store.dart`) the secrets the server keeps sealed;
+  `owner_cli.dart` is the owner's command line on the host.
+- **Backups and the rest.** `TomSecretsBackupExport` (`store_backup.dart`)
+  writes and restores the export, to the path, object and git targets of
+  `backup_targets.dart`; `TomSecretsStoreEnrollments`
+  (`store_enrollments.dart`) keeps server groups' enrollment requests,
+  `TomSecretsConfidentialReleases` (`confidential_releases.dart`) releases
+  confidential VMs' slot keys, `TomSecretsKeyService` (`key_service.dart`)
+  is the tenant key service with its test harness `TomSecretsKeyHarness`
+  (`key_harness.dart`), and `tunnel_host.dart` keeps the server's own
+  outbound tunnel (`tom_core_relay_client`'s `TomRelayTunnelHost`).
+
+The package's `Dockerfile` builds the image; `deploy/` holds the Docker
+Compose, Helm, Kubernetes and cloud kits.
 
 ### `tom_secrets_build`
 
@@ -1137,17 +1356,21 @@ flowchart TB
   a["analyze: every package, every language"]:::step
   t["test: the unit tests"]:::step
   i["integration: against the real service"]:::step
+  k["keychain: no test item left"]:::step
   l["licences: the licence boundary"]:::step
   c["conformance: every runner, every table"]:::step
   s["standalone: no path into another repository"]:::step
+  res["resources: the apps' assembled files"]:::step
   d["docs: diagrams, links, line lengths"]:::step
-  r["release, mobile, relay, system:<br/&gt;run on their own"]:::step
+  r["run on their own: releases, stores,<br/&gt;the server and node images, kind,<br/&gt;object storage, cloud fakes, enclave"]:::step
   a --&gt; t
   t --&gt; i
-  i --&gt; l
+  i --&gt; k
+  k --&gt; l
   l --&gt; c
   c --&gt; s
-  s --&gt; d
+  s --&gt; res
+  res --&gt; d
 ```
 -->
 
@@ -1159,9 +1382,17 @@ repositories; `lib/src/licence_boundary.dart` is the licence check;
 (`lib/src/msix.dart`) build a platform's release; the Windows release has
 the signed MSIX package with `tom_secrets_manager-<version>-signing.cer`
 beside it. The `system` stage checks `tsm install --system` in a Docker
-container (`tool/system_install_check.sh`). The documentation tools are
-`tool/check_docs.mjs`, `tool/render_diagrams.mjs` and
-`tool/export_article.mjs`.
+container (`tool/system_install_check.sh`). The stages `:all` leaves
+out need Docker or a release: `relay`, `compose` and `helm` build and
+install the tsm server's image and kits, `object`, `gcs` and `localstack`
+check object storage and the clouds' stores against local stand-ins,
+`node-image` and `node-kind` build the node image and check Kubernetes in
+kind, `lambda` the Lambda extension and `enclave` the Nitro enclave's
+image. `bin/scenario_bundle.dart` writes the scenario catalogue the setup
+assistant bundles, and `test/scenario_catalogue_test.dart` checks the
+catalogue, renders its templates and fails while the bundled copy is not
+current. The documentation tools are `tool/check_docs.mjs`,
+`tool/render_diagrams.mjs` and `tool/export_article.mjs`.
 `tom_secrets_testkit` gives every package's tests a scratch directory
 (`secretsScratchDir`).
 
@@ -1214,6 +1445,10 @@ chosen at the start, and attaches once it has checked who answers and the
 service's identity key; `tsm` and every client find it through the
 runtime directory.
 The only network listener is the approval link, and only when it is on.
+Each further realm of `bootstrap.yaml` runs as an engine inside the same
+service process, with no endpoint of its own; a `tsm:` vault is reached
+over HTTPS, and a subscription keeps a WebSocket to its server while the
+realm is unlocked.
 
 ### A headless server
 
@@ -1272,6 +1507,78 @@ No service runs on a phone and no program asks it for secrets: the app
 holds the vaults in memory while it is unlocked, and the Android providers
 reach it or start their own engine.
 
+### A tsm server
+
+This diagram shows a tsm server and what it talks to.
+
+![The processes of a tsm server](images/diagrams/architecture/22-run-tsm-server.svg)
+
+<!-- diagram 22-run-tsm-server
+```mermaid
+flowchart LR
+  subgraph host["The server's host"]
+    srv("tom_secrets_relay,<br/&gt;store enabled"):::program
+    db[("Store database")]:::vault
+  end
+  dev("Devices' services<br/&gt;and apps"):::program
+  own("The owner's app or<br/&gt;command line"):::program
+  ext["Object storage,<br/&gt;GitHub"]:::external
+  rel["A relay, for R3"]:::external
+  dev -- "HTTPS, WebSocket" --&gt; srv
+  own -- signed owner requests --&gt; srv
+  srv --&gt; db
+  srv --&gt; ext
+  srv -- outbound tunnel --&gt; rel
+  class host zoneDevice
+```
+-->
+
+The tsm server is one process; several instances may share one database
+(MariaDB or PostgreSQL) and one bucket, and then share every realm's head
+log and audit. Devices reach it over HTTPS and keep a WebSocket for the
+pushes. Through R3 the server keeps a WebSocket to a relay and the devices
+come through it; through R3 and R4 their streams are encrypted end to end
+to the server's link key. The owner's requests are signed one by one, by
+the app's Servers screen or the server's command line on its host. On a
+device, a `tsm:` vault is opened by the service's `TomSecretsTsmOpener`
+in the realm that lists it.
+
+### A machine that runs unattended
+
+This diagram shows a member of a server group, the shape every
+unattended machine takes.
+
+![A member of a server group](images/diagrams/architecture/23-run-member.svg)
+
+<!-- diagram 23-run-member
+```mermaid
+flowchart LR
+  subgraph member["A group member: an instance, a node"]
+    svc("tom_secrets_service<br/&gt;in server mode"):::program
+    prog["Programs, pods"]:::client
+  end
+  ctl[("Control location:<br/&gt;group key file,<br/&gt;requests, releases")]:::vault
+  appr("An approver's<br/&gt;desktop"):::program
+  vaults["Vault stores"]:::external
+  prog -- client.sock --&gt; svc
+  svc -- reads --&gt; ctl
+  appr -- writes --&gt; ctl
+  svc --&gt; vaults
+  class member zoneDevice
+```
+-->
+
+A member runs the service in server mode with its group's key file, which
+the approvers write into the group's control location. It enrolled at its
+first start (E1 to E4) and needs no person afterwards: release statements,
+signer grants and approvals ahead carry its grants to new builds, and its
+state survives a new image on a volume, sealed to a KMS key, or not at all
+when it enrolls again. A Kubernetes node service is such a member that
+names pods (K-A, with the CSI provider for K-B), a sidecar is one per pod
+(K-C), a sync controller writes Secrets or a cloud store (K-D, L-D), and a
+gateway listens on HTTPS for functions (L-B). Its readiness and metrics
+are `/ready` and `/metrics` on the operations listener.
+
 ## Cross-cutting concerns
 
 What these protect, and against whom, is the
@@ -1314,10 +1621,14 @@ repository-key slots and format 2 with a slot per device, both read and
 written), the reference grammar, the grant format and the protocol
 (`protocol` 1). A change to any of them is a migration. The protocol grows
 without a new version: an additive change is a **feature** named in
-`welcome.features` (`binary`, `getFile`, `match`, `propose`, `passkey`),
-or on the admin endpoint in `challenge.features` (`identity`, `chunked`);
-a receiver ignores members it does not know, and the integer `protocol`
-is raised only for an incompatible change.
+`welcome.features` (`binary`, `getFile`, `match`, `propose`, `passkey`,
+`realms`, `profiles`, `fileKeys`), or on the admin endpoint in
+`challenge.features` (`identity`, `chunked`); a receiver ignores members
+it does not know, and the integer `protocol` is raised only for an
+incompatible change. The service's state files carry a format version: a
+newer service migrates them forward at its start and keeps backups, and
+an older one refuses a newer state until `tsm state rollback` puts the
+backups back.
 
 ## Extending it
 
@@ -1345,3 +1656,12 @@ is raised only for an incompatible change.
   `tom_secrets_desktop` or the mobile app.
 - **A new relay:** a `TomSecretsRelay` implementation, a relay id kind in
   `TomSecretsRelayId`, and `tomSecretsRelayFor`.
+- **A new storage kind of the tsm server:** a `TomSecretsRealmStorage`
+  in `tom_secrets_relay`'s `lib/src/store/`, its kind in
+  `TomSecretsStorageKind`, protocol.md 6.24, and the client policies that
+  allow it.
+- **A new scenario:** an entry in `doc/scenarios/catalogue.yaml` (its
+  schema beside it), its update procedure in
+  `doc/scenarios/operations.md`; `tom_secrets_build`'s catalogue test
+  checks it, and `bin/scenario_bundle.dart` writes the copy the setup
+  assistant bundles.

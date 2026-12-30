@@ -57,15 +57,32 @@ written from it, so the two never say different things.
     template is a `<...>` saying where it comes from;
   - the protocol sections that specify it;
   - its `status`: `built`, or `specified` (described in the protocol
-    document and not built yet).
+    document and not built yet); every scenario is built.
 
 The protocol document (sections 6.15 to 6.32) specifies what the options
 name; [the security model](../security.md) compares them, in "Deployment
 setups compared" and "Workload machines compared".
 
-[`operations.md`](operations.md) is the operator's reading of it: the
-update options explained, then one section per scenario under
-"Updating" with its update procedure as the catalogue words it.
+## The scenario documents
+
+[Choosing a setup](index.md) is where to start: the questions, a decision
+diagram and every scenario compared. One document per family holds each
+of its scenarios' sections: [personal and fleet](personal_and_fleet.md),
+[your own tsm server](tsm_server.md), [isolated
+servers](isolated_servers.md), [server groups](server_groups.md),
+[Kubernetes](kubernetes.md), [serverless](serverless.md);
+[operations](operations.md) covers updating every scenario, monitoring,
+rotation, a compromised member and disaster recovery.
+
+The parts between `<!-- scenario-generated: ... -->` and `<!--
+/scenario-generated -->` are written from the catalogue by `dart run
+tool/scenarios.dart` in `tom_secrets_build`: a scenario's section (its
+summary, why, effort and needs, its choices, what a compromise exposes,
+its recommendations, values, steps with checks, configuration files and
+protocol sections), its update procedure in `operations.md`, the
+questions, the comparison table and the option tables. The prose around
+them is written by hand. Edit the catalogue, then run the tool; never edit
+a generated part.
 
 ## How the assistant reads it
 
@@ -115,3 +132,10 @@ scenario says where the realm is kept.
   sections and passes `systemd-analyze verify` where it runs, a shell
   script passes `bash -n`, an env file is `NAME=value` lines;
 - that the app's bundled copy is the catalogue as it is.
+
+`tool/scenarios.dart --check` (in `ci.sh :docs`, and as
+`scenario_docs_test.dart` in `:test`) checks that every scenario is
+documented once in a family document with its update procedure in
+`operations.md`, that every generated part is current, that the index
+lists every family document and holds the questions and the comparison,
+and that the questions lead to every scenario.
