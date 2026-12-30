@@ -22,10 +22,12 @@ written from it, so the two never say different things.
   short explanation (`help`) and "Why do we ask?" (`why`).
 - **`refinements`**: questions asked once the scenario is chosen, for the
   scenarios they apply to (`appliesTo`): whether devices reach the server,
-  which cloud runs a confidential VM, how strict the machines are. An
-  answer carries a `note` shown with the steps and a `value` that fills the
-  refinement's `parameter`; a template's `when` names the answers it is
-  for. They never change the scenario.
+  which cloud the setup runs in (its commands, identities, key names and
+  configuration files), how strict the machines are. An answer carries a
+  `note` shown with the steps and a `value` that fills the refinement's
+  `parameter`; a step's or template's `when` names the answers it is for
+  (two templates of one file are for different answers). They never change
+  the scenario.
 - **`scenarios`**: each with:
   - the answers that lead to it;
   - its choice of every option, and alternatives;
@@ -69,8 +71,8 @@ update options explained, then one section per scenario under
 
 The manager app bundles the catalogue (`tom_secrets_ui`'s
 `lib/src/state/scenario_catalogue.g.dart`, written by
-`dart run tool/scenario_catalogue.dart` in `tom_secrets_ui`), so the
-assistant needs no network.
+`dart run bin/scenario_bundle.dart` in `tom_secrets_build`, which finds
+this repository as the CI does), so the assistant needs no network.
 
 The assistant asks the questions in order. It skips a question that no
 scenario still possible answers (or that all of them answer alike), and it
@@ -103,8 +105,9 @@ scenario says where the realm is kept.
 - for the assistant: that every refinement applies to scenarios there are
   and its parameter is used; that every `{{placeholder}}` is a parameter
   of its scenario or of a refinement asked for it, and every parameter is
-  used; that a template's `when` names a refinement asked for its scenario
-  and one of its answers; that no sample, step or template holds what
+  used; that a step's or template's `when` names a refinement asked for
+  its scenario and one of its answers, and two templates of one file are
+  for different answers; that no sample, step or template holds what
   looks like a secret; and that the questions lead to every scenario;
 - that every template, rendered with the samples, is a valid file of its
   format: YAML and Helm values parse, JSON decodes, a Compose file passes

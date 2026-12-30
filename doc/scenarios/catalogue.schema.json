@@ -467,6 +467,13 @@
               "screen": {
                 "$ref": "#/$defs/screen"
               },
+              "when": {
+                "description": "Only for these refinement answers: refinement id to answer id.",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/$defs/id"
+                }
+              },
               "commands": {
                 "description": "The commands to copy, {{parameter}} filled in; <...> is for the user to fill.",
                 "type": "array",
