@@ -30,6 +30,7 @@ tests, so they show what the service writes).
 - [The audit your approvers hold](#the-audit-your-approvers-hold)
 - [The approval link and relays](#the-approval-link-and-relays)
 - [Remote admin from the manager app](#remote-admin-from-the-manager-app)
+- [Kubernetes and serverless](#kubernetes-and-serverless)
 - [Health, readiness and metrics](#health-readiness-and-metrics)
 - [The logs](#the-logs)
 - [The identity key and the system install](#the-identity-key-and-the-system-install)
@@ -171,7 +172,7 @@ lists the steps first; `--app <path>` admits a further manager app;
 What changes then:
 
 - The app and `tsm` find the installed service first and start it when
-  none runs; the app attaches to it as before.
+  none runs; the app attaches to it.
 - The service running at the install goes on until it is stopped; the
   installed one starts at the next login or the next start.
 - An update of the app does nothing to the installed service: it keeps
@@ -450,6 +451,25 @@ reminders' days, are in the configuration reference's
   GitHub's API, each repository with its token (the keychain's, one the
   primary keeps, or the GitHub App sign-in's). Every save is a commit,
   merged with what another device pushed meanwhile.
+- **`tsm:` vaults** live on a tsm server
+  (`tsm:https://<server>/<client>/<realm>/<path>`, protocol.md 6.16, 6.17).
+  The primary's entry keeps the server's identity key, pinned once its
+  words were compared (a changed key stops every request with
+  `service_key_changed` before anything is sent), and the realm key the
+  device opens the realm with. Saves are signed fast-forward writes,
+  merged on a moved head. The service subscribes to each served realm
+  while unlocked and refreshes at once on a pushed head; a client admin's
+  service also checks and keeps the realm's audit (`store-audit/`) and
+  tells of `outside_write`, `revoked` and `audit_broken` (`store_alert`).
+  Every head is checked against the server's head log (protocol.md 6.21):
+  a fork or a rewritten log raises `split_view`, writes are refused and
+  reads go on from the copy verified last until the app's question
+  (`splitView.resolve`) is answered; the book is `store-heads.json`. A
+  `github:` mirror (`vault.mirror`) serves the vault read-only while the
+  server cannot be reached (saves refused `mirror_read_only`), and
+  `vault.restoreFromMirror` writes it back to a new server. `vault.relocate`
+  moves a further vault between `file:`, `github:` and `tsm:`, keeping the
+  old copy until `vault.dropCopy`.
 - **In memory only** by default: the service holds every fetched file
   (encrypted as stored) while it runs. When GitHub cannot be reached, or
   refuses the token, a vault stays on the copy held; an edit then waits in
@@ -524,11 +544,16 @@ realms:
   material, audit log and log in `<data>/realms/<name>/` and its keychain
   items as `tsm.realm.<uid>.<handle>` (by its name until its uid is
   known); the identity key is the device's one.
-- **Realm uids.** A primary made from now on carries a realm uid; what the
-  realm's devices sign for it, and its approval links, are bound to that
-  uid, so nothing of one realm counts in another. A primary made before
-  stays a legacy realm. Every device of a realm with a uid needs this
-  service version or a later one.
+- **Realm uids.** A new primary carries a realm uid; what the realm's
+  devices sign for it, and its approval links, are bound to that uid, so
+  nothing of one realm counts in another. A primary without a uid is a
+  legacy realm, signed as one.
+- **Other forms of `bootstrap.yaml`:** `primaries:` (`{name, locator}`),
+  in server mode `host_keys:` as such a list, an item's `default: true` or
+  `default_realm: <name>` naming the default realm.
+- **Fills across realms.** The browser's and the OS's fills and passkeys
+  are offered from every unlocked realm, each candidate naming its realm;
+  a locked realm is left out.
 
 ### Adding, removing and moving realms
 
@@ -599,8 +624,8 @@ records, its approvers' public keys and the configuration of its vaults
 - **The refresh** fetches the key file before the vaults: a newer one adds,
   re-keys or drops vaults and replaces the grants. A writable server
   publishes requests waiting with an approval code in its control location.
-- **Read-only** (protocol.md 6.14; the default for a key file written from
-  now on): the server writes to no repository. Every write is refused
+- **Read-only** (protocol.md 6.14; the default for a key file): the
+  server writes to no repository. Every write is refused
   (`denied`, reason `read_only`: a save, an edit, a waiting file, an audit
   batch), the refresh only reads. A request that waits goes to the
   approvers over the approval link when one is connected, else as a signed
@@ -620,9 +645,9 @@ records, its approvers' public keys and the configuration of its vaults
   writes nothing there (a save is refused `read_only`). Taking the vault out
   of its key file, revoking the server or reporting it compromised takes it
   off the list, and the server is refused at its next request. A key file
-  written before still holds the realm key until an approver writes it
-  again (at its next unlock); meanwhile `tsm status` shows the warning
-  `realm_key` and `status.control.realmKeyVaults` names the vaults.
+  that still holds a realm key is written again at an approver's next
+  unlock; until then `tsm status` shows the warning `realm_key` and
+  `status.control.realmKeyVaults` names the vaults.
 - **Its own token** (protocol.md 6.14): one fine-grained GitHub token per
   server machine, `tsm-<host>`, typed on an approving device and kept in
   the key file (`server.token`), used for every repository the server
@@ -633,8 +658,8 @@ records, its approvers' public keys and the configuration of its vaults
   `status.control.token` shows its reach and expiry, never the token; the
   key-expiry reminders name it (`server_token`).
 - **Moving into it.** A server paired with `tsm pair --server` runs in
-  server mode from the start. One paired before unlocks the primary and
-  is moved in two steps. On a desktop that approves for it, the Pairing
+  server mode from the start. A server that unlocks the primary is moved
+  in two steps. On a desktop that approves for it, the Pairing
   screen's "Make it a server…" (or `tsm server make <host> --vault NAME
   ...`) marks its device record as a server that held the primary, moves
   its grants from the primary into its key file and writes the vaults
@@ -1251,6 +1276,12 @@ goes to the approvers:
 `tsm` itself pre-approves requests and issues tokens only while the app's
 Settings switch on command-line approvals (off by default).
 
+**An environment profile** (an entry of type `env-profile`, protocol.md
+5.9) is resolved by `profile.resolve` into its plan, never a value; `tsm
+env` reads its values in one request naming the plan, decided and audited
+for the profile (a lasting answer is a `tsm-env` grant, asked again when
+the profile changes).
+
 **A source answers with a derived credential.** An entry marked as a
 source of derived credentials (an AWS key, a GitHub App) is never served
 as stored: a program the grants allow gets a short-lived credential the
@@ -1372,6 +1403,25 @@ identity key. Each address may connect 10 times a minute and 60 times an
 hour; 5 failed handshakes within 10 minutes block it for an hour, then
 longer. `service.log` names every refusal (`remote_admin`).
 
+## Kubernetes and serverless
+
+The same service runs in a cluster or beside functions; the secrets
+manager's [Kubernetes guide](../../doc/kubernetes.md) and
+[serverless guide](../../doc/serverless.md) set each up (protocol.md 6.29,
+6.30).
+
+| Way | Switched on by | What the service does |
+| --- | --- | --- |
+| node service (K-A) | `TSM_KUBERNETES_CLUSTER` | serves the node's pods on the pods' client endpoint, each caller named by its pod (`k8s <cluster>/<namespace>/<serviceAccount>` grants) |
+| CSI provider (K-B) | `TSM_CSI_SOCKET` | answers the Secrets Store CSI driver's mounts as the pod, its token checked by TokenReview or `TSM_CSI_ISSUER`'s keys |
+| sidecar per pod (K-C) | `TSM_KUBERNETES_SIDECAR=1` | names its pod from the downward API (`TSM_POD_*`), enrolls it by E4, serves every peer as that pod |
+| sync into Secrets (K-D) and cloud stores (L-D) | `tsm sync` beside a member | decides each write (`sync.plan`): a production secret only under an expiring `k8s-sync` or `cloud-sync` grant |
+| network gateway (L-B) | `TSM_GATEWAY_LISTEN`, `TSM_GATEWAY_TRUST` | a member in server mode opens sessions for functions' platform proofs and answers their `get` / `getMany` as `gateway <subject>` |
+
+Each way is a server group member in server mode (enrolled by E4 where
+the cluster's or cloud's identity proves it), so the grants, rate limits
+and audit are those of the client endpoint.
+
 ## Health, readiness and metrics
 
 For a load balancer, a probe or a monitoring system the service answers
@@ -1492,7 +1542,7 @@ sudo ./bin/tsm install --system      # from the unpacked tools archive
 
 The installed service is root's and set-group-ID to the group
 `tsm-identity`. Only that group reaches the directory of the identity
-keys. A user starts it as before (`tsm start --unlock`):
+keys. A user starts it as usual (`tsm start --unlock`):
 
 1. it reads that user's key, made at the first start, with the group's
    rights;
