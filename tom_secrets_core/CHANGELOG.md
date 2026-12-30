@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.32
+
+- **[D]** A server group's security profile (protocol.md 6.12, 6.28): a
+  group's key file holds a statement for the group's host
+  (`group:<group>`) beside a member's own (`withSecurityProfile` replaces
+  only the statement of the same device);
+  `TomSecretsHostKeys.hostSecurityProfile` verifies the file's statement
+  for its own host against the approvers it lists, and
+  `tomSecretsServerSecurityProfile` gives a member its own statement, else
+  the group's.
+
 ## 0.6.31
 
 - **[D]** File keys (protocol.md 5.7): `tomSecretsMatchFileLogins`, the

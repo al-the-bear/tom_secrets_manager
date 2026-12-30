@@ -1890,8 +1890,9 @@ what the server serves and decides with, in place of the primary vault.
 | `withGrants(grants)` | `TomSecretsHostKeys` | With `grants` in place of its own. |
 | `withApprovers(approvers)` | `TomSecretsHostKeys` | With `approvers` in place of its own. |
 | `withConfig(yaml)` | `TomSecretsHostKeys` | With the shared configuration `yaml` (null: none). |
-| `securityProfiles` | `List<Map<String, Object?>>` | The server's security profile statements in its grants list (the newest that verifies counts). |
-| `withSecurityProfile(statement)` | `TomSecretsHostKeys` | With `statement` in place of the profile statements it held, inside the grants list (covered by the file's signature and version). |
+| `securityProfiles` | `List<Map<String, Object?>>` | The security profile statements in its grants list: a server's own; in a group's file the group's (`device` `group:<group>`) and a member's own (the newest that verifies counts). |
+| `withSecurityProfile(statement)` | `TomSecretsHostKeys` | With `statement` in place of the one it held for the same device, inside the grants list (covered by the file's signature and version). |
+| `hostSecurityProfile({realm})` | `Future<TomSecretsVerifiedProfile?>` | The profile its statement for its own host says (a server's own, a group's for its members), verified against the approvers it lists; null: `production`. |
 | `withServer(server)` | `TomSecretsHostKeys` | With the server section `server`. |
 | `pointerTo(locator)` | `TomSecretsHostKeys` | The pointer a move leaves at the old place: no vault, grant or configuration, the approvers kept, `moved` naming `locator`. |
 | `withoutPointer()` | `TomSecretsHostKeys` | Without `moved`. |
@@ -2093,7 +2094,11 @@ code.
   verified by the approver key `keyOf` gives; null: `production`);
   `tomSecretsRecordedSecurityProfile(device, records)` →
   `Future<TomSecretsVerifiedProfile?>` (from the primary's device records, the
-  approver's key read from its own record, not revoked).
+  approver's key read from its own record, not revoked);
+  `tomSecretsServerSecurityProfile(device, statements, keyOf, {groupHost})`
+  → `Future<TomSecretsVerifiedProfile?>` (a server's from its key file: its
+  own statement, else for a group member the group's, `groupHost`
+  `group:<group>`).
 
 ### Derived credentials
 

@@ -294,6 +294,33 @@ Future<TomSecretsVerifiedProfile?> tomSecretsVerifySecurityProfile(
   return best;
 }
 
+/// The verified profile of a server in server mode from its key file's
+/// [statements] (protocol.md 6.12, 6.28): its own statement; for a member
+/// of a group ([groupHost] `group:<group>`, its key file the group's)
+/// without one that verifies, the group's statement, which gives every
+/// member the group's profile. Null when neither verifies (`production`).
+Future<TomSecretsVerifiedProfile?> tomSecretsServerSecurityProfile(
+  String device,
+  Iterable<Map<String, Object?>> statements,
+  TomSecretsApproverPublicKey? Function(String approver) keyOf, {
+  String? groupHost,
+  String? realm,
+}) async =>
+    await tomSecretsVerifySecurityProfile(
+      device,
+      statements,
+      keyOf,
+      realm: realm,
+    ) ??
+    (groupHost == null
+        ? null
+        : await tomSecretsVerifySecurityProfile(
+            groupHost,
+            statements,
+            keyOf,
+            realm: realm,
+          ));
+
 /// The verified profile of [device] from the primary's device [records]:
 /// its record's statement, checked against the approver key of the
 /// approver's own record (not revoked); null when there is none that

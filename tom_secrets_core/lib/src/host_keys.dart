@@ -1119,24 +1119,43 @@ final class TomSecretsHostKeys {
     ],
   );
 
-  /// The security-profile statements of the server in its grants list
-  /// (protocol.md 6.12), each signed by the approver that set it; the
-  /// newest that verifies counts ([tomSecretsVerifySecurityProfile]).
+  /// The security-profile statements in the grants list (protocol.md
+  /// 6.12): a server's for itself; in a group's file the group's (its
+  /// `device` the group's host, `group:<group>`) and a member's own; each
+  /// signed by the approver that set it; the newest that verifies counts
+  /// ([tomSecretsVerifySecurityProfile]).
   List<Map<String, Object?>> get securityProfiles => [
     for (final g in grants)
       if (tomSecretsIsSecurityProfileStatement(g)) g,
   ];
 
   /// This content with the security-profile [statement] in place of the
-  /// ones it held: inside the grants list, so the file's signature and
+  /// one it held for the same device (a group's statement beside a
+  /// member's own): inside the grants list, so the file's signature and
   /// version cover it.
   TomSecretsHostKeys withSecurityProfile(Map<String, Object?> statement) =>
       _copy(
         grants: [
           for (final g in grants)
-            if (!tomSecretsIsSecurityProfileStatement(g)) g,
+            if (!tomSecretsIsSecurityProfileStatement(g) ||
+                g['device'] != statement['device'])
+              g,
           statement,
         ],
+      );
+
+  /// The profile the file's statement for its own host says (a server's
+  /// own, or a group's for all its members), verified against the
+  /// approvers it lists; null when none verifies (then `production`).
+  Future<TomSecretsVerifiedProfile?> hostSecurityProfile({String? realm}) =>
+      tomSecretsVerifySecurityProfile(
+        host,
+        securityProfiles,
+        (approver) => approvers
+            .where((a) => a.device == approver)
+            .firstOrNull
+            ?.approverKey,
+        realm: realm,
       );
 
   /// This content with [grants] (signed objects) in place of its own.

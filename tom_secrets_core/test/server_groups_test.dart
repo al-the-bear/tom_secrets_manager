@@ -286,6 +286,91 @@ void main() {
       trusted: trusted ?? [approver.publicKey],
     );
 
+    test('the group\'s security profile: every member takes it, a '
+        'member\'s own statement first; both kept by a merge and in the '
+        'sealed file', () async {
+      TomSecretsApproverPublicKey? keyOf(String d) =>
+          d == 'mbp' ? approver.publicKey : null;
+      final group = await tomSecretsSignSecurityProfile(
+        device: tomSecretsGroupHost('web-api'),
+        profile: TomSecretsSecurityProfile.devServer,
+        approver: 'mbp',
+        key: approver,
+        set: DateTime.utc(2026, 12, 30, 9),
+      );
+      final own = await tomSecretsSignSecurityProfile(
+        device: 'web-api-1',
+        profile: TomSecretsSecurityProfile.production,
+        approver: 'mbp',
+        key: approver,
+        set: DateTime.utc(2026, 12, 30, 10),
+      );
+      final keys = three.withSecurityProfile(group).withSecurityProfile(own);
+      expect(keys.securityProfiles, [group, own]);
+      expect(
+        (await keys.hostSecurityProfile())!.profile,
+        TomSecretsSecurityProfile.devServer,
+      );
+      Future<TomSecretsSecurityProfile?> of(
+        String member,
+        TomSecretsHostKeys k,
+      ) async => (await tomSecretsServerSecurityProfile(
+        member,
+        k.securityProfiles,
+        keyOf,
+        groupHost: tomSecretsGroupHost('web-api'),
+      ))?.profile;
+      expect(await of('web-api-0', keys), TomSecretsSecurityProfile.devServer);
+      expect(await of('web-api-1', keys), TomSecretsSecurityProfile.production);
+      // Without the group's host a member reads only its own statement.
+      expect(
+        await tomSecretsServerSecurityProfile(
+          'web-api-0',
+          keys.securityProfiles,
+          keyOf,
+        ),
+        isNull,
+      );
+      // Signed by no approver it trusts: production.
+      expect(
+        await tomSecretsServerSecurityProfile(
+          'web-api-0',
+          keys.securityProfiles,
+          (_) => null,
+          groupHost: tomSecretsGroupHost('web-api'),
+        ),
+        isNull,
+      );
+      // A newer group statement replaces the group's alone.
+      final later = await tomSecretsSignSecurityProfile(
+        device: tomSecretsGroupHost('web-api'),
+        profile: TomSecretsSecurityProfile.production,
+        approver: 'mbp',
+        key: approver,
+        set: DateTime.utc(2026, 12, 30, 11),
+      );
+      expect(keys.withSecurityProfile(later).securityProfiles, [own, later]);
+      // Two approvers' writes merged: both statements kept, the later
+      // group statement winning.
+      final merged = tomSecretsMergeHostKeys(
+        keys,
+        three.withSecurityProfile(later),
+      );
+      expect(merged.securityProfiles, containsAll([own, later]));
+      expect(merged.securityProfiles, hasLength(2));
+      final sealed = await tomSecretsSealGroupKeys(
+        keys,
+        writer: 'mbp',
+        signer: approver,
+        written: DateTime.utc(2026, 12, 30, 12),
+      );
+      final opened = await open(sealed.file, slots[0]);
+      expect(
+        await of('web-api-0', opened),
+        TomSecretsSecurityProfile.devServer,
+      );
+    });
+
     test('every member and the approver open it with the same vaults, '
         'versions seen and tokens', () async {
       final sealed = await tomSecretsSealGroupKeys(
