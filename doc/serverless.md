@@ -119,7 +119,7 @@ The gateway's values in the tsm server's chart
 | Value | Meaning | Default |
 | --- | --- | --- |
 | `gateway.enabled` | the gateway's Deployment, its service account, Service and NetworkPolicy | `false` |
-| `gateway.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
+| `gateway.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, `tom_secrets_service`'s version at the chart's release |
 | `gateway.replicas` | its members; more than one needs `tls.existingSecret` | `1` |
 | `gateway.port` | the HTTPS port it listens on | `8443` |
 | `gateway.readiness` | `exec` (`tsm status --ready`, every image) or `https` (`GET /ready`; service images 0.102.0 and later), answering by the same rule | `exec` |

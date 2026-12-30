@@ -138,7 +138,7 @@ signed, by `tool/publish_node_image.sh` (a person's step).
 | `nodeService.cluster` | the cluster's name in grants (`k8s <cluster>/…`); required | — |
 | `nodeService.group` | the server group the nodes join (shown in the notes) | — |
 | `nodeService.bundle.existingSecret` | the Secret holding the group's `bundle.json`; required | — |
-| `nodeService.image.repository`, `.tag`, `.digest` | the node service's image; its version is the secrets service's it carries, not the chart's appVersion (the tsm server's) | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
+| `nodeService.image.repository`, `.tag`, `.digest` | the node service's image; its version is the secrets service's it carries, not the chart's appVersion (the tsm server's) | `ghcr.io/al-the-bear/tom-secrets-node`, `tom_secrets_service`'s version at the chart's release |
 | `nodeService.socketDir` | the pods' socket folder on the node | `/run/tsm` |
 | `nodeService.dataDir` | the service's state on the node (kept across restarts and updates) | `/var/lib/tsm` |
 | `nodeService.enrollAudience` | the enrollment token's audience | `tsm` |
@@ -447,7 +447,7 @@ The values each named template reads:
 | `sidecar.cluster` | the cluster's name in grants (`k8s <cluster>/…`); required | — |
 | `sidecar.group` | the server group the pods join (shown in the notes) | — |
 | `sidecar.bundle.existingSecret` | the Secret in the application's namespace holding the group's `bundle.json`; required | — |
-| `sidecar.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, the service version the chart was made with |
+| `sidecar.image.repository`, `.tag`, `.digest`, `.pullPolicy` | the node image, versioned as the secrets service | `ghcr.io/al-the-bear/tom-secrets-node`, `tom_secrets_service`'s version at the chart's release |
 | `sidecar.enrollAudience` | the audience of the pod's enrollment token, which the policy's rule expects | `tsm` |
 | `sidecar.socketDir` | where the application finds the socket (an `emptyDir` both containers mount) | `/run/tsm` |
 | `sidecar.extraVolumeMounts` | more mounts for the sidecar container, e.g. a `file:` vault | — |
@@ -583,7 +583,7 @@ helm install tsm-sync ./tom-secrets-server -n tsm \
 | `sync.bundle.existingSecret` | the Secret holding the group's `bundle.json`; required | — |
 | `sync.namespaces` | the namespaces it writes Secrets into; required | — |
 | `sync.interval` | seconds between passes | `60` |
-| `sync.image.repository`, `.tag`, `.digest` | the node image | the service version the chart was made with |
+| `sync.image.repository`, `.tag`, `.digest` | the node image | `tom_secrets_service`'s version at the chart's release |
 | `sync.serviceAccountName` | its service account, which the group's policy names | `tsm-sync` |
 | `sync.apiServerPort` | the API server's port, opened in the NetworkPolicy | `6443` |
 | `sync.extraVolumes`, `.extraVolumeMounts`, `.resources` | more volumes, resources | — |
