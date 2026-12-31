@@ -363,13 +363,13 @@ in the pipeline; approving ahead needs the new hash before the deploy.
 Uses: state `state-sealed`; programs `programs-release`, `programs-ahead`;
 service `service-enclave`; restart `restart-retry`.
 
-**A new image or release.** Build the next enclave image (tom_secrets_build
-ci.sh :enclave, the same measurements on every build), sign its release
-statement (tsm release sign --enclave-pcrs) and put its measurements into the
-key policy beside the current ones (tsm server enclave-policy GROUP --release).
-Then roll the instances: each parent starts the new image, which KMS releases
-the sealed state to; once every instance runs it, tsm server enclave-policy
-GROUP --finish drops the old image.
+**A new image or release.** Build the next enclave image (buildkit -p
+tom_secrets_build :pipeline ci -- :enclave, the same measurements on every
+build), sign its release statement (tsm release sign --enclave-pcrs) and put its
+measurements into the key policy beside the current ones (tsm server
+enclave-policy GROUP --release). Then roll the instances: each parent starts the
+new image, which KMS releases the sealed state to; once every instance runs it,
+tsm server enclave-policy GROUP --finish drops the old image.
 
 **A new service version.** The service is part of the enclave image: a new
 service version is a new image, with the same steps. Its state is migrated

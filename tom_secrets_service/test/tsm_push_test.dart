@@ -4,7 +4,7 @@
 /// **[D]** The service's subscription to its tsm server realms (protocol.md
 /// 6.17) against the real tsm server, `tom_secrets_relay`, started from
 /// its checkout on the loopback address (`TSM_RELAY_DIR` names it;
-/// `tom_secrets_build/ci.sh :test` sets it, and without it these tests are
+/// `buildkit -p tom_secrets_build :pipeline ci -- :test` sets it, and without it these tests are
 /// skipped).
 ///
 /// The service is one device and the realm's client admin; a second device

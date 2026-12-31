@@ -121,13 +121,13 @@ ready once the service is unlocked and its key file current, so a node
 still enrolling is not ready. A machine holding no key file yet fetches it
 again every 5 seconds, so it serves within seconds of its admission.
 
-The image is built and checked by `tom_secrets_build`'s `./ci.sh
-:node-image`, tried end to end in a kind cluster by `./ci.sh :node-kind`
-(enrolled by the policy, ready, a granted pod reads a secret, another
-service account and another image refused; with the Secrets Store CSI
-driver, a granted pod mounts its value, another account's mount is
-refused, a rotation brings a changed value into the mount), and published,
-signed, by `tool/publish_node_image.sh` (a person's step).
+The image is built and checked by `tom_secrets_build`'s
+`buildkit :pipeline ci -- :node-image`, tried end to end in a kind cluster by
+`buildkit :pipeline ci -- :node-kind` (enrolled by the policy, ready, a granted
+pod reads a secret, another service account and another image refused; with the
+Secrets Store CSI driver, a granted pod mounts its value, another account's
+mount is refused, a rotation brings a changed value into the mount), and
+published, signed, by `tool/publish_node_image.sh` (a person's step).
 
 ## The chart's values
 
@@ -462,8 +462,8 @@ keeps what runs in the pod visible in the workload's own manifest.
 
 ### Its start time
 
-Measured in kind on mbp (`ci.sh :node-kind`, the sidecar test), from the
-Deployment applied to the application's first value:
+Measured in kind on mbp (`buildkit :pipeline ci -- :node-kind`, the sidecar
+test), from the Deployment applied to the application's first value:
 
 | Step | Time |
 | --- | --- |

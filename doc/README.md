@@ -90,7 +90,7 @@ flowchart LR
     img["The image"]:::file
   end
   export("render_diagrams.mjs"):::program
-  check("check_docs.mjs<br/&gt;ci.sh :docs"):::program
+  check("check_docs.mjs<br/&gt;buildkit :pipeline ci -- :docs"):::program
   svg["SVG in the<br/&gt;website style"]:::file
   png["PNG for Medium"]:::file
   src --&gt; export
@@ -145,8 +145,8 @@ node tool/render_diagrams.mjs ../../tom_secrets_manager/doc
 node tool/check_docs.mjs ../../tom_secrets_manager/doc
 ```
 
-`ci.sh :docs` runs the check over this folder and the user guides.
-`render_diagrams.mjs --force` exports every diagram again, and `--hash`
+`buildkit :pipeline ci -- :docs` runs the check over this folder and the user
+guides. `render_diagrams.mjs --force` exports every diagram again, and `--hash`
 prints each source's hash.
 
 A diagram that leads a document can be drawn by hand in the website style
@@ -195,12 +195,11 @@ The export differs from its document in four ways:
 - a comment on the first line says the file is generated, and from which
   document.
 
-The text in italics under the title is the article's subtitle. Never edit
-an article: edit its document and export again. `ci.sh :docs` fails while
-an article is older than its document, or while `article/` holds anything
-that belongs to no article (`export_article.mjs --check`); the
-documentation check leaves the `article/` folder out, its lines being
-Medium's.
+The text in italics under the title is the article's subtitle. Never edit an
+article: edit its document and export again. `buildkit :pipeline ci -- :docs`
+fails while an article is older than its document, or while `article/` holds
+anything that belongs to no article (`export_article.mjs --check`); the
+documentation check leaves the `article/` folder out, its lines being Medium's.
 
 ## Screenshots
 
@@ -218,12 +217,12 @@ that shows them lives, as `<screen>-<state>-<theme>.png` (`light`, `dark`).
 | the relay | the same in `tom_secrets_relay` | the relay guide's transcript blocks |
 
 - **The Flutter screens** are pumped over the tests' fake service and demo
-  vaults (the phone's over a fake GitHub), at 1440×900 for the desktop,
-  390×844 for a phone and 1024×1366 for a tablet, in both themes, with the
-  real fonts: Roboto and the Material icons from the Flutter SDK, and a
-  monospace font of the system (`tom_secrets_ui`'s `screenshots.dart`).
-  The tests are tagged `screenshots` and run only with `--update-goldens`;
-  `testkit :test`, `flutter test` and `ci.sh :test` skip them, so no run
+  vaults (the phone's over a fake GitHub), at 1440×900 for the desktop, 390×844
+  for a phone and 1024×1366 for a tablet, in both themes, with the real fonts:
+  Roboto and the Material icons from the Flutter SDK, and a monospace font of
+  the system (`tom_secrets_ui`'s `screenshots.dart`). The tests are tagged
+  `screenshots` and run only with `--update-goldens`; `testkit :test`,
+  `flutter test` and `buildkit :pipeline ci -- :test` skip them, so no run
   compares them.
 - **The extension** is loaded into headless Chromium (Playwright; once
   `npx playwright install chromium`) with the tests' fake host answering

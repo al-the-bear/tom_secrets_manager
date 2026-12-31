@@ -1803,7 +1803,7 @@ scenarios:
       restart: [restart-retry]
     updating:
       newImage: >-
-        Build the next enclave image (tom_secrets_build ci.sh :enclave, the same
+        Build the next enclave image (buildkit -p tom_secrets_build :pipeline ci -- :enclave, the same
         measurements on every build), sign its release statement (tsm release
         sign --enclave-pcrs) and put its measurements into the key policy beside
         the current ones (tsm server enclave-policy GROUP --release). Then roll
@@ -1843,7 +1843,7 @@ scenarios:
         refused by the key policy.
     recommendations:
       - Write the key policy with tsm server enclave-policy only, from the group's signed release statements.
-      - Build the image with ci.sh :enclave and keep its signing key offline.
+      - Build the image with buildkit :pipeline ci -- :enclave and keep its signing key offline.
       - Give the parent role only kms:Decrypt with a recipient; never the key's administration.
       - >-
         Start the members' programs and deploy scripts with tsm env and one
@@ -1854,7 +1854,7 @@ scenarios:
     needs:
       - AWS instances with Nitro Enclaves enabled
       - A KMS key whose policy names the enclave image's PCRs
-      - The enclave image built reproducibly (ci.sh :enclave)
+      - The enclave image built reproducibly (buildkit :pipeline ci -- :enclave)
     why: >-
       Root on an instance reads only the values the grants give its
       programs, never the vaults whole: the keys are in an enclave the KMS
@@ -1880,10 +1880,10 @@ scenarios:
         sample: web-api-1
     steps:
       - title: Build the enclave image
-        text: tom_secrets_build ci.sh :enclave; its enclave.pcrs.json and EIF in the release folder.
+        text: buildkit -p tom_secrets_build :pipeline ci -- :enclave; its enclave.pcrs.json and EIF in the release folder.
         device: admin
         commands:
-          - ./ci.sh :enclave
+          - buildkit :pipeline ci -- :enclave
         check:
           text: release/enclave-<version>/ holds the EIF and enclave.pcrs.json; two builds have the same PCRs.
         onFailure: The build runs nitro-cli in a container; Docker must run.

@@ -4,7 +4,7 @@
 /// **[D]** A server-mode host reads a `tsm:` vault through a slot key's
 /// session (protocol.md 6.11, 6.17 step 2), against the real tsm server,
 /// `tom_secrets_relay`, started from its checkout on the loopback address
-/// (`TSM_RELAY_DIR` names it; `tom_secrets_build/ci.sh :test` sets it, and
+/// (`TSM_RELAY_DIR` names it; `buildkit -p tom_secrets_build :pipeline ci -- :test` sets it, and
 /// without it these tests are skipped).
 ///
 /// A client admin creates a realm whose vault's device list names the

@@ -133,7 +133,7 @@ scenario says where the realm is kept.
   script passes `bash -n`, an env file is `NAME=value` lines;
 - that the app's bundled copy is the catalogue as it is.
 
-`tool/scenarios.dart --check` (in `ci.sh :docs`, and as
+`tool/scenarios.dart --check` (in `buildkit :pipeline ci -- :docs`, and as
 `scenario_docs_test.dart` in `:test`) checks that every scenario is
 documented once in a family document with its update procedure in
 `operations.md`, that every generated part is current, that the index

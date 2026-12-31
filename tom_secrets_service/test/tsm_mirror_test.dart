@@ -3,8 +3,8 @@
 
 /// **[D]** A server vault's mirror on GitHub (protocol.md 6.17) against the
 /// real tsm server, `tom_secrets_relay`, started from its checkout on the
-/// loopback address (`TSM_RELAY_DIR` names it; `tom_secrets_build/ci.sh
-/// :test` sets it, and without it these tests are skipped), and a fake
+/// loopback address (`TSM_RELAY_DIR` names it; `buildkit -p tom_secrets_build
+/// :pipeline ci -- :test` sets it, and without it these tests are skipped), and a fake
 /// GitHub holding the primary and the mirror.
 ///
 /// Checked: a write reaches the server and the mirror, the same bytes;

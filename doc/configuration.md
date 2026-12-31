@@ -6,7 +6,7 @@ field the vaults carry, every environment variable, the files the
 integrations write, and the build's settings. Each entry names its type,
 its default, where it is set and which component reads it.
 
-The reference is complete by construction: `ci.sh :docs` runs
+The reference is complete by construction: `buildkit :pipeline ci -- :docs` runs
 `tom_secrets_build/tool/check_configuration.mjs`, which collects every
 environment variable, setting key, preference key and `tsm.*` field name the
 code reads and fails when one is missing here.
@@ -941,44 +941,45 @@ those.
 
 | Variable | Read by | Meaning |
 | --- | --- | --- |
-| `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `ci.sh :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
+| `TSM_KEYCHAIN` | `tsm`, the service (macOS) | a keychain file the programs keep their keychain items in instead of the login keychain; honoured only together with a `TSM_DATA_DIR` other than the user's default data directory, so it never moves the items of the user's own installation; `buildkit :pipeline ci -- :release`'s smoke test sets it to a scratch keychain it deletes afterwards |
 | `TSM_VSOCK` | the service's `test/enclave_test.dart` | `1`: the enclave channel is also tested over real vsock (Linux with `vsock_loopback`, the loopback CID 1); unset: that test is skipped |
-| `TSM_ENCLAVE_SIGNING` | `ci.sh :enclave`, `tom_secrets_build/tool/enclave_signing_key.sh` | the folder of the enclave signing key (`key.pem`, `cert.pem`; default `~/.tom/enclave`, outside every repository); PCR8 is its certificate's hash |
-| `TSM_ANDROID_SIGNING` | the Android build, `ci.sh :mobile` | the Android signing properties (below) |
-| `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`ci.sh :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
+| `TSM_ENCLAVE_SIGNING` | `buildkit :pipeline ci -- :enclave`, `tom_secrets_build/tool/enclave_signing_key.sh` | the folder of the enclave signing key (`key.pem`, `cert.pem`; default `~/.tom/enclave`, outside every repository); PCR8 is its certificate's hash |
+| `TSM_ANDROID_SIGNING` | the Android build, `buildkit :pipeline ci -- :mobile` | the Android signing properties (below) |
+| `TSM_SMOKE_URL`, `TSM_SMOKE_KEYS`, `TSM_SMOKE_STORAGE` | the relay's `test/deploy_smoke_test.dart` (`buildkit :pipeline ci -- :compose`, `:helm` set them) | a deployed tsm server's address, a folder holding its owner key, and the realm's storage kind; unset: the test is skipped |
 | `GHCR_TOKEN`, `COSIGN_KEY`, `COSIGN_PASSWORD` | `tom_secrets_build/tool/publish_server_image.sh`, `tool/publish_node_image.sh` | the registry token (`write:packages`), the cosign signing key (default `~/.tom/cosign/cosign.key`) and its password |
-| `TSM_WINDOWS_SIGNING` | `ci.ps1 :release`, `ci.ps1 :signing` | the Windows signing properties (below) |
+| `TSM_WINDOWS_SIGNING` | `buildkit :pipeline ci -- :release`, `buildkit :pipeline ci -- :signing` | the Windows signing properties (below) |
 | `TSM_DEMO_VAULT_TOKEN` | `tom_secrets_desktop/tool/demo_vault.dart` | the GitHub token the public demo vault carries, written into it when it is created or reset: a fine-grained token for `al-the-bear/tom_tsm_demo_vault` alone (contents read and write), kept outside every repository |
-| `TSM_DEB_REVISION` | `ci.sh :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
-| `TSM_RESOURCES_CHECKED` | `ci.sh :release`, `:deb`, `:store`, `:mobile`, `:ios-store`; set by `tom_secrets_build/tool/deb_in_container.sh` | `1`: the apps' resource files were checked as current before the run (`buildkit :tom-resources --check`), so the release stages leave them as committed and skip their `resources` step |
+| `TSM_DEB_REVISION` | `buildkit :pipeline ci -- :deb`, `tom_secrets_build/tool/deb_in_container.sh` | the Debian revision of the packages (default `1`): version `<app version>-<revision>` |
+| `TSM_RESOURCES_CHECKED` | `buildkit :pipeline ci -- :release`, `:deb`, `:store`, `:mobile`, `:ios-store`; set by `tom_secrets_build/tool/deb_in_container.sh` | `1`: the apps' resource files were checked as current before the run (`buildkit :tom-resources --check`), so the release stages leave them as committed and skip their `resources` step |
 | `TSM_APT_GNUPGHOME`, `TSM_APT_KEY` | `tom_secrets_build/tool/apt_publish.sh` | the folder holding the APT repository's secret key (default `~/.tom/apt/gnupg`, outside every repository) and the key's fingerprint |
-| `TSM_TEAM_ID` | `ci.sh :release`, `ci.sh :macos-dist`, `ci.sh :signing` | the Apple team whose Developer ID identities sign the macOS release (`:release`: the Application identity, ad hoc with a warning without it) and distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
-| `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `ci.sh :release` (the first), `ci.sh :macos-dist`, `ci.sh :signing` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
-| `TSM_MACOS_APP_PROFILE`, `TSM_MACOS_AUTOFILL_PROFILE`, `TSM_MACOS_SAFARI_PROFILE` | `ci.sh :macos-dist` | the Developer ID provisioning profiles, by name, embedded with the app's extensions (default `TSM macOS App DevID`, `TSM macOS AutoFill DevID`, `TSM macOS Safari DevID`); an extension without its profile (or the app's) is left out |
-| `TSM_NOTARY_PROFILE` | `ci.sh :macos-dist`, `ci.sh :signing` | the `notarytool` keychain profile (default `tsm-notary`) |
-| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | `ci.sh :mobile` | the Android SDK whose `apksigner` reads the APK's certificate, when `tom_secrets_mobile/android/local.properties` (Flutter writes it) names none |
-| `TSM_ASC_KEY_ID`, `TSM_ASC_ISSUER_ID`, `TSM_ASC_KEY_PATH` | `ci.sh :ios-store` | the App Store Connect API key the iOS store build is uploaded with: its id, its issuer id and its `AuthKey_<key id>.p8` file (outside every repository) |
-| `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `ci.ps1 :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
-| `TSM_CHECK_PFX`, `TSM_CHECK_PFX_PASSWORD` | the PowerShell step `ci.ps1 :signing` starts | set by the signing check itself, for opening the `.pfx` in memory; never set by hand |
-| `DBUS_SESSION_BUS_ADDRESS` | `ci.sh :keychain` (Linux) | the D-Bus session: without it the check of the user's own keychain items (through `secret-tool`) is skipped, as on a host with no Secret Service |
-| `FLUTTER_ROOT` | `ci.sh`, `ci.ps1`, the screenshot tests | the Flutter SDK; else `flutter` or `dart` on `PATH` |
+| `TSM_TEAM_ID` | `buildkit :pipeline ci -- :release`, `buildkit :pipeline ci -- :macos-dist`, `buildkit :pipeline ci -- :signing` | the Apple team whose Developer ID identities sign the macOS release (`:release`: the Application identity, ad hoc with a warning without it) and distribution (default `76GL2352WM`); also a build setting of the app's Xcode project (below) |
+| `TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY` | `buildkit :pipeline ci -- :release` (the first), `buildkit :pipeline ci -- :macos-dist`, `buildkit :pipeline ci -- :signing` | the Developer ID Application and Installer identities by their full keychain names, instead of the team's found in the keychain |
+| `TSM_MACOS_APP_PROFILE`, `TSM_MACOS_AUTOFILL_PROFILE`, `TSM_MACOS_SAFARI_PROFILE` | `buildkit :pipeline ci -- :macos-dist` | the Developer ID provisioning profiles, by name, embedded with the app's extensions (default `TSM macOS App DevID`, `TSM macOS AutoFill DevID`, `TSM macOS Safari DevID`); an extension without its profile (or the app's) is left out |
+| `TSM_NOTARY_PROFILE` | `buildkit :pipeline ci -- :macos-dist`, `buildkit :pipeline ci -- :signing` | the `notarytool` keychain profile (default `tsm-notary`) |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | `buildkit :pipeline ci -- :mobile` | the Android SDK whose `apksigner` reads the APK's certificate, when `tom_secrets_mobile/android/local.properties` (Flutter writes it) names none |
+| `TSM_ASC_KEY_ID`, `TSM_ASC_ISSUER_ID`, `TSM_ASC_KEY_PATH` | `buildkit :pipeline ci -- :ios-store` | the App Store Connect API key the iOS store build is uploaded with: its id, its issuer id and its `AuthKey_<key id>.p8` file (outside every repository) |
+| `TSM_SIGNING_PFX`, `TSM_SIGNING_PASSWORD`, `TSM_SIGNING_CER` | the PowerShell step `buildkit :pipeline ci -- :release` starts | set by the release itself, for exporting the public signing certificate; never set by hand |
+| `TSM_CHECK_PFX`, `TSM_CHECK_PFX_PASSWORD` | the PowerShell step `buildkit :pipeline ci -- :signing` starts | set by the signing check itself, for opening the `.pfx` in memory; never set by hand |
+| `DBUS_SESSION_BUS_ADDRESS` | `buildkit :pipeline ci -- :keychain` (Linux) | the D-Bus session: without it the check of the user's own keychain items (through `secret-tool`) is skipped, as on a host with no Secret Service |
+| `FLUTTER_ROOT` | the CI (`buildkit :pipeline ci`), the screenshot tests | the Flutter SDK; else the SDK of the running Dart, else `flutter` on `PATH`; the Flutter SDK's `dart` sets it to its own SDK, so the CI runs on the Flutter SDK whose `dart` the shell finds first |
+| `TSM_CI_SDK_DART` | the CI's `bin/tom_secrets_build.dart` | `1`: set by the CI in the run it hands over to the Flutter SDK's Dart, so that run never hands over again; never set by hand |
 | `TSM_PLUGIN_BUILD_TESTS`, `FETCHCONTENT_SOURCE_DIR_TSM_C` | CMake, set by the CI when it builds the Windows passkey plugin | CMake options, not environment variables: the plugin's tests off, and the C client taken from the checked-out `tom_secrets_clients` |
-| `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`ci.sh :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
+| `tsm.development` | the compiler: `dart compile exe -D…`, `dart run -D…`, `flutter … --dart-define=…` (`tomSecretsDevelopmentBuild`) | not an environment variable: `true` makes a development build, which may admit the browser extension's development build (protocol.md 5.5); a release (`buildkit :pipeline ci -- :release`) never sets it, and `dart build cli`, which builds the service, takes no defines |
 | `TSM_MANAGER_REPO`, `TSM_CLIENTS_REPO`, `TSM_TPM2_KEEP` | `tom_secrets_build/tool/sealed_credential_tpm2_check.sh`, `tom_secrets_build/tool/deb_in_container.sh` (the first two) | the `tom_secrets_manager` and `tom_secrets_clients` clones it builds from (else the ones the CI's default layout puts beside `tom_secrets_build`'s repository), and, set to anything, the check's virtual machines left running after a failed run |
 | `TSM_SELENIUM`, `TSM_FIREFOX`, `TSM_GECKODRIVER` | the browser extension's clickjacking check in Firefox (`npm run clickjack -- --firefox`) | the `selenium-webdriver` package folder, the Firefox binary (128 or later) and the geckodriver binary; none of them is a dependency of the extension |
-| `TSM_RELAY_DIR` | the service's `tsm:` vault tests (`ci.sh :test` sets it) | the `tom_secrets_relay` package folder the tests start a tsm server from, on loopback; unset: those tests are skipped |
+| `TSM_RELAY_DIR` | the service's `tsm:` vault tests (`buildkit :pipeline ci -- :test` sets it) | the `tom_secrets_relay` package folder the tests start a tsm server from, on loopback; unset: those tests are skipped |
 | `TSM_KEY_HARNESS_PORT` | `tom_secrets_provider/tool/run_key_harness_tests.sh` | the port of the key service's test harness the provider's tests run against (default `47940`; the control port is the next) |
-| `TSM_NODE_KIND_IMAGE`, `TSM_NODE_KIND_OTHER_IMAGE`, `TSM_NODE_KIND_SHARE`, `TSM_NODE_KIND_CHART`, `HELM_IMAGE`, `TSM_NODE_KIND_REGISTRY`, `TSM_NODE_KIND_CLUSTER_REGISTRY` | the service's `test/node_kind_test.dart` (`ci.sh :node-kind`, `tool/node_kind_check.sh` sets them) | the node image and its variant loaded into kind, the folder shared with the cluster's node, the chart, the Helm image, the registry beside the cluster as this machine and as the cluster reach it; unset: the test is skipped |
+| `TSM_NODE_KIND_IMAGE`, `TSM_NODE_KIND_OTHER_IMAGE`, `TSM_NODE_KIND_SHARE`, `TSM_NODE_KIND_CHART`, `HELM_IMAGE`, `TSM_NODE_KIND_REGISTRY`, `TSM_NODE_KIND_CLUSTER_REGISTRY` | the service's `test/node_kind_test.dart` (`buildkit :pipeline ci -- :node-kind`, `tool/node_kind_check.sh` sets them) | the node image and its variant loaded into kind, the folder shared with the cluster's node, the chart, the Helm image, the registry beside the cluster as this machine and as the cluster reach it; unset: the test is skipped |
 | `TSM_NODE_KIND_KEEP` | `tom_secrets_build/tool/node_kind_check.sh` | `1`: a red run's kind cluster is kept for a look |
 | `TSM_NODE_KIND_PREVIOUS` | `tom_secrets_build/tool/node_kind_check.sh` | the previous node image the rolling update starts from (default `ghcr.io/al-the-bear/tom-secrets-node:0.96.0`; not on this machine: that check is skipped) |
 | `TSM_NODE_UPDATE_KIND_PREVIOUS`, `TSM_NODE_UPDATE_KIND_IMAGE` | the service's `test/group_update_kind_test.dart` (`node_kind_check.sh` sets them) | the previous node image and the one being checked; unset: the test is skipped |
 | `SKOPEO_IMAGE`, `SOCAT_IMAGE` | `tom_secrets_build/tool/node_kind_check.sh` | the skopeo image that copies the test images into the registry beside the kind cluster (default `quay.io/skopeo/stable:v1.25.1`), and the socat image that forwards this machine's loopback to it (default `alpine/socat:1.8.0.3`) |
 | `TSM_MANAGER_ROOT`, `TSM_CLIENTS_ROOT` | `tom_secrets_build/tool/publish_node_image.sh` | the secrets manager's and the clients' repository folders the node image is built from (default: where the CI finds them, `bin/repository_roots.dart`: `repositories.yaml`, the workspace layout or side-by-side clones) |
-| `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`ci.sh :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
-| `TSM_LOCALSTACK_ENDPOINT` | tsm's cloud sync tests (`ci.sh :localstack` sets it) | the throwaway LocalStack the `aws-secrets-manager` and `aws-ssm` sync tests write into; unset: those tests are skipped |
-| `TSM_LAMBDA_RIE`, `TSM_LAMBDA_RIE_RUNS` | the Go serverless module's `internal/extension/rie_test.go` (`ci.sh :lambda` sets the first) | `1`: run the Lambda extension in the AWS Lambda Runtime Interface Emulator (Docker); the cold starts per source (default 3); unset: the test is skipped |
-| `TSM_GCS_EMULATOR` | the relay's object storage tests (`ci.sh :gcs` sets it) | the throwaway GCS emulator (fake-gcs-server) the `credentials: gcp` tests run against; unset: those tests are skipped |
-| `TSM_POSTGRES_HOST`, `TSM_POSTGRES_PORT`, `TSM_POSTGRES_USER`, `TSM_POSTGRES_PASSWORD` | the relay's store tests (`ci.sh :object` sets them) | the throwaway PostgreSQL the store's tests run on, each harness in a database of its own; unset: SQLite, and the two-instance test is skipped |
+| `TSM_MINIO_ENDPOINT`, `TSM_MINIO_ACCESS_KEY`, `TSM_MINIO_SECRET_KEY` | the relay's object storage tests (`buildkit :pipeline ci -- :object` sets them) | the throwaway MinIO the tests run against; unset: those tests are skipped |
+| `TSM_LOCALSTACK_ENDPOINT` | tsm's cloud sync tests (`buildkit :pipeline ci -- :localstack` sets it) | the throwaway LocalStack the `aws-secrets-manager` and `aws-ssm` sync tests write into; unset: those tests are skipped |
+| `TSM_LAMBDA_RIE`, `TSM_LAMBDA_RIE_RUNS` | the Go serverless module's `internal/extension/rie_test.go` (`buildkit :pipeline ci -- :lambda` sets the first) | `1`: run the Lambda extension in the AWS Lambda Runtime Interface Emulator (Docker); the cold starts per source (default 3); unset: the test is skipped |
+| `TSM_GCS_EMULATOR` | the relay's object storage tests (`buildkit :pipeline ci -- :gcs` sets it) | the throwaway GCS emulator (fake-gcs-server) the `credentials: gcp` tests run against; unset: those tests are skipped |
+| `TSM_POSTGRES_HOST`, `TSM_POSTGRES_PORT`, `TSM_POSTGRES_USER`, `TSM_POSTGRES_PASSWORD` | the relay's store tests (`buildkit :pipeline ci -- :object` sets them) | the throwaway PostgreSQL the store's tests run on, each harness in a database of its own; unset: SQLite, and the two-instance test is skipped |
 | `TSM_LIVE_SIGSTORE`, `TSM_LIVE_SIGSTORE_TRUST_ROOT`, `TSM_LIVE_SIGSTORE_IMAGE`, `TSM_LIVE_SIGSTORE_SIGNER` | the service's `test/sigstore_live_test.dart` | `1`: a published image's cosign signature verified against the public-good Sigstore (its `trusted_root.json` file, the image, its expected signer `<identity>\|<issuer>`) |
 | `TSM_UPDATE_TRANSCRIPTS`, `TSM_UPDATE_VECTORS`, `TSM_PASSKEY_VECTOR_OUT`, `TSM_LIVE_GITHUB_TOKEN`, `TSM_LIVE_GITHUB_REPO`, `TSM_WORMHOLE_SERVER`, `TSM_WORMHOLE_TWIST`, `TSM_LIVE_DEMO_VAULT`, `TSM_STORE_SCREENSHOTS` | tests | writing transcripts and vectors, the live checks against GitHub, a wormhole server and the demo vault, and the folder the store screenshots are written into |
 | `TSM_BASELINE_DIR`, `TSM_BASELINE_OUT` | the golden baseline (`tom_secrets_build/tool/compare_baseline.dart`, the `baseline` groups of the desktop and phone screenshot tests; `tom_secrets_mobile/test_driver/integration_test.dart`) | the folder the widget tests' baseline images are written into (default `tom_secrets_build/golden_baseline`, set by the compare tool to a folder under `ztmp/`), and the folder the simulator run's driver writes its screenshots into (set by `tool/simulator_baseline.sh`) |
@@ -1222,23 +1223,22 @@ While `TSM_TEAM_ID` is empty the groups start with `.` and count as none.
 
 **Signing.** `TSM_ANDROID_SIGNING` names a properties file with `storeFile`,
 `storePassword`, `keyAlias` and `keyPassword`; without it a release build is
-signed with the debug key and `ci.sh :mobile` refuses to run.
-`TSM_WINDOWS_SIGNING` names a properties file with `certificateFile` (a
-PKCS#12 file), `certificatePassword`, `publisher` and optionally
-`timestampServer` (the RFC 3161 server the signature is timestamped by,
-default `http://timestamp.digicert.com`, `none` for none);
-`tom_secrets_build/windows/new_signing_certificate.ps1` makes one. The
-release writes that certificate's public half beside the MSIX package, as
-`tom_secrets_manager-<version>-signing.cer`. On Windows
-the tools are `tsm.exe` and `tom_secrets_service.exe`. On macOS
-`ci.sh :macos-dist` signs with the team's Developer ID identities from the
-login keychain and notarises with a `notarytool` keychain profile
-(`TSM_TEAM_ID`, `TSM_MACOS_SIGNING_IDENTITY`,
-`TSM_MACOS_INSTALLER_IDENTITY`, `TSM_NOTARY_PROFILE`); `ci.sh :release`
-signs the app and its tools with the Developer ID Application identity,
-or ad hoc with a warning on a Mac without it. `ci.sh :signing` (`ci.ps1
-:signing`) checks the identities without signing; no key is in a
-repository.
+signed with the debug key and `buildkit :pipeline ci -- :mobile` refuses to run.
+`TSM_WINDOWS_SIGNING` names a properties file with `certificateFile` (a PKCS#12
+file), `certificatePassword`, `publisher` and optionally `timestampServer` (the
+RFC 3161 server the signature is timestamped by, default
+`http://timestamp.digicert.com`, `none` for none);
+`tom_secrets_build/windows/new_signing_certificate.ps1` makes one. The release
+writes that certificate's public half beside the MSIX package, as
+`tom_secrets_manager-<version>-signing.cer`. On Windows the tools are `tsm.exe`
+and `tom_secrets_service.exe`. On macOS `buildkit :pipeline ci -- :macos-dist`
+signs with the team's Developer ID identities from the login keychain and
+notarises with a `notarytool` keychain profile (`TSM_TEAM_ID`,
+`TSM_MACOS_SIGNING_IDENTITY`, `TSM_MACOS_INSTALLER_IDENTITY`,
+`TSM_NOTARY_PROFILE`); `buildkit :pipeline ci -- :release` signs the app and its
+tools with the Developer ID Application identity, or ad hoc with a warning on a
+Mac without it. `buildkit :pipeline ci -- :signing` (on Windows too) checks the
+identities without signing; no key is in a repository.
 
 ## The apps' own settings
 

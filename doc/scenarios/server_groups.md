@@ -347,7 +347,7 @@ releases them to after checking its measured image.
 
 - AWS instances with Nitro Enclaves enabled
 - A KMS key whose policy names the enclave image's PCRs
-- The enclave image built reproducibly (ci.sh :enclave)
+- The enclave image built reproducibly (buildkit :pipeline ci -- :enclave)
 
 | Choice | Taken | What it means |
 | --- | --- | --- |
@@ -380,7 +380,8 @@ policy.
 
 - Write the key policy with tsm server enclave-policy only, from the group's
   signed release statements.
-- Build the image with ci.sh :enclave and keep its signing key offline.
+- Build the image with buildkit :pipeline ci -- :enclave and keep its signing
+  key offline.
 - Give the parent role only kms:Decrypt with a recipient; never the key's
   administration.
 - Start the members' programs and deploy scripts with tsm env and one profile
@@ -404,12 +405,12 @@ fills them in.
 
 ### Steps
 
-**1. Build the enclave image** (On an administrator's machine).
-tom_secrets_build ci.sh :enclave; its enclave.pcrs.json and EIF in the release
-folder.
+**1. Build the enclave image** (On an administrator's machine). buildkit -p
+tom_secrets_build :pipeline ci -- :enclave; its enclave.pcrs.json and EIF in the
+release folder.
 
 ```bash
-./ci.sh :enclave
+buildkit :pipeline ci -- :enclave
 ```
 
 *Check:* release/enclave-&lt;version&gt;/ holds the EIF and enclave.pcrs.json;

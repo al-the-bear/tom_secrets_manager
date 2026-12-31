@@ -5,7 +5,7 @@
 /// tpm2-tools (security.md, Where the identity key is kept), against a
 /// stand-in for the tools: what they are asked, with what environment, and
 /// that a seal opens only on the TPM that made it. The real TPM (swtpm) is
-/// `tom_secrets_build/tool/system_install_check.sh` (ci.sh :system).
+/// `tom_secrets_build/tool/system_install_check.sh` (buildkit :pipeline ci -- :system).
 library;
 
 import 'dart:convert';

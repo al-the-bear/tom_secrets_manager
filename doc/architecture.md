@@ -1374,7 +1374,8 @@ flowchart TB
 ```
 -->
 
-`ci.sh` (`ci.ps1` on Windows) runs `bin/tom_secrets_build.dart`, whose
+The project's buildkit pipeline `ci` (`buildkit :pipeline ci -- <stages>`, on
+every platform) runs `bin/tom_secrets_build.dart`, whose
 stages are defined in `lib/src/ci_stages.dart` (`secretsCiStages`).
 `SecretsCiWorkspace` (`lib/src/ci_workspace.dart`) finds the three
 repositories; `lib/src/licence_boundary.dart` is the licence check;

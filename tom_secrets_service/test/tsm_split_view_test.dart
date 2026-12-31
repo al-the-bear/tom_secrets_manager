@@ -3,8 +3,8 @@
 
 /// **[D]** Split-view protection of `tsm:` vaults (protocol.md 6.21) against
 /// the real tsm server, `tom_secrets_relay`, started from its checkout on
-/// the loopback address (`TSM_RELAY_DIR` names it; `tom_secrets_build/ci.sh
-/// :test` sets it, and without it these tests are skipped).
+/// the loopback address (`TSM_RELAY_DIR` names it; `buildkit -p tom_secrets_build
+/// :pipeline ci -- :test` sets it, and without it these tests are skipped).
 ///
 /// The service is one device; a second device of the user (a phone) is the
 /// store client with the realm key, whose gossip reaches the service as the
