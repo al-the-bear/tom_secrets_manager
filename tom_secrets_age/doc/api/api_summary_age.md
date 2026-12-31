@@ -1,6 +1,6 @@
 # Tom Secrets Age API Reference
 
-The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 file format (hybrid `mlkem768x25519`, classical `X25519` and passphrase `scrypt` recipients, the armour), member keys (hybrid `age` identities and their recipients, fingerprints, the published key file), HKDF-SHA-256, the signed objects, SPAKE2 and invitations. `tom_secrets_core` re-exports it.
+The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 file format (hybrid `mlkem768x25519`, classical `X25519` and passphrase `scrypt` recipients, the armour), member keys (hybrid `age` identities and their recipients, fingerprints, the published key file), HKDF-SHA-256, the signed objects and the realm binding, the head log, the realm audit, gateway sessions, the workload documents, invitations, tunnels and offline admission. `tom_secrets_core` re-exports it.
 
 ## Table of Contents
 
@@ -22,6 +22,9 @@ The public API of `package:tom_secrets_age/tom_secrets_age.dart`: the `age` v1 f
 - [Functions](#functions)
 - [Signed objects](#signed-objects)
 - [The head log](#the-head-log)
+- [The realm audit](#the-realm-audit)
+- [Gateway sessions](#gateway-sessions)
+- [Workload documents](#workload-documents)
 - [Invitations](#invitations)
 - [Tunnels and offline admission](#tunnels-and-offline-admission)
 
@@ -420,6 +423,9 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 | --- | --- | --- |
 | `tomSecretsSignedFields` | `Map<String, List<String>>` | The members of each signed object, in the order they are signed (9.4). |
 | `tomSecretsStoreFields` | `Map<String, List<String>>` | **[D]** The members of each store object, in the order they are signed (protocol.md 9.4). |
+| `tomSecretsRealmMemberPrefix` | `String` | `tsm-realm:`: in a realm with a uid every realm-bound object is signed over `lps(L) \|\| lps("tsm-realm:" + uid) \|\| members` (protocol.md 6.15). |
+| `tomSecretsRealmUidPattern` | `RegExp` | A realm uid: 16 bytes, base32 lower case without padding, 26 characters. |
+| `tomSecretsRealmBoundLabels` | `Set<String>` | The labels whose objects carry the realm member: the grants, revocations, approval records, key and device changes, waiting requests, server key files, security profiles and audit heads, the group key files and enrollment policies. Store objects, shares, enrollment requests, group member statements and release statements carry none. |
 
 ### Signed object functions
 
@@ -439,6 +445,8 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 | `tomSecretsStoreSignedBytes` | `Uint8List tomSecretsStoreSignedBytes(String label, Map<String, Object?> object)` | The signed bytes of the store object `object` of `label` (`TomSecretsStoreLabels`). |
 | `tomSecretsStoreSignedBy` | `Future<bool> tomSecretsStoreSignedBy(String label, Map<String, Object?> object, TomSecretsApproverPublicKey key)` | Whether `object` (a store object of `label`) carries the signatures of `key` with both algorithms (9.3). |
 | `tomSecretsSignStoreObject` | `Future<Map<String, Object?>> tomSecretsSignStoreObject(TomSecretsApproverKey key, String label, Map<String, Object?> object)` | `object` (a store object of `label`) with its `signatures` made by `key`. |
+| `tomSecretsNewRealmUid` | `String tomSecretsNewRealmUid()` | A new realm uid: 16 random bytes from a secure source, base32 lower case without padding. |
+| `tomSecretsInRealm` | `Uint8List tomSecretsInRealm(String label, Uint8List bytes, String? realm)` | `bytes` (an object's signed bytes under `label`) in the realm with the uid `realm`: `lps("tsm-realm:" + uid)` after `lps(label)`; unchanged for a legacy realm (no uid) and for a label not in `tomSecretsRealmBoundLabels`. Throws `ArgumentError` for a uid that is none. |
 
 ---
 
@@ -460,6 +468,53 @@ An approver key pair: an Ed25519 and an ML-DSA-65 key used together, made from t
 | `tomSecretsVerifyConsistency` | `bool tomSecretsVerifyConsistency(int first, int second, List<int> firstRoot, List<int> secondRoot, List<Uint8List> proof)` | Whether `proof` shows the tree of `first` leaves is a prefix of the tree of `second` leaves (RFC 9162 2.1.4.2). |
 | `tomSecretsTreeHeadBytes` | `Uint8List tomSecretsTreeHeadBytes({required String server, required String client, required String realm, required int size, required String root, required String time})` | The signed bytes of a tree head. |
 | `tomSecretsTreeHeadSignedBy` | `Future<bool> tomSecretsTreeHeadSignedBy(Map<String, Object?> sth, List<int> identity, {String? client, String? realm})` | Whether `sth` is a tree head (of `client`/`realm` when given) signed by the server whose identity key is `identity`. |
+
+---
+
+## The realm audit
+
+**[D]** A tsm server realm's audit (protocol.md 6.17): a hash chain of records (each naming the `seq`, the hash of the record before as `prev`, and its own `hash`) whose head the server's identity key signs; a client admin's device checks every batch it receives.
+
+| Name | Signature | Description |
+| --- | --- | --- |
+| `tomSecretsStoreAuditHeadContext` | `const String` | The context the identity key signs a head under, `tsm-store-audithead-v1`. |
+| `tomSecretsStoreAuditGenesis` | `const String` | The hash before the first record (64 zeros). |
+| `TomSecretsStoreAuditEvents` | abstract final class | A record's `event`: `head`, `fetched`, `written`, `deleted`, `devicesSet` (`devices_set`), `adminsSet` (`admins_set`), `refused`. |
+| `tomSecretsStoreAuditHash` | `String tomSecretsStoreAuditHash(Map<String, Object?> record)` | The SHA-256 (hex) of the record's canonical JSON, every member but `hash`. |
+| `tomSecretsStoreAuditHeadBytes` | `Uint8List tomSecretsStoreAuditHeadBytes({required String server, required String client, required String realm, required int seq, required String hash, required String time})` | The signed bytes of a head: `lps` of each. |
+| `tomSecretsStoreAuditHeadSignedBy` | `Future<bool> tomSecretsStoreAuditHeadSignedBy(Map<String, Object?> head, List<int> identity, {String? client, String? realm})` | Whether `head` (of `client`/`realm` when given) is signed by the server whose identity key is `identity`. |
+| `TomSecretsStoreAuditCheck` | final class | What checking a batch found: `problem` (null when valid; `gap`, `reordered`, `changed`, `bad_head`), the `seq` it was found at, `isValid`, the constant `valid`. |
+| `tomSecretsCheckStoreAudit` | `Future<TomSecretsStoreAuditCheck> tomSecretsCheckStoreAudit({required List<Map<String, Object?>> records, required Map<String, Object?> head, required List<int> identity, required String client, required String realm, int afterSeq = 0, String afterHash = tomSecretsStoreAuditGenesis})` | Checks `records` (in `seq` order) against what the device held before (`afterSeq`, `afterHash`) and the signed `head` against the pinned `identity`; a batch may start only at the next record. |
+
+---
+
+## Gateway sessions
+
+**[D]** A function's session with a server group's network gateway (protocol.md 6.30): the gateway member signs the session over the function's nonce, and the function checks it against the approver keys it pins.
+
+| Name | Signature | Description |
+| --- | --- | --- |
+| `tomSecretsGatewayContext` | `const String` | The context of a session's signature and of its binding, `tsm-gateway-v1`. |
+| `tomSecretsGatewaySessionLifetime` | `const Duration` | How long a session lasts (15 minutes). |
+| `tomSecretsGatewayBinding` | `String tomSecretsGatewayBinding(String group, List<int> nonce)` | The binding a platform proof for a session with `group` carries: SHA-256 (hex) of `lps("tsm-gateway-v1") \|\| lps(group) \|\| nonce`. |
+| `tomSecretsGatewaySessionBytes` | `Uint8List tomSecretsGatewaySessionBytes({required List<int> nonce, required String subject, required String token, required String tls})` | The bytes a gateway member signs: `nonce \|\| lps(subject) \|\| lps(token) \|\| lps(tls)`. |
+| `TomSecretsGatewaySession` | final class | A checked session: `token` (`Authorization: Tsm <token>`), `expires`, `subject` (the identity the gateway mapped the function to), `member` (the member that answered). |
+| `TomSecretsGatewaySessionException` | final class | A refused session: `reason` (`format`, `group`, `member`, `signature`, `tls`, `expired`) and `message`. |
+| `tomSecretsCheckGatewaySession` | `Future<TomSecretsGatewaySession> tomSecretsCheckGatewaySession(Map<String, Object?> session, {required List<int> nonce, required String group, required Iterable<TomSecretsApproverPublicKey> approvers, required String tls, required String Function(List<int>) fingerprint, required Future<bool> Function(Uint8List, Uint8List, Uint8List, Uint8List) verifyIdentity, DateTime? now})` | Checks the gateway's answer: the member statement signed by one of `approvers` for `group` naming the signer as an active member, the session's signature by that member's identity key (`verifyIdentity`, the composite ML-DSA-65 and Ed25519 check), the signed TLS certificate hash equal to `tls`, not expired at `now`. Throws `TomSecretsGatewaySessionException`. |
+
+---
+
+## Workload documents
+
+**[D]** The documents of server groups and enrollment (protocol.md 6.27, 6.28, 6.31, 9.4), signed by approver keys like the signed objects.
+
+| Name | Signature | Description |
+| --- | --- | --- |
+| `TomSecretsWorkloadLabels` | abstract final class | The labels: `enrollRequest` (`tsm-enroll-request-v1`), `enrollPolicy` (`tsm-enroll-policy-v1`), `groupMembers` (`tsm-groupmembers-v1`), `groupKeys` (`tsm-groupkeys-v1`), `release` (`tsm-release-v1`), `releaseImages` (`tsm-release-v2`, a release naming further digests, signed with them). |
+| `tomSecretsWorkloadFields` | `Map<String, List<String>>` | The members each document is signed over, in order. |
+| `tomSecretsWorkloadSignedBytes` | `Uint8List tomSecretsWorkloadSignedBytes(String label, Map<String, Object?> object, {String? realm})` | The signed bytes of a document of `label`, in the realm `realm` (a uid) for a realm-bound one (a group key file, an enrollment policy). Throws `ArgumentError` for a label that is no document's. |
+| `tomSecretsSignWorkload` | `Future<Map<String, Object?>> tomSecretsSignWorkload(TomSecretsApproverKey key, String label, Map<String, Object?> object, {String? realm})` | `object` with its `signatures` made by `key`. |
+| `tomSecretsWorkloadSignedBy` | `Future<TomSecretsApproverPublicKey?> tomSecretsWorkloadSignedBy(String label, Map<String, Object?> object, Iterable<TomSecretsApproverPublicKey> trusted, {String? realm})` | The key of `trusted` whose two signatures on `object` verify, or null. |
 
 ---
 
@@ -570,9 +625,9 @@ A server link key: an X-Wing key pair whose X25519 and ML-KEM-768 halves are the
 | `seed` | The seed, to keep the key. |
 | `dispose()` | Forgets the secret. |
 
-### TomSecretsTunnelInitiator / TomSecretsTunnelResponder
+### The tunnel's handshake
 
-The two sides of the Noise NK hybrid handshake (`tsm-tunnel-v1_NK-hybrid_25519+MLKEM768_ChaChaPoly_SHA256`): the device's `TomSecretsTunnelInitiator(serverKey)` with `writeMessage1(payload)` and `readMessage2(message)`, the server's `TomSecretsTunnelResponder(key)` with `readMessage1(message)` and `writeMessage2(payload)`; each finishes with the two transport keys (device to server, server to device).
+The Noise NK hybrid handshake (`tsm-tunnel-v1_NK-hybrid_25519+MLKEM768_ChaChaPoly_SHA256`, `tomSecretsTunnelProtocolName`) is `tom_secure_link`'s: its `TomNkStream` runs `TomNkInitiator` on the device (to the server's link key) and `TomNkResponder` on the server, each ending with the two transport keys. This package does not export them; `TomSecretsTunnelSession.connect` and `accept` (below) run the handshake under tsm's protocol name and carry the stream.
 
 ### TomSecretsTunnelSession
 
