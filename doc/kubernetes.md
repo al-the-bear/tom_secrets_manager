@@ -127,7 +127,8 @@ The image is built and checked by `tom_secrets_build`'s
 pod reads a secret, another service account and another image refused; with the
 Secrets Store CSI driver, a granted pod mounts its value, another account's
 mount is refused, a rotation brings a changed value into the mount), and
-published, signed, by `tool/publish_node_image.sh` (a person's step).
+published, signed, by the pipeline `publish-images` of tom_secrets_build (a
+person's step).
 
 ## The chart's values
 
