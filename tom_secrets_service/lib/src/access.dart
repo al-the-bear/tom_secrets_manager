@@ -231,6 +231,45 @@ abstract interface class TomSecretsAccessPolicy {
   Future<List<TomSecretsAccess>> check(TomSecretsAccessBatch batch);
 }
 
+/// **[D]** A generated entry to decide (protocol.md 5.10): the canonical
+/// [reference] of the entry in [store], whether it is a [development]
+/// vault's on a device whose profile relaxes its checks, and the [prompt]
+/// an approver is shown (`approval_needed.generate`, with `entryType`, the
+/// resolved entry's type, beside it).
+final class TomSecretsGenerationAsk {
+  /// A generation of [reference] in [store].
+  const TomSecretsGenerationAsk({
+    required this.reference,
+    required this.store,
+    required this.development,
+    required this.prompt,
+  });
+
+  /// The entry's canonical reference.
+  final String reference;
+
+  /// The store.
+  final String store;
+
+  /// A development vault on a device whose security profile is not
+  /// `production`: a grant of the reference decides without a prompt.
+  final bool development;
+
+  /// What the approver is shown.
+  final Map<String, Object?> prompt;
+}
+
+/// **[D]** A policy that decides generated entries (protocol.md 5.10); a
+/// service whose policy is none refuses them (`denied`, `no_approver`).
+abstract interface class TomSecretsGenerationPolicy {
+  /// The decision for [ask] of the client of [batch] (its identity, wait,
+  /// timeout and progress; no items).
+  Future<TomSecretsAccess> decideGeneration(
+    TomSecretsAccessBatch batch,
+    TomSecretsGenerationAsk ask,
+  );
+}
+
 /// What a client's grants cover without a prompt (protocol.md 5.5): `match`
 /// lists only the entries an `allow` grant covers, and `propose` needs the
 /// client to hold an `allow` grant at all.

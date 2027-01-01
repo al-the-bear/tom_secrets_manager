@@ -1127,7 +1127,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.137.0",
+    "service": "0.138.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1137,7 +1137,8 @@ $ tsm status --json
       "passkey",
       "realms",
       "profiles",
-      "fileKeys"
+      "fileKeys",
+      "generate"
     ],
     "state": {
       "container": 1,
@@ -1290,6 +1291,19 @@ expiry. The service keeps it for that program until 5 minutes before it
 expires and forgets it at the lock; when STS or GitHub cannot be reached
 the answer is `unavailable` (reason `derive`). Each derivation is in the
 audit log. The protocol document (5.2) lists the fields.
+
+**A generated entry** (`generate`, protocol.md 5.10): a program has the
+service make an entry's value (a password, random bytes, an Ed25519, RSA
+or EC key pair, an SSH, PGP or Android signing key, a self-signed
+certificate) and receives its reference and a key pair's public half,
+never the value; it reads the value later with `get` as any other. An
+approver confirms each generation once (the prompt names the program, the
+store, the path, the kind and the purpose); a `never` grant of the
+reference refuses it, and in a development vault on a device whose
+security profile is not `production` the program's grant decides it
+without a prompt. An existing entry is refused unless the request asks to
+`replace` it, which keeps the old value in the entry's history. Each
+generation is audited with its purpose.
 
 The approver answers once, always, for a folder, or never; a lasting answer
 becomes a grant. **To see or revoke the grants:** the app's Clients ›

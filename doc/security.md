@@ -1238,6 +1238,21 @@ device. Prompts are rate-limited: one per identity and reference, at most
 three per identity, and three refusals in ten minutes hold the identity
 back ten minutes. The approval timeout is 3 minutes by default.
 
+**Generated entries.** A program may have the service make an entry's value
+(`generate`, protocol.md 5.10) so the value is never in the program's
+memory while it is made: it receives the reference and a key pair's public
+half, and reads the value later under its grants like any other. Making or
+replacing a value is a write that can break what uses the old one, so a
+read grant does not allow it: an approver confirms each generation once
+(the prompt names the program, store, path, kind and purpose), never as a
+lasting grant, and a `never` grant of the reference refuses it. Only a
+development vault on a device whose security profile is not `production`
+lets the program's `allow` grant decide it, so a development setup runs
+unattended. An existing entry is refused unless the request asks to
+replace it, and the old value stays in the entry's history; the audit
+records the generation with its purpose, never the value.
+(`service/service.dart` `_generate`, `core/generate.dart`.)
+
 **Approval codes.** With no approver within reach, the request shows a
 10-character base32 code derived from the host, the request and its id. A
 trusted device answers it with a 26-character token: HMAC-SHA-256 under the

@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.137.0';
+const String tomSecretsServiceVersion = '0.138.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -810,7 +810,12 @@ const List<String> tomSecretsServiceFeatures = [
   tomSecretsRealmsFeature,
   tomSecretsProfilesFeature,
   tomSecretsFileKeysFeature,
+  tomSecretsGenerateFeature,
 ];
+
+/// **[D]** The feature of generated entries (protocol.md 5.10): `generate`
+/// and `generated`.
+const String tomSecretsGenerateFeature = 'generate';
 
 /// **[D]** The feature of file keys (protocol.md 5.5, 5.7): `fileKey` in
 /// `match` and `propose`, and `rekeyFile`, for the helpers.
@@ -12987,6 +12992,7 @@ final class _ClientSession {
       'passkeyCreate',
       'profile.resolve',
       'rekeyFile',
+      'generate',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13057,6 +13063,7 @@ final class _ClientSession {
         'passkeyCreate' => _passkeyCreate(id, m),
         'profile.resolve' => _profileResolve(id, m),
         'rekeyFile' => _rekeyFile(id, m),
+        'generate' => _generate(id, m),
         _ => _request(id, op, m),
       };
 
@@ -13084,7 +13091,7 @@ final class _ClientSession {
       }
       return _serve(id, op, m);
     }
-    if (op == 'get' || op == 'getFile') {
+    if (op == 'get' || op == 'getFile' || op == 'generate') {
       final ref = m['ref'];
       if (ref is! String) return _serve(id, op, m);
       final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
@@ -14083,6 +14090,270 @@ final class _ClientSession {
     _auditLookup('rekeyFile ${changed.length}', 'rekeyed', changed);
     service.log.info('rekey_file', {'entries': changed.length});
     connection.send({'op': 'rekeyed', 'id': id, 'entries': changed.length});
+  }
+
+  /// **[D]** `generate` (protocol.md 5.10): an entry whose value the
+  /// service makes, at the path the reference names (an overlay of the
+  /// dimensions asked for), answered with its reference, UUID and, for a
+  /// key pair, its public half; never the value. A `never` grant covering
+  /// the reference refuses it; in a development vault on a device whose
+  /// security profile is not `production`, an allowing grant decides it;
+  /// every other generation is confirmed by an approver (once or never),
+  /// or waits with an approval code. `wait` false or `timeoutMs` 0 answers
+  /// `denied` reason `approval_needed` at once, no prompt. An existing
+  /// entry is `denied` reason `exists` unless `replace` (its old value kept
+  /// in its history). Audited with the purpose.
+  Future<void> _generate(int id, Map<String, Object?> m) async {
+    if (!_features.contains(tomSecretsGenerateFeature)) {
+      connection.sendError(
+        id,
+        'unsupported',
+        'generate needs the feature generate in hello',
+        {
+          'op': 'generate',
+          'features': [tomSecretsGenerateFeature],
+        },
+      );
+      return;
+    }
+    void malformed(String reason, String message) =>
+        connection.sendError(id, 'malformed', message, {'reason': reason});
+    if (_isBrowserHost || _isPasskeyPlugin) {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup('generate', 'denied:not_allowed_op');
+      connection.sendError(id, 'denied', 'generate is not for this client', {
+        'reason': 'not_allowed_op',
+      });
+      return;
+    }
+    final ref = m['ref'];
+    final kind = m['kind'];
+    final params = m['params'] ?? const <String, Object?>{};
+    final dims = m['dimensions'] ?? const <String, Object?>{};
+    final purpose = m['purpose'];
+    final replace = m['replace'] ?? false;
+    if (ref is! String || utf8.encode(ref).length > 1024) {
+      return malformed('ref', 'generate names a reference');
+    }
+    if (kind is! String) return malformed('kind', 'generate names a kind');
+    if (params is! Map || params.keys.any((k) => k is! String)) {
+      return malformed('params', 'params is an object');
+    }
+    if (dims is! Map ||
+        dims.keys.any((k) => k is! String) ||
+        dims.values.any((v) => v is! String)) {
+      return malformed('dimensions', 'dimensions map names to strings');
+    }
+    if (purpose is! String ||
+        purpose.trim().isEmpty ||
+        purpose.contains('\n') ||
+        utf8.encode(purpose).length > tomSecretsMaxPurposeBytes) {
+      return malformed('purpose', 'generate names its purpose, one line');
+    }
+    if (replace is! bool) return malformed('replace', 'replace is a boolean');
+    final TomSecretReference parsed;
+    try {
+      parsed = TomSecretReference.parse(ref, realms: false);
+    } on TomSecretsClientException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return;
+    }
+    final target = parsed.target;
+    if (target is! TomSecretPathTarget || parsed.fieldGiven) {
+      return malformed(
+        'ref',
+        'generate names an entry by its store and path, without a field',
+      );
+    }
+    final dimensions = <String, String>{...dims.cast<String, String>()};
+    for (final q in parsed.qualifiers) {
+      if (dimensions[q.dimension] case final v? when v != q.value) {
+        return malformed('dimensions', '${q.dimension} is given twice');
+      }
+      dimensions[q.dimension] = q.value;
+    }
+    final destination = TomSecretsGenerationTarget(
+      store: target.store,
+      path: target.segments,
+      dimensions: dimensions,
+    );
+    final TomSecretsGenerationSpec spec;
+    try {
+      tomSecretsCheckGenerationPath(destination);
+      spec = TomSecretsGenerationSpec.parse(
+        kind,
+        params.cast<String, Object?>(),
+        title: destination.title,
+      );
+    } on TomSecretsGenerationException catch (e) {
+      return malformed(e.reason, e.message);
+    }
+    final delay = service._rateLimits.delayFor(_admitted!);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final store = resolver.stores
+        .where((s) => s.name == destination.store)
+        .firstOrNull;
+    if (store == null) {
+      connection.sendError(id, 'not_found', 'no store ${destination.store}', {
+        'store': destination.store,
+      });
+      return;
+    }
+    final canonical = TomSecretReference(
+      qualifiers: [
+        for (final d in (dimensions.keys.toList()..sort()))
+          TomSecretBinding(d, dimensions[d]!),
+      ],
+      target: target,
+    ).canonical;
+    final what = 'generate ${spec.kind.wireName} $canonical: $purpose';
+    void refuse(String kind, String reason, String message) {
+      if (tomSecretsRefusalKinds.contains(kind)) {
+        service._rateLimits.refused(_admitted!, 1);
+      }
+      _auditLookup(what, '$kind:$reason');
+      connection.sendError(id, kind, message, {'reason': reason});
+    }
+
+    try {
+      if (tomSecretsGenerationEntryOf(store.file, destination) != null &&
+          !replace) {
+        return refuse('denied', 'exists', '$canonical exists');
+      }
+    } on TomSecretsGenerationException catch (e) {
+      return malformed(e.reason, e.message);
+    }
+    final identity = _requestIdentity(m);
+    final relaxations = tomSecretsProfileDevelopmentRelaxations(
+      tomSecretsRequestRelaxations([store.metadata]),
+      service.profileRelaxations,
+    );
+    final policy = service.config.policy ?? service.approvals;
+    if (policy is! TomSecretsGenerationPolicy) {
+      return refuse('denied', 'no_approver', 'no approver');
+    }
+    final entryType = switch (spec.kind) {
+      TomSecretsGenerationKind.ssh => TomSecretsEntryType.sshKey,
+      TomSecretsGenerationKind.pgp => TomSecretsEntryType.pgpKey,
+      TomSecretsGenerationKind.androidKeystore ||
+      TomSecretsGenerationKind.x509SelfSigned =>
+        TomSecretsEntryType.certificate,
+      _ => TomSecretsEntryType.login,
+    };
+    // Only a development vault on a device whose profile relaxes its
+    // checks lets a grant decide a generation; everywhere else an approver
+    // confirms it (the value is new or replaced: a write, not a read).
+    final decision = await (policy as TomSecretsGenerationPolicy)
+        .decideGeneration(
+          TomSecretsAccessBatch(
+            identity: identity,
+            client: _client,
+            items: const [],
+            wait: m['wait'] != false,
+            timeout: switch (m['timeoutMs']) {
+              final int ms when ms >= 0 => Duration(milliseconds: ms),
+              _ => null,
+            },
+            onProgress: (p) =>
+                connection.send({'op': 'progress', 'id': id, ...p}),
+            clientTokenHash: _clientTokenHash,
+            relaxations: relaxations,
+          ),
+          TomSecretsGenerationAsk(
+            reference: canonical,
+            store: store.name,
+            development:
+                store.metadata.kind == TomSecretsVaultKind.development &&
+                service.securityProfile != TomSecretsSecurityProfile.production,
+            prompt: {
+              'ref': canonical,
+              'store': store.name,
+              'path': destination.path.join('/'),
+              'kind': spec.kind.wireName,
+              'purpose': purpose,
+              'replace': replace,
+              if (dimensions.isNotEmpty) 'dimensions': dimensions,
+              'entryType': entryType.wireName,
+            },
+          ),
+        );
+    if (decision is TomSecretsAccessDenied) {
+      return refuse(
+        decision.kind,
+        decision.reason,
+        decision.reason == 'approval_needed'
+            ? 'generating $canonical needs an approval'
+            : 'not generated',
+      );
+    }
+    final allowed = decision as TomSecretsAccessAllowed;
+    final TomSecretsGeneratedMaterial material;
+    try {
+      material = await tomSecretsGenerateMaterial(spec);
+    } on Object catch (e) {
+      service.log.error('generate_failed', e, {'kind': spec.kind.wireName});
+      _auditLookup(what, 'internal');
+      connection.sendError(id, 'internal', 'the value could not be made', {
+        'code': e.runtimeType.toString(),
+      });
+      return;
+    }
+    TomSecretsGenerationWrite? written;
+    try {
+      await service.editStore(store.name, (file) {
+        written = tomSecretsWriteGenerated(
+          file,
+          destination,
+          material,
+          purpose: purpose,
+          replace: replace,
+        );
+      });
+    } on TomSecretsGenerationException catch (e) {
+      // The file moved while the approver answered: an entry there now.
+      return e.reason == 'conflict'
+          ? refuse('denied', 'exists', e.message)
+          : malformed(e.reason, e.message);
+    } on TomSecretsSaveException catch (e) {
+      _auditLookup(what, '${e.kind}:${e.reason ?? ''}');
+      connection.sendError(id, e.kind, e.message, {
+        'reason': ?e.reason,
+        'store': store.name,
+      });
+      return;
+    }
+    final w = written!;
+    service.audit?.add(
+      TomSecretsAuditRecord(
+        time: DateTime.now().toUtc(),
+        host: service.host,
+        identity: identity.toJson(),
+        refs: [what],
+        outcome: w.replaced ? 'replaced' : 'generated',
+        grantId: allowed.grantId,
+        approver: allowed.approver,
+        entries: [w.uuid],
+      ),
+    );
+    service.log.info('generated', {
+      'kind': spec.kind.wireName,
+      'replaced': w.replaced,
+    });
+    connection.send({
+      'op': 'generated',
+      'id': id,
+      'ref': canonical,
+      'store': store.name,
+      'uuid': w.uuid,
+      'replaced': w.replaced,
+      if (material.public case final public?) 'public': public.toJson(),
+    });
   }
 
   /// The browser host's `once` entries (`<store>/<uuid>`) still held.

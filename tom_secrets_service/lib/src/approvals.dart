@@ -337,6 +337,7 @@ final class _Waiting {
     this.browser = false,
     this.passkey = false,
     this.passkeyCreate,
+    this.generate,
     this.pinned,
     this.signer,
     this.podSigner,
@@ -390,6 +391,15 @@ final class _Waiting {
   /// **[C]** A new passkey to confirm (protocol.md 5.8): `rpId`,
   /// `userName`, `url`; no items, answered once or never.
   final Map<String, Object?>? passkeyCreate;
+
+  /// **[D]** An entry to generate (protocol.md 5.10): `ref`, `store`,
+  /// `path`, `kind`, `purpose`, `replace`, `dimensions`; no items, answered
+  /// once or never, one answer.
+  final Map<String, Object?>? generate;
+
+  /// How many answers the request takes: one per item, one for a
+  /// generation.
+  int get answers => generate != null ? 1 : items.length;
   final Completer<List<TomSecretsAccess>> done = Completer();
 
   /// When the request began to wait, and when its approval code expires
@@ -405,13 +415,22 @@ final class _Waiting {
     'approvalId': approvalId,
     'host': host,
     'identity': batch.identity.toJson(),
-    'refs': [for (final i in items) _canonical(i.reference)],
+    'refs': [
+      for (final i in items) _canonical(i.reference),
+      if (generate case {'ref': final String ref}) ref,
+    ],
     'resolved': [
       for (final i in items)
         {
           'store': i.resolution.entry.store,
           'path': i.resolution.entry.pathText,
           'kind': i.resolution.type.wireName,
+        },
+      if (generate != null)
+        {
+          'store': generate!['store'],
+          'path': generate!['path'],
+          'kind': generate!['entryType'],
         },
     ],
     if (_remote(batch.identity)) 'hostHint': 'remote',
@@ -427,6 +446,11 @@ final class _Waiting {
     if (browser) 'browser': true,
     if (passkey) 'passkey': true,
     'passkeyCreate': ?passkeyCreate,
+    if (generate != null)
+      'generate': {
+        for (final MapEntry(:key, :value) in generate!.entries)
+          if (key != 'entryType') key: value,
+      },
     // The checks relaxed for this request's development secrets
     // (protocol.md 7.1), which the prompt names and preselects by.
     if (batch.relaxations.isNotEmpty)
@@ -686,7 +710,10 @@ final class TomSecretsGrant {
 
 /// Approvals and grants of one unlocked service.
 final class TomSecretsApprovals
-    implements TomSecretsAccessPolicy, TomSecretsLookupPolicy {
+    implements
+        TomSecretsAccessPolicy,
+        TomSecretsLookupPolicy,
+        TomSecretsGenerationPolicy {
   /// The approvals of [service].
   TomSecretsApprovals(
     this.service, {
@@ -1169,12 +1196,15 @@ final class TomSecretsApprovals
     }
   }
 
-  static int _secretRank(String secret, TomSecretsAccessRequest item) {
+  static int _secretRank(String secret, TomSecretsAccessRequest item) =>
+      _secretRankOf(secret, item.reference, item.resolution.entry.store);
+
+  static int _secretRankOf(String secret, String reference, String store) {
     if (secret == 'all') return 1;
     if (secret.startsWith('store ')) {
-      return item.resolution.entry.store == secret.substring(6) ? 2 : 0;
+      return store == secret.substring(6) ? 2 : 0;
     }
-    return _canonical(item.reference) == secret ? 3 : 0;
+    return _canonical(reference) == secret ? 3 : 0;
   }
 
   /// The file a pin of [subject] names for [identity]: for `tsm run` the
@@ -1198,6 +1228,36 @@ final class TomSecretsApprovals
     Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
   }) async {
     if (ssh != null) return _matchSsh(identity, item, ssh);
+    return _matchSecret(
+      identity,
+      (secret) => _secretRank(secret, item),
+      clientTokenId: clientTokenId,
+      relaxations: relaxations,
+    );
+  }
+
+  /// **[D]** The grant that decides a generation of [reference] in [store]
+  /// for [identity] (protocol.md 5.10): the grant that would decide a value
+  /// request of it, by the same ranks.
+  Future<TomSecretsGrant?> matchReference(
+    TomSecretsIdentity identity,
+    String reference,
+    String store, {
+    String? clientTokenId,
+    Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
+  }) => _matchSecret(
+    identity,
+    (secret) => _secretRankOf(secret, reference, store),
+    clientTokenId: clientTokenId,
+    relaxations: relaxations,
+  );
+
+  Future<TomSecretsGrant?> _matchSecret(
+    TomSecretsIdentity identity,
+    int Function(String secret) rankOf, {
+    String? clientTokenId,
+    Set<TomSecretsDevelopmentRelaxation> relaxations = const {},
+  }) async {
     TomSecretsGrant? best;
     var bestRank = -1;
     for (final g in grants) {
@@ -1211,7 +1271,7 @@ final class TomSecretsApprovals
       if (!subjectMatches(g.subject, identity, clientTokenId: clientTokenId)) {
         continue;
       }
-      final secretRank = _secretRank(g.secret, item);
+      final secretRank = rankOf(g.secret);
       if (secretRank == 0) continue;
       final rank = _subjectRank(g.subject) * 10 + secretRank;
       if (rank > bestRank ||
@@ -1890,10 +1950,12 @@ final class TomSecretsApprovals
     bool browser = false,
     bool passkey = false,
     Map<String, Object?>? passkeyCreate,
+    Map<String, Object?>? generate,
   }) async {
     final identity = batch.identity;
+    final answers = generate != null ? 1 : items.length;
     List<TomSecretsAccess> all(TomSecretsAccess a) => [
-      for (final _ in items) a,
+      for (var i = 0; i < answers; i++) a,
     ];
     if (!identity.complete) {
       return all(const TomSecretsAccessDenied('unidentifiable'));
@@ -1926,6 +1988,8 @@ final class TomSecretsApprovals
       final wRefs = [for (final i in w.items) _canonical(i.reference)]..sort();
       if (passkeyCreate == null &&
           w.passkeyCreate == null &&
+          generate == null &&
+          w.generate == null &&
           w.passkey == passkey &&
           w.key == key &&
           _sameList(wRefs, refs) &&
@@ -1955,6 +2019,7 @@ final class TomSecretsApprovals
         ? null
         : tomSecretsApprovalCode(service.host, approvalId, identity.toJson(), [
             for (final i in items) i.reference,
+            if (generate case {'ref': final String ref}) ref,
           ]);
     final waiting = _Waiting(
       approvalId,
@@ -1969,6 +2034,7 @@ final class TomSecretsApprovals
       browser: browser,
       passkey: passkey,
       passkeyCreate: passkeyCreate,
+      generate: generate,
       pinned: _measuredPins(identity),
       signer: _signerOf(identity),
       podSigner: podSigner,
@@ -2123,6 +2189,57 @@ final class TomSecretsApprovals
       refusal: answer is TomSecretsAccessDenied ? answer.reason : 'timeout',
       store: null,
     );
+  }
+
+  /// **[D]** Decides a generated entry (protocol.md 5.10): a `never` grant
+  /// of the reference refuses it; in a development vault on a device whose
+  /// profile relaxes its checks an `allow` grant decides it; every other
+  /// generation is confirmed by an approver ([_askGenerate]), or with
+  /// `wait` false or a timeout of 0 answered `approval_needed` at once, no
+  /// prompt.
+  @override
+  Future<TomSecretsAccess> decideGeneration(
+    TomSecretsAccessBatch batch,
+    TomSecretsGenerationAsk ask,
+  ) async {
+    final grant = await matchReference(
+      batch.identity,
+      ask.reference,
+      ask.store,
+      clientTokenId: await _clientTokenOf(batch),
+      relaxations: batch.relaxations,
+    );
+    if (grant != null && !grant.allows) {
+      return TomSecretsAccessDenied('never', grantId: grant.id);
+    }
+    if (grant != null && ask.development) {
+      return TomSecretsAccessAllowed(grantId: grant.id);
+    }
+    if (!batch.wait || batch.timeout == Duration.zero) {
+      return const TomSecretsAccessDenied('approval_needed');
+    }
+    return _askGenerate(batch, ask.prompt);
+  }
+
+  /// **[D]** Asks the approvers to confirm an entry a program generates
+  /// (protocol.md 5.10, `approval_needed` with `generate` and
+  /// `confirmOnly`): answered once or never, nothing written as a grant.
+  /// Without a connected approver the request waits with an approval code,
+  /// as a value request does. Answers the decision: allowed (with the
+  /// approver), or denied with its reason (`refused`, `timeout`,
+  /// `no_approver`, `bad_token`, `held_back`, `too_many_prompts`, ...).
+  Future<TomSecretsAccess> _askGenerate(
+    TomSecretsAccessBatch batch,
+    Map<String, Object?> generate,
+  ) async {
+    final answers = await _ask(
+      batch,
+      const [],
+      confirmOnly: true,
+      generate: generate,
+    );
+    return answers.firstOrNull ??
+        const TomSecretsAccessDenied('abandoned', kind: 'locked');
   }
 
   void _progress(TomSecretsAccessBatch batch, _Waiting w) =>
@@ -2299,7 +2416,7 @@ final class TomSecretsApprovals
   void _answer(_Waiting w, TomSecretsApprovalAnswer answer) {
     final allowed = answer.decision != 'never';
     _close(w, allowed ? 'approved' : 'denied', [
-      for (final _ in w.items)
+      for (var i = 0; i < w.answers; i++)
         allowed
             ? TomSecretsAccessAllowed(
                 approver: answer.approver,
@@ -3402,7 +3519,8 @@ final class TomSecretsApprovals
         if (w.code == null) continue;
         if (++w.badTokens >= 3) {
           _close(w, 'denied', [
-            for (final _ in w.items) const TomSecretsAccessDenied('bad_token'),
+            for (var i = 0; i < w.answers; i++)
+              const TomSecretsAccessDenied('bad_token'),
           ]);
         }
       }

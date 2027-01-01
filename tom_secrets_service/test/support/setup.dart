@@ -34,9 +34,18 @@ const testArgon2 = KdbxArgon2(
 
 /// Allows every value (the tests of the endpoint, not of the allow list).
 final class AllowAllPolicy
-    implements TomSecretsAccessPolicy, TomSecretsLookupPolicy {
+    implements
+        TomSecretsAccessPolicy,
+        TomSecretsLookupPolicy,
+        TomSecretsGenerationPolicy {
   /// The policy.
   const AllowAllPolicy();
+
+  @override
+  Future<TomSecretsAccess> decideGeneration(
+    TomSecretsAccessBatch batch,
+    TomSecretsGenerationAsk ask,
+  ) async => const TomSecretsAccessAllowed();
 
   @override
   Future<List<TomSecretsAccess>> check(TomSecretsAccessBatch batch) async => [

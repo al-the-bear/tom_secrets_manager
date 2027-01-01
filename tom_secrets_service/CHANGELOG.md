@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.138.0
+
+- On tom_secrets_core 0.6.35 and tom_secrets_client 0.4.18.
+- **[D]** Generated entries (protocol.md 5.10), offered as the feature
+  `generate` (tom_deploy's `dptsm1`): `generate {ref, kind, params?,
+  dimensions?, purpose, replace?}` makes an entry's value inside the
+  service (password, random bytes, Ed25519, RSA and EC key pairs, SSH,
+  PGP, Android keystore, self-signed certificate), writes it as the
+  service's own edit (an overlay of the dimensions asked for) and answers
+  `generated` with the reference, the UUID and a key pair's public half,
+  never the value. A `never` grant of the reference refuses it; in a
+  development vault on a device whose profile is not `production` an
+  `allow` grant decides it; everywhere else an approver confirms it once
+  (`approval_needed` with `generate` and `confirmOnly`, an approval code
+  without an approver connected); `wait` false or `timeoutMs` 0 answers
+  `approval_needed` at once. An existing entry is `denied` (`exists`)
+  unless `replace`, which keeps the old value in the history. Audited
+  (`generated` / `replaced`, the purpose in `refs`). Not for the browser
+  host or the passkey plugin.
+
 ## 0.137.0
 
 - On tom_secrets_core 0.6.32.
