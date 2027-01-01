@@ -279,6 +279,11 @@ final class TomSecretsGeneratedCertificate {
 /// valid for [days] (DP-179): its key on ECDSA P-384, or RSA of [rsaBits]
 /// (4096; less only for tests) with [algorithm] `rsa`; self-signed with
 /// SHA-384 (SHA-256 for RSA), with a CSR beside it.
+///
+/// [distinguishedName] (`CN`, `OU`, `O`, `L`, `ST`, `C`), when given, is the
+/// subject in place of [commonName] alone, and the certificate names only
+/// the [subjectAlternativeNames] given (none when empty): a signing key's
+/// certificate (an Android keystore's) names no host.
 TomSecretsGeneratedCertificate tomSecretsGenerateCertificate({
   required String commonName,
   List<String> subjectAlternativeNames = const [],
@@ -286,12 +291,15 @@ TomSecretsGeneratedCertificate tomSecretsGenerateCertificate({
   TomSecretsCertificateAlgorithm algorithm =
       TomSecretsCertificateAlgorithm.ecdsaP384,
   int rsaBits = 4096,
+  Map<String, String>? distinguishedName,
   DateTime? now,
 }) {
-  final subject = {'CN': commonName};
-  final sans = subjectAlternativeNames.isEmpty
-      ? [commonName]
-      : subjectAlternativeNames;
+  final subject = distinguishedName ?? {'CN': commonName};
+  final List<String>? sans = distinguishedName != null
+      ? (subjectAlternativeNames.isEmpty ? null : subjectAlternativeNames)
+      : (subjectAlternativeNames.isEmpty
+            ? [commonName]
+            : subjectAlternativeNames);
   final String csr;
   final String keyPem;
   final bu.PrivateKey private;

@@ -90,6 +90,13 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsPgpKeyInfo` | final class | **[C]** What an OpenPGP key says (part-structure, DP-179), read through `dart_pg`. | [→](api_summary_vaults.md#tomsecretspgpkeyinfo) |
 | `TomSecretsPgpKeyAlgorithm` | enum | The key a PGP key is generated with (DP-179) | [→](api_summary_vaults.md#tomsecretspgpkeyalgorithm) |
 | `TomSecretsGeneratedPgpKey` | final class | A generated PGP key: `privateArmored` (locked with `passphrase`), `publicArmored`, the generated `passphrase` and `info`. | [→](api_summary_vaults.md#tomsecretsgeneratedpgpkey) |
+| `TomSecretsGenerationKind` | enum | **[D]** What kind of secret `generate` makes (protocol.md 5.10). | [→](api_summary_vaults.md#tomsecretsgenerationkind) |
+| `TomSecretsGenerationException` | final class | **[D]** A generation that cannot be made: `reason`, `message`. | [→](api_summary_vaults.md#tomsecretsgenerationexception) |
+| `TomSecretsGenerationSpec` | final class | **[D]** A checked generation request: `kind`, `params` with the defaults. | [→](api_summary_vaults.md#tomsecretsgenerationspec) |
+| `TomSecretsPublicPart` | final class | **[D]** The public half of a generated key pair: `format`, `value`. | [→](api_summary_vaults.md#tomsecretspublicpart) |
+| `TomSecretsGeneratedMaterial` | final class | **[D]** A generated value before it is written: `public`, `write`. | [→](api_summary_vaults.md#tomsecretsgeneratedmaterial) |
+| `TomSecretsGenerationTarget` | final class | **[D]** Where a generation goes: `store`, `path`, `dimensions`. | [→](api_summary_vaults.md#tomsecretsgenerationtarget) |
+| `TomSecretsGenerationWrite` | final class | **[D]** What a generation wrote: `uuid`, `replaced`. | [→](api_summary_vaults.md#tomsecretsgenerationwrite) |
 | `TomSecretsSshAgentServing` | enum | Whether the ssh-agent serves an entry's key, and why not. | [→](api_summary_vaults.md#tomsecretssshagentserving) |
 | `TomSecretsSshPrivateKey` | final class | A decoded private key the agent signs with. | [→](api_summary_vaults.md#tomsecretssshprivatekey) |
 | `TomSecretsSshKeyException` | final class | A key file that cannot be used. | [→](api_summary_vaults.md#tomsecretssshkeyexception) |
@@ -155,6 +162,11 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsCertificateOf` | What the certificate of a `certificate` entry says, or null (a PKCS#12 bundle, a broken PEM). | [→](api_summary_vaults.md#functions) |
 | `tomSecretsIsPkcs12` | Whether `bytes` look like a PKCS#12 bundle (DER, not PEM text). | [→](api_summary_vaults.md#functions) |
 | `tomSecretsGeneratePgpKey` | A new OpenPGP key (DP-179): ECDSA P-384 with an ECDH subkey, or RSA 4096; its secret key locked with `passphrase` (default 32 random characters). | [→](api_summary_vaults.md#functions) |
+| `tomSecretsGenerateMaterial` | **[D]** Makes the value a generation spec asks for. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsWriteGenerated` | **[D]** Writes a generated value at its target (a new entry, or the entry there with `replace`). | [→](api_summary_vaults.md#functions) |
+| `tomSecretsGenerationEntryOf` | **[D]** The entry a generation target names, or null. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsCheckGenerationPath` | **[D]** Refuses a path a generation may not write. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsSshAttachmentOf` | **[D]** The attachment of a generated SSH key. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsWritePgpKey` | Makes `entry` a `pgp-key` entry: the secret and public key as attachments (the public key read from the secret one when not given), the passphrase in `Password`, Expires the key's expiry. Answers what the key says, or null for one the library does not read. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpKeyOf` | What the key of a `pgp-key` entry says (read from its public key), or null. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpPublicOf` | The public key block of a secret key block, as `gpg --export` writes it. | [→](api_summary_vaults.md#functions) |
@@ -218,6 +230,10 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPkcs12Attachment` | `String` | The attachment holding a certificate entry's PKCS#12 bundle: `certificate.p12`. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsPgpPrivateAttachment` | `String` | The attachment holding a PGP key entry's armoured secret key: `private-key.asc`. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsPgpPublicAttachment` | `String` | The attachment holding a PGP key entry's armoured public key: `public-key.asc`. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsGeneratedField` | `KdbxKey` | **[D]** `tsm.generated`: what made a generated value. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsPublicKeyField` | `KdbxKey` | **[D]** `PublicKey`: a generated key pair's public key. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsKeyAliasField` | `KdbxKey` | **[D]** `KeyAlias`: a generated Android keystore's alias. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsMaxPurposeBytes` | `int` | **[D]** The longest purpose a generation names. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsNextKeysGroup` | `String` | The subgroup holding the primary's own next keys during a guided rotation. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsStrengthMaxLength` | `int` | The longest prefix of a password the strength estimator reads (100). | [→](api_summary_vaults.md#constants) |
 | `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a vault's or an entry's maximum age. | [→](api_summary_vaults.md#constants) |

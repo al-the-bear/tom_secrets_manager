@@ -57,6 +57,13 @@
   - [TomSecretsPgpKeyInfo](#tomsecretspgpkeyinfo)
   - [TomSecretsPgpKeyAlgorithm](#tomsecretspgpkeyalgorithm)
   - [TomSecretsGeneratedPgpKey](#tomsecretsgeneratedpgpkey)
+  - [TomSecretsGenerationKind](#tomsecretsgenerationkind)
+  - [TomSecretsGenerationException](#tomsecretsgenerationexception)
+  - [TomSecretsGenerationSpec](#tomsecretsgenerationspec)
+  - [TomSecretsPublicPart](#tomsecretspublicpart)
+  - [TomSecretsGeneratedMaterial](#tomsecretsgeneratedmaterial)
+  - [TomSecretsGenerationTarget](#tomsecretsgenerationtarget)
+  - [TomSecretsGenerationWrite](#tomsecretsgenerationwrite)
   - [TomSecretsKeeAgentSettings](#tomsecretskeeagentsettings)
   - [TomSecretsSshAgentServing](#tomsecretssshagentserving)
   - [TomSecretsSshPrivateKey](#tomsecretssshprivatekey)
@@ -1267,6 +1274,79 @@ A generated PGP key: `privateArmored` (locked with `passphrase`),
 
 ---
 
+### TomSecretsGenerationKind
+
+**[D]** What kind of secret `generate` makes (protocol.md 5.10), `wireName` on
+the wire: `password` (`length`, `alphabet`, `excludeAmbiguous`), `random`
+(`bytes`, `encoding`), `ed25519`, `rsa` (`bits`), `ec` (`curve`), `ssh`
+(`algorithm`, `bits`, `comment`), `pgp` (`userId`, `algorithm`, `expiresDays`),
+`androidKeystore` (`android-keystore`: `alias`, `validityYears`, `dname`,
+`bits`), `x509SelfSigned` (`x509-self-signed`: `subject`, `sans`,
+`validityDays`, `algorithm`). `TomSecretsGenerationKind.of(name)` the kind of a
+wire name, or null.
+
+---
+
+### TomSecretsGenerationException
+
+**[D]** A generation that cannot be made: `reason` as the wire names it
+(`kind`, `params`, `path`, `dimensions`, `conflict`) and `message`.
+
+---
+
+### TomSecretsGenerationSpec
+
+**[D]** A checked generation request.
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `TomSecretsGenerationSpec.parse(kind, params, {required title})` | factory | The kind and its parameters checked, the defaults filled in (`title` fills those naming the entry); throws `TomSecretsGenerationException` (`kind`, `params`). |
+| `kind` | `TomSecretsGenerationKind` | The kind. |
+| `params` | `Map<String, Object?>` | The parameters with the defaults, what `tsm.generated` records. |
+
+---
+
+### TomSecretsPublicPart
+
+**[D]** The public half of a generated key pair: `format` (`spki-pem`,
+`openssh`, `pgp`, `x509-pem`), `value`, `toJson()` as the wire writes it.
+
+---
+
+### TomSecretsGeneratedMaterial
+
+**[D]** A generated value before it is written.
+
+**Kind:** `final class`
+
+#### Members
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `spec` | `TomSecretsGenerationSpec` | What was asked for. |
+| `public` | `TomSecretsPublicPart?` | The public half of a key pair; null for a password or random bytes. |
+| `write(entry, {required purpose, now})` | `void` | Writes the value into `entry` as one change (its previous state to its history): the fields a generation owns cleared, the value written, `tsm.generated` recorded. |
+
+---
+
+### TomSecretsGenerationTarget
+
+**[D]** Where a generation goes: `store`, `path` (the groups, then the title),
+`dimensions` (the overlay's values; empty: the shared entry), `title`.
+
+---
+
+### TomSecretsGenerationWrite
+
+**[D]** What a generation wrote: `uuid` (32 lower-case hex digits) and
+`replaced` (an existing entry's value replaced, the old one in its history).
+
+---
+
 ### TomSecretsKeeAgentSettings
 
 KeePassXC's (and KeeAgent's) per-entry SSH agent settings, the
@@ -2170,6 +2250,10 @@ entry's `tsm.profile` field (version 1).
 | `tomSecretsPkcs12Attachment` | `String` | The attachment holding a certificate entry's PKCS#12 bundle: `certificate.p12`. |
 | `tomSecretsPgpPrivateAttachment` | `String` | The attachment holding a PGP key entry's armoured secret key: `private-key.asc`. |
 | `tomSecretsPgpPublicAttachment` | `String` | The attachment holding a PGP key entry's armoured public key: `public-key.asc`. |
+| `tomSecretsGeneratedField` | `KdbxKey` | **[D]** `tsm.generated`: what made a generated entry's value (plain JSON `{kind, params, purpose, at}`, never a value). |
+| `tomSecretsPublicKeyField` | `KdbxKey` | **[D]** `PublicKey`: a generated key pair's public key (SPKI PEM). |
+| `tomSecretsKeyAliasField` | `KdbxKey` | **[D]** `KeyAlias`: a generated Android keystore's key alias. |
+| `tomSecretsMaxPurposeBytes` | `int` | **[D]** The longest purpose a generation names: 512 bytes. |
 | `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a maximum age in days: on a vault's metadata entry (every entry of the vault) and on an entry (that entry alone). |
 | `tomSecretsDefaultMaxAgeDays` | `int` | The maximum age of a system secret when neither its vault nor the entry names one: 365 days. |
 | `tomSecretsSecretAgeWarningDays` | `int` | How many days before its maximum age a secret is reminded of: 30. |
@@ -2202,11 +2286,16 @@ entry's `tsm.profile` field (version 1).
 | `tomSecretsBase32Decode` | `Uint8List? tomSecretsBase32Decode(String text)` | RFC 4648 base32, any case, spaces, dashes and padding ignored; null when it is not base32. |
 | `tomSecretsHexDecode` | `Uint8List? tomSecretsHexDecode(String text)` | The bytes of a hex secret: 0-9 and a-f in either case, an even number of them, spaces ignored; null when it is not hex. |
 | `tomSecretsGenerateSshKey` | `Future<TomSecretsGeneratedSshKey> tomSecretsGenerateSshKey({TomSecretsSshKeyAlgorithm algorithm = TomSecretsSshKeyAlgorithm.ed25519, String comment = '', int rsaBits = 4096, Random? random})` | A new SSH key (DP-179): Ed25519, or RSA 4096; the private key in OpenSSH's format without a passphrase. |
-| `tomSecretsGenerateCertificate` | `TomSecretsGeneratedCertificate tomSecretsGenerateCertificate({required String commonName, List<String> subjectAlternativeNames = const [], int days = 365, TomSecretsCertificateAlgorithm algorithm = TomSecretsCertificateAlgorithm.ecdsaP384, int rsaBits = 4096, DateTime? now})` | A new certificate (DP-179): its key on ECDSA P-384, or RSA 4096; self-signed with SHA-384 (SHA-256 for RSA), with a CSR beside it. |
+| `tomSecretsGenerateCertificate` | `TomSecretsGeneratedCertificate tomSecretsGenerateCertificate({required String commonName, List<String> subjectAlternativeNames = const [], int days = 365, TomSecretsCertificateAlgorithm algorithm = TomSecretsCertificateAlgorithm.ecdsaP384, int rsaBits = 4096, Map<String, String>? distinguishedName, DateTime? now})` | A new certificate (DP-179): its key on ECDSA P-384, or RSA 4096; self-signed with SHA-384 (SHA-256 for RSA), with a CSR beside it; `distinguishedName` (`CN`, `OU`, `O`, `L`, `ST`, `C`) the whole subject, naming only the alternative names given. |
 | `tomSecretsWriteCertificate` | `TomSecretsCertificateInfo? tomSecretsWriteCertificate(KdbxEntry entry, {String? certificatePem, String? privateKeyPem, Uint8List? pkcs12, String? passphrase})` | Makes `entry` a `certificate` entry: the PEM certificate and private key, or a PKCS#12 bundle, as attachments, the passphrase in `Password`, Expires from `notAfter` (a bundle's by hand). Answers what the certificate says, or null for a bundle. |
 | `tomSecretsCertificateOf` | `TomSecretsCertificateInfo? tomSecretsCertificateOf(KdbxEntry entry)` | What the certificate of a `certificate` entry says, or null (a PKCS#12 bundle, a broken PEM). |
 | `tomSecretsIsPkcs12` | `bool tomSecretsIsPkcs12(List<int> bytes)` | Whether `bytes` look like a PKCS#12 bundle (DER, not PEM text). |
 | `tomSecretsGeneratePgpKey` | `TomSecretsGeneratedPgpKey tomSecretsGeneratePgpKey({required String userId, TomSecretsPgpKeyAlgorithm algorithm = TomSecretsPgpKeyAlgorithm.ecdsaP384, Duration? expiresAfter, String? passphrase, DateTime? now})` | A new OpenPGP key (DP-179): ECDSA P-384 with an ECDH subkey, or RSA 4096; its secret key locked with `passphrase` (default 32 random characters); an RSA key's primes written p < q, so it imports into GnuPG. |
+| `tomSecretsGenerateMaterial` | `Future<TomSecretsGeneratedMaterial> tomSecretsGenerateMaterial(TomSecretsGenerationSpec spec, {DateTime? now, Random? random})` | **[D]** Makes the value a spec asks for, not yet in a vault. |
+| `tomSecretsWriteGenerated` | `TomSecretsGenerationWrite tomSecretsWriteGenerated(KdbxFile file, TomSecretsGenerationTarget target, TomSecretsGeneratedMaterial material, {required String purpose, bool replace = false, DateTime? now})` | **[D]** Writes it at the target: into the entry there with `replace`, else a new entry at the root placement (`@<dimension>:<value>` groups, then the groups, then the title); an entry there without `replace` is `conflict`. |
+| `tomSecretsGenerationEntryOf` | `KdbxEntry? tomSecretsGenerationEntryOf(KdbxFile file, TomSecretsGenerationTarget target)` | **[D]** The entry a target names (its path, overlay bindings exactly its dimensions less the file's binding), or null. |
+| `tomSecretsCheckGenerationPath` | `void tomSecretsCheckGenerationPath(TomSecretsGenerationTarget target)` | **[D]** Refuses a path a generation may not write (no title, an empty or reserved segment, the product's groups): `path`. |
+| `tomSecretsSshAttachmentOf` | `String tomSecretsSshAttachmentOf(TomSecretsSshKeyAlgorithm algorithm)` | **[D]** The attachment of a generated SSH key: `id_ed25519` or `id_rsa`. |
 | `tomSecretsWritePgpKey` | `TomSecretsPgpKeyInfo? tomSecretsWritePgpKey(KdbxEntry entry, {String? privateArmored, String? publicArmored, String? passphrase})` | Makes `entry` a `pgp-key` entry: the secret and public key as attachments (the public key read from the secret one when not given), the passphrase in `Password`, Expires the key's expiry. Answers what the key says, or null for one the library does not read. |
 | `tomSecretsPgpKeyOf` | `TomSecretsPgpKeyInfo? tomSecretsPgpKeyOf(KdbxEntry entry)` | What the key of a `pgp-key` entry says (read from its public key), or null. |
 | `tomSecretsPgpPublicOf` | `String tomSecretsPgpPublicOf(String privateArmored)` | The public key block of a secret key block, as `gpg --export` writes it: every secret key packet replaced by its public key packet; needs no passphrase. |
