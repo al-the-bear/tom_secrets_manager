@@ -682,7 +682,9 @@ nothing is kept in the TPM), made and opened with `tpm2_create`,
 empty environment, in the kernel's secure mode the group's start brings,
 and their scratch files live in the identity directory. `tsm install
 --system` gives the group the TPM device with an ACL entry and a udev rule
-(`/etc/udev/rules.d/70-tom-secrets-manager-tpm.rules`). The seal is bound
+(`/etc/udev/rules.d/70-tom-secrets-manager-tpm.rules`), both with `setfacl`
+(the acl package; without it the install says so and the group gets no
+TPM, so the keys stay in the file). The seal is bound
 to the TPM alone, no PCR (see "Measured key release" for why). A key in
 the file moves into the TPM at the next start; a sealed key whose TPM does
 not open it (another machine, a cleared TPM, the tools removed) stops the
@@ -1002,7 +1004,7 @@ only for a boot chain its key signed. `tsm doctor` reads each sealed
 credential's header and reports one bound to PCR values.
 The recipe is run on a real systemd by `tom_secrets_build`'s
 `:credential` stage (the host key) and, with a TPM 2.0, by its
-`tool/sealed_credential_tpm2_check.sh`.
+pipeline `tpm2-check` (`buildkit -p SECBUILD :pipeline tpm2-check`).
 **Locking**
 forgets the vaults, the index, the device settings and every key held in
 memory; only the admin key and the quick unlock's sealed keys stay ("Lock
