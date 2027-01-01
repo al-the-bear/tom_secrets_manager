@@ -3,7 +3,7 @@
 
 /// **[D]** A rolling update of the node service in a real cluster
 /// (protocol.md 6.31, 6.32): kind with three worker nodes, made by
-/// tom_secrets_build's tool/node_kind_check.sh, which sets the variables
+/// tom_secrets_build's stage :node-kind, which sets the variables
 /// below and deletes the cluster afterwards. This machine approves the
 /// server group `kind-update` (its control location in a folder the nodes
 /// mount at the same path) with a Kubernetes E4 policy of kind's issuer.
@@ -429,7 +429,7 @@ spec:
       expect(await members(), hasLength(3));
     },
     skip: _previous == null
-        ? 'run by tom_secrets_build/tool/node_kind_check.sh (needs kind and '
+        ? 'run by tom_secrets_build\'s :node-kind (needs kind and '
               'the previous node image)'
         : false,
   );

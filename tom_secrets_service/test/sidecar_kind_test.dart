@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /// **[D]** The sidecar per pod (K-C, protocol.md 6.29) in a real Kubernetes
-/// cluster: kind, made by tom_secrets_build's tool/node_kind_check.sh after
+/// cluster: kind, made by tom_secrets_build's stage :node-kind after
 /// the node service's test (the same variables). This machine is the
 /// approver of the server group `kind-sidecars`, whose Kubernetes E4 policy
 /// trusts kind's issuer for the example's service account; the chart's
@@ -349,7 +349,7 @@ sidecar:
       );
     },
     skip: _image == null
-        ? 'run by tom_secrets_build/tool/node_kind_check.sh (needs kind)'
+        ? 'run by tom_secrets_build\'s :node-kind (needs kind)'
         : false,
   );
 }

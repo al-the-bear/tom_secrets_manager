@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /// **[D]** The node service (K-A, protocol.md 6.29) in a real Kubernetes
-/// cluster: kind, made by tom_secrets_build's tool/node_kind_check.sh,
+/// cluster: kind, made by tom_secrets_build's stage :node-kind,
 /// which sets the variables below and deletes the cluster afterwards. This
 /// machine is the approver (`mbp`, a service of this test) of the server
 /// group `kind-nodes`, whose control location and vaults are in a folder
@@ -651,7 +651,7 @@ spec:
       expect(again.log.trim(), 'demo-api-token-rotated', reason: again.log);
     },
     skip: _image == null
-        ? 'run by tom_secrets_build/tool/node_kind_check.sh (needs kind)'
+        ? 'run by tom_secrets_build\'s :node-kind (needs kind)'
         : false,
   );
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /// **[D]** Sync into Kubernetes Secrets (K-D, protocol.md 6.29) in a real
-/// cluster: kind, made by tom_secrets_build's tool/node_kind_check.sh after
+/// cluster: kind, made by tom_secrets_build's stage :node-kind after
 /// the node service's and the sidecar's tests (the same variables). This
 /// machine is the approver of the server group `kind-sync`; the chart's
 /// sync controller (`sync.enabled`) enrolls by its own token and runs `tsm
@@ -337,7 +337,7 @@ sync:
       expect(jsonEncode(records), isNot(contains('demo-api-token')));
     },
     skip: _image == null
-        ? 'run by tom_secrets_build/tool/node_kind_check.sh (needs kind)'
+        ? 'run by tom_secrets_build\'s :node-kind (needs kind)'
         : false,
   );
 }
