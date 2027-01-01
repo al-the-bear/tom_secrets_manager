@@ -2585,7 +2585,7 @@ operators and a copy of its disk get no key.
 `service/nitro_kek.dart`, `service/vsock.dart`,
 `tsm/enclave_policy.dart`, `tsm/enclave_parent.dart`,
 `client/enclave_status.dart`, `client/admin_risk.dart`,
-`build/tool/enclave_image.sh`.)
+`build/lib/src/images.dart`.)
 
 ### Signed objects
 
