@@ -283,6 +283,74 @@ void main() {
     },
   );
 
+  test('the all-hosts scope: its folder is releases/_all, no host id '
+      'collides with it', () {
+    expect(
+      tomSecretsReleasesFolder(tomSecretsAllHostsReleaseScope),
+      'releases/_all',
+    );
+    expect(tomSecretsReleasesFolder('mbp'), 'releases/mbp');
+    expect(
+      tomSecretsReleaseFilePath('*', 'deploykit-1.0.0'),
+      'releases/_all/deploykit-1.0.0.json',
+    );
+  });
+
+  test('a new release key signs statements its public half accepts', () async {
+    final made = await tomSecretsNewReleaseKey();
+    final seeds = (made['key']! as Map).cast<String, Object?>();
+    final key = await TomSecretsApproverKey.fromSeeds(
+      base64.decode(seeds['ed25519']! as String),
+      base64.decode(seeds['mlDsa65']! as String),
+    );
+    expect(key.keyId, made['keyId']);
+    final registered = TomSecretsReleaseKey.listOf([
+      {
+        'keyId': made['keyId'],
+        'key': made['publicKey'],
+        'scope': {
+          'programs': ['**/tom_binaries/tom/*/deploykit/deploykit'],
+        },
+      },
+    ]);
+    expect(registered, hasLength(1));
+    final r = await TomSecretsRelease.accept(
+      await TomSecretsRelease.sign(
+        key,
+        id: 'deploykit-1.0.1-macos-arm64',
+        program: '**/tom_binaries/tom/*/deploykit/deploykit',
+        platform: 'macos-arm64',
+        version: '1.0.1',
+        hash: v2,
+        released: now.subtract(const Duration(minutes: 1)),
+      ),
+      registered,
+      now: now,
+    );
+    expect(
+      r.carries(
+        path:
+            '/Users/demo/Code/tom_binaries/tom/darwin-arm64/deploykit/deploykit',
+        platform: 'macos-arm64',
+        recorded: v1,
+        current: v2,
+      ),
+      isTrue,
+      reason: 'any recorded build of that program, on every host\'s path',
+    );
+    expect(
+      r.carries(
+        path:
+            '/Users/demo/Code/tom_binaries/tom/darwin-arm64/deploykit/deploykit',
+        platform: 'macos-arm64',
+        recorded: v1,
+        current: 'f' * 64,
+      ),
+      isFalse,
+      reason: 'a build the pipeline did not sign',
+    );
+  });
+
   test('program patterns: * within a segment, ** across', () {
     expect(tomSecretsProgramMatches('/opt/app/*', '/opt/app/server'), isTrue);
     expect(

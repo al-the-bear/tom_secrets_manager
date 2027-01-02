@@ -480,6 +480,7 @@ A test Sigstore: its trust root and its signatures.
 | `tomSecretsOuterVersionDevices` | `int` | **[C]** The format version with per-device slots and a recovery slot, 2. |
 | `tomSecretsNitroRootPem` | `String` | **[D]** The AWS Nitro Enclaves root certificate (G1) as AWS publishes it. |
 | `tomSecretsNitroRootFingerprint` | `String` | **[D]** Its SHA-256 fingerprint, lower-case hex. |
+| `tomSecretsAllHostsReleaseScope` | `String` | **[D]** `*`: the release scope of every host whose release keys and statements live beside the primary (its entry in `.tom-secrets/release-keys`, its statements in `releases/_all/`), for a tool the workspace builds for the whole fleet. |
 | `tomSecretsReleasesKept` | `int` | The most statements a member takes from a group's folder (the newest by `released`). |
 | `tomSecretsImagePlatform` | `String` | **[D]** The platform of an image release (protocol.md 6.31). |
 | `tomSecretsImageDigestPattern` | `RegExp` | **[D]** An image digest as an image release names it. |
@@ -511,7 +512,8 @@ A test Sigstore: its trust root and its signatures.
 | `tomSecretsOpenNitroRecipientCiphertext` | `Uint8List tomSecretsOpenNitroRecipientCiphertext(Uint8List ciphertextForRecipient, RSAPrivateKey privateKey)` | **[D]** Opens KMS's `CiphertextForRecipient`: a CMS EnvelopedData whose content key is wrapped with RSAES-OAEP-SHA-256 to the enclave's key, the content AES-256-CBC. Throws `TomSecretsNitroException` (`recipient`). |
 | `tomSecretsCertificateFingerprint` | `String tomSecretsCertificateFingerprint(String pem)` | **[D]** The SHA-256 fingerprint of a PEM certificate, lower-case hex. |
 | `tomSecretsReleaseLabel` | `String tomSecretsReleaseLabel(Map<String, Object?> json)` | **[D]** The label a release statement `json` is signed under: `tsm-release-v2` when it names further digests (`images`, protocol.md 6.31), else `tsm-release-v1`. |
-| `tomSecretsReleasesFolder` | `String tomSecretsReleasesFolder(String group)` | The folder of a group's release statements in its control location. |
+| `tomSecretsReleasesFolder` | `String tomSecretsReleasesFolder(String group)` | The folder of a group's (or a host's) release statements in its control location, or beside the primary; **[D]** `releases/_all` for the all-hosts scope `*`. |
+| `tomSecretsNewReleaseKey` | `Future<Map<String, Object?>> tomSecretsNewReleaseKey({Random? random})` | **[D]** A new release key as `tsm release keygen` writes it and a `release-key` generation keeps it: `{key: {ed25519, mlDsa65}, publicKey, keyId}`, the seeds in base64. |
 | `tomSecretsReleaseFilePath` | `String tomSecretsReleaseFilePath(String group, String id)` | The file of release statement `id` of `group`. |
 | `tomSecretsReleasePlatform` | `String tomSecretsReleasePlatform()` | The platform names of a release statement: `<os>-<arch>`, e.g. `linux-x64`, `macos-arm64`, `windows-x64`. |
 | `tomSecretsImageRepository` | `String tomSecretsImageRepository(String image)` | **[D]** The repository of the image reference `image` (`ghcr.io/acme/web-api:2.4.1`, `...@sha256:<hex>`): without its digest and tag. |

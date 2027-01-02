@@ -23,6 +23,7 @@ library;
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:tom_kdbx_store/tom_kdbx_store.dart';
@@ -36,8 +37,36 @@ import 'package:tom_secrets_client/admin.dart'
 import 'package:tom_secrets_attestation/tom_secrets_attestation.dart';
 import 'server_groups.dart' show tomSecretsProductChild;
 
-/// The folder of a group's release statements in its control location.
-String tomSecretsReleasesFolder(String group) => 'releases/$group';
+/// **[D]** The release scope of every host of the realm whose release
+/// keys and statements live beside the primary (protocol.md 6.31): the
+/// primary's `.tom-secrets/release-keys` entry labelled `*`, its statements
+/// in `releases/_all/`. For a tool the workspace builds and every device
+/// of the fleet runs (a program of `tom_binaries`).
+const String tomSecretsAllHostsReleaseScope = '*';
+
+/// The folder of a group's (or a host's) release statements in its control
+/// location, or beside the primary; the all-hosts scope's is
+/// `releases/_all` (no group or host id starts with `_`).
+String tomSecretsReleasesFolder(String group) =>
+    group == tomSecretsAllHostsReleaseScope
+    ? 'releases/_all'
+    : 'releases/$group';
+
+/// **[D]** A new release key (protocol.md 6.31), as `tsm release keygen`
+/// writes it and a `release-key` generation keeps it: `{key: {ed25519,
+/// mlDsa65}, publicKey, keyId}`, the two seeds in base64.
+Future<Map<String, Object?>> tomSecretsNewReleaseKey({Random? random}) async {
+  final rng = random ?? Random.secure();
+  List<int> seed() => [for (var i = 0; i < 32; i++) rng.nextInt(256)];
+  final ed = seed();
+  final ml = seed();
+  final key = await TomSecretsApproverKey.fromSeeds(ed, ml);
+  return {
+    'key': {'ed25519': base64.encode(ed), 'mlDsa65': base64.encode(ml)},
+    'publicKey': key.publicKey.toJson(),
+    'keyId': key.keyId,
+  };
+}
 
 /// The file of release statement [id] of [group].
 String tomSecretsReleaseFilePath(String group, String id) =>

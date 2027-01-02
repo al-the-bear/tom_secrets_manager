@@ -18,7 +18,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:tom_core_kernel/tom_core_kernel.dart'
@@ -100,16 +99,7 @@ Future<Map<String, Object?>> tomSecretsIdentityHelperAnswer(
           'sharedSecret': base64.encode(sealed.sharedSecret),
         };
       case 'release.keygen':
-        final random = Random.secure();
-        List<int> seed() => [for (var i = 0; i < 32; i++) random.nextInt(256)];
-        final ed = seed();
-        final ml = seed();
-        final key = await TomSecretsApproverKey.fromSeeds(ed, ml);
-        return {
-          'key': {'ed25519': base64.encode(ed), 'mlDsa65': base64.encode(ml)},
-          'publicKey': key.publicKey.toJson(),
-          'keyId': key.keyId,
-        };
+        return await tomSecretsNewReleaseKey();
       case 'release.sign':
         final seeds = (request['key']! as Map).cast<String, Object?>();
         final key = await TomSecretsApproverKey.fromSeeds(

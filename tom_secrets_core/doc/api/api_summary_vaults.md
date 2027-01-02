@@ -1287,7 +1287,8 @@ the wire: `password` (`length`, `alphabet`, `excludeAmbiguous`), `random`
 (`algorithm`, `bits`, `comment`), `pgp` (`userId`, `algorithm`, `expiresDays`),
 `androidKeystore` (`android-keystore`: `alias`, `validityYears`, `dname`,
 `bits`), `x509SelfSigned` (`x509-self-signed`: `subject`, `sans`,
-`validityDays`, `algorithm`). `TomSecretsGenerationKind.of(name)` the kind of a
+`validityDays`, `algorithm`), `releaseKey` (`release-key`: a release
+pipeline's key pair, no parameters). `TomSecretsGenerationKind.of(name)` the kind of a
 wire name, or null.
 
 ---

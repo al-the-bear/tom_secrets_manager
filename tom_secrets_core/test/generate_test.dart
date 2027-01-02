@@ -260,6 +260,28 @@ void main() {
       },
     );
 
+    test('release-key: the key pair tsm release sign reads, its public half '
+        'answered as tsm release keys add takes it', () async {
+      final vault = DemoVault(store: 'demo');
+      final (m, _) = await _make(vault, 'release-key', path: 'Release/Tools');
+      final e = _entryAt(vault, 'Release/Tools');
+      expect(m.public!.format, 'tsm-release-key');
+      final public = (jsonDecode(m.public!.value) as Map)
+          .cast<String, Object?>();
+      final secret = (jsonDecode(_password(e)) as Map).cast<String, Object?>();
+      expect(secret['keyId'], public['keyId']);
+      expect(secret['publicKey'], public['key']);
+      expect((secret['key']! as Map).keys, {'ed25519', 'mlDsa65'});
+      expect(e.getString(tomSecretsPublicKeyField)!.getText(), m.public!.value);
+      for (final seed in (secret['key']! as Map).values) {
+        expect(
+          m.public!.value,
+          isNot(contains(seed as String)),
+          reason: 'no seed in the public half',
+        );
+      }
+    });
+
     test('android-keystore: PKCS#12 with its alias and password', () async {
       final vault = DemoVault(store: 'demo');
       final (m, _) = await _make(

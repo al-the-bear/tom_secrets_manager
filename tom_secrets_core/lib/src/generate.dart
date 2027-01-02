@@ -38,6 +38,7 @@ import 'mapping.dart';
 import 'password_generator.dart';
 import 'pgp_key.dart';
 import 'primary.dart';
+import 'releases.dart' show tomSecretsNewReleaseKey;
 import 'ssh_key.dart';
 import 'store.dart';
 
@@ -96,7 +97,12 @@ enum TomSecretsGenerationKind {
   /// name, default the title), `sans` (default the subject),
   /// `validityDays` (1–36500, default 365), `algorithm` (`ec`, P-384, the
   /// default, or `rsa`, 4096).
-  x509SelfSigned('x509-self-signed');
+  x509SelfSigned('x509-self-signed'),
+
+  /// A release key (protocol.md 6.31): the approver-key pair (Ed25519 and
+  /// ML-DSA-65) a release pipeline signs its release statements with, kept
+  /// in the entry as `tsm release sign --key-ref` reads it; no parameters.
+  releaseKey('release-key');
 
   const TomSecretsGenerationKind(this.wireName);
 
@@ -222,6 +228,8 @@ final class TomSecretsGenerationSpec {
           'dname': dname,
           'bits': p.oneOf('bits', 4096, const [2048, 3072, 4096]),
         };
+      case TomSecretsGenerationKind.releaseKey:
+        out = {};
       case TomSecretsGenerationKind.x509SelfSigned:
         final subject = p.text('subject', title, max: 256);
         if (subject.trim().isEmpty) {
@@ -372,8 +380,10 @@ final class TomSecretsPublicPart {
   /// [value] written in [format].
   const TomSecretsPublicPart(this.format, this.value);
 
-  /// `spki-pem` (a key pair), `openssh` (an SSH key's `authorized_keys`
-  /// line), `pgp` (the armoured public key), `x509-pem` (a certificate).
+  /// `spki-pem` (a key pair), `tsm-release-key` (a release key's `{keyId,
+  /// key}` as `tsm release keys add --public` takes it), `openssh` (an SSH
+  /// key's `authorized_keys` line), `pgp` (the armoured public key),
+  /// `x509-pem` (a certificate).
   final String format;
 
   /// The public half as text.
@@ -619,6 +629,21 @@ Future<TomSecretsGeneratedMaterial> tomSecretsGenerateMaterial(
           e.setString(tomSecretsKeyAliasField, PlainValue(alias));
           e.times.expires.set(true);
           e.times.expiryTime.set(notAfter);
+        },
+      );
+    case TomSecretsGenerationKind.releaseKey:
+      final made = await tomSecretsNewReleaseKey(random: random);
+      final secret = jsonEncode(made);
+      final public = jsonEncode({
+        'keyId': made['keyId'],
+        'key': made['publicKey'],
+      });
+      return TomSecretsGeneratedMaterial._(
+        spec,
+        TomSecretsPublicPart('tsm-release-key', public),
+        (e) {
+          password(e, secret);
+          e.setString(tomSecretsPublicKeyField, PlainValue(public));
         },
       );
     case TomSecretsGenerationKind.x509SelfSigned:

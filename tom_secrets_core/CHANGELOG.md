@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.37
+
+- **[D]** A release key made and kept inside the vault (protocol.md 5.10,
+  6.31; tom_deploy's `dptsm3`): the generation kind `release-key` makes
+  the key pair a release pipeline signs its release statements with; the
+  entry's Password holds it as `tsm release keygen` writes it, `PublicKey`
+  and the answer (format `tsm-release-key`) its public half.
+  `tomSecretsNewReleaseKey` makes one (the service executable's helper
+  mode uses it too).
+- **[D]** The all-hosts release scope `*` (`tomSecretsAllHostsReleaseScope`):
+  release keys and statements for every host whose keys live beside the
+  primary, the statements in `releases/_all/`, so one statement carries a
+  pinned grant of a tool the workspace builds on every device of the fleet.
+
 ## 0.6.36
 
 - **[D]** Requested entries (protocol.md 5.11, the client request
