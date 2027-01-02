@@ -1623,7 +1623,8 @@ written), the reference grammar, the grant format and the protocol
 (`protocol` 1). A change to any of them is a migration. The protocol grows
 without a new version: an additive change is a **feature** named in
 `welcome.features` (`binary`, `getFile`, `match`, `propose`, `passkey`,
-`realms`, `profiles`, `fileKeys`, `generate`, `requests`, `fingerprints`), or on
+`realms`, `profiles`, `fileKeys`, `generate`, `requests`, `fingerprints`,
+`config`), or on
 the admin endpoint in
 `challenge.features` (`identity`, `chunked`); a receiver ignores members
 it does not know, and the integer `protocol` is raised only for an

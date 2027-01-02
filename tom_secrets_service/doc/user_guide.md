@@ -1134,7 +1134,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.141.0",
+    "service": "0.142.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1147,7 +1147,8 @@ $ tsm status --json
       "fileKeys",
       "generate",
       "requests",
-      "fingerprints"
+      "fingerprints",
+      "config"
     ],
     "state": {
       "container": 1,
@@ -1348,7 +1349,9 @@ purpose is the program's own word and never decides anything. A fingerprint
 request (`fingerprint`, `fingerprint.compare`, protocol.md 5.12) is
 recorded with its `fingerprint` `{context, compare?}`: the program learned
 a keyed hash of the value, or whether a copy it holds is the value, never
-the value itself. So that root
+the value itself. A `config.get` of a configuration entry (a publisher profile,
+protocol.md 5.13) is recorded with the outcome `config`: it reads only an
+entry of type `config`, which holds no secret, and no prompt asks for it. So that root
 on this machine cannot erase or rewrite it unnoticed, the service ships it
 to the devices that approve for this one:
 

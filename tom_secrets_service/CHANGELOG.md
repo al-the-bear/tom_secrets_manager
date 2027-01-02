@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.142.0
+
+- **[D]** Configuration entries (protocol.md 5.13, the feature `config`,
+  decision 106; tom_deploy's `dptsm5`): `config.get` answers a `config`
+  entry's plain fields and version, decided by the program's grant of the
+  reference with no prompt (as a requested entry); an entry of another type
+  is `denied` `not_config`, a configuration entry holding a protected value
+  or an attachment `denied` `secret_field`, so it never answers a secret;
+  audited (`config`, with the purpose).
+- On tom_secrets_core 0.6.39 and tom_secrets_client 0.4.22.
+
 ## 0.141.0
 
 - **[D]** Fingerprints of values (protocol.md 5.12, the feature

@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.141.0';
+const String tomSecretsServiceVersion = '0.142.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -813,7 +813,12 @@ const List<String> tomSecretsServiceFeatures = [
   tomSecretsGenerateFeature,
   tomSecretsRequestsFeature,
   tomSecretsFingerprintsFeature,
+  tomSecretsConfigFeature,
 ];
+
+/// **[D]** The feature of configuration entries (protocol.md 5.13):
+/// `config.get` and `config`.
+const String tomSecretsConfigFeature = 'config';
 
 /// **[D]** The feature of fingerprints of values (protocol.md 5.12):
 /// `fingerprint` and `fingerprint.compare`.
@@ -13018,6 +13023,7 @@ final class _ClientSession {
       'entry.state',
       'fingerprint',
       'fingerprint.compare',
+      'config.get',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13091,6 +13097,7 @@ final class _ClientSession {
         'generate' => _generate(id, m),
         'entry.request' => _entryRequest(id, m),
         'entry.state' => _entryState(id, m),
+        'config.get' => _configGet(id, m),
         _ => _request(id, op, m),
       };
 
@@ -13125,6 +13132,7 @@ final class _ClientSession {
       'entry.request',
       'entry.state',
       'fingerprint.compare',
+      'config.get',
     }.contains(op)) {
       final ref = m['ref'];
       if (ref is! String) return _serve(id, op, m);
@@ -14489,15 +14497,19 @@ final class _ClientSession {
   /// **[D]** Whether request [id] of [op] (protocol.md 5.11) may go on:
   /// the feature `requests` named in `hello`, a client that is neither the
   /// browser host nor the passkey plugin; else answers it and is false.
-  bool _requestsAllowed(int id, String op) {
-    if (!_features.contains(tomSecretsRequestsFeature)) {
+  bool _requestsAllowed(
+    int id,
+    String op, {
+    String feature = tomSecretsRequestsFeature,
+  }) {
+    if (!_features.contains(feature)) {
       connection.sendError(
         id,
         'unsupported',
-        '$op needs the feature requests in hello',
+        '$op needs the feature $feature in hello',
         {
           'op': op,
-          'features': [tomSecretsRequestsFeature],
+          'features': [feature],
         },
       );
       return false;
@@ -14780,6 +14792,125 @@ final class _ClientSession {
           'purpose': request.purpose,
           'at': request.at.toUtc().toIso8601String(),
         },
+    });
+  }
+
+  /// **[D]** `config.get` (protocol.md 5.13): the plain fields of the
+  /// configuration entry [m] names, decided by the grant of the reference
+  /// with no prompt (as a requested entry); an entry of another type is
+  /// `denied` `not_config`, one holding a protected value or an attachment
+  /// `denied` `secret_field`, so no secret is ever answered. Audited
+  /// (`config`).
+  Future<void> _configGet(int id, Map<String, Object?> m) async {
+    if (!_requestsAllowed(id, 'config.get', feature: tomSecretsConfigFeature)) {
+      return;
+    }
+    final ref = m['ref'];
+    final dims = m['dimensions'] ?? const <String, Object?>{};
+    final purpose = m['purpose'];
+    if (ref is! String || utf8.encode(ref).length > 1024) {
+      connection.sendError(id, 'malformed', 'config.get names a reference', {
+        'reason': 'ref',
+      });
+      return;
+    }
+    if (dims is! Map ||
+        dims.keys.any((k) => k is! String) ||
+        dims.values.any((v) => v is! String)) {
+      connection.sendError(id, 'malformed', 'dimensions map names to strings', {
+        'reason': 'dimensions',
+      });
+      return;
+    }
+    if (purpose != null && !_isPurpose(purpose)) {
+      connection.sendError(
+        id,
+        'malformed',
+        'the purpose is one line of at most 512 bytes',
+        {'reason': 'purpose'},
+      );
+      return;
+    }
+    try {
+      if (TomSecretReference.parse(ref, realms: false).fieldGiven) {
+        connection.sendError(id, 'malformed', 'config.get names an entry', {
+          'reason': 'ref',
+        });
+        return;
+      }
+    } on TomSecretsClientException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return;
+    }
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final TomSecretsResolution found;
+    try {
+      // Found by its title, which every entry has: no value is read.
+      found = resolver.resolve(
+        ref,
+        dimensions: dims.cast<String, String>(),
+        field: KdbxKeyCommon.TITLE.key,
+      );
+      found.value.dispose();
+    } on TomSecretsResolveException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return;
+    }
+    final canonical = _canonicalRef(ref);
+    void audit(String outcome) => service.audit?.add(
+      TomSecretsAuditRecord(
+        time: DateTime.now().toUtc(),
+        host: service.host,
+        identity: _identity!.toJson(),
+        refs: [canonical],
+        outcome: outcome,
+        entries: [found.entry.uuid],
+        purpose: purpose as String?,
+      ),
+    );
+    void refuse(String reason, String message, [Map<String, Object?>? more]) {
+      service._rateLimits.refused(_admitted!, 1);
+      audit('denied:$reason');
+      connection.sendError(id, 'denied', message, {'reason': reason, ...?more});
+    }
+
+    final decision = await _decideEntryRequest(
+      m,
+      canonical,
+      found.entry.store,
+    );
+    if (decision is TomSecretsAccessDenied) {
+      return refuse(decision.reason, 'not answered');
+    }
+    final entry = found.entry.entry;
+    if (!tomSecretsIsConfigEntry(entry)) {
+      return refuse('not_config', 'the entry is no configuration entry');
+    }
+    final secret = tomSecretsConfigSecretField(entry);
+    if (secret != null) {
+      return refuse('secret_field', 'the configuration entry holds a secret', {
+        'field': secret,
+      });
+    }
+    final storeStatus = service.vaults.statusOf(found.entry.store);
+    final fetchedAt = (storeStatus?.fetchedAt ?? DateTime.now()).toUtc();
+    audit('config');
+    connection.send({
+      'op': 'config',
+      'id': id,
+      'ref': canonical,
+      'store': found.entry.store,
+      'uuid': found.entry.uuid,
+      'fields': tomSecretsConfigFieldsOf(entry),
+      'version': {
+        'modified': (found.modified?.toUtc() ?? fetchedAt).toIso8601String(),
+        'revision': storeStatus?.revision ?? '',
+      },
     });
   }
 

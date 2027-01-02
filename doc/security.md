@@ -1284,6 +1284,17 @@ whether a copy equals it. A value a program may read it can of course also
 hash itself; the fingerprint gives it no more. (`service/service.dart`
 `_fingerprintAnswer`, `core/fingerprint.dart`.)
 
+**Configuration entries.** Configuration that is not secret but belongs
+with the credentials (a publisher profile) is an entry of type `config`,
+read with `config.get` (protocol.md 5.13) under the program's grant and
+with no prompt. The type decides it is not secret, never the caller:
+`config.get` refuses any other type (`not_config`) and a configuration
+entry that holds a protected value or an attachment (`secret_field`), and
+the apps keep such fields out of it, so no secret is reachable through it.
+Who may write a vault may of course make any entry a configuration entry;
+it then answers only its plain fields. (`service/service.dart`
+`_configGet`, `core/config_entry.dart`.)
+
 **A tool the workspace builds.** A workspace-built program (a
 `tom_binaries` tool such as `deploykit`) changes its hash at every build,
 so a hash pin would ask again each time, and an unpinned grant would serve
