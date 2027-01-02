@@ -97,6 +97,11 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `TomSecretsGeneratedMaterial` | final class | **[D]** A generated value before it is written: `public`, `write`. | [→](api_summary_vaults.md#tomsecretsgeneratedmaterial) |
 | `TomSecretsGenerationTarget` | final class | **[D]** Where a generation goes: `store`, `path`, `dimensions`. | [→](api_summary_vaults.md#tomsecretsgenerationtarget) |
 | `TomSecretsGenerationWrite` | final class | **[D]** What a generation wrote: `uuid`, `replaced`. | [→](api_summary_vaults.md#tomsecretsgenerationwrite) |
+| `TomSecretsRequestedFieldKind` | enum | **[D]** What a requested field holds: text, secret, file. | [→](api_summary_vaults.md#tomsecretsrequestedfieldkind) |
+| `TomSecretsRequestedField` | final class | **[D]** A field a request names: `name`, `kind`, `label`, `hint`. | [→](api_summary_vaults.md#tomsecretsrequestedfield) |
+| `TomSecretsEntryRequest` | final class | **[D]** A requested entry's marker: `program`, `client`, `purpose`, `at`, `fields`. | [→](api_summary_vaults.md#tomsecretsentryrequest) |
+| `TomSecretsRequestWrite` | final class | **[D]** What a request wrote: `uuid`, `existed`. | [→](api_summary_vaults.md#tomsecretsrequestwrite) |
+| `TomSecretsPendingEntry` | final class | **[D]** A requested entry with a field still empty: `entry`, `request`, `states`. | [→](api_summary_vaults.md#tomsecretspendingentry) |
 | `TomSecretsSshAgentServing` | enum | Whether the ssh-agent serves an entry's key, and why not. | [→](api_summary_vaults.md#tomsecretssshagentserving) |
 | `TomSecretsSshPrivateKey` | final class | A decoded private key the agent signs with. | [→](api_summary_vaults.md#tomsecretssshprivatekey) |
 | `TomSecretsSshKeyException` | final class | A key file that cannot be used. | [→](api_summary_vaults.md#tomsecretssshkeyexception) |
@@ -167,6 +172,13 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsGenerationEntryOf` | **[D]** The entry a generation target names, or null. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsCheckGenerationPath` | **[D]** Refuses a path a generation may not write. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsSshAttachmentOf` | **[D]** The attachment of a generated SSH key. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsCreateEntryAt` | **[D]** A new entry at a target's root placement. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsIsRequestableFieldName` | **[D]** Whether a request may name a field. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsCheckRequestedFields` | **[D]** Checks one request's fields. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsWriteRequest` | **[D]** Writes a requested entry (its fields empty, values kept). | [→](api_summary_vaults.md#functions) |
+| `tomSecretsRequestedFieldSet` | **[D]** Whether a requested field is set. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsRequestedFieldStates` | **[D]** Which requested fields are set. | [→](api_summary_vaults.md#functions) |
+| `tomSecretsPendingEntries` | **[D]** A store's requested entries with a field still empty. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsWritePgpKey` | Makes `entry` a `pgp-key` entry: the secret and public key as attachments (the public key read from the secret one when not given), the passphrase in `Password`, Expires the key's expiry. Answers what the key says, or null for one the library does not read. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpKeyOf` | What the key of a `pgp-key` entry says (read from its public key), or null. | [→](api_summary_vaults.md#functions) |
 | `tomSecretsPgpPublicOf` | The public key block of a secret key block, as `gpg --export` writes it. | [→](api_summary_vaults.md#functions) |
@@ -234,6 +246,9 @@ The library also re-exports the KDBX types the service and the apps handle from 
 | `tomSecretsPublicKeyField` | `KdbxKey` | **[D]** `PublicKey`: a generated key pair's public key. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsKeyAliasField` | `KdbxKey` | **[D]** `KeyAlias`: a generated Android keystore's alias. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsMaxPurposeBytes` | `int` | **[D]** The longest purpose a generation names. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsRequestedMarkerField` | `KdbxKey` | **[D]** `tsm.requested`: a requested entry's marker. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsMaxRequestedFields` | `int` | **[D]** The most fields one request names. | [→](api_summary_vaults.md#constants) |
+| `tomSecretsRequestableStandardFields` | `Set<String>` | **[D]** The standard fields a request may name. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsNextKeysGroup` | `String` | The subgroup holding the primary's own next keys during a guided rotation. | [→](api_summary_vaults.md#constants) |
 | `tomSecretsStrengthMaxLength` | `int` | The longest prefix of a password the strength estimator reads (100). | [→](api_summary_vaults.md#constants) |
 | `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a vault's or an entry's maximum age. | [→](api_summary_vaults.md#constants) |

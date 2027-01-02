@@ -64,6 +64,11 @@
   - [TomSecretsGeneratedMaterial](#tomsecretsgeneratedmaterial)
   - [TomSecretsGenerationTarget](#tomsecretsgenerationtarget)
   - [TomSecretsGenerationWrite](#tomsecretsgenerationwrite)
+  - [TomSecretsRequestedFieldKind](#tomsecretsrequestedfieldkind)
+  - [TomSecretsRequestedField](#tomsecretsrequestedfield)
+  - [TomSecretsEntryRequest](#tomsecretsentryrequest)
+  - [TomSecretsRequestWrite](#tomsecretsrequestwrite)
+  - [TomSecretsPendingEntry](#tomsecretspendingentry)
   - [TomSecretsKeeAgentSettings](#tomsecretskeeagentsettings)
   - [TomSecretsSshAgentServing](#tomsecretssshagentserving)
   - [TomSecretsSshPrivateKey](#tomsecretssshprivatekey)
@@ -1347,6 +1352,47 @@ wire name, or null.
 
 ---
 
+### TomSecretsRequestedFieldKind
+
+**[D]** What a requested field holds (protocol.md 5.11): `text` (a plain
+field), `secret` (a protected field), `file` (an attachment of the field's
+name). `TomSecretsRequestedFieldKind.of(name)` the kind of a wire name, or
+null.
+
+---
+
+### TomSecretsRequestedField
+
+**[D]** A field a request names: `name` (the field or attachment name), `kind`,
+`label`, `hint`; `TomSecretsRequestedField.fromJson` reads the wire's
+`{name, kind, label?, hint?}` (kind `secret` by default; throws
+`TomSecretsGenerationException` `fields`), `toJson()`.
+
+---
+
+### TomSecretsEntryRequest
+
+**[D]** A requested entry's marker (`tsm.requested`): `program` (as measured),
+`client` (its `hello` name), `purpose`, `at`, `fields`;
+`TomSecretsEntryRequest.of(entry)` the marker of an entry, or null;
+`toJson()`.
+
+---
+
+### TomSecretsRequestWrite
+
+**[D]** What a request wrote: `uuid` and `existed` (the entry was there, its
+values kept).
+
+---
+
+### TomSecretsPendingEntry
+
+**[D]** A requested entry with a field still empty: `entry` (the indexed
+entry), `request` (its marker), `states` (which fields are set, by name).
+
+---
+
 ### TomSecretsKeeAgentSettings
 
 KeePassXC's (and KeeAgent's) per-entry SSH agent settings, the
@@ -2254,6 +2300,9 @@ entry's `tsm.profile` field (version 1).
 | `tomSecretsPublicKeyField` | `KdbxKey` | **[D]** `PublicKey`: a generated key pair's public key (SPKI PEM). |
 | `tomSecretsKeyAliasField` | `KdbxKey` | **[D]** `KeyAlias`: a generated Android keystore's key alias. |
 | `tomSecretsMaxPurposeBytes` | `int` | **[D]** The longest purpose a generation names: 512 bytes. |
+| `tomSecretsRequestedMarkerField` | `KdbxKey` | **[D]** `tsm.requested`: a requested entry's marker (plain JSON, never a value). |
+| `tomSecretsMaxRequestedFields` | `int` | **[D]** The most fields one request names: 32. |
+| `tomSecretsRequestableStandardFields` | `Set<String>` | **[D]** The standard fields a request may name: `UserName`, `Password`, `URL`, `Notes`. |
 | `tomSecretsMaxAgeField` | `KdbxKey` | `tsm.maxAgeDays`, a maximum age in days: on a vault's metadata entry (every entry of the vault) and on an entry (that entry alone). |
 | `tomSecretsDefaultMaxAgeDays` | `int` | The maximum age of a system secret when neither its vault nor the entry names one: 365 days. |
 | `tomSecretsSecretAgeWarningDays` | `int` | How many days before its maximum age a secret is reminded of: 30. |
@@ -2296,6 +2345,13 @@ entry's `tsm.profile` field (version 1).
 | `tomSecretsGenerationEntryOf` | `KdbxEntry? tomSecretsGenerationEntryOf(KdbxFile file, TomSecretsGenerationTarget target)` | **[D]** The entry a target names (its path, overlay bindings exactly its dimensions less the file's binding), or null. |
 | `tomSecretsCheckGenerationPath` | `void tomSecretsCheckGenerationPath(TomSecretsGenerationTarget target)` | **[D]** Refuses a path a generation may not write (no title, an empty or reserved segment, the product's groups): `path`. |
 | `tomSecretsSshAttachmentOf` | `String tomSecretsSshAttachmentOf(TomSecretsSshKeyAlgorithm algorithm)` | **[D]** The attachment of a generated SSH key: `id_ed25519` or `id_rsa`. |
+| `tomSecretsCreateEntryAt` | `KdbxEntry tomSecretsCreateEntryAt(KdbxFile file, TomSecretsGenerationTarget target)` | **[D]** A new entry titled as the target at its root placement (`@<dimension>:<value>` groups, then the groups). |
+| `tomSecretsIsRequestableFieldName` | `bool tomSecretsIsRequestableFieldName(String name, [TomSecretsRequestedFieldKind? kind])` | **[D]** Whether a request may name the field: not `Title`, a reserved or passkey name; a file field's name no path and no standard field. |
+| `tomSecretsCheckRequestedFields` | `void tomSecretsCheckRequestedFields(List<TomSecretsRequestedField> fields)` | **[D]** 1 to 32 fields, each name once (`fields`). |
+| `tomSecretsWriteRequest` | `TomSecretsRequestWrite tomSecretsWriteRequest(KdbxFile file, TomSecretsGenerationTarget target, TomSecretsEntryRequest request)` | **[D]** A new entry with its fields empty, or the entry there with the fields it lacks added empty; the marker lists the fields of both requests; values never changed. |
+| `tomSecretsRequestedFieldSet` | `bool tomSecretsRequestedFieldSet(KdbxEntry entry, TomSecretsRequestedField field)` | **[D]** Whether a field is set: a non-empty value, a file field's attachment not empty. |
+| `tomSecretsRequestedFieldStates` | `Map<String, bool> tomSecretsRequestedFieldStates(KdbxEntry entry, List<TomSecretsRequestedField> fields)` | **[D]** Which fields are set, by name. |
+| `tomSecretsPendingEntries` | `List<TomSecretsPendingEntry> tomSecretsPendingEntries(TomSecretsStore store)` | **[D]** The requested entries of a store with a field still empty. |
 | `tomSecretsWritePgpKey` | `TomSecretsPgpKeyInfo? tomSecretsWritePgpKey(KdbxEntry entry, {String? privateArmored, String? publicArmored, String? passphrase})` | Makes `entry` a `pgp-key` entry: the secret and public key as attachments (the public key read from the secret one when not given), the passphrase in `Password`, Expires the key's expiry. Answers what the key says, or null for one the library does not read. |
 | `tomSecretsPgpKeyOf` | `TomSecretsPgpKeyInfo? tomSecretsPgpKeyOf(KdbxEntry entry)` | What the key of a `pgp-key` entry says (read from its public key), or null. |
 | `tomSecretsPgpPublicOf` | `String tomSecretsPgpPublicOf(String privateArmored)` | The public key block of a secret key block, as `gpg --export` writes it: every secret key packet replaced by its public key packet; needs no passphrase. |

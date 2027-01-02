@@ -817,6 +817,23 @@ TomSecretsGenerationWrite tomSecretsWriteGenerated(
       replaced: true,
     );
   }
+  final entry = tomSecretsCreateEntryAt(file, target);
+  material.write(entry, purpose: purpose, now: now);
+  return TomSecretsGenerationWrite._(
+    tomSecretsUuidHex(entry.uuid),
+    replaced: false,
+  );
+}
+
+/// A new entry titled [target]'s title at its root placement in [file]:
+/// `@<dimension>:<value>` groups for the dimensions the file does not bind
+/// (sorted by dimension), then the groups, then the entry; groups that are
+/// there are used. Throws [TomSecretsGenerationException] (`dimensions`)
+/// for a dimension the file binds to another value.
+KdbxEntry tomSecretsCreateEntryAt(
+  KdbxFile file,
+  TomSecretsGenerationTarget target,
+) {
   final store = TomSecretsStore.fromFile(file, name: target.store);
   final overlay = _overlayOf(store, target);
   var group = file.body.rootGroup;
@@ -832,9 +849,5 @@ TomSecretsGenerationWrite tomSecretsWriteGenerated(
   final entry = KdbxEntry.create(file, group);
   entry.setString(KdbxKeyCommon.TITLE, PlainValue(target.title));
   group.addEntry(entry);
-  material.write(entry, purpose: purpose, now: now);
-  return TomSecretsGenerationWrite._(
-    tomSecretsUuidHex(entry.uuid),
-    replaced: false,
-  );
+  return entry;
 }
