@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.138.0';
+const String tomSecretsServiceVersion = '0.139.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -811,7 +811,12 @@ const List<String> tomSecretsServiceFeatures = [
   tomSecretsProfilesFeature,
   tomSecretsFileKeysFeature,
   tomSecretsGenerateFeature,
+  tomSecretsRequestsFeature,
 ];
+
+/// **[D]** The feature of requested entries (protocol.md 5.11):
+/// `entry.request` and `entry.state`.
+const String tomSecretsRequestsFeature = 'requests';
 
 /// **[D]** The feature of generated entries (protocol.md 5.10): `generate`
 /// and `generated`.
@@ -12993,6 +12998,8 @@ final class _ClientSession {
       'profile.resolve',
       'rekeyFile',
       'generate',
+      'entry.request',
+      'entry.state',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13064,6 +13071,8 @@ final class _ClientSession {
         'profile.resolve' => _profileResolve(id, m),
         'rekeyFile' => _rekeyFile(id, m),
         'generate' => _generate(id, m),
+        'entry.request' => _entryRequest(id, m),
+        'entry.state' => _entryState(id, m),
         _ => _request(id, op, m),
       };
 
@@ -13091,7 +13100,13 @@ final class _ClientSession {
       }
       return _serve(id, op, m);
     }
-    if (op == 'get' || op == 'getFile' || op == 'generate') {
+    if (const {
+      'get',
+      'getFile',
+      'generate',
+      'entry.request',
+      'entry.state',
+    }.contains(op)) {
       final ref = m['ref'];
       if (ref is! String) return _serve(id, op, m);
       final r = tomSecretsRealmOf(ref, realms: true, defaultRealm: home);
@@ -14353,6 +14368,306 @@ final class _ClientSession {
       'uuid': w.uuid,
       'replaced': w.replaced,
       if (material.public case final public?) 'public': public.toJson(),
+    });
+  }
+
+  /// **[D]** Whether request [id] of [op] (protocol.md 5.11) may go on:
+  /// the feature `requests` named in `hello`, a client that is neither the
+  /// browser host nor the passkey plugin; else answers it and is false.
+  bool _requestsAllowed(int id, String op) {
+    if (!_features.contains(tomSecretsRequestsFeature)) {
+      connection.sendError(
+        id,
+        'unsupported',
+        '$op needs the feature requests in hello',
+        {
+          'op': op,
+          'features': [tomSecretsRequestsFeature],
+        },
+      );
+      return false;
+    }
+    if (_isBrowserHost || _isPasskeyPlugin) {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup(op, 'denied:not_allowed_op');
+      connection.sendError(id, 'denied', '$op is not for this client', {
+        'reason': 'not_allowed_op',
+      });
+      return false;
+    }
+    return true;
+  }
+
+  /// **[D]** The decision of the entry request policy for [reference] in
+  /// [store] (protocol.md 5.11), no prompt.
+  Future<TomSecretsAccess> _decideEntryRequest(
+    Map<String, Object?> m,
+    String reference,
+    String store,
+  ) async {
+    final policy = service.config.policy ?? service.approvals;
+    if (policy is! TomSecretsEntryRequestPolicy) {
+      return const TomSecretsAccessDenied('not_granted');
+    }
+    return (policy as TomSecretsEntryRequestPolicy).decideEntryRequest(
+      TomSecretsAccessBatch(
+        identity: _requestIdentity(m),
+        client: _client,
+        items: const [],
+        clientTokenHash: _clientTokenHash,
+      ),
+      reference: reference,
+      store: store,
+    );
+  }
+
+  /// **[D]** `entry.request` (protocol.md 5.11): an entry with the fields
+  /// named and empty, marked requested (who asked, why, the fields), or the
+  /// entry there with the fields it lacks added empty, its values kept;
+  /// answered with its reference and the `tsm-entry:` link, never a value.
+  /// Decided by the grant of the reference with no prompt (none: `denied`,
+  /// `not_granted`). Audited (`requested`).
+  Future<void> _entryRequest(int id, Map<String, Object?> m) async {
+    if (!_requestsAllowed(id, 'entry.request')) return;
+    void malformed(String reason, String message) =>
+        connection.sendError(id, 'malformed', message, {'reason': reason});
+    final ref = m['ref'];
+    final rawFields = m['fields'];
+    final dims = m['dimensions'] ?? const <String, Object?>{};
+    final purpose = m['purpose'];
+    if (ref is! String || utf8.encode(ref).length > 1024) {
+      return malformed('ref', 'entry.request names a reference');
+    }
+    if (rawFields is! List) {
+      return malformed('fields', 'fields is a list of 1 to 32 fields');
+    }
+    if (dims is! Map ||
+        dims.keys.any((k) => k is! String) ||
+        dims.values.any((v) => v is! String)) {
+      return malformed('dimensions', 'dimensions map names to strings');
+    }
+    if (purpose is! String ||
+        purpose.trim().isEmpty ||
+        purpose.contains('\n') ||
+        utf8.encode(purpose).length > tomSecretsMaxPurposeBytes) {
+      return malformed('purpose', 'entry.request names its purpose, one line');
+    }
+    final TomSecretReference parsed;
+    try {
+      parsed = TomSecretReference.parse(ref, realms: false);
+    } on TomSecretsClientException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return;
+    }
+    final target = parsed.target;
+    if (target is! TomSecretPathTarget || parsed.fieldGiven) {
+      return malformed(
+        'ref',
+        'entry.request names an entry by its store and path, without a field',
+      );
+    }
+    final dimensions = <String, String>{...dims.cast<String, String>()};
+    for (final q in parsed.qualifiers) {
+      if (dimensions[q.dimension] case final v? when v != q.value) {
+        return malformed('dimensions', '${q.dimension} is given twice');
+      }
+      dimensions[q.dimension] = q.value;
+    }
+    final destination = TomSecretsGenerationTarget(
+      store: target.store,
+      path: target.segments,
+      dimensions: dimensions,
+    );
+    final List<TomSecretsRequestedField> fields;
+    try {
+      tomSecretsCheckGenerationPath(destination);
+      fields = [for (final f in rawFields) TomSecretsRequestedField.fromJson(f)];
+      tomSecretsCheckRequestedFields(fields);
+    } on TomSecretsGenerationException catch (e) {
+      return malformed(e.reason, e.message);
+    }
+    final delay = service._rateLimits.delayFor(_admitted!);
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final store = resolver.stores
+        .where((s) => s.name == destination.store)
+        .firstOrNull;
+    if (store == null) {
+      connection.sendError(id, 'not_found', 'no store ${destination.store}', {
+        'store': destination.store,
+      });
+      return;
+    }
+    final canonical = TomSecretReference(
+      qualifiers: [
+        for (final d in (dimensions.keys.toList()..sort()))
+          TomSecretBinding(d, dimensions[d]!),
+      ],
+      target: target,
+    ).canonical;
+    final what = 'entry.request $canonical: $purpose';
+    final decision = await _decideEntryRequest(m, canonical, store.name);
+    if (decision is TomSecretsAccessDenied) {
+      service._rateLimits.refused(_admitted!, 1);
+      _auditLookup(what, '${decision.kind}:${decision.reason}');
+      connection.sendError(id, decision.kind, 'not requested', {
+        'reason': decision.reason,
+      });
+      return;
+    }
+    final identity = _requestIdentity(m);
+    final request = TomSecretsEntryRequest(
+      program: identity.script ?? identity.exe,
+      client: _client['name'] as String?,
+      purpose: purpose,
+      at: DateTime.now().toUtc(),
+      fields: fields,
+    );
+    TomSecretsRequestWrite? written;
+    try {
+      await service.editStore(store.name, (file) {
+        written = tomSecretsWriteRequest(file, destination, request);
+      });
+    } on TomSecretsGenerationException catch (e) {
+      return malformed(e.reason, e.message);
+    } on TomSecretsSaveException catch (e) {
+      _auditLookup(what, '${e.kind}:${e.reason ?? ''}');
+      connection.sendError(id, e.kind, e.message, {
+        'reason': ?e.reason,
+        'store': store.name,
+      });
+      return;
+    }
+    final w = written!;
+    service.audit?.add(
+      TomSecretsAuditRecord(
+        time: DateTime.now().toUtc(),
+        host: service.host,
+        identity: identity.toJson(),
+        refs: [what],
+        outcome: 'requested',
+        grantId: (decision as TomSecretsAccessAllowed).grantId,
+        entries: [w.uuid],
+      ),
+    );
+    service.log.info('requested', {'existed': w.existed});
+    connection.send({
+      'op': 'entry.requested',
+      'id': id,
+      'ref': canonical,
+      'store': store.name,
+      'uuid': w.uuid,
+      'link': tomSecretsEntryLink(
+        store.name,
+        w.uuid,
+        realm: service.config.realmEngine ? service.realmName : null,
+      ),
+      'existed': w.existed,
+    });
+  }
+
+  /// **[D]** `entry.state` (protocol.md 5.11): which fields of the entry
+  /// are set (those named, else the requested ones), and who requested it;
+  /// never a value. Decided by the grant of the reference with no prompt.
+  Future<void> _entryState(int id, Map<String, Object?> m) async {
+    if (!_requestsAllowed(id, 'entry.state')) return;
+    final ref = m['ref'];
+    final dims = m['dimensions'] ?? const <String, Object?>{};
+    final names = m['fields'];
+    if (ref is! String || utf8.encode(ref).length > 1024) {
+      connection.sendError(id, 'malformed', 'entry.state names a reference', {
+        'reason': 'ref',
+      });
+      return;
+    }
+    if (dims is! Map ||
+        dims.keys.any((k) => k is! String) ||
+        dims.values.any((v) => v is! String)) {
+      connection.sendError(id, 'malformed', 'dimensions map names to strings', {
+        'reason': 'dimensions',
+      });
+      return;
+    }
+    if (names != null &&
+        (names is! List ||
+            names.length > tomSecretsMaxRequestedFields ||
+            names.any((n) => n is! String || n.isEmpty))) {
+      connection.sendError(id, 'malformed', 'fields names up to 32 fields', {
+        'reason': 'fields',
+      });
+      return;
+    }
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    final TomSecretsResolution found;
+    try {
+      // Found by its title, which every entry has: no value is read.
+      found = resolver.resolve(
+        ref,
+        dimensions: dims.cast<String, String>(),
+        field: KdbxKeyCommon.TITLE.key,
+      );
+      found.value.dispose();
+    } on TomSecretsResolveException catch (e) {
+      connection.sendError(id, e.kind.wireName, e.message, e.details);
+      return;
+    }
+    final canonical = _canonicalRef(ref);
+    final decision = await _decideEntryRequest(
+      m,
+      canonical,
+      found.entry.store,
+    );
+    if (decision is TomSecretsAccessDenied) {
+      service._rateLimits.refused(_admitted!, 1);
+      connection.sendError(id, decision.kind, 'not answered', {
+        'reason': decision.reason,
+      });
+      return;
+    }
+    final entry = found.entry.entry;
+    final request = TomSecretsEntryRequest.of(entry);
+    final fields = names == null
+        ? request?.fields ?? const <TomSecretsRequestedField>[]
+        : [
+            for (final n in (names as List).cast<String>())
+              request?.fields.where((f) => f.name == n).firstOrNull ??
+                  TomSecretsRequestedField(
+                    name: n,
+                    kind: entry.getBinary(KdbxKey(n)) != null
+                        ? TomSecretsRequestedFieldKind.file
+                        : TomSecretsRequestedFieldKind.secret,
+                  ),
+          ];
+    connection.send({
+      'op': 'entry.fields',
+      'id': id,
+      'ref': canonical,
+      'store': found.entry.store,
+      'uuid': found.entry.uuid,
+      'fields': {
+        for (final MapEntry(:key, :value) in tomSecretsRequestedFieldStates(
+          entry,
+          fields,
+        ).entries)
+          key: value ? 'set' : 'empty',
+      },
+      if (request != null)
+        'requested': {
+          'program': request.program,
+          'client': ?request.client,
+          'purpose': request.purpose,
+          'at': request.at.toUtc().toIso8601String(),
+        },
     });
   }
 

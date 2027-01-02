@@ -270,6 +270,20 @@ abstract interface class TomSecretsGenerationPolicy {
   );
 }
 
+/// **[D]** A policy that decides requested entries (protocol.md 5.11):
+/// `entry.request` and `entry.state` of [reference] in [store], with no
+/// prompt (neither carries or reveals a value). A service whose policy is
+/// none refuses them (`denied`, `not_granted`).
+abstract interface class TomSecretsEntryRequestPolicy {
+  /// The decision for the client of [batch] (no items): allowed, or denied
+  /// with its reason (`never`, `not_granted`).
+  Future<TomSecretsAccess> decideEntryRequest(
+    TomSecretsAccessBatch batch, {
+    required String reference,
+    required String store,
+  });
+}
+
 /// What a client's grants cover without a prompt (protocol.md 5.5): `match`
 /// lists only the entries an `allow` grant covers, and `propose` needs the
 /// client to hold an `allow` grant at all.

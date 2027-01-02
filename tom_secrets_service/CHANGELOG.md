@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.139.0
+
+- On tom_secrets_core 0.6.36 and tom_secrets_client 0.4.19.
+- **[D]** Requested entries (protocol.md 5.11), offered as the feature
+  `requests` (tom_deploy's `dptsm2`): `entry.request {ref, fields,
+  dimensions?, purpose}` makes the entry with the fields named and empty
+  (text, secret, file) and the marker `tsm.requested` (the program as
+  measured, its name, the purpose, the fields), or adds the fields an
+  existing entry lacks with its values kept, and answers
+  `entry.requested` with the `tsm-entry:` link; `entry.state` answers
+  `entry.fields`, set or empty per field (the named ones, else the
+  requested ones) and who requested it, never a value.
+  `TomSecretsEntryRequestPolicy` decides both by the grant of the
+  reference, with no prompt (none: `denied`, `not_granted`). Audited
+  (`requested`). Not for the browser host or the passkey plugin.
+
 ## 0.138.0
 
 - On tom_secrets_core 0.6.35 and tom_secrets_client 0.4.18.

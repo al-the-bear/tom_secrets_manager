@@ -713,7 +713,8 @@ final class TomSecretsApprovals
     implements
         TomSecretsAccessPolicy,
         TomSecretsLookupPolicy,
-        TomSecretsGenerationPolicy {
+        TomSecretsGenerationPolicy,
+        TomSecretsEntryRequestPolicy {
   /// The approvals of [service].
   TomSecretsApprovals(
     this.service, {
@@ -2219,6 +2220,30 @@ final class TomSecretsApprovals
       return const TomSecretsAccessDenied('approval_needed');
     }
     return _askGenerate(batch, ask.prompt);
+  }
+
+  /// **[D]** Decides a requested entry's `entry.request` or `entry.state`
+  /// (protocol.md 5.11) by the grant that would decide a value request of
+  /// [reference]: `allow` allows it, `never` refuses it (`never`), none
+  /// refuses it (`not_granted`); never a prompt.
+  @override
+  Future<TomSecretsAccess> decideEntryRequest(
+    TomSecretsAccessBatch batch, {
+    required String reference,
+    required String store,
+  }) async {
+    final grant = await matchReference(
+      batch.identity,
+      reference,
+      store,
+      clientTokenId: await _clientTokenOf(batch),
+      relaxations: batch.relaxations,
+    );
+    if (grant == null) return const TomSecretsAccessDenied('not_granted');
+    if (!grant.allows) {
+      return TomSecretsAccessDenied('never', grantId: grant.id);
+    }
+    return TomSecretsAccessAllowed(grantId: grant.id);
   }
 
   /// **[D]** Asks the approvers to confirm an entry a program generates

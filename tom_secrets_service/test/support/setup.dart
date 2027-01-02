@@ -37,9 +37,17 @@ final class AllowAllPolicy
     implements
         TomSecretsAccessPolicy,
         TomSecretsLookupPolicy,
-        TomSecretsGenerationPolicy {
+        TomSecretsGenerationPolicy,
+        TomSecretsEntryRequestPolicy {
   /// The policy.
   const AllowAllPolicy();
+
+  @override
+  Future<TomSecretsAccess> decideEntryRequest(
+    TomSecretsAccessBatch batch, {
+    required String reference,
+    required String store,
+  }) async => const TomSecretsAccessAllowed();
 
   @override
   Future<TomSecretsAccess> decideGeneration(

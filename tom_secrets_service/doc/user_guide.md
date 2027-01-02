@@ -1127,7 +1127,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.138.0",
+    "service": "0.139.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1138,7 +1138,8 @@ $ tsm status --json
       "realms",
       "profiles",
       "fileKeys",
-      "generate"
+      "generate",
+      "requests"
     ],
     "state": {
       "container": 1,
@@ -1304,6 +1305,15 @@ security profile is not `production` the program's grant decides it
 without a prompt. An existing entry is refused unless the request asks to
 `replace` it, which keeps the old value in the entry's history. Each
 generation is audited with its purpose.
+
+**A requested entry** (`entry.request`, protocol.md 5.11): a program asks
+you for a secret only you have (a store token, a signing identity) by
+having the service make the entry with the fields named and empty; the
+desktop app lists it on its Proposals screen with the program and why, its
+link (`tsm-entry:`) opens it, and you fill it there. The program learns
+only which fields are set (`entry.state`), never a value. Both requests
+are decided by the program's grant of the entry, with no prompt: a
+program without one is refused.
 
 The approver answers once, always, for a folder, or never; a lasting answer
 becomes a grant. **To see or revoke the grants:** the app's Clients ›

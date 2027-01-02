@@ -1253,6 +1253,16 @@ replace it, and the old value stays in the entry's history; the audit
 records the generation with its purpose, never the value.
 (`service/service.dart` `_generate`, `core/generate.dart`.)
 
+**Requested entries.** A program may ask the user for a secret only the
+user has (`entry.request`, protocol.md 5.11): the service makes the entry
+with the fields empty and marked, and the program later learns only
+whether each field is set (`entry.state`). Neither request carries or
+reveals a value, so no approver is asked; the grant that would let the
+program read the entry decides both, so a program learns nothing about an
+entry it could not read and cannot plant a request in a vault it has no
+grant for. The user fills the fields in the app, where the vault's rules
+apply. (`service/service.dart` `_entryRequest`, `core/requested.dart`.)
+
 **Approval codes.** With no approver within reach, the request shows a
 10-character base32 code derived from the host, the request and its id. A
 trusted device answers it with a 26-character token: HMAC-SHA-256 under the
