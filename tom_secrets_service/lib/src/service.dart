@@ -47,6 +47,7 @@ import 'identity.dart';
 import 'image_signatures.dart';
 import 'key_expiry.dart';
 import 'csi_provider.dart';
+import 'docker.dart';
 import 'gateway.dart';
 import 'kubernetes.dart';
 import 'link_client.dart';
@@ -80,7 +81,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.143.0';
+const String tomSecretsServiceVersion = '0.144.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -179,6 +180,7 @@ final class TomSecretsServiceConfig {
     this.passkeyPluginExecutables,
     this.groupClientSocket,
     this.kubernetes,
+    this.docker,
     this.csi,
     this.gateway,
     this.metricsListen,
@@ -329,6 +331,7 @@ final class TomSecretsServiceConfig {
     passkeyPluginExecutables: passkeyPluginExecutables,
     groupClientSocket: null,
     kubernetes: kubernetes,
+    docker: docker,
     csi: null,
     gateway: null,
     metricsListen: null,
@@ -559,6 +562,16 @@ final class TomSecretsServiceConfig {
   /// folder root's), its peers measured with their pods; null: none.
   final TomSecretsKubernetesNode? kubernetes;
 
+  /// **[D]** A Docker host's settings (D-A, protocol.md 6.34, Linux): a
+  /// second client endpoint for the host's containers
+  /// ([TomSecretsDockerHost.socket], every user may connect, the folder
+  /// root's), its peers measured with their containers through the host's
+  /// Docker Engine; null: none. Never with [kubernetes].
+  final TomSecretsDockerHost? docker;
+
+  /// The containers' or pods' client socket, or null.
+  String? get nodeSocket => kubernetes?.socket ?? docker?.socket;
+
   /// **[D]** The Secrets Store CSI provider's settings (K-B, protocol.md
   /// 6.29): with [kubernetes], the provider socket the driver dials, the
   /// pods' values read as their pods; null: none.
@@ -589,6 +602,12 @@ final class TomSecretsServiceConfig {
           TomSecretsSystemPeerMeasurer(
             pods: TomSecretsPodResolver(cluster: cluster, source: kubelet),
           ),
+        _ when docker != null => TomSecretsSystemPeerMeasurer(
+          containers: TomSecretsContainerResolver(
+            host: docker!.host,
+            engine: docker!.engine,
+          ),
+        ),
         _ => peerMeasurer,
       };
 
@@ -2961,6 +2980,24 @@ final class TomSecretsService
         );
       }
     }
+    if (config.docker case final host?
+        when runtime.transport == TomSecretsTransport.unix) {
+      // The host's containers (D-A): asked for, so a start without it
+      // refuses.
+      if (config.kubernetes != null) {
+        throw StateError(
+          'a service serves a Docker host or a Kubernetes node, not both',
+        );
+      }
+      _nodeClientServer = await _bindNodeClient(host.socket);
+      _nodeClientServer!.listen(
+        (socket) => _ClientSession(this, socket, measurer: config.podMeasurer),
+      );
+      config.log.info('docker_host_listening', {
+        'host': host.host,
+        'socket': host.socket,
+      });
+    }
     if (config.gateway case final gateway?) {
       // The network gateway (L-B): asked for, so a start without it
       // refuses; it serves once the member's key file is read.
@@ -3511,7 +3548,7 @@ final class TomSecretsService
       await _nodeClientServer!.close();
       _nodeClientServer = null;
       try {
-        await File(config.kubernetes!.socket).delete();
+        await File(config.nodeSocket!).delete();
       } on FileSystemException {
         // Gone already.
       }
@@ -12869,12 +12906,14 @@ final class _ClientSession {
 
   Future<bool> _measure(Future<TomSecretsPeerMeasurement> measuring) async {
     var measurement = await measuring;
-    // A pod whose service account no grant names (K-A): refused at once
-    // while the grants are known (unlocked); `check` refuses it otherwise.
+    // A pod whose service account no grant names (K-A), a Docker container
+    // whose Compose service none names (D-A): refused at once while the
+    // grants are known (unlocked); `check` refuses it otherwise.
     if (measurement case TomSecretsPeerMeasured(:final identity)
-        when identity.pod != null &&
-            !(service._approvals?.podAdmitted(identity) ?? true)) {
-      measurement = const TomSecretsPeerRefused('pod');
+        when identity.contained) {
+      if (service._approvals?.admissionRefusal(identity) case final reason?) {
+        measurement = TomSecretsPeerRefused(reason);
+      }
     }
     switch (measurement) {
       case TomSecretsPeerMeasured(:final identity):
@@ -12906,6 +12945,7 @@ final class _ClientSession {
           'script': identity.script,
           'pid': identity.pid,
           'pod': ?identity.pod?.accountSubject,
+          'container': ?identity.container?.serviceSubject,
         });
         return true;
       case TomSecretsPeerRefused(:final reason, :final detail):
@@ -12941,10 +12981,10 @@ final class _ClientSession {
   }
 
   /// Whether the client is the browser host (protocol.md 5.5).
-  /// **[D]** Whether the client runs in a pod (K-A): its path is its
-  /// container's, so no check by path admits it as one of the product's
-  /// programs.
-  bool get _inPod => _identity?.pod != null;
+  /// **[D]** Whether the client runs in a pod (K-A) or a Docker container
+  /// (D-A): its path is its container's, so no check by path admits it as
+  /// one of the product's programs.
+  bool get _inPod => _identity?.contained ?? false;
 
   bool get _isBrowserHost {
     if (_inPod) return false;
@@ -17539,6 +17579,8 @@ final class _AdminSession {
                 ).hasMatch(subject) &&
                 // A pod's service account (K-A, protocol.md 7.3).
                 TomSecretsPodSubject.parse(subject) == null &&
+                // A Docker host's Compose service (D-A, protocol.md 7.3).
+                TomSecretsDockerSubject.parse(subject) == null &&
                 // A sync exception (K-D, protocol.md 6.29).
                 !tomSecretsIsSyncExceptionSubject(subject) &&
                 // A gateway function's subject (L-B, protocol.md 6.30).

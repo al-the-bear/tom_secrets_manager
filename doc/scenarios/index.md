@@ -46,6 +46,7 @@ deployed.
 
 - On a server someone logs into (`server`)
 - On a group of servers deployed from images (`group`)
+- In containers on a Docker or Compose host (`docker`)
 - In Kubernetes (`kubernetes`)
 - In serverless functions (`serverless`)
 
@@ -148,6 +149,7 @@ flowchart TD
   workload -- a group --&gt; enclave{"Nitro enclave?"}
   enclave -- no --&gt; group["A group of servers<br/&gt;from images"]
   enclave -- yes --&gt; groupEnclave["A group with keys<br/&gt;in a Nitro enclave"]
+  workload -- Docker host --&gt; docker["Containers on<br/&gt;a Docker host"]
   workload -- Kubernetes --&gt; k8s["Node service, files,<br/&gt;sidecar or Secrets"]
   workload -- serverless --&gt; fn["Gateway, bundle, derived<br/&gt;credentials or cloud store"]
 ```
@@ -176,6 +178,7 @@ the family documents.
 | [A closed network](tsm_server.md#a-closed-network) | `people`, `client-premises` | S4 | R2, R3, R5 | pairing | apps | high |
 | [A managed service at a client](tsm_server.md#a-managed-service-at-a-client) | `people`, `operator-at-client` | S5 | R3 | pairing | apps | high |
 | [An almost isolated server](isolated_servers.md#an-almost-isolated-server) | `machines`, `server`, `none` | none | direct | E1, E2 | host, env-profile | low |
+| [Containers on a Docker host](isolated_servers.md#containers-on-a-docker-host) | `machines`, `docker` | none | direct | E3, E2 | D-A | low |
 | [A server on a confidential VM](isolated_servers.md#a-server-on-a-confidential-vm) | `machines`, `server`, `sev-snp-or-tdx` | none | direct | E1 | host, env-profile | high |
 | [A group of servers from images](server_groups.md#a-group-of-servers-from-images) | `machines`, `group`, `none` | none | direct | E4, E3 | host, env-profile | medium |
 | [A group of servers with keys in a Nitro enclave](server_groups.md#a-group-of-servers-with-keys-in-a-nitro-enclave) | `machines`, `group`, `nitro` | none | direct | E4, E3 | host, env-profile | high |

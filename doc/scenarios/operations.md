@@ -319,6 +319,38 @@ or service version needs its statement released before the server starts on it.
 
 <!-- /scenario-generated -->
 
+<!-- scenario-generated: updating docker-host -->
+
+### Containers on a Docker host
+
+Uses: state `state-volume`; programs `programs-identity`; service
+`service-replace`; restart `restart-retry`.
+
+**A new image or release.** docker compose pull and up -d for the host's
+service: the new container takes the same state volume, so the host is the same
+member; the containers' clients retry their requests for their retry window
+while it is replaced.
+
+**A new service version.** The service is the node image; its state on the
+volume is migrated forward with backups at its start (tsm state rollback goes
+back), so the host does not enroll again.
+
+**A new program version.** A grant of the Compose service alone (docker
+&lt;host&gt;/&lt;project&gt;/&lt;service&gt;) needs nothing for a new build; a
+grant pinned to the image asks for a grant of the new image's id, which an
+approver writes before the deployment (tsm allow with the new image).
+
+**What survives.** The host's state volume (identity, key file, pins), the group
+key file and every grant; containers keep their ids across restarts, and the
+service restarts unattended in server mode, so after a restart of host and
+containers a granted container is served again.
+
+**The trade-off.** A grant by Compose service admits any image of that service;
+pinning the image is stricter and needs a new grant at each new image, written
+before the deployment so nothing waits on a prompt.
+
+<!-- /scenario-generated -->
+
 <!-- scenario-generated: updating server-group -->
 
 ### A group of servers from images

@@ -140,6 +140,11 @@ options:
     - id: K-A
       name: Node service
       summary: A DaemonSet identifying pods through the kubelet.
+    - id: D-A
+      name: Docker host service
+      summary: >-
+        The host's service identifying containers through the Docker
+        Engine, by Compose project and service.
     - id: K-B
       name: CSI provider
       summary: Values mounted as tmpfs files by the Secrets Store CSI driver.
@@ -292,6 +297,8 @@ questions:
         text: On a server someone logs into
       - id: group
         text: On a group of servers deployed from images
+      - id: docker
+        text: In containers on a Docker or Compose host
       - id: kubernetes
         text: In Kubernetes
       - id: serverless
@@ -1386,6 +1393,179 @@ scenarios:
           [Install]
           WantedBy=multi-user.target
     specification: ['5.9', '6.10', '6.11', '6.14']
+
+  - id: docker-host
+    name: Containers on a Docker host
+    status: built
+    summary: >-
+      One service on a Docker or Compose host serves its containers through
+      a socket mounted into them; a container is named by its Compose
+      project and service and its image.
+    answers: {purpose: machines, workload: docker}
+    setup: none
+    reach: [direct]
+    storage: [github]
+    backups: [B0]
+    ownerKey: none
+    enrollment: [E3, E2]
+    delivery: [D-A]
+    updates:
+      state: [state-volume]
+      programs: [programs-identity]
+      service: [service-replace]
+      restart: [restart-retry]
+    updating:
+      newImage: >-
+        docker compose pull and up -d for the host's service: the new
+        container takes the same state volume, so the host is the same
+        member; the containers' clients retry their requests for their retry
+        window while it is replaced.
+      newService: >-
+        The service is the node image; its state on the volume is migrated
+        forward with backups at its start (tsm state rollback goes back), so
+        the host does not enroll again.
+      newProgram: >-
+        A grant of the Compose service alone (docker
+        <host>/<project>/<service>) needs nothing for a new build; a grant
+        pinned to the image asks for a grant of the new image's id, which an
+        approver writes before the deployment (tsm allow with the new image).
+      survives: >-
+        The host's state volume (identity, key file, pins), the group key
+        file and every grant; containers keep their ids across restarts, and
+        the service restarts unattended in server mode, so after a restart
+        of host and containers a granted container is served again.
+      tradeoff: >-
+        A grant by Compose service admits any image of that service;
+        pinning the image is stricter and needs a new grant at each new
+        image, written before the deployment so nothing waits on a prompt.
+    risk:
+      protection: [system]
+      rebuiltAsUser: >-
+        Nothing: the service runs as root on the host and keeps its identity
+        key in root's file; a container reaches it only through the socket
+        and its grants.
+      root: >-
+        Root on the host, and every member of its docker group, reads every
+        vault the host serves and can pose as any container on it; the
+        service separates the containers from each other, not from the
+        host's administrators.
+    recommendations:
+      - Mount the socket only into the Compose services that use it, read-only.
+      - Pin the image in the grants of production services.
+      - Keep the host's service's state on a named volume.
+    effort: low
+    needs:
+      - A Linux host with Docker Engine and Compose, and root there
+      - An approver to create the group, its token and its grants
+    why: >-
+      The containers of one host ask the host's service and are named by
+      the names the deployment gives them (Compose project and service), so
+      no value is written to the host's disk or into an image, and every
+      value is audited.
+    parameters:
+      - id: host
+        label: The Docker host's name
+        sample: bigbeast
+      - id: group
+        label: The group of the host's service
+        sample: bigbeast-docker
+      - id: vault
+        label: A vault the containers read
+        sample: shop
+      - id: project
+        label: The Compose project
+        sample: shop
+      - id: service
+        label: The Compose service that reads secrets
+        sample: api
+    steps:
+      - title: Create the group and its token
+        text: A group holding the vaults the host serves, its bundle and a single-use enrollment token.
+        device: desktop
+        screen: serverGroups
+        commands:
+          - tsm groups create {{group}} --vault {{vault}}
+          - tsm groups bundle {{group}} --out bundle.json
+          - tsm groups token {{group}} > enroll-token
+        check:
+          text: tsm groups list names {{group}} and its vault.
+          command: tsm groups list
+        onFailure: The token is good for one hour and one machine; make another with tsm groups token.
+      - title: Start the host's service
+        text: >-
+          The node image as a Compose service with the host's PID namespace,
+          the Docker Engine's socket and a state volume; it enrolls with the
+          token at its first start and restarts unattended.
+        device: server
+        commands:
+          - docker compose -f tsm-host.compose.yaml up -d
+        check:
+          text: The service is ready once enrolled and unlocked.
+          command: docker compose -f tsm-host.compose.yaml exec tsm tsm status --ready
+        onFailure: docker compose logs tsm names the enrollment refusal (a used or expired token) or a missing Docker socket.
+      - title: Admit the host
+        text: The host's request to join waits for an approver's answer once; afterwards the host needs nobody.
+        device: desktop
+        commands:
+          - tsm groups requests {{group}}
+          - tsm groups answer {{group}} <request id> approve
+        check:
+          text: tsm groups members {{group}} names the host as active.
+          command: tsm groups members {{group}}
+        onFailure: A request whose token is used or expired is refused; make a new token and start the host's service again.
+      - title: Pre-approve the containers
+        text: 'A grant per Compose service for the group (tsm allow group:<group> "docker <host>/<project>/<service>" <ref>); a container no grant names is refused.'
+        device: desktop
+        commands:
+          - tsm allow group:{{group}} "docker {{host}}/{{project}}/{{service}}" {{vault}}/<entry>
+        check:
+          text: The container reads its value; tsm audit on the host records it.
+        onFailure: A container no grant names is refused (container); a changed image under a pinned grant is refused (image) until its id is granted.
+      - title: Give the application the socket
+        text: 'The socket mounted read-only into the service that reads secrets, TSM_NODE_SERVICE=1 in its environment; a Tom server reads secret:local: references through it.'
+        device: server
+        commands:
+          - docker compose -f app.compose.yaml up -d
+        check:
+          text: The application's log shows its secret read; another service of the project is refused.
+        onFailure: 'denied container: no grant names the service; service_untrusted: the socket is not the host service''s (mount /run/tsm read-only).'
+    templates:
+      - file: tsm-host.compose.yaml
+        format: compose
+        text: |
+          services:
+            tsm:
+              image: ghcr.io/al-the-bear/tom-secrets-node:<version>
+              restart: unless-stopped
+              pid: host
+              cgroup: host
+              cap_drop: [ALL]
+              cap_add: [SYS_PTRACE, DAC_READ_SEARCH, CHOWN, FOWNER]
+              environment:
+                TSM_DOCKER_HOST: {{host}}
+                TSM_ENROLL_TOKEN_FILE: /run/secrets/enroll-token
+                TSM_ENROLL_BUNDLE_FILE: /etc/tsm/bundle.json
+              volumes:
+                - tsm-state:/var/lib/tsm
+                - /run/tsm:/run/tsm
+                - /var/run/docker.sock:/var/run/docker.sock:ro
+                - ./bundle.json:/etc/tsm/bundle.json:ro
+                - ./enroll-token:/run/secrets/enroll-token:ro
+          volumes:
+            tsm-state: {}
+      - file: app.compose.yaml
+        format: compose
+        text: |
+          services:
+            {{service}}:
+              image: <your application's image>
+              restart: unless-stopped
+              environment:
+                TSM_NODE_SERVICE: "1"
+                TSM_RUNTIME_DIR: /run/tsm
+              volumes:
+                - /run/tsm:/run/tsm:ro
+    specification: ['6.11', '6.27', '6.34']
 
   - id: isolated-server-cvm
     name: A server on a confidential VM

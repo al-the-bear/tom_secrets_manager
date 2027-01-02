@@ -32,6 +32,7 @@ import 'package:tom_secure_link/tom_secure_link.dart' show TomLinkPublicKey;
 import 'access.dart';
 import 'audit.dart';
 import 'code_signing.dart';
+import 'docker.dart';
 import 'identity.dart';
 import 'image_signatures.dart';
 import 'kubernetes.dart';
@@ -530,6 +531,19 @@ String tomSecretsGrantSubject(
       exeHash: a.podProgram && i.exe.startsWith('/') ? pod.exeHash : null,
     ).text;
   }
+  // A client in a Docker container is named by its Compose service (D-A,
+  // protocol.md 7.3), its image pinned unless untick, as a pod's.
+  if (i.container case final c?) {
+    final program = a.podProgram && i.exe.startsWith('/');
+    return TomSecretsDockerSubject(
+      host: c.host,
+      project: c.project,
+      service: c.service,
+      imageDigest: a.podImage ? c.imageDigest : null,
+      exe: program ? i.exe : null,
+      exeHash: program ? c.exeHash : null,
+    ).text;
+  }
   if (a.decision == 'folder') {
     return i.interpreter == null
         ? 'folder ${a.folder}'
@@ -810,7 +824,7 @@ final class TomSecretsApprovals
   /// for a pod (its image is its pin) or an unsigned or ad hoc signed
   /// program.
   TomSecretsSigner? _signerOf(TomSecretsIdentity identity) {
-    if (identity.pod != null || identity.kind != 'exe') return null;
+    if (identity.contained || identity.kind != 'exe') return null;
     try {
       return codeSigning.signerOf(identity.exe);
     } on Object {
@@ -861,7 +875,7 @@ final class TomSecretsApprovals
     final s = service;
     if (s is! TomSecretsGroupMemberHost ||
         (s as TomSecretsGroupMemberHost).memberGroup == null ||
-        identity.pod != null) {
+        identity.contained) {
       return null;
     }
     final out = <String, String>{};
@@ -1096,6 +1110,14 @@ final class TomSecretsApprovals
               false);
     }
     if (kind == 'k8s') return false;
+    // A client in a Docker container: only a `docker` grant names it, and a
+    // `docker` grant names nothing else (D-A, protocol.md 7.3).
+    if (identity.container case final c?) {
+      return kind == 'docker' &&
+          (TomSecretsDockerSubject.parse(subject)?.matches(c, identity.exe) ??
+              false);
+    }
+    if (kind == 'docker') return false;
     if (tomSecretsIsBrowserHostIdentity(identity) &&
         kind != 'exe-from-extension') {
       return false;
@@ -1431,6 +1453,9 @@ final class TomSecretsApprovals
       if (image == null || digest == null) return false;
       return await imageSignatures?.signedBy(image, digest, signer) ?? false;
     }
+    // A Docker container's grant pins its image in its subject, never a
+    // file on this host (D-A).
+    if (g.subject.startsWith('docker ')) return true;
     if (pin is TomSecretsPinOff) return true;
     // A signer (protocol.md 7.3): any build its signer signed, the
     // signature checked here; nothing recorded.
@@ -1708,6 +1733,23 @@ final class TomSecretsApprovals
     TomSecretsIdentity identity,
     TomSecretsAccessRequest item,
   ) {
+    if (identity.container case final c?) {
+      // A Docker container: a grant of its Compose service pinned to
+      // another image (D-A).
+      for (final g in grants) {
+        final subject = TomSecretsDockerSubject.parse(g.subject);
+        if (g.allows &&
+            subject != null &&
+            subject.imageDigest != null &&
+            subject.imageDigest != c.imageDigest &&
+            subject.namesServiceOf(c) &&
+            (subject.exe == null || subject.exe == identity.exe) &&
+            _secretRank(g.secret, item) > 0) {
+          return g;
+        }
+      }
+      return null;
+    }
     final pod = identity.pod;
     if (pod == null) return null;
     for (final g in grants) {
@@ -1738,14 +1780,36 @@ final class TomSecretsApprovals
     );
   }
 
+  /// **[D]** Whether a client in a Docker container may use the host's
+  /// containers' socket (D-A, protocol.md 6.34): a grant of any decision
+  /// names its Compose service. True for a client in no container.
+  bool containerAdmitted(TomSecretsIdentity identity) {
+    final c = identity.container;
+    if (c == null) return true;
+    return grants.any(
+      (g) =>
+          TomSecretsDockerSubject.parse(g.subject)?.namesServiceOf(c) ?? false,
+    );
+  }
+
+  /// **[D]** The reason a client in a pod or a container is refused before
+  /// any grant is matched (`pod`, `container`), or null.
+  String? admissionRefusal(TomSecretsIdentity identity) =>
+      !podAdmitted(identity)
+      ? 'pod'
+      : !containerAdmitted(identity)
+      ? 'container'
+      : null;
+
   @override
   Future<List<TomSecretsAccess>> check(TomSecretsAccessBatch batch) async {
     if (batch.ssh != null) return [await _checkSsh(batch)];
     final identity = batch.identity;
-    if (!podAdmitted(identity)) {
-      // No grant names its service account: refused without a prompt.
+    if (admissionRefusal(identity) case final reason?) {
+      // No grant names its service account or Compose service: refused
+      // without a prompt.
       final refused = [
-        for (final _ in batch.items) const TomSecretsAccessDenied('pod'),
+        for (final _ in batch.items) TomSecretsAccessDenied(reason),
       ];
       _auditBatch(batch, refused);
       return refused;
@@ -2539,7 +2603,7 @@ final class TomSecretsApprovals
     // Scripts are pinned by default, executables by path only (DP-18);
     // development secrets relaxing `pins` are not pinned unless asked.
     // A pod's grant pins its image digest, never a file (K-A).
-    final pin = identity.pod != null
+    final pin = identity.contained
         ? 'off'
         : _resolvePin(a.pin, w.signer?.toJson()) ??
               (identity.kind == 'script' &&
@@ -2758,7 +2822,7 @@ final class TomSecretsApprovals
       // A group's grant holds on every member: only for the program by its
       // hash (protocol.md 6.28); a pod's by its image digest, never a file
       // (K-A).
-      final pin = identity.pod != null
+      final pin = identity.contained
           ? 'off'
           : a.pin == 'signer'
           ? _resolvePin('signer', request['signer'])

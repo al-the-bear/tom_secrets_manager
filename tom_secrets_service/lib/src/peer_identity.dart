@@ -48,6 +48,7 @@ import 'package:ffi/ffi.dart';
 import 'package:tom_secrets_client/admin.dart'
     show tomSecretsInjectionVariablesIn;
 
+import 'docker.dart';
 import 'identity.dart';
 import 'kubernetes.dart';
 
@@ -105,7 +106,21 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
     this.interpreters = const TomSecretsInterpreters(),
     TomSecretsFileHashes? hashes,
     this.pods,
-  }) : hashes = hashes ?? TomSecretsFileHashes();
+    this.containers,
+  }) : assert(pods == null || containers == null),
+       hashes = hashes ?? TomSecretsFileHashes();
+
+  /// **[D]** A Docker host's container resolver (D-A, Linux): with it, a
+  /// peer in a Docker container is measured whatever OS user it runs as and
+  /// named by its container ([TomSecretsIdentity.container]); a container
+  /// the Engine does not know, or one outside any Compose project, is
+  /// `unidentifiable`. Null (every other measurer): a peer of another user
+  /// is `other_user`.
+  final TomSecretsContainerResolver? containers;
+
+  /// Whether peers of other users are measured: a node service's or a
+  /// Docker host's, whose peers run in pods or containers.
+  bool get _measuresContained => pods != null || containers != null;
 
   /// **[D]** The node service's pod resolver (K-A, Linux): with it, a peer
   /// in a pod is measured whatever OS user it runs as and named by its pod
@@ -123,6 +138,9 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
   // The pod each measured process runs in, from [measureProcess] to
   // [measure]'s kubelet lookup.
   final Map<int, TomSecretsPodRef> _podRefs = {};
+
+  // The Docker container each measured process runs in (D-A).
+  final Map<int, String> _containerRefs = {};
 
   @override
   Future<TomSecretsPeerMeasurement> measure(Socket socket) async {
@@ -164,6 +182,24 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
           : null;
       measured = TomSecretsPeerMeasured(
         measured.identity.withPod(pod.withExeHash(exeHash)),
+      );
+    }
+    if (_containerRefs.remove(peer.pid) case final id?) {
+      final container = await containers!.resolve(id);
+      if (container == null) {
+        return const TomSecretsPeerRefused(
+          'unidentifiable',
+          'container unknown to the Docker Engine or outside Compose',
+        );
+      }
+      // The program's file in the container's file system, as for a pod:
+      // a `docker ... exe <path> sha256:<hex>` grant pins it.
+      final exe = measured.identity.exe;
+      final exeHash = exe.startsWith('/')
+          ? hashes.hashOf('/proc/${peer.pid}/root$exe')
+          : null;
+      measured = TomSecretsPeerMeasured(
+        measured.identity.withContainer(container.withExeHash(exeHash)),
       );
     }
     final TomSecretsPeerBinding? binding;
@@ -208,7 +244,19 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
     // 7.1).
     final pod = identity.pod;
     if (Platform.isLinux && pod != null) {
-      return _LinuxPodPeerBinding.of(pid, pod.podUid);
+      return _LinuxPodPeerBinding.of(
+        pid,
+        (cgroup) => tomSecretsPodOfCgroup(cgroup)?.podUid == pod.podUid,
+      );
+    }
+    // A program in a Docker container (D-A): the same, by its container.
+    final container = identity.container;
+    if (Platform.isLinux && container != null) {
+      return _LinuxPodPeerBinding.of(
+        pid,
+        (cgroup) =>
+            tomSecretsDockerContainerOfCgroup(cgroup) == container.containerId,
+      );
     }
     if (Platform.isLinux) {
       final raw = socket.getRawOption(
@@ -239,7 +287,7 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
     final own = tomSecretsOwnUid();
     // A node service measures pods whatever user they run as (K-A); the
     // user is checked below once the process is known not to run in one.
-    if (pods == null && uid != null && own != null && uid != own) {
+    if (!_measuresContained && uid != null && own != null && uid != own) {
       return const TomSecretsPeerRefused('other_user');
     }
     final before = tomSecretsStartTimeOf(pid);
@@ -252,12 +300,15 @@ final class TomSecretsSystemPeerMeasurer implements TomSecretsPeerMeasurer {
       return const TomSecretsPeerRefused('unidentifiable', 'pid reused');
     }
     final podRef = pods == null ? null : process.podRef;
+    final containerRef = containers == null ? null : process.dockerContainer;
     if (podRef == null &&
+        containerRef == null &&
         ((uid != null && own != null && uid != own) ||
             (own != null && process.uid != own))) {
       return const TomSecretsPeerRefused('other_user');
     }
     if (podRef != null) _podRefs[pid] = podRef;
+    if (containerRef != null) _containerRefs[pid] = containerRef;
     final parent = tomSecretsLauncherOf(
       process,
       process.parentPid == null || process.parentPid == 0
@@ -454,11 +505,16 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
   // protocol.md 7.3); unreadable reads as none, which no pinned grant takes.
   String? unit;
   TomSecretsPodRef? podRef;
+  String? dockerContainer;
   try {
     final cgroup = File('/proc/$pid/cgroup').readAsStringSync();
     unit = tomSecretsSystemdUnitOf(cgroup);
     // The pod it runs in (K-A): only a node service's measurer serves it.
     podRef = tomSecretsPodOfCgroup(cgroup);
+    // The Docker container (D-A): only a Docker host's measurer serves it.
+    if (podRef == null) {
+      dockerContainer = tomSecretsDockerContainerOfCgroup(cgroup);
+    }
   } on FileSystemException {
     unit = null;
   }
@@ -473,6 +529,7 @@ TomSecretsProcessInfo? _linuxInfo(int pid) {
     injection: injection,
     unit: unit,
     podRef: podRef,
+    dockerContainer: dockerContainer,
   );
 }
 
@@ -1221,30 +1278,34 @@ final class _LinuxPeerBinding implements TomSecretsPeerBinding {
   );
 }
 
-/// **[D]** A pod's client (K-A, protocol.md 7.1): before every request the
-/// process that connected (its host PID, the node service running in the
-/// host's PID namespace) still runs, with the start time, program file and
-/// pod it was measured with. Unlike [_LinuxPeerBinding] it does not see who
+/// **[D]** A pod's or a Docker container's client (K-A, D-A, protocol.md
+/// 7.1): before every request the process that connected (its host PID,
+/// the service running in the host's PID namespace) still runs, with the
+/// start time, program file and pod or container it was measured with. Unlike [_LinuxPeerBinding] it does not see who
 /// else holds the connection: another process of the same pod could keep
 /// it, which a grant of the pod (its service account and image) allows
 /// anyway; a grant of one program of the pod is the weaker for it
 /// (security.md).
 final class _LinuxPodPeerBinding implements TomSecretsPeerBinding {
-  _LinuxPodPeerBinding(this.pid, this.start, this.exe, this.podUid);
+  _LinuxPodPeerBinding(this.pid, this.start, this.exe, this.sameContainer);
 
-  /// The binding of [pid] in the pod [podUid], or null when it cannot be
-  /// read now.
-  static _LinuxPodPeerBinding? of(int pid, String podUid) {
+  /// The binding of [pid], whose cgroup [sameContainer] accepts as the pod
+  /// or Docker container it was measured in, or null when it cannot be read
+  /// now.
+  static _LinuxPodPeerBinding? of(
+    int pid,
+    bool Function(String cgroup) sameContainer,
+  ) {
     final start = tomSecretsStartTimeOf(pid);
     final exe = _exeLink(pid);
     if (start == null || exe == null) return null;
-    return _LinuxPodPeerBinding(pid, start, exe, podUid);
+    return _LinuxPodPeerBinding(pid, start, exe, sameContainer);
   }
 
   final int pid;
   final int start;
   final String exe;
-  final String podUid;
+  final bool Function(String cgroup) sameContainer;
 
   static String? _exeLink(int pid) {
     try {
@@ -1261,10 +1322,9 @@ final class _LinuxPodPeerBinding implements TomSecretsPeerBinding {
     if (tomSecretsStartTimeOf(pid) != start) return 'owner';
     if (_exeLink(pid) != exe) return 'program';
     try {
-      final ref = tomSecretsPodOfCgroup(
-        File('/proc/$pid/cgroup').readAsStringSync(),
-      );
-      return ref?.podUid == podUid ? null : 'pod';
+      return sameContainer(File('/proc/$pid/cgroup').readAsStringSync())
+          ? null
+          : 'pod';
     } on FileSystemException {
       return 'owner';
     }

@@ -326,7 +326,7 @@ final class TomSecretsApproverLinks {
       ],
       ssh: (event['ssh'] as Map?)?.cast<String, Object?>(),
     );
-    final pin = identity.pod != null
+    final pin = identity.contained
         ? 'off'
         : answer.pin ?? (identity.kind == 'script' ? 'hash' : 'off');
     // Signed, sent over the link, then kept: the host has the answer before

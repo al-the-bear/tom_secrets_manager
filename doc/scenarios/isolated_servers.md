@@ -399,3 +399,207 @@ aws ec2 run-instances --instance-type m6a.large --image-id <an Ubuntu 24.04 AMI 
 running and updated: [operations](operations.md#a-server-on-a-confidential-vm).
 
 <!-- /scenario-generated -->
+
+## Containers on a Docker host
+
+A Docker or Compose host runs its service in server mode, as an isolated
+server does, and serves the host's containers too: a socket mounted
+read-only into the Compose services that use it, each container named by
+its Compose project and service (and its image) through the host's Docker
+Engine. The Kubernetes node service (K-A) does the same for a cluster's
+pods; here there is no cluster, only the host.
+
+<!-- scenario-generated: scenario docker-host -->
+
+## Containers on a Docker host
+
+One service on a Docker or Compose host serves its containers through a socket
+mounted into them; a container is named by its Compose project and service and
+its image.
+
+**Why this setup.** The containers of one host ask the host's service and are
+named by the names the deployment gives them (Compose project and service), so
+no value is written to the host's disk or into an image, and every value is
+audited.
+
+**Effort:** low. **What you need:**
+
+- A Linux host with Docker Engine and Compose, and root there
+- An approver to create the group, its token and its grants
+
+| Choice | Taken | What it means |
+| --- | --- | --- |
+| Setup | No tsm server (`none`) | Vaults in a GitHub repository or a folder, reached directly by every device; no server of your own. |
+| Reach | The vault store directly (`direct`) | Devices read and write the GitHub repository or folder themselves. |
+| Storage | A GitHub repository (`github`) | Encrypted vault files in a private repository. |
+| Backups | Copies and history (`B0`) | Every device's copy and the repository's history; for vaults without a server. |
+| Owner key | No owner (`none`) | Without a server there is no owner key; the vaults' keys are yours. |
+| Enrollment | Enrollment token (`E3`) | A single-use token for one hour, for a machine that keeps its state. |
+| Enrollment | Files over SSH (`E2`) | An enrollment request file out, the sealed key file back. |
+| Delivery | Docker host service (`D-A`) | The host's service identifying containers through the Docker Engine, by Compose project and service. |
+
+### What a compromise exposes
+
+**The identity keys of its unattended machines** are protected at: system (the
+system install).
+
+**A rebuilt binary run by an ordinary user.** Nothing: the service runs as root
+on the host and keeps its identity key in root's file; a container reaches it
+only through the socket and its grants.
+
+**Root or an administrator.** Root on the host, and every member of its docker
+group, reads every vault the host serves and can pose as any container on it;
+the service separates the containers from each other, not from the host's
+administrators.
+
+### Recommendations
+
+- Mount the socket only into the Compose services that use it, read-only.
+- Pin the image in the grants of production services.
+- Keep the host's service's state on a named volume.
+
+### Your values
+
+The steps and files below write each value as `{{id}}`; the setup assistant
+fills them in.
+
+| Value | What it is | Example |
+| --- | --- | --- |
+| `host` | The Docker host's name | `bigbeast` |
+| `group` | The group of the host's service | `bigbeast-docker` |
+| `vault` | A vault the containers read | `shop` |
+| `project` | The Compose project | `shop` |
+| `service` | The Compose service that reads secrets | `api` |
+
+### Steps
+
+**1. Create the group and its token** (On your desktop; the app does it: its
+serverGroups screen). A group holding the vaults the host serves, its bundle and
+a single-use enrollment token.
+
+```bash
+tsm groups create {{group}} --vault {{vault}}
+tsm groups bundle {{group}} --out bundle.json
+tsm groups token {{group}} > enroll-token
+```
+
+*Check:* tsm groups list names {{group}} and its vault.
+
+```bash
+tsm groups list
+```
+
+*When it fails:* The token is good for one hour and one machine; make another
+with tsm groups token.
+
+**2. Start the host's service** (On the server). The node image as a Compose
+service with the host's PID namespace, the Docker Engine's socket and a state
+volume; it enrolls with the token at its first start and restarts unattended.
+
+```bash
+docker compose -f tsm-host.compose.yaml up -d
+```
+
+*Check:* The service is ready once enrolled and unlocked.
+
+```bash
+docker compose -f tsm-host.compose.yaml exec tsm tsm status --ready
+```
+
+*When it fails:* docker compose logs tsm names the enrollment refusal (a used or
+expired token) or a missing Docker socket.
+
+**3. Admit the host** (On your desktop). The host's request to join waits for an
+approver's answer once; afterwards the host needs nobody.
+
+```bash
+tsm groups requests {{group}}
+tsm groups answer {{group}} <request id> approve
+```
+
+*Check:* tsm groups members {{group}} names the host as active.
+
+```bash
+tsm groups members {{group}}
+```
+
+*When it fails:* A request whose token is used or expired is refused; make a new
+token and start the host's service again.
+
+**4. Pre-approve the containers** (On your desktop). A grant per Compose service
+for the group (tsm allow group:&lt;group&gt; "docker
+&lt;host&gt;/&lt;project&gt;/&lt;service&gt;" &lt;ref&gt;); a container no grant
+names is refused.
+
+```bash
+tsm allow group:{{group}} "docker {{host}}/{{project}}/{{service}}" {{vault}}/<entry>
+```
+
+*Check:* The container reads its value; tsm audit on the host records it.
+
+*When it fails:* A container no grant names is refused (container); a changed
+image under a pinned grant is refused (image) until its id is granted.
+
+**5. Give the application the socket** (On the server). The socket mounted
+read-only into the service that reads secrets, TSM_NODE_SERVICE=1 in its
+environment; a Tom server reads secret:local: references through it.
+
+```bash
+docker compose -f app.compose.yaml up -d
+```
+
+*Check:* The application's log shows its secret read; another service of the
+project is refused.
+
+*When it fails:* denied container: no grant names the service;
+service_untrusted: the socket is not the host service's (mount /run/tsm
+read-only).
+
+### Configuration files
+
+Filled with your values by the setup assistant; a `<...>` says where a secret
+comes from, never the secret.
+
+`tsm-host.compose.yaml`:
+
+```yaml
+services:
+  tsm:
+    image: ghcr.io/al-the-bear/tom-secrets-node:<version>
+    restart: unless-stopped
+    pid: host
+    cgroup: host
+    cap_drop: [ALL]
+    cap_add: [SYS_PTRACE, DAC_READ_SEARCH, CHOWN, FOWNER]
+    environment:
+      TSM_DOCKER_HOST: {{host}}
+      TSM_ENROLL_TOKEN_FILE: /run/secrets/enroll-token
+      TSM_ENROLL_BUNDLE_FILE: /etc/tsm/bundle.json
+    volumes:
+      - tsm-state:/var/lib/tsm
+      - /run/tsm:/run/tsm
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./bundle.json:/etc/tsm/bundle.json:ro
+      - ./enroll-token:/run/secrets/enroll-token:ro
+volumes:
+  tsm-state: {}
+```
+
+`app.compose.yaml`:
+
+```yaml
+services:
+  {{service}}:
+    image: <your application's image>
+    restart: unless-stopped
+    environment:
+      TSM_NODE_SERVICE: "1"
+      TSM_RUNTIME_DIR: /run/tsm
+    volumes:
+      - /run/tsm:/run/tsm:ro
+```
+
+**Specified in** protocol.md sections 6.11, 6.27, 6.34; how it is kept running
+and updated: [operations](operations.md#containers-on-a-docker-host).
+
+<!-- /scenario-generated -->

@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'code_signing.dart';
+import 'docker.dart';
 import 'kubernetes.dart';
 
 /// What a process is, measured by the service (never what it says).
@@ -32,7 +33,12 @@ final class TomSecretsProcessInfo {
     this.injection,
     this.unit,
     this.podRef,
+    this.dockerContainer,
   });
+
+  /// **[D]** The Docker container its cgroup names (Linux, D-A): the
+  /// container's id, or null when it runs in no Docker container.
+  final String? dockerContainer;
 
   /// **[D]** The pod its cgroup names (Linux, K-A): its UID and container,
   /// or null when it runs in no pod.
@@ -95,8 +101,23 @@ final class TomSecretsIdentity {
     this.injection,
     this.unit,
     this.pod,
+    this.container,
     this.gateway,
   });
+
+  /// **[D]** The Docker container the client runs in, as the host's Docker
+  /// Engine names it (D-A, protocol.md 6.34), or null. Only a `docker`
+  /// grant names a client in a container (protocol.md 7.3); its [exe] is a
+  /// path inside its container.
+  final TomSecretsContainerIdentity? container;
+
+  /// The same identity in [container].
+  TomSecretsIdentity withContainer(TomSecretsContainerIdentity container) =>
+      _copy(container: container);
+
+  /// **[D]** Whether the client runs in a pod or a Docker container: its
+  /// path is its container's, so no grant or check by a host path names it.
+  bool get contained => pod != null || container != null;
 
   /// **[D]** A function at the network gateway (L-B, protocol.md 6.30): the
   /// subject its verified platform identity maps to (`aws:<account>:<role>`,
@@ -184,6 +205,7 @@ final class TomSecretsIdentity {
     String? command,
     Map<String, Object?>? profile,
     TomSecretsPodIdentity? pod,
+    TomSecretsContainerIdentity? container,
   }) => TomSecretsIdentity(
     kind: kind,
     exe: exe,
@@ -205,6 +227,7 @@ final class TomSecretsIdentity {
     injection: injection,
     unit: unit,
     pod: pod ?? this.pod,
+    container: container ?? this.container,
     gateway: gateway,
   );
 
@@ -298,6 +321,10 @@ final class TomSecretsIdentity {
         final Map p => TomSecretsPodIdentity.fromJson(p.cast()),
         _ => null,
       },
+      container: switch (json['container']) {
+        final Map c => TomSecretsContainerIdentity.fromJson(c.cast()),
+        _ => null,
+      },
       gateway: json['gateway'] as String?,
     );
   }
@@ -322,6 +349,7 @@ final class TomSecretsIdentity {
     'injection': ?injection,
     'unit': ?unit,
     'pod': ?pod?.toJson(),
+    'container': ?container?.toJson(),
     'gateway': ?gateway,
   };
 

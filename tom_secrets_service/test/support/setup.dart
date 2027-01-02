@@ -467,6 +467,9 @@ final class Demo {
     TomSecretsServerHardening Function()? serverHardening,
     // A node service (K-A): the pods' endpoint and its measurer.
     TomSecretsKubernetesNode? kubernetes,
+    // A Docker host (D-A): the containers' endpoint (its measurer is
+    // podMeasurer).
+    TomSecretsDockerHost? docker,
     TomSecretsPeerMeasurer? podMeasurer,
     // Its CSI provider (K-B).
     TomSecretsCsiConfig? csi,
@@ -554,6 +557,7 @@ final class Demo {
         harden: harden,
         serverHardening: serverHardening,
         kubernetes: kubernetes,
+        docker: docker,
         csi: csi,
         gateway: gateway,
         metricsListen: metricsListen,

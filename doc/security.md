@@ -1149,6 +1149,9 @@ program it measured; otherwise the request is refused (`denied`, reason
   exec'd; a grant of the pod (its service account and image) covers every
   process of the pod anyway, but a grant of one program of the pod (`exe
   <path>`) is the weaker for it: run such a program in a pod of its own.
+- **Linux, a program in a Docker container (a Docker host's service,
+  D-A):** the same, the process followed by its start time, program file
+  and container (its cgroup).
 - **macOS:** the same rule over `proc_pidinfo` / `proc_pidfdinfo` (the
   service finds its own end of the connection by a send-buffer size it gives
   the socket), and the connector's pid version (`LOCAL_PEERTOKEN`, which
@@ -1629,6 +1632,40 @@ a process in the unit's cgroup; a process of the user cannot, since
 cgroup v2 asks for write access to the common ancestor's `cgroup.procs`,
 which is root's. (`service/identity.dart` `tomSecretsSystemdUnitOf`,
 `service/approvals.dart`.)
+
+### The service on a Docker host
+
+A Docker or Compose host runs one service for its containers (D-A,
+protocol.md 6.34; [Secrets for containers on a Docker host](docker_host.md)).
+As for a pod, a container is no OS user and its paths are its own, so the
+service names a caller by its container: the peer's cgroup gives the
+container's id, and the host's Docker Engine (`GET /containers/<id>/json`,
+read-only) gives its Compose project and service and its image's id. A
+`docker <host>/<project>/<service>` grant names them, optionally pinned to
+the image and the program; a container is named by such a grant alone, and
+such a grant names nothing else. A container whose Compose service no grant
+names is refused when it connects and at every request (`container`),
+without a prompt; one whose image a pinned grant does not name is refused
+(`image`); one the Engine does not know, or one outside Compose, is refused
+(`unidentifiable`). The containers reach a second client socket in a
+folder of root's (`/run/tsm`), which the clients check is root's and
+answered by root.
+
+What it does not stop:
+
+- **Root on the host, and every member of its `docker` group,** can pose
+  as any container: start one with any Compose labels, or join the host's
+  PID namespace. The service separates the containers from each other,
+  never from the host's administrators.
+- **The Docker Engine is trusted** for who a container is; the service
+  reads it on its local socket only.
+- **Whoever may deploy a Compose service** of a granted name gets its
+  secrets: pin images in production grants.
+- **The service's identity key** is a file of root's on its state volume:
+  root on the host reads it, as it reads the service's memory.
+
+(`service/docker.dart`, `service/approvals.dart`
+`TomSecretsApprovals.containerAdmitted`.)
 
 ### The node service on Kubernetes
 

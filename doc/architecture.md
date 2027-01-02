@@ -1575,8 +1575,9 @@ first start (E1 to E4) and needs no person afterwards: release statements,
 signer grants and approvals ahead carry its grants to new builds, and its
 state survives a new image on a volume, sealed to a KMS key, or not at all
 when it enrolls again. A Kubernetes node service is such a member that
-names pods (K-A, with the CSI provider for K-B), a sidecar is one per pod
-(K-C), a sync controller writes Secrets or a cloud store (K-D, L-D), and a
+names pods (K-A, with the CSI provider for K-B), a Docker host's service
+one that names containers by their Compose service (D-A), a sidecar is one
+per pod (K-C), a sync controller writes Secrets or a cloud store (K-D, L-D), and a
 gateway listens on HTTPS for functions (L-B). Its readiness and metrics
 are `/ready` and `/metrics` on the operations listener.
 

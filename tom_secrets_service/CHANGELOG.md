@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.144.0
+
+- **[D]** Containers on a Docker host (D-A, protocol.md 6.34, decision 108;
+  tom_deploy's `dptsm7`): with `TSM_DOCKER_HOST` the service binds a
+  second client socket for the host's containers (`TSM_NODE_SOCKET`,
+  default `/run/tsm/client.sock`, folder 0755, socket 0666) and names each
+  caller by its container: its id from the cgroup, its Compose project and
+  service, name and image id from the Docker Engine
+  (`GET /containers/<id>/json` on `TSM_DOCKER_SOCKET`), as
+  `identity.container`. Grants `docker <host>/<project>/<service>[ image
+  <id>][ exe <path>[ sha256:<hex>]]` name it, and nothing else does; a
+  container no grant of its Compose service names is refused at connect
+  and at every request (`denied` `container`), one whose image a pinned
+  grant does not name (`image`), one the Engine does not know or outside
+  Compose (`unidentifiable`); a lasting answer names the Compose service
+  and its image unless untick. The connection is followed by the process
+  that connected, as a pod's.
+- `test/docker_host_test.dart`: the delivery end to end on a
+  Docker-in-Docker test host (tom_secrets_build's `:docker-host`).
+
 ## 0.143.0
 
 - **[D]** The vault listing (protocol.md 5.14, the feature `vaults`,

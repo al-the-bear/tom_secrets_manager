@@ -389,6 +389,11 @@ Future<void> main(List<String> arguments) async {
         kubernetes: Platform.isLinux
             ? TomSecretsKubernetesNode.fromEnvironment(Platform.environment)
             : null,
+        // A Docker host (D-A, Linux): the containers' client endpoint, their
+        // peers named through the host's Docker Engine.
+        docker: Platform.isLinux
+            ? TomSecretsDockerHost.fromEnvironment(Platform.environment)
+            : null,
         // The Secrets Store CSI driver's provider (K-B, Linux): beside the
         // pods' endpoint, with TSM_CSI_SOCKET.
         csi: Platform.isLinux

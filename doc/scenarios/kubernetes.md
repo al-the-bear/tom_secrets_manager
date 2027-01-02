@@ -13,6 +13,7 @@ setups.
 | `host` | The service on the machine | Programs ask the local service; tsm run and the client libraries. |
 | `env-profile` | Environment profiles (tsm env) | A program started with several secrets by tsm env and a profile entry in a vault: the variables, their references and deliveries in one entry shared by every machine and overlaid per environment, one approval for the whole run, each value delivered as the profile decided (env, a file or a pipe). Against tsm run --map / --env-file, whose list lives on each machine and is approved per command line: a changed profile asks again, so change it while an approver can answer. |
 | `K-A` | Node service | A DaemonSet identifying pods through the kubelet. |
+| `D-A` | Docker host service | The host's service identifying containers through the Docker Engine, by Compose project and service. |
 | `K-B` | CSI provider | Values mounted as tmpfs files by the Secrets Store CSI driver. |
 | `K-C` | Sidecar per pod | A service beside each pod's application. |
 | `K-D` | Kubernetes Secrets | Values synced into Secret objects; their readers read them. |

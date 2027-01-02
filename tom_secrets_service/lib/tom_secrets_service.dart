@@ -34,6 +34,7 @@ export 'src/enclave.dart';
 export 'src/enclave_channel.dart';
 export 'src/enclave_modes.dart';
 export 'src/gateway.dart';
+export 'src/docker.dart';
 export 'src/kubernetes.dart';
 export 'src/operations.dart';
 export 'src/link_client.dart';
