@@ -694,6 +694,8 @@ What kind of secret an entry holds (`tsm.type`).
 | `pgpKey` | A PGP key (phase C). |
 | `memberKey` | `member-key`: the user's member key, a hybrid `age` identity, in the primary vault's `tsm.sharing` group (phase C). |
 | `member` | `member`: another person's public `age` key in the directory of members (phase C). |
+| `envProfile` | **[D]** `env-profile`: an environment profile (protocol.md 5.9). |
+| `config` | **[D]** `config`: configuration shared like a secret but not secret (a publisher profile), plain fields only; `config.get` reads it without a prompt (protocol.md 5.13). |
 
 #### Static Methods
 
@@ -2349,6 +2351,9 @@ entry's `tsm.profile` field (version 1).
 | `tomSecretsCreateEntryAt` | `KdbxEntry tomSecretsCreateEntryAt(KdbxFile file, TomSecretsGenerationTarget target)` | **[D]** A new entry titled as the target at its root placement (`@<dimension>:<value>` groups, then the groups). |
 | `tomSecretsIsRequestableFieldName` | `bool tomSecretsIsRequestableFieldName(String name, [TomSecretsRequestedFieldKind? kind])` | **[D]** Whether a request may name the field: not `Title`, a reserved or passkey name; a file field's name no path and no standard field. |
 | `tomSecretsCheckRequestedFields` | `void tomSecretsCheckRequestedFields(List<TomSecretsRequestedField> fields)` | **[D]** 1 to 32 fields, each name once (`fields`). |
+| `tomSecretsIsConfigEntry` | `bool tomSecretsIsConfigEntry(KdbxEntry entry)` | **[D]** Whether `entry` is of type `config` (protocol.md 5.13). |
+| `tomSecretsConfigSecretField` | `String? tomSecretsConfigSecretField(KdbxEntry entry)` | **[D]** The first field of `entry` that would hold a secret (a protected value with text, else `attachment:<name>`), or null: a configuration entry answers null. |
+| `tomSecretsConfigFieldsOf` | `Map<String, String> tomSecretsConfigFieldsOf(KdbxEntry entry)` | **[D]** The plain fields with text a configuration answers, but its `Title` and the product's own fields. |
 | `tomSecretsWriteRequest` | `TomSecretsRequestWrite tomSecretsWriteRequest(KdbxFile file, TomSecretsGenerationTarget target, TomSecretsEntryRequest request)` | **[D]** A new entry with its fields empty, or the entry there with the fields it lacks added empty; the marker lists the fields of both requests; values never changed. |
 | `tomSecretsRequestedFieldSet` | `bool tomSecretsRequestedFieldSet(KdbxEntry entry, TomSecretsRequestedField field)` | **[D]** Whether a field is set: a non-empty value, a file field's attachment not empty. |
 | `tomSecretsRequestedFieldStates` | `Map<String, bool> tomSecretsRequestedFieldStates(KdbxEntry entry, List<TomSecretsRequestedField> fields)` | **[D]** Which fields are set, by name. |

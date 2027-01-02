@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.39
+
+- **[D]** Configuration entries (protocol.md 5.13; tom_deploy's `dptsm5`):
+  the entry type `config` (`TomSecretsEntryType.config`) for configuration
+  shared like a secret but not secret, such as a publisher profile;
+  `tomSecretsConfigFieldsOf` its plain fields, `tomSecretsConfigSecretField`
+  the field that would hold a secret (a protected value with text, an
+  attachment), `tomSecretsIsConfigEntry`.
+
 ## 0.6.38
 
 - **[D]** Fingerprints of values (protocol.md 5.12; tom_deploy's

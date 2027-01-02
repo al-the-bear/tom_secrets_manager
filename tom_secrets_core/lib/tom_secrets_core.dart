@@ -80,6 +80,7 @@ export 'src/relay_link.dart';
 export 'src/resolution.dart';
 export 'src/rotation.dart';
 export 'src/certificate.dart';
+export 'src/config_entry.dart';
 export 'src/fingerprint.dart';
 export 'src/generate.dart';
 export 'src/requested.dart';

@@ -93,7 +93,13 @@ enum TomSecretsEntryType {
 
   /// **[D]** An environment profile: variables filled from secrets
   /// (`tsm.profile`, protocol.md 5.9); `tsm env` runs a command with them.
-  envProfile('env-profile');
+  envProfile('env-profile'),
+
+  /// **[D]** Configuration shared like a secret but not secret (a publisher
+  /// profile: its name, reverse-DNS prefix, scopes, contacts): plain fields
+  /// only, never a protected one or an attachment; `config.get` reads it
+  /// without a prompt (protocol.md 5.13).
+  config('config');
 
   const TomSecretsEntryType(this.wireName);
 
