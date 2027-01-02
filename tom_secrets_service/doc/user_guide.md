@@ -1134,7 +1134,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.140.0",
+    "service": "0.141.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1146,7 +1146,8 @@ $ tsm status --json
       "profiles",
       "fileKeys",
       "generate",
-      "requests"
+      "requests",
+      "fingerprints"
     ],
     "state": {
       "container": 1,
@@ -1343,7 +1344,11 @@ Every request, decision, unlock, lock and change is in the audit log
 (the app's Clients › Audit log), never a value. A value request that says
 why it reads (`purpose`, protocol.md 5.2: `deploy web-api to integration`)
 has it recorded with each reference it read, and its prompt shows it; the
-purpose is the program's own word and never decides anything. So that root
+purpose is the program's own word and never decides anything. A fingerprint
+request (`fingerprint`, `fingerprint.compare`, protocol.md 5.12) is
+recorded with its `fingerprint` `{context, compare?}`: the program learned
+a keyed hash of the value, or whether a copy it holds is the value, never
+the value itself. So that root
 on this machine cannot erase or rewrite it unnoticed, the service ships it
 to the devices that approve for this one:
 

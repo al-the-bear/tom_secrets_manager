@@ -125,7 +125,7 @@ void main() {
 
   test(
     'welcome offers binary, getFile, match, propose, passkey, realms, '
-    'profiles, fileKeys, generate and requests; '
+    'profiles, fileKeys, generate, requests and fingerprints; '
     'getFile streams an attachment in chunks with its name, size and sha256',
     () async {
       final service = await start();
@@ -142,6 +142,7 @@ void main() {
         'fileKeys',
         'generate',
         'requests',
+        'fingerprints',
       ]);
 
       final client = await TomSecretsClient.connect(

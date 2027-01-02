@@ -438,6 +438,7 @@ final class _Waiting {
     if (wantsToken) 'wantClientToken': true,
     if (batch.ssh case final ssh?) 'ssh': ssh.toJson(),
     'purpose': ?batch.purpose,
+    'fingerprint': ?batch.fingerprint,
     if (confirmOnly) 'confirmOnly': true,
     // A helper's call: its lasting grant names the tool and who started it
     // (`exe-from-chain`, tsm_vuln6).
@@ -1818,6 +1819,7 @@ final class TomSecretsApprovals
             clientTokenHash: batch.clientTokenHash,
             relaxations: batch.relaxations,
             purpose: batch.purpose,
+            fingerprint: batch.fingerprint,
           ),
           asked,
         ).then<void>((_) {}, onError: (Object e) {
@@ -1939,6 +1941,7 @@ final class TomSecretsApprovals
           ],
           ssh: batch.ssh?.toJson(),
           purpose: batch.purpose,
+          fingerprint: batch.fingerprint,
         ),
       );
     }

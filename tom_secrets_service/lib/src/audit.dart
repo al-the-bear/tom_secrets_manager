@@ -50,6 +50,7 @@ final class TomSecretsAuditRecord {
     this.ssh,
     this.derived,
     this.purpose,
+    this.fingerprint,
   });
 
   /// When.
@@ -87,6 +88,10 @@ final class TomSecretsAuditRecord {
   /// **[D]** The purpose the request named (protocol.md 5.2), or null.
   final String? purpose;
 
+  /// **[D]** A fingerprint request's `{context, compare?}` (protocol.md
+  /// 5.12): no value was read out; or null.
+  final Map<String, Object?>? fingerprint;
+
   /// The record as `audit.query` answers it.
   Map<String, Object?> toJson() => {
     'time': time.toUtc().toIso8601String(),
@@ -100,6 +105,7 @@ final class TomSecretsAuditRecord {
     'ssh': ?ssh,
     'derived': ?derived,
     'purpose': ?purpose,
+    'fingerprint': ?fingerprint,
   };
 
   /// From [toJson].
@@ -116,6 +122,7 @@ final class TomSecretsAuditRecord {
         ssh: (json['ssh'] as Map?)?.cast(),
         derived: (json['derived'] as Map?)?.cast(),
         purpose: json['purpose'] as String?,
+        fingerprint: (json['fingerprint'] as Map?)?.cast(),
       );
 }
 

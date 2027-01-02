@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.140.0';
+const String tomSecretsServiceVersion = '0.141.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -812,7 +812,12 @@ const List<String> tomSecretsServiceFeatures = [
   tomSecretsFileKeysFeature,
   tomSecretsGenerateFeature,
   tomSecretsRequestsFeature,
+  tomSecretsFingerprintsFeature,
 ];
+
+/// **[D]** The feature of fingerprints of values (protocol.md 5.12):
+/// `fingerprint` and `fingerprint.compare`.
+const String tomSecretsFingerprintsFeature = 'fingerprints';
 
 /// **[D]** The feature of requested entries (protocol.md 5.11):
 /// `entry.request` and `entry.state`.
@@ -13011,6 +13016,8 @@ final class _ClientSession {
       'generate',
       'entry.request',
       'entry.state',
+      'fingerprint',
+      'fingerprint.compare',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13117,6 +13124,7 @@ final class _ClientSession {
       'generate',
       'entry.request',
       'entry.state',
+      'fingerprint.compare',
     }.contains(op)) {
       final ref = m['ref'];
       if (ref is! String) return _serve(id, op, m);
@@ -13149,7 +13157,7 @@ final class _ClientSession {
           ],
       };
     }
-    if (op == 'getMany') {
+    if (op == 'getMany' || op == 'fingerprint') {
       final refs = m['refs'];
       if (refs is! List ||
           refs.isEmpty ||
@@ -13175,6 +13183,16 @@ final class _ClientSession {
           ...m,
           'refs': [for (final p in parts) p.item],
         }, realms.single);
+      }
+      // [D] Fingerprints are of one realm: its vaults' keys.
+      if (op == 'fingerprint') {
+        connection.sendError(
+          id,
+          'malformed',
+          'a fingerprint request names references of one realm',
+          {'reason': 'realms'},
+        );
+        return Future.value();
       }
       return _acrossRealms(id, m, parts);
     }
@@ -13616,7 +13634,55 @@ final class _ClientSession {
         return;
       }
     }
-    if (op == 'get' || op == 'getFile') {
+    // [D] Fingerprints (protocol.md 5.12): decided as a value request of
+    // the same references, answered with keyed hashes, never a value.
+    final fingerprintOp = op == 'fingerprint' || op == 'fingerprint.compare';
+    final Map<String, Object?>? fingerprintAsk;
+    Uint8List? candidate;
+    if (fingerprintOp) {
+      if (!_features.contains(tomSecretsFingerprintsFeature)) {
+        connection.sendError(
+          id,
+          'unsupported',
+          '$op needs the feature fingerprints in hello',
+          {
+            'op': op,
+            'features': [tomSecretsFingerprintsFeature],
+          },
+        );
+        return;
+      }
+      final context = m['context'];
+      if (!tomSecretsIsFingerprintContext(context)) {
+        connection.sendError(
+          id,
+          'malformed',
+          'the context is one line of at most 256 bytes',
+          {'reason': 'context'},
+        );
+        return;
+      }
+      if (op == 'fingerprint.compare') {
+        candidate = _candidateOf(m);
+        if (candidate == null) {
+          connection.sendError(
+            id,
+            'malformed',
+            'the candidate is text (utf8) or bytes (base64) of at most '
+                '1 MiB',
+            {'reason': 'candidate'},
+          );
+          return;
+        }
+      }
+      fingerprintAsk = {
+        'context': context,
+        if (op == 'fingerprint.compare') 'compare': true,
+      };
+    } else {
+      fingerprintAsk = null;
+    }
+    if (op == 'get' || op == 'getFile' || op == 'fingerprint.compare') {
       items = [m];
     } else {
       final refs = m['refs'];
@@ -13746,6 +13812,7 @@ final class _ClientSession {
                 clientTokenHash: _clientTokenHash,
                 relaxations: relaxations,
                 purpose: purpose,
+                fingerprint: fingerprintAsk,
               ),
             );
       var nextChecked = 0;
@@ -13762,6 +13829,17 @@ final class _ClientSession {
           continue;
         }
         final access = decisions[next++];
+        if (fingerprintAsk != null) {
+          results.add(
+            await _fingerprintAnswer(
+              request!,
+              access,
+              fingerprintAsk['context']! as String,
+              candidate: candidate,
+            ),
+          );
+          continue;
+        }
         final (answer, credential) = await _deriveFor(
           request!,
           access,
@@ -13782,7 +13860,16 @@ final class _ClientSession {
               r,
         ].length,
       );
-      if (op == 'getFile') {
+      if (op == 'fingerprint') {
+        connection.send({
+          'op': 'fingerprints',
+          'id': id,
+          'context': fingerprintAsk!['context'],
+          'results': results,
+        });
+      } else if (op == 'fingerprint.compare') {
+        connection.send({...results.single, 'id': id});
+      } else if (op == 'getFile') {
         final result = results.single;
         if (result['op'] == 'value') {
           _sendFile(id, resolved.single.$1!, derived: derived[0]);
@@ -15853,6 +15940,111 @@ final class _ClientSession {
   ) => resolver.stores.where((s) => s.name == store).firstOrNull?.metadata.kind;
 
   /// The answer to [request] under [access]: its value, or the refusal.
+  /// **[D]** The candidate of a `fingerprint.compare` [m] (protocol.md
+  /// 5.12): its text's UTF-8 bytes, or its base64 bytes; null when it is
+  /// neither or over 1 MiB.
+  static Uint8List? _candidateOf(Map<String, Object?> m) {
+    final text = m['candidate'];
+    if (text is! String) return null;
+    final Uint8List bytes;
+    switch (m['encoding'] ?? 'utf8') {
+      case 'utf8':
+        bytes = Uint8List.fromList(utf8.encode(text));
+      case 'base64':
+        try {
+          bytes = base64.decode(text);
+        } on FormatException {
+          return null;
+        }
+      default:
+        return null;
+    }
+    return bytes.length > 1024 * 1024 ? null : bytes;
+  }
+
+  /// **[D]** The fingerprint answer of [request] (protocol.md 5.12): the
+  /// refusal [access] says, `unsupported` reason `derived` for a derived
+  /// credential (its value is made anew), else the keyed hash of the
+  /// field's value in [context] under its vault's fingerprint key (made and
+  /// written at the vault's first fingerprint; a vault that cannot be
+  /// written then is `unavailable` reason `fingerprint_key`) with the
+  /// entry's version; with [candidate] whether it is the same. Never a
+  /// value or the key.
+  Future<Map<String, Object?>> _fingerprintAnswer(
+    TomSecretsAccessRequest request,
+    TomSecretsAccess access,
+    String context, {
+    Uint8List? candidate,
+  }) async {
+    if (access is TomSecretsAccessDenied) return _answer(request, access);
+    final resolution = request.resolution;
+    final entry = resolution.entry;
+    final named = entry.entry
+        .getString(TomSecretsDeriveFields.source)
+        ?.getText()
+        ?.trim();
+    final derived =
+        TomSecretsDerivationSource.isSource(entry.entry) ||
+        (resolution.field == KdbxKeyCommon.PASSWORD.key &&
+            named != null &&
+            named.isNotEmpty);
+    if (derived) {
+      return _error('unsupported', 'a derived credential has no fingerprint', {
+        'reason': 'derived',
+      });
+    }
+    final store = service.vaults.resolver?.stores
+        .where((s) => s.name == entry.store)
+        .firstOrNull;
+    if (store == null) {
+      return _error('not_found', 'no store ${entry.store}', {
+        'store': entry.store,
+      });
+    }
+    var key = tomSecretsFingerprintKeyOf(store.file);
+    if (key == null) {
+      try {
+        await service.editStore(store.name, (file) {
+          key = tomSecretsEnsureFingerprintKey(file).key;
+        });
+      } on TomSecretsSaveException catch (e) {
+        service.log.info('fingerprint_key_unwritten', {'kind': e.kind});
+        return _error(
+          'unavailable',
+          'the vault has no fingerprint key yet and cannot be written',
+          {'reason': 'fingerprint_key', 'store': entry.store},
+        );
+      }
+    }
+    final vaultKey = key!;
+    final fingerprint = resolution.value.withBytes(
+      (bytes) => tomSecretsFingerprint(vaultKey, context, bytes),
+    );
+    final storeStatus = service.vaults.statusOf(entry.store);
+    final fetchedAt = (storeStatus?.fetchedAt ?? DateTime.now()).toUtc();
+    return {
+      'op': candidate == null ? 'fingerprint' : 'fingerprint.compared',
+      'ref': request.reference,
+      if (candidate != null)
+        'same': tomSecretsFingerprintsEqual(
+          fingerprint,
+          tomSecretsFingerprint(vaultKey, context, candidate),
+        ),
+      'fingerprint': fingerprint,
+      'entry': {
+        if (_features.contains(tomSecretsRealmsFeature))
+          'realm': service.realmName,
+        'store': entry.store,
+        'uuid': tomSecretsUuidHex(entry.entry.uuid),
+      },
+      'version': {
+        'modified': (resolution.modified?.toUtc() ?? fetchedAt)
+            .toIso8601String(),
+        'revision': storeStatus?.revision ?? '',
+      },
+    };
+  }
+
   Map<String, Object?> _answer(
     TomSecretsAccessRequest request,
     TomSecretsAccess access,

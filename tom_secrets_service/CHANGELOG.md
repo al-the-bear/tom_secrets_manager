@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.141.0
+
+- **[D]** Fingerprints of values (protocol.md 5.12, the feature
+  `fingerprints`, decision 105; tom_deploy's `dptsm4`): `fingerprint`
+  answers a keyed hash of each reference's value in a context with the
+  entry's version, `fingerprint.compare` whether a candidate copy is the
+  value, compared here; both decided as a value request of the same
+  references (the prompt and the audit name `fingerprint` `{context,
+  compare?}`), neither answering a value or the key. The vault's
+  fingerprint key is made and written at its first fingerprint
+  (`unavailable` reason `fingerprint_key` where the vault cannot be
+  written); a derived credential has none (`unsupported` reason
+  `derived`).
+- On tom_secrets_core 0.6.38 and tom_secrets_client 0.4.21.
+
 ## 0.140.0
 
 - **[D]** A purpose on value requests (protocol.md 5.2, decision 104;

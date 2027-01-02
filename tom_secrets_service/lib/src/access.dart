@@ -119,7 +119,13 @@ final class TomSecretsAccessBatch {
     this.ssh,
     this.relaxations = const {},
     this.purpose,
+    this.fingerprint,
   });
+
+  /// **[D]** A fingerprint request (protocol.md 5.12): `{context,
+  /// compare?}`, shown in the prompt and audited; it answers keyed hashes,
+  /// never a value. Null for a value request.
+  final Map<String, Object?>? fingerprint;
 
   /// **[D]** Why the client reads these values (protocol.md 5.2), as it
   /// said: shown in the prompt and written to the audit, never a reason to

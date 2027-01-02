@@ -1272,6 +1272,18 @@ anything, and a prompt is answered by the program, command and secrets it
 names, not by its purpose. (`service/service.dart` `_request`,
 `service/approvals.dart`.)
 
+**Fingerprints of values.** A program that copied a value to a platform
+learns whether the copy still equals the vault's value by a fingerprint
+(`fingerprint`, protocol.md 5.12): HMAC-SHA-256 of the value under a key
+derived per context from a random key the vault keeps in its metadata
+entry. The key never leaves the service (a comparison takes the copy in),
+so a fingerprint cannot be checked against guesses offline, and it
+matches nothing in another context or vault. A fingerprint is decided as a
+read of the value would be: only a program that may read the value learns
+whether a copy equals it. A value a program may read it can of course also
+hash itself; the fingerprint gives it no more. (`service/service.dart`
+`_fingerprintAnswer`, `core/fingerprint.dart`.)
+
 **A tool the workspace builds.** A workspace-built program (a
 `tom_binaries` tool such as `deploykit`) changes its hash at every build,
 so a hash pin would ask again each time, and an unpinned grant would serve
