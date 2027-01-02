@@ -22,6 +22,7 @@
   - [TomSecretsRelease](#tomsecretsrelease)
   - [TomSecretsHostReleaseKeys](#tomsecretshostreleasekeys)
   - [TomSecretsReleaseException](#tomsecretsreleaseexception)
+  - [TomSecretsFingerprintKey](#tomsecretsfingerprintkey)
   - [TomSecretsSigstoreException](#tomsecretssigstoreexception)
   - [TomSecretsSigstoreTrustRoot](#tomsecretssigstoretrustroot)
   - [TomSecretsCosignSignature](#tomsecretscosignsignature)
@@ -388,6 +389,20 @@ Why a release key or statement is refused.
 
 ---
 
+### TomSecretsFingerprintKey
+
+**[D]** A vault's fingerprint key (protocol.md 5.12), and whether
+`tomSecretsEnsureFingerprintKey` just made it.
+
+**Kind:** `final class`
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `key` | `Uint8List` | The 32 bytes. |
+| `made` | `bool` | Whether it was made now: the caller writes the file. |
+
+---
+
 ### TomSecretsSigstoreException
 
 Why a Sigstore signature does not hold.
@@ -481,6 +496,9 @@ A test Sigstore: its trust root and its signatures.
 | `tomSecretsNitroRootPem` | `String` | **[D]** The AWS Nitro Enclaves root certificate (G1) as AWS publishes it. |
 | `tomSecretsNitroRootFingerprint` | `String` | **[D]** Its SHA-256 fingerprint, lower-case hex. |
 | `tomSecretsAllHostsReleaseScope` | `String` | **[D]** `*`: the release scope of every host whose release keys and statements live beside the primary (its entry in `.tom-secrets/release-keys`, its statements in `releases/_all/`), for a tool the workspace builds for the whole fleet. |
+| `tomSecretsFingerprintKeyField` | `KdbxKey` | **[D]** `tsm.fingerprintKey`: the metadata entry's field holding a vault's fingerprint key (32 random bytes, base64, protected). |
+| `tomSecretsFingerprintPrefix` | `String` | **[D]** `tsmfp1:`, the prefix of a fingerprint of this format. |
+| `tomSecretsMaxContextBytes` | `int` | **[D]** 256, the most bytes of a fingerprint context. |
 | `tomSecretsReleasesKept` | `int` | The most statements a member takes from a group's folder (the newest by `released`). |
 | `tomSecretsImagePlatform` | `String` | **[D]** The platform of an image release (protocol.md 6.31). |
 | `tomSecretsImageDigestPattern` | `RegExp` | **[D]** An image digest as an image release names it. |
@@ -490,6 +508,11 @@ A test Sigstore: its trust root and its signatures.
 
 | Function | Signature | Description |
 | --- | --- | --- |
+| `tomSecretsFingerprintKeyOf` | `Uint8List? tomSecretsFingerprintKeyOf(KdbxFile file)` | **[D]** The fingerprint key of `file`, or null when it has none yet (or a malformed one). |
+| `tomSecretsEnsureFingerprintKey` | `TomSecretsFingerprintKey tomSecretsEnsureFingerprintKey(KdbxFile file, {Random? random})` | **[D]** `file`'s fingerprint key, made now (into its metadata entry, the entry made when missing) when it has none. |
+| `tomSecretsFingerprint` | `String tomSecretsFingerprint(List<int> vaultKey, String context, List<int> value)` | **[D]** HMAC-SHA-256 of `value` under HKDF-SHA-256 of `vaultKey` (salt `tsm-fingerprint-v1`, info `context`), written `tsmfp1:<64 hex>`. |
+| `tomSecretsFingerprintsEqual` | `bool tomSecretsFingerprintsEqual(String a, String b)` | **[D]** Whether two fingerprints are the same, compared in constant time. |
+| `tomSecretsIsFingerprintContext` | `bool tomSecretsIsFingerprintContext(Object? context)` | **[D]** Whether `context` is one line of printable text of 1 to 256 bytes. |
 | `tomSecretsOuterCipherOf` | `TomSecretsOuterCipher tomSecretsOuterCipherOf(Uint8List file)` | The cipher of the `.tsmx` `file`, read from its header without decrypting anything: a rewrite of the file keeps it (the cipher is the repository's). |
 | `tomSecretsOuterKeyIds` | `List<String> tomSecretsOuterKeyIds(Uint8List file)` | The key ids of the slots of a `.tsmx` file, without decrypting anything. |
 | `tomSecretsOuterEncrypt` | `Future<Uint8List> tomSecretsOuterEncrypt(Uint8List content, {required String path, required List<TomSecretsRepositoryKey> keys, TomSecretsOuterCipher cipher = TomSecretsOuterCipher.xchacha20Poly1305, Random? random})` | Encrypts `content` (the KDBX bytes) as a `.tsmx` file for `path`, with a fresh random file key wrapped under each of `keys` (phase A and B write one; the guided rotation writes two). |

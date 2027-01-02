@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.38
+
+- **[D]** Fingerprints of values (protocol.md 5.12; tom_deploy's
+  `dptsm4`): each vault's random fingerprint key, kept protected in its
+  metadata entry (`tsm.fingerprintKey`, `tomSecretsEnsureFingerprintKey`
+  makes it at the first fingerprint, exports leave it out);
+  `tomSecretsFingerprint` is HMAC-SHA-256 of a value's bytes under
+  HKDF-SHA-256 of the key per context, written `tsmfp1:<hex>`;
+  `tomSecretsFingerprintsEqual` compares in constant time,
+  `tomSecretsIsFingerprintContext` checks a context.
+
 ## 0.6.37
 
 - **[D]** A release key made and kept inside the vault (protocol.md 5.10,
