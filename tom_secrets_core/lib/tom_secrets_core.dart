@@ -82,6 +82,7 @@ export 'src/rotation.dart';
 export 'src/certificate.dart';
 export 'src/config_entry.dart';
 export 'src/fingerprint.dart';
+export 'src/vault_listing.dart';
 export 'src/generate.dart';
 export 'src/requested.dart';
 export 'src/pgp_key.dart';

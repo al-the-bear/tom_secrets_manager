@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.40
+
+- **[D]** `tomSecretsVaultDimensions` (protocol.md 5.14 `vaults.list`;
+  tom_deploy's `dptsm6`): the environments a vault holds as dimension
+  values — its binding, its overlay groups' and the values its
+  environment profiles allow — so a setup can map its environments to
+  vaults.
+
 ## 0.6.39
 
 - **[D]** Configuration entries (protocol.md 5.13; tom_deploy's `dptsm5`):
