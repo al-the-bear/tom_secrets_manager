@@ -722,7 +722,14 @@ records, its approvers' public keys and the configuration of its vaults
     `releases/<host>/` (beside the primary, or a server's control
     location) under its release keys (the primary's
     `.tom-secrets/release-keys`, or a server's key file); an image release
-    carries a pod's grant pinned to an image digest to the new digest.
+    carries a pod's grant pinned to an image digest to the new digest;
+  - a host whose keys live in the primary also takes the keys and
+    statements of every such host (`host` `*`, the statements in
+    `releases/_all/`): the recommended pin of a tool the workspace builds
+    for the whole fleet (a `tom_binaries` program such as `deploykit`)
+    keeps its grants pinned by hash and carries each build the workspace's
+    release key signed; the key is made inside the vault (`generate` kind
+    `release-key`), and any other build is asked about.
 - **Enrollment** (protocol.md 6.27) sets a machine up as a group member
   without a person logging in to pair it: `tsm enroll --request` writes a
   request an approver admits (E2), or `tsm start` with an enrollment
@@ -1127,7 +1134,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.139.0",
+    "service": "0.140.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1333,7 +1340,10 @@ Allow list, or `tsm grants`.
 ## The audit your approvers hold
 
 Every request, decision, unlock, lock and change is in the audit log
-(the app's Clients › Audit log), never a value. So that root
+(the app's Clients › Audit log), never a value. A value request that says
+why it reads (`purpose`, protocol.md 5.2: `deploy web-api to integration`)
+has it recorded with each reference it read, and its prompt shows it; the
+purpose is the program's own word and never decides anything. So that root
 on this machine cannot erase or rewrite it unnoticed, the service ships it
 to the devices that approve for this one:
 

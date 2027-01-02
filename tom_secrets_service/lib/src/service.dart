@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.139.0';
+const String tomSecretsServiceVersion = '0.140.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -4478,37 +4478,48 @@ final class TomSecretsService
     // of the control location; a server's in its key file and
     // `releases/<host>/` there; any other host's in the primary
     // (`.tom-secrets/release-keys`) and `releases/<host>/` beside it.
+    // [D] A host whose keys are in the primary also takes the keys and
+    // statements of every such host (`*`, `releases/_all/`): a tool the
+    // workspace builds for the whole fleet.
     final primary = _vaults.primary;
-    final String? scope;
+    final List<String> scopes;
     final List<Map<String, Object?>> entries;
     final String? anchor;
     if (serverMode) {
-      scope = memberGroup ?? config.host;
+      scopes = [memberGroup ?? config.host];
       entries = _hostKeys?.releaseKeys ?? const [];
       anchor = hostKeysLocator == null
           ? null
           : '${tomSecretsControlOfKeyFile(hostKeysLocator!)}/enroll.tsmx';
     } else if (primary != null) {
-      scope = config.host;
-      entries = TomSecretsHostReleaseKeys(primary.file).of(config.host);
+      scopes = [config.host, tomSecretsAllHostsReleaseScope];
+      final inPrimary = TomSecretsHostReleaseKeys(primary.file);
+      entries = [
+        ...inPrimary.of(config.host),
+        ...inPrimary.of(tomSecretsAllHostsReleaseScope),
+      ];
       anchor = _primaryLocator.isEmpty ? null : _primaryLocator;
     } else {
-      scope = null;
+      scopes = const [];
       entries = const [];
       anchor = null;
     }
     final keys = TomSecretsReleaseKey.listOf(entries);
-    if (scope == null || keys.isEmpty || anchor == null) {
+    if (scopes.isEmpty || keys.isEmpty || anchor == null) {
       _releases = const [];
       _releaseTexts.clear();
       return;
     }
-    final Map<String, String> files;
+    final files = <String, String>{};
     try {
-      files = await _vaults.opener.listBeside(
-        anchor,
-        tomSecretsReleasesFolder(scope),
-      );
+      for (final scope in scopes) {
+        files.addAll(
+          await _vaults.opener.listBeside(
+            anchor,
+            tomSecretsReleasesFolder(scope),
+          ),
+        );
+      }
     } on Object catch (e) {
       log.info('releases_unreadable', {'error': e.runtimeType.toString()});
       return;
@@ -13623,6 +13634,19 @@ final class _ClientSession {
       }
       items = [for (final r in refs) (r as Map).cast<String, Object?>()];
     }
+    // [D] Why the client reads (protocol.md 5.2): shown and audited, never
+    // deciding.
+    final named = m['purpose'];
+    if (named != null && !_isPurpose(named)) {
+      connection.sendError(
+        id,
+        'malformed',
+        'the purpose is one line of at most 512 bytes',
+        {'reason': 'purpose'},
+      );
+      return;
+    }
+    final purpose = named as String?;
     // An identity slowed down by repeated refusals waits (protocol.md 11).
     final delay = service._rateLimits.delayFor(_admitted!);
     if (delay > Duration.zero) await Future<void>.delayed(delay);
@@ -13679,7 +13703,7 @@ final class _ClientSession {
         if (_pickedOnce.containsKey(key)) {
           final approver = _pickedOnce.remove(key);
           picked[i] = TomSecretsAccessAllowed(approver: approver);
-          _auditPicked(requests[i], approver);
+          _auditPicked(requests[i], approver, purpose: purpose);
         }
       }
       // A login a browser prompt allowed `once`: every field of it this
@@ -13693,7 +13717,7 @@ final class _ClientSession {
           final key = '${entry.store}/${entry.uuid}';
           if (!picked.containsKey(i) && once.contains(key)) {
             picked[i] = const TomSecretsAccessAllowed();
-            _auditPicked(requests[i], null);
+            _auditPicked(requests[i], null, purpose: purpose);
             spent.add(key);
           }
         }
@@ -13721,6 +13745,7 @@ final class _ClientSession {
                     connection.send({'op': 'progress', 'id': id, ...p}),
                 clientTokenHash: _clientTokenHash,
                 relaxations: relaxations,
+                purpose: purpose,
               ),
             );
       var nextChecked = 0;
@@ -13743,6 +13768,7 @@ final class _ClientSession {
           identity,
           held,
           explicitField: items[results.length]['field'] != null,
+          purpose: purpose,
         );
         if (credential != null) derived[results.length] = credential;
         results.add(answer ?? _answer(request, access));
@@ -13832,7 +13858,11 @@ final class _ClientSession {
     }
   }
 
-  void _auditPicked(TomSecretsAccessRequest request, String? approver) =>
+  void _auditPicked(
+    TomSecretsAccessRequest request,
+    String? approver, {
+    String? purpose,
+  }) =>
       service.audit?.add(
         TomSecretsAuditRecord(
           time: DateTime.now().toUtc(),
@@ -13842,6 +13872,7 @@ final class _ClientSession {
           outcome: 'allowed',
           approver: approver,
           entries: [request.resolution.entry.uuid],
+          purpose: purpose,
         ),
       );
 
@@ -14159,10 +14190,7 @@ final class _ClientSession {
         dims.values.any((v) => v is! String)) {
       return malformed('dimensions', 'dimensions map names to strings');
     }
-    if (purpose is! String ||
-        purpose.trim().isEmpty ||
-        purpose.contains('\n') ||
-        utf8.encode(purpose).length > tomSecretsMaxPurposeBytes) {
+    if (purpose is! String || !_isPurpose(purpose)) {
       return malformed('purpose', 'generate names its purpose, one line');
     }
     if (replace is! bool) return malformed('replace', 'replace is a boolean');
@@ -14446,10 +14474,7 @@ final class _ClientSession {
         dims.values.any((v) => v is! String)) {
       return malformed('dimensions', 'dimensions map names to strings');
     }
-    if (purpose is! String ||
-        purpose.trim().isEmpty ||
-        purpose.contains('\n') ||
-        utf8.encode(purpose).length > tomSecretsMaxPurposeBytes) {
+    if (purpose is! String || !_isPurpose(purpose)) {
       return malformed('purpose', 'entry.request names its purpose, one line');
     }
     final TomSecretReference parsed;
@@ -15661,6 +15686,7 @@ final class _ClientSession {
     TomSecretsIdentity identity,
     List<TomSecretsFieldValue> held, {
     required bool explicitField,
+    String? purpose,
   }) async {
     if (access is! TomSecretsAccessAllowed) return (null, null);
     final resolution = request.resolution;
@@ -15686,14 +15712,14 @@ final class _ClientSession {
         sourceEntry = found.entry;
       } on TomSecretsResolveException {
         return (
-          _deriveRefused(request, 'the source it names is not found'),
+          _deriveRefused(request, 'the source it names is not found', purpose),
           null,
         );
       }
       if (sourceEntry.store != entry.store ||
           !TomSecretsDerivationSource.isSource(sourceEntry.entry)) {
         return (
-          _deriveRefused(request, 'it names no source in its own vault'),
+          _deriveRefused(request, 'it names no source in its own vault', purpose),
           null,
         );
       }
@@ -15703,14 +15729,14 @@ final class _ClientSession {
           TomSecretsProfileRelaxation.serveDerivationSource,
         ) &&
         _storeKind(resolver, entry.store) == TomSecretsVaultKind.development) {
-      _auditDerived(request, 'allowed:source', null);
+      _auditDerived(request, 'allowed:source', null, purpose: purpose);
       return (null, null);
     }
     final TomSecretsDerivationSource source;
     try {
       source = TomSecretsDerivationSource.of(sourceEntry.entry)!;
     } on TomSecretsDeriveException catch (e) {
-      return (_deriveRefused(request, e.message), null);
+      return (_deriveRefused(request, e.message, purpose), null);
     }
     final program = _programOf(identity);
     final key = TomSecretsDerivationCache.key(
@@ -15730,11 +15756,17 @@ final class _ClientSession {
           ),
         );
       } on TomSecretsDeriveException catch (e) {
-        return (_deriveRefused(request, e.message), null);
+        return (_deriveRefused(request, e.message, purpose), null);
       }
       service._derived.put(key, credential);
     }
-    _auditDerived(request, 'derived', credential, cached: cached);
+    _auditDerived(
+      request,
+      'derived',
+      credential,
+      cached: cached,
+      purpose: purpose,
+    );
     final value = TomSecretsFieldValue.text(
       credential.value,
       isProtected: true,
@@ -15772,8 +15804,9 @@ final class _ClientSession {
   Map<String, Object?> _deriveRefused(
     TomSecretsAccessRequest request,
     String message,
+    String? purpose,
   ) {
-    _auditDerived(request, 'unavailable:derive', null);
+    _auditDerived(request, 'unavailable:derive', null, purpose: purpose);
     service.log.info('derive_refused', {'message': message});
     return _error('unavailable', 'no credential could be derived: $message', {
       'reason': 'derive',
@@ -15785,6 +15818,7 @@ final class _ClientSession {
     String outcome,
     TomSecretsDerivedCredential? credential, {
     bool cached = false,
+    String? purpose,
   }) => service.audit?.add(
     TomSecretsAuditRecord(
       time: DateTime.now().toUtc(),
@@ -15800,6 +15834,7 @@ final class _ClientSession {
               'expires': credential.expires.toUtc().toIso8601String(),
               'cached': cached,
             },
+      purpose: purpose,
     ),
   );
 
@@ -21063,3 +21098,12 @@ final class _OperationsHost implements TomSecretsOperationsHost {
   @override
   TomSecretsServiceMetrics? get metrics => service.metrics;
 }
+
+/// **[D]** Whether [purpose] is a purpose as a request names it
+/// (protocol.md 5.2, 5.10, 5.11): one line of text, not blank, at most
+/// [tomSecretsMaxPurposeBytes] bytes.
+bool _isPurpose(Object? purpose) =>
+    purpose is String &&
+    purpose.trim().isNotEmpty &&
+    !purpose.contains('\n') &&
+    utf8.encode(purpose).length <= tomSecretsMaxPurposeBytes;

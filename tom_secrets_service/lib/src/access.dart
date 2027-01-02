@@ -118,7 +118,13 @@ final class TomSecretsAccessBatch {
     this.clientTokenHash,
     this.ssh,
     this.relaxations = const {},
+    this.purpose,
   });
+
+  /// **[D]** Why the client reads these values (protocol.md 5.2), as it
+  /// said: shown in the prompt and written to the audit, never a reason to
+  /// decide anything; null when it named none.
+  final String? purpose;
 
   /// The client as measured.
   final TomSecretsIdentity identity;

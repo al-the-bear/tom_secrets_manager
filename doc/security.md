@@ -1263,6 +1263,29 @@ entry it could not read and cannot plant a request in a vault it has no
 grant for. The user fills the fields in the app, where the vault's rules
 apply. (`service/service.dart` `_entryRequest`, `core/requested.dart`.)
 
+**The purpose a request names.** A value request may say why it reads
+(`purpose`, protocol.md 5.2: `deploy web-api to integration`). The prompt
+shows it and the audit records it with each reference, so an approver
+sees why a deployment reads a production value and the audit says why
+each value was read. It is the program's own word: it never decides
+anything, and a prompt is answered by the program, command and secrets it
+names, not by its purpose. (`service/service.dart` `_request`,
+`service/approvals.dart`.)
+
+**A tool the workspace builds.** A workspace-built program (a
+`tom_binaries` tool such as `deploykit`) changes its hash at every build,
+so a hash pin would ask again each time, and an unpinned grant would serve
+any file at its path. The recommended pin keeps the hash pin and carries
+it by release statements (protocol.md 6.31) of one release key for every
+host of the realm (`*`): the key is made inside the vault (`generate`
+kind `release-key`), read for each signing under the pipeline's grant and
+audited, and never written to a file. A build the key signed keeps the
+grant; a build anyone else made has no statement and is asked about. The
+trade-off: whoever can read the key entry (the pipeline's grant) can
+carry a grant to a program of its scope, as with any release key, so the
+key's scope names the tools and the entry's grant names the pipeline.
+(`service/service.dart` `_loadReleases`, `core/releases.dart`.)
+
 **Approval codes.** With no approver within reach, the request shows a
 10-character base32 code derived from the host, the request and its id. A
 trusted device answers it with a 26-character token: HMAC-SHA-256 under the

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.140.0
+
+- **[D]** A purpose on value requests (protocol.md 5.2, decision 104;
+  tom_deploy's `dptsm3`): `get`, `getMany` and `getFile` take `purpose`
+  (one line, at most 512 bytes; else `malformed` reason `purpose`), shown
+  in `approval_needed.purpose` (also on a published waiting request and
+  over the approval link) and written to every audit record of the request
+  (`audit.query` `purpose`), including a picked login's and a derived
+  credential's; it never decides anything.
+- **[D]** The all-hosts release scope (protocol.md 6.31):
+  `host.releaseKey.set` and `host.release.publish` take `host` `*`, kept in
+  the primary's `.tom-secrets/release-keys` entry `*` and written to
+  `releases/_all/`; every host whose keys live in the primary takes them
+  beside its own, so one statement of the workspace's release key carries
+  a fleet tool's hash-pinned grant on every device.
+- **[D]** `generate` makes a `release-key` (the key pair a release
+  pipeline signs with, kept in the entry).
+- On tom_secrets_core 0.6.37 and tom_secrets_client 0.4.20.
+
 ## 0.139.0
 
 - On tom_secrets_core 0.6.36 and tom_secrets_client 0.4.19.

@@ -1550,7 +1550,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
         primary.file,
       ).set(host, entry: entry, removeKeyId: remove ? keyId : null);
       await savePrimary();
-      if (host == config.host) await _loadReleases();
+      if (host == config.host || host == tomSecretsAllHostsReleaseScope) {
+      await _loadReleases();
+    }
       where = 'primary';
     }
     auditAdd(
@@ -1829,7 +1831,9 @@ extension TomSecretsServiceGroups on TomSecretsService {
         root: root,
       ),
     );
-    if (host == config.host) await _loadReleases();
+    if (host == config.host || host == tomSecretsAllHostsReleaseScope) {
+      await _loadReleases();
+    }
     auditAdd(
       TomSecretsAuditRecord(
         time: now,

@@ -49,6 +49,7 @@ final class TomSecretsAuditRecord {
     this.entries = const [],
     this.ssh,
     this.derived,
+    this.purpose,
   });
 
   /// When.
@@ -83,6 +84,9 @@ final class TomSecretsAuditRecord {
   /// cache (protocol.md 5.2), never its value; or null.
   final Map<String, Object?>? derived;
 
+  /// **[D]** The purpose the request named (protocol.md 5.2), or null.
+  final String? purpose;
+
   /// The record as `audit.query` answers it.
   Map<String, Object?> toJson() => {
     'time': time.toUtc().toIso8601String(),
@@ -95,6 +99,7 @@ final class TomSecretsAuditRecord {
     if (entries.isNotEmpty) 'entries': entries,
     'ssh': ?ssh,
     'derived': ?derived,
+    'purpose': ?purpose,
   };
 
   /// From [toJson].
@@ -110,6 +115,7 @@ final class TomSecretsAuditRecord {
         entries: ((json['entries'] as List?) ?? const []).cast(),
         ssh: (json['ssh'] as Map?)?.cast(),
         derived: (json['derived'] as Map?)?.cast(),
+        purpose: json['purpose'] as String?,
       );
 }
 
