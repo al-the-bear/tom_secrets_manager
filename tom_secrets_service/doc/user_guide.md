@@ -1134,7 +1134,7 @@ $ tsm status --json
     "start": 1795510800000
   },
   "versions": {
-    "service": "0.142.0",
+    "service": "0.143.0",
     "protocol": 1,
     "features": [
       "binary",
@@ -1148,7 +1148,8 @@ $ tsm status --json
       "generate",
       "requests",
       "fingerprints",
-      "config"
+      "config",
+      "vaults"
     ],
     "state": {
       "container": 1,
@@ -1351,7 +1352,9 @@ recorded with its `fingerprint` `{context, compare?}`: the program learned
 a keyed hash of the value, or whether a copy it holds is the value, never
 the value itself. A `config.get` of a configuration entry (a publisher profile,
 protocol.md 5.13) is recorded with the outcome `config`: it reads only an
-entry of type `config`, which holds no secret, and no prompt asks for it. So that root
+entry of type `config`, which holds no secret, and no prompt asks for it. A `vaults.list` (protocol.md 5.14) is recorded with the outcome
+`vaults`: it names the stores, their kinds and environments, no entry and
+no value, and only a program holding a grant gets it. So that root
 on this machine cannot erase or rewrite it unnoticed, the service ships it
 to the devices that approve for this one:
 

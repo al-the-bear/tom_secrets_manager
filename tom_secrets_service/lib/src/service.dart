@@ -80,7 +80,7 @@ part 'service_sealed_state.dart';
 part 'service_realms.dart';
 
 /// The service's version, sent in `welcome` and `challenge`.
-const String tomSecretsServiceVersion = '0.142.0';
+const String tomSecretsServiceVersion = '0.143.0';
 
 /// **[D]** How often a host pings its approvers over the approval link
 /// (protocol.md 9.7); a peer silent for twice that and a fifth is gone.
@@ -814,7 +814,12 @@ const List<String> tomSecretsServiceFeatures = [
   tomSecretsRequestsFeature,
   tomSecretsFingerprintsFeature,
   tomSecretsConfigFeature,
+  tomSecretsVaultsFeature,
 ];
+
+/// **[D]** The feature of the vault listing (protocol.md 5.14):
+/// `vaults.list` and `vaults`.
+const String tomSecretsVaultsFeature = 'vaults';
 
 /// **[D]** The feature of configuration entries (protocol.md 5.13):
 /// `config.get` and `config`.
@@ -13024,6 +13029,7 @@ final class _ClientSession {
       'fingerprint',
       'fingerprint.compare',
       'config.get',
+      'vaults.list',
     }.contains(op)) {
       if (!_validId(id)) {
         connection.sendError(null, 'malformed', 'a request carries an id', {
@@ -13098,6 +13104,7 @@ final class _ClientSession {
         'entry.request' => _entryRequest(id, m),
         'entry.state' => _entryState(id, m),
         'config.get' => _configGet(id, m),
+        'vaults.list' => _vaultsList(id, m),
         _ => _request(id, op, m),
       };
 
@@ -13117,6 +13124,14 @@ final class _ClientSession {
     // its realm. A helper's pick stays the default realm's (one prompt).
     if ((op == 'match' && m['pick'] != true) || op == 'passkeys') {
       return _acrossRealmsLookup(id, op, m);
+    }
+    // [D] A further realm's vaults (protocol.md 5.14).
+    if (op == 'vaults.list') {
+      final realm = m['realm'];
+      if (realm is String && realm != home) {
+        return _inRealm(id, op, {...m}..remove('realm'), realm);
+      }
+      return _serve(id, op, m);
     }
     if (op == 'passkeyGet') {
       final at = tomSecretsEntryRealm(m['entryId'], defaultRealm: home);
@@ -14911,6 +14926,63 @@ final class _ClientSession {
         'modified': (found.modified?.toUtc() ?? fetchedAt).toIso8601String(),
         'revision': storeStatus?.revision ?? '',
       },
+    });
+  }
+
+  /// **[D]** `vaults.list` (protocol.md 5.14): the stores this device
+  /// serves in this realm with their kinds, environments and the realm's
+  /// security profile, to a client holding at least one `allow` grant, with
+  /// no prompt (`denied` `not_granted` otherwise); no entry and no value.
+  /// Audited (`vaults`).
+  Future<void> _vaultsList(int id, Map<String, Object?> m) async {
+    if (!_requestsAllowed(id, 'vaults.list', feature: tomSecretsVaultsFeature)) {
+      return;
+    }
+    if (m['realm'] case final Object realm when realm is! String) {
+      connection.sendError(id, 'malformed', 'realm names a realm', {
+        'reason': 'realm',
+      });
+      return;
+    }
+    if (!await _unlocked(id, m)) return;
+    final resolver = service.vaults.resolver;
+    if (resolver == null) {
+      connection.sendError(id, 'locked', 'the service is locked');
+      return;
+    }
+    void audit(String outcome) => service.audit?.add(
+      TomSecretsAuditRecord(
+        time: DateTime.now().toUtc(),
+        host: service.host,
+        identity: _identity!.toJson(),
+        refs: const ['vaults.list'],
+        outcome: outcome,
+      ),
+    );
+    if (!(await _coverage(resolver)).hasAllowGrant) {
+      service._rateLimits.refused(_admitted!, 1);
+      audit('denied:not_granted');
+      connection.sendError(id, 'denied', 'the client holds no grant', {
+        'reason': 'not_granted',
+      });
+      return;
+    }
+    final stores = [...resolver.stores]..sort((a, b) => a.name.compareTo(b.name));
+    audit('vaults');
+    connection.send({
+      'op': 'vaults',
+      'id': id,
+      'items': [
+        for (final store in stores)
+          {
+            'store': store.name,
+            if (_features.contains(tomSecretsRealmsFeature))
+              'realm': service.realmName,
+            'kind': store.metadata.kind.name,
+            'dimensions': tomSecretsVaultDimensions(store),
+            'securityProfile': service.securityProfileId,
+          },
+      ],
     });
   }
 

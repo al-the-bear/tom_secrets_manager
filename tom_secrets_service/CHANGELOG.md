@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.143.0
+
+- **[D]** The vault listing (protocol.md 5.14, the feature `vaults`,
+  decision 107; tom_deploy's `dptsm6`): `vaults.list` answers the stores
+  this device serves in a realm with their kinds, environments (dimension
+  values of the binding, the overlay groups and the environment profiles)
+  and the realm's security profile, to a client holding at least one
+  `allow` grant, with no prompt (`denied` `not_granted` otherwise); no
+  entry and no value; audited (`vaults`).
+- On tom_secrets_core 0.6.40 and tom_secrets_client 0.4.23.
+
 ## 0.142.0
 
 - **[D]** Configuration entries (protocol.md 5.13, the feature `config`,

@@ -1295,6 +1295,15 @@ Who may write a vault may of course make any entry a configuration entry;
 it then answers only its plain fields. (`service/service.dart`
 `_configGet`, `core/config_entry.dart`.)
 
+**The vault listing.** A program holding a grant may list the vaults the
+device serves with their kinds and environments (`vaults.list`, protocol.md
+5.14), so a setup maps its environments to vaults and a tool refuses to put
+a production environment's secrets into a development vault. It names
+stores, kinds and dimension values only, which such a program learns from
+its own references and errors anyway; a program with no grant gets
+nothing. (`service/service.dart` `_vaultsList`,
+`core/vault_listing.dart`.)
+
 **A tool the workspace builds.** A workspace-built program (a
 `tom_binaries` tool such as `deploykit`) changes its hash at every build,
 so a hash pin would ask again each time, and an unpinned grant would serve
